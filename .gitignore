@@ -1,0 +1,5 @@
+Orbit.xcodeproj/
+Config/
+build/
+.DS_Store
+*.ipa
