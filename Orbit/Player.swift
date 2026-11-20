@@ -1,53 +1,136 @@
 import AVFoundation
 import MediaPlayer
+import UIKit
 
-// Plays a queue of tracks with AVPlayer. Background audio, lock-screen controls and Bluetooth/headphone buttons come from the OS
-// once the audio session is "playback" and the remote commands below are registered.
+// The queue and AVPlayer. Songs stream from the PC (/stream/<id>, AAC); background audio, the lock screen and
+// headphone buttons come from the OS. Plays are logged to the PC's history like desktop plays, so stats include them.
 final class Player: ObservableObject {
-    @Published var queue: [Track] = []
-    @Published var index: Int? = nil
-    @Published var isPlaying = false
-    @Published var position: Double = 0
-    @Published var duration: Double = 0
+    enum Repeat { case off, all, one }
 
+    @Published private(set) var queue: [Track] = []
+    @Published private(set) var index: Int? = nil
+    @Published private(set) var isPlaying = false
+    @Published private(set) var isLoading = false
+    @Published private(set) var position: Double = 0
+    @Published private(set) var duration: Double = 0
+    @Published private(set) var shuffle = false
+    @Published private(set) var repeatMode: Repeat = .off
+    @Published private(set) var error: String?
+
+    private let server: Server
     private let av = AVPlayer()
     private var endObserver: NSObjectProtocol?
+    private var statusObserver: NSKeyValueObservation?
+    private var playingObserver: NSKeyValueObservation?
+    private var artwork: MPMediaItemArtwork?
+    private var historyId: Int?
+    private var listened: Double = 0
+    private var lastTick: Double?
+    private var loadStarted = Date()
+    private var radioSeeds = Set<String>()
 
     var current: Track? {
         guard let i = index, queue.indices.contains(i) else { return nil }
         return queue[i]
     }
+    var upNext: [Track] {
+        guard let i = index, i + 1 < queue.count else { return [] }
+        return Array(queue[(i + 1)...])
+    }
 
-    init() {
+    init(server: Server) {
+        self.server = server
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
         av.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] time in
             self?.tick(time)
         }
+        // Headphones unplugged, a call, Siri: AVPlayer pauses on its own; follow it.
+        playingObserver = av.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isPlaying = player.timeControlStatus != .paused
+                self.updateNowPlaying()
+            }
+        }
+        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            guard let self,
+                  let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  AVAudioSession.InterruptionType(rawValue: raw) == .ended,
+                  let opts = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt,
+                  AVAudioSession.InterruptionOptions(rawValue: opts).contains(.shouldResume) else { return }
+            self.av.play()
+        }
         registerRemoteCommands()
     }
 
-    func play(_ tracks: [Track], at i: Int) {
+    // MARK: - Queue
+
+    func play(_ tracks: [Track], at i: Int = 0) {
+        guard tracks.indices.contains(i) else { return }
         queue = tracks
+        index = i
+        if shuffle { shuffleUpcoming() }
+        load()
+    }
+
+    func playNext(_ track: Track) {
+        guard let i = index else { return play([track]) }
+        queue.insert(track, at: i + 1)
+    }
+
+    func addToQueue(_ track: Track) {
+        guard index != nil else { return play([track]) }
+        queue.append(track)
+    }
+
+    func jump(to i: Int) {
+        guard queue.indices.contains(i) else { return }
         index = i
         load()
     }
 
-    func toggle() {
-        if isPlaying { av.pause() } else { av.play() }
-        isPlaying.toggle()
-        updateNowPlaying()
+    func removeUpcoming(at offsets: IndexSet) {
+        guard let i = index else { return }
+        let absolute = offsets.map { $0 + i + 1 }.filter { queue.indices.contains($0) }
+        for k in absolute.sorted(by: >) { queue.remove(at: k) }
     }
 
-    func next() {
-        guard let i = index, i + 1 < queue.count else { return }
-        index = i + 1
-        load()
+    // A song plus similar songs from YouTube Music.
+    func startRadio(_ seed: Track) {
+        Task { [weak self] in
+            guard let self else { return }
+            let more = (try? await self.server.call("radio", [.string(seed.id)], as: [Track].self)) ?? []
+            await MainActor.run { self.play([seed] + more.filter { $0.id != seed.id }) }
+        }
     }
+
+    func toggleShuffle() {
+        shuffle.toggle()
+        if shuffle { shuffleUpcoming() }
+    }
+
+    func cycleRepeat() {
+        switch repeatMode {
+        case .off: repeatMode = .all
+        case .all: repeatMode = .one
+        case .one: repeatMode = .off
+        }
+    }
+
+    // MARK: - Transport
+
+    func toggle() {
+        guard current != nil else { return }
+        if av.currentItem == nil { return load() }
+        if av.timeControlStatus == .paused { av.play() } else { av.pause() }
+    }
+
+    func next() { advance(auto: false) }
 
     func previous() {
-        // Like most players: past the first few seconds, "previous" restarts the song.
-        guard let i = index, position <= 3, i > 0 else { seek(0); return }
+        // Past the first few seconds, "previous" restarts the song, like most players.
+        guard let i = index, position <= 3, i > 0 else { return seek(0) }
         index = i - 1
         load()
     }
@@ -55,27 +138,158 @@ final class Player: ObservableObject {
     func seek(_ seconds: Double) {
         av.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
         position = seconds
+        lastTick = nil
         updateNowPlaying()
     }
+
+    private func advance(auto: Bool) {
+        guard let i = index else { return }
+        if i + 1 < queue.count { index = i + 1; load() }
+        else if repeatMode == .all, !queue.isEmpty { index = 0; load() }
+        else if auto { autoplay() }
+    }
+
+    private func trackEnded() {
+        if repeatMode == .one {
+            finishHistory()
+            if let t = current { startHistory(t) }
+            seek(0)
+            av.play()
+        } else {
+            advance(auto: true)
+        }
+    }
+
+    // End of the queue: keep going with similar songs, like the desktop's autoplay.
+    private func autoplay() {
+        guard let seed = current, !radioSeeds.contains(seed.id) else { return }
+        radioSeeds.insert(seed.id)
+        Task { [weak self] in
+            guard let self else { return }
+            let more = (try? await self.server.call("radio", [.string(seed.id)], as: [Track].self)) ?? []
+            await MainActor.run {
+                let known = Set(self.queue.map { $0.id })
+                let fresh = more.filter { !known.contains($0.id) }
+                guard !fresh.isEmpty, let i = self.index else { return }
+                self.queue.append(contentsOf: fresh)
+                self.index = i + 1
+                self.load()
+            }
+        }
+    }
+
+    private func shuffleUpcoming() {
+        guard let i = index, i + 1 < queue.count else { return }
+        queue[(i + 1)...].shuffle()
+    }
+
+    // MARK: - Loading
 
     private func load() {
         guard let track = current else { return }
-        let item = AVPlayerItem(url: track.streamURL)
+        finishHistory()
+        av.pause()
+        isLoading = true
+        error = nil
+        position = 0
+        duration = track.duration ?? 0
+        loadStarted = Date()
+        loadArtwork(track)
+        updateNowPlaying()
+        let wanted = track.id
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let path = try await self.server.call("prepare", [.track(track)], as: String.self)
+                guard let url = self.server.streamURL(path) else { throw ServerError.message("Bad stream address.") }
+                await MainActor.run { if self.current?.id == wanted { self.start(url, track) } }
+            } catch {
+                await MainActor.run { if self.current?.id == wanted { self.failed(error.localizedDescription) } }
+            }
+        }
+        prefetchUpcoming()
+    }
+
+    private func start(_ url: URL, _ track: Track) {
+        let item = AVPlayerItem(url: url)
         if let old = endObserver { NotificationCenter.default.removeObserver(old) }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
-            self?.next()
+            self?.trackEnded()
+        }
+        statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            DispatchQueue.main.async {
+                guard let self, self.current?.id == track.id else { return }
+                if item.status == .readyToPlay, self.isLoading {
+                    self.isLoading = false
+                    self.startHistory(track)
+                } else if item.status == .failed {
+                    self.failed(item.error?.localizedDescription ?? "This song couldn't play.")
+                }
+            }
         }
         av.replaceCurrentItem(with: item)
         av.play()
-        isPlaying = true
-        position = 0
-        duration = track.duration
-        updateNowPlaying()
+    }
+
+    private func failed(_ message: String) {
+        isLoading = false
+        error = message
+        av.replaceCurrentItem(with: nil)
+        // Skip a song that won't play, like the desktop does; stop at the end of the queue.
+        let failedIndex = index
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, self.index == failedIndex, let i = self.index, i + 1 < self.queue.count else { return }
+            self.index = i + 1
+            self.load()
+        }
+    }
+
+    // The PC resolves the next songs while this one plays, so they start quickly.
+    private func prefetchUpcoming() {
+        let next = Array(upNext.prefix(2))
+        if !next.isEmpty { server.fire("prefetch", [.tracks(next)]) }
     }
 
     private func tick(_ time: CMTime) {
-        position = time.seconds.isFinite ? time.seconds : 0
+        let t = time.seconds.isFinite ? time.seconds : 0
+        if isPlaying, let last = lastTick, t > last, t - last < 2 { listened += t - last }
+        lastTick = t
+        position = t
         if let d = av.currentItem?.duration.seconds, d.isFinite, d > 0 { duration = d }
+    }
+
+    // MARK: - History (shared with the desktop's stats)
+
+    private func startHistory(_ track: Track) {
+        let ms = Int(Date().timeIntervalSince(loadStarted) * 1000)
+        listened = 0
+        lastTick = nil
+        Task { [weak self] in
+            guard let self else { return }
+            let id = try? await self.server.call("addHistory", [.track(track), .int(ms)], as: Int.self)
+            await MainActor.run { self.historyId = id }
+        }
+    }
+
+    private func finishHistory() {
+        guard let id = historyId else { return }
+        server.fire("setListened", [.int(id), .int(Int(listened * 1000))])
+        historyId = nil
+    }
+
+    // MARK: - Lock screen
+
+    private func loadArtwork(_ track: Track) {
+        artwork = nil
+        guard let url = track.artURL else { return }
+        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+            guard let data, let image = UIImage(data: data) else { return }
+            DispatchQueue.main.async {
+                guard let self, self.current?.id == track.id else { return }
+                self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                self.updateNowPlaying()
+            }
+        }.resume()
     }
 
     private func updateNowPlaying() {
@@ -83,13 +297,16 @@ final class Player: ObservableObject {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return
         }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+        var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
-            MPMediaItemPropertyArtist: track.artist,
+            MPMediaItemPropertyArtist: track.artistLine,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
         ]
+        if let album = track.album { info[MPMediaItemPropertyAlbumTitle] = album }
+        if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
     private func registerRemoteCommands() {
@@ -100,8 +317,8 @@ final class Player: ObservableObject {
                 return .success
             }
         }
-        bind(center.playCommand) { if !$0.isPlaying { $0.toggle() } }
-        bind(center.pauseCommand) { if $0.isPlaying { $0.toggle() } }
+        bind(center.playCommand) { $0.av.play() }
+        bind(center.pauseCommand) { $0.av.pause() }
         bind(center.togglePlayPauseCommand) { $0.toggle() }
         bind(center.nextTrackCommand) { $0.next() }
         bind(center.previousTrackCommand) { $0.previous() }
