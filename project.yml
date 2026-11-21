@@ -41,6 +41,37 @@ targets:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: Orbit can sync your likes, playlists and plays with Orbit on your PC.
 
+  # "Videos": the simple YouTube-style app (videos only, light, iPhone and iPad). Same Swift code as Orbit, built with the
+  # VIDEOS switch; its screens are Videos/Web (made by sync-web.js from orbit-app/phone-videos). Installs next to Orbit.
+  Videos:
+    type: application
+    platform: iOS
+    sources:
+      - path: Orbit
+        excludes: [Assets.xcassets]
+      - Shared
+      - Videos/Assets.xcassets
+      - path: Videos/Web                      # bundled as "Web", where WebShell looks
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.orbit.videos
+        TARGETED_DEVICE_FAMILY: "1,2"          # iPhone and iPad
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) VIDEOS
+    info:
+      path: Config/Videos-Info.plist
+      properties:
+        CFBundleDisplayName: Videos
+        UIBackgroundModes: [audio]            # keep playing with the screen locked
+        UILaunchScreen: {}
+        UIRequiresFullScreen: true             # iPad: no split screen, so every orientation is allowed
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+
   # Home-screen widgets (small, medium, large): what's playing, in Orbit's style. Reads what the app shares (Shared/).
   OrbitWidget:
     type: app-extension

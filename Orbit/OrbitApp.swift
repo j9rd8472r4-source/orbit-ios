@@ -18,14 +18,16 @@ struct OrbitApp: App {
         WindowGroup {
             WebShell(player: player, backend: backend)
                 .ignoresSafeArea()
-                .background(Color.orbitBg.ignoresSafeArea())
-                .preferredColorScheme(.dark)
+                .background(Color.appBg.ignoresSafeArea())
+                #if !VIDEOS
+                .preferredColorScheme(.dark)   // Orbit is always dark; Videos follows the device
+                #endif
                 .tint(Color.orbitAccent)
         }
     }
 }
 
-// The app stays portrait; only a full-screen video may turn sideways.
+// Orbit stays portrait; only a full-screen video may turn sideways. The Videos app turns any way.
 final class OrbitAppDelegate: NSObject, UIApplicationDelegate {
     private static var landscape = false
 
@@ -34,11 +36,17 @@ final class OrbitAppDelegate: NSObject, UIApplicationDelegate {
         // Back to portrait at once when a video closes in landscape.
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
             scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            #if !VIDEOS
             if !on { scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) }
+            #endif
         }
     }
 
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        Self.landscape ? .allButUpsideDown : .portrait
+        #if VIDEOS
+        return .all   // the Videos app turns freely (an iPad lies any way round)
+        #else
+        return Self.landscape ? .allButUpsideDown : .portrait
+        #endif
     }
 }

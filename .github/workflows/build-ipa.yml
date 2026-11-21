@@ -1,4 +1,4 @@
-# Builds an UNSIGNED Orbit.ipa on a free cloud Mac. Sideloadly signs it with your Apple ID when you install it.
+# Builds UNSIGNED Orbit.ipa and Videos.ipa (the simple video app) on a free cloud Mac. Sideloadly signs it with your Apple ID when you install it.
 name: Build Orbit.ipa
 
 on:
@@ -42,3 +42,21 @@ jobs:
         with:
           name: Orbit-ipa
           path: Orbit.ipa
+
+      # The simple "Videos" app (iPhone and iPad): same code, its own screens; no widget or app group.
+      - name: Build Videos (unsigned)
+        run: >
+          xcodebuild -project Orbit.xcodeproj -scheme Videos -configuration Release
+          -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build
+          CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+
+      - name: Package Videos.ipa
+        run: |
+          rm -rf Payload && mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Videos.app Payload/
+          zip -qry Videos.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Videos-ipa
+          path: Videos.ipa

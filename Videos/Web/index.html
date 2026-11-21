@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' orbit:">
+<title>Videos</title>
+<link rel="stylesheet" href="videos.css">
+</head>
+<body>
+<header id="top">
+  <button class="brand" data-tab="home" aria-label="Home"><span class="mark"></span>Videos</button>
+  <button class="icon" data-open-search aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></button>
+</header>
+<main id="screens"></main>
+<nav id="tabs">
+  <button data-tab="home"><svg viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/></svg><span>Home</span></button>
+  <button data-tab="subs"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M6 4h12M10.5 11v6l5-3z"/></svg><span>Subscriptions</span></button>
+  <button data-tab="you"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>History</span></button>
+</nav>
+<section id="search" hidden>
+  <form class="sbar" autocomplete="off">
+    <button type="button" class="icon" data-close-search aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></svg></button>
+    <input type="search" placeholder="Search" enterkeyhint="search" autocorrect="off" autocapitalize="off" spellcheck="false">
+  </form>
+  <div class="slist"></div>
+</section>
+<div id="sheet" hidden></div>
+<div id="toast" hidden></div>
+<script src="core-matcher.js"></script>
+<script src="core-stats.js"></script>
+<script src="core-news.js"></script>
+<script src="core-lyrics.js"></script>
+<script src="yt.js"></script>
+<script src="local.js"></script>
+<script src="videos.js"></script>
+</body>
+</html>

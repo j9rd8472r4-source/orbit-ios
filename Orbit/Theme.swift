@@ -12,4 +12,10 @@ extension Color {
     static let orbitText = Color(hex: 0xece6d6)
     static let orbitSub = Color(hex: 0xa29c8c)
     static let orbitAccent = Color(hex: 0xff3322)
+    // Behind the screens while they load: Orbit is dark; the Videos app follows the device (light or dark).
+    #if VIDEOS
+    static let appBg = Color(UIColor.systemBackground)
+    #else
+    static let appBg = orbitBg
+    #endif
 }

@@ -19,6 +19,10 @@ Screen changes now need a rebuild: `node ios/sync-web.js`, commit, push, then si
 
 After the first code it reconnects by itself: the phone remembers all the PC's addresses (home and Tailscale) and syncs on launch, whenever you come back to the app, every 2 minutes and after changes. The PC's plays come over too, so stats match on both. Likes, playlists and their songs merge both ways (adds and removals); phone plays are copied to the PC as iPhone plays. Playlists are matched by name, so renaming one on one side makes a new one on the other.
 
+## The Videos app (second app)
+
+A simple, YouTube-style video app (videos only, iPhone and iPad), built from the same Swift code with the `VIDEOS` switch (`project.yml` target **Videos**, bundle id `app.orbit.videos`). Screens: `Videos/Web` (copied from `orbit-app/phone-videos/` plus `phone/yt.js` and `phone/local.js` by `sync-web.js`). Icon: `Videos/make-icon.js`. The cloud build makes **Videos.ipa** (artifact **Videos-ipa**) next to Orbit.ipa.
+
 ## Build and install
 
 Every push to `main` builds an unsigned `Orbit.ipa` on a cloud Mac (`.github/workflows/build-ipa.yml`; artifact **Orbit-ipa**). Install with Sideloadly using your Apple ID, then on the phone: Developer Mode on, and trust your Apple ID under VPN & Device Management. Free Apple IDs: reinstall every 7 days, limited installs per week.

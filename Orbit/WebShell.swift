@@ -23,8 +23,8 @@ struct WebShell: UIViewRepresentable {
         config.allowsInlineMediaPlayback = true
         let web = WKWebView(frame: .zero, configuration: config)
         web.isOpaque = false
-        web.backgroundColor = UIColor(Color.orbitBg)
-        web.scrollView.backgroundColor = UIColor(Color.orbitBg)
+        web.backgroundColor = UIColor(Color.appBg)
+        web.scrollView.backgroundColor = UIColor(Color.appBg)
         web.scrollView.contentInsetAdjustmentBehavior = .never   // the page handles the notch and home bar itself
         web.scrollView.bounces = false
         context.coordinator.web = web
