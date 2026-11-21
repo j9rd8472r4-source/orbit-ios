@@ -193,8 +193,13 @@ const shelf = (title, inner, kind = '') => (inner ? `<div class="shelf" data-kin
 const trackCards = tracks => { warm(tracks.slice(0, 6)); const k = reg(tracks); return tracks.map((t, i) => card(t.title, artistLine(t), t.art, `data-play="${k}:${i}"`)).join(''); };
 const playButtons = tracks => { const k = reg(tracks); return `<div class="actions"><button class="btn primary" data-play="${k}:0">${icon('play')} Play</button><button class="btn" data-shuffle="${k}">${icon('shuffle')} Shuffle</button></div>`; };
 // A picture that won't load is taken out, so its row shows just the text instead of an empty box.
+// A sharp picture that doesn't exist falls back to the one YouTube listed (yt.js thumb(): "#orig="); YouTube answers a
+// missing video frame with a tiny grey placeholder instead of an error, so that counts as missing too.
+const fallback = im => { const m = /#orig=(.+)$/.exec(im.src); if (!m) return false; im.src = decodeURIComponent(m[1]); return true; };
+document.addEventListener('load', e => { const im = e.target; if (im && im.tagName === 'IMG' && im.naturalWidth && im.naturalWidth <= 120 && /maxresdefault/.test(im.src)) fallback(im); }, true);
 document.addEventListener('error', e => {
   if (e.target && e.target.tagName === 'IMG') {
+    if (fallback(e.target)) return;
     const row = e.target.closest('.news');
     e.target.remove();
     if (row) row.classList.add('text');
@@ -424,6 +429,7 @@ function LibraryScreen(body) {
   libraryRedraw = () => load(body, draw);
 }
 let libraryRedraw = null;
+window.addEventListener('orbit-synced', () => { refreshLibrary(); if (libraryRedraw && $('#tabs [data-tab="library"].on')) libraryRedraw(); });
 // The optional PC link (Library, at the bottom): Orbit on the PC (Settings › iPhone) shows its address and code.
 const ago = ms => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
 const pcPanel = st => (st.linked

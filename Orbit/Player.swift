@@ -1,6 +1,7 @@
 import AVFoundation
 import MediaPlayer
 import UIKit
+import WidgetKit
 
 // The queue and AVPlayer. Songs stream straight from YouTube Music as AAC (the page's backend finds the address; via the
 // PC only as a fallback when one is linked); background audio, the lock screen and headphone buttons come from the OS.
@@ -304,17 +305,52 @@ final class Player: ObservableObject {
 
     // MARK: - Lock screen
 
+    // The sharp cover, or the one YouTube listed if the sharp one doesn't exist (yt.js puts it after "#orig=").
     private func loadArtwork(_ track: Track) {
         artwork = nil
-        guard let url = track.artURL else { return }
-        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-            guard let data, let image = UIImage(data: data) else { return }
-            DispatchQueue.main.async {
-                guard let self, self.current?.id == track.id else { return }
-                self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-                self.updateNowPlaying()
-            }
-        }.resume()
+        if let old = NowPlaying.artFile { try? FileManager.default.removeItem(at: old) }   // no stale cover beside a new title
+        guard let art = track.art else { return }
+        let parts = art.components(separatedBy: "#orig=")
+        let urls = [parts[0], parts.count > 1 ? (parts[1].removingPercentEncoding ?? "") : ""].compactMap { URL(string: $0) }
+        func fetch(_ i: Int) {
+            guard i < urls.count else { return }
+            URLSession.shared.dataTask(with: urls[i]) { [weak self] data, response, _ in
+                guard let data, let image = UIImage(data: data), image.size.width > 120, (response as? HTTPURLResponse)?.statusCode ?? 200 < 400 else { return fetch(i + 1) }
+                DispatchQueue.main.async {
+                    guard let self, self.current?.id == track.id else { return }
+                    self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                    self.updateNowPlaying()
+                    self.shareCover(image)
+                }
+            }.resume()
+        }
+        fetch(0)
+    }
+
+    // MARK: - Home-screen widgets (OrbitWidget): the song, play state, what's next, and the cover
+
+    private var sharedKey = ""
+    private func shareWidget() {
+        guard let t = current else { return }
+        let next = upNext.prefix(3).map { NowPlaying.Song(title: $0.title, artist: $0.artistLine) }
+        let key = "\(t.id)|\(isPlaying)|\(next.map { $0.title }.joined())"
+        guard key != sharedKey else { return }
+        sharedKey = key
+        NowPlaying(title: t.title, artist: t.artistLine, album: t.album, playing: isPlaying, upNext: Array(next), at: Date()).save()
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    private func shareCover(_ image: UIImage) {
+        guard let file = NowPlaying.artFile else { return }
+        let side: CGFloat = 600, scale = side / max(1, min(image.size.width, image.size.height))
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let small = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
+            image.draw(in: CGRect(x: (side - size.width) / 2, y: (side - size.height) / 2, width: size.width, height: size.height))   // centre square crop
+        }
+        DispatchQueue.global(qos: .utility).async {
+            try? small.jpegData(compressionQuality: 0.85)?.write(to: file, options: .atomic)
+            DispatchQueue.main.async { WidgetCenter.shared.reloadAllTimelines() }
+        }
     }
 
     private func updateNowPlaying() {
@@ -332,6 +368,7 @@ final class Player: ObservableObject {
         if let album = track.album { info[MPMediaItemPropertyAlbumTitle] = album }
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        shareWidget()
     }
 
     private func registerRemoteCommands() {

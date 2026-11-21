@@ -21,12 +21,15 @@
   const text = x => (x ? (x.simpleText || (x.runs || []).map(r => r.text).join('')) : '');
   const page = run => { const b = run && run.navigationEndpoint && run.navigationEndpoint.browseEndpoint; return b ? { id: b.browseId, type: ((b.browseEndpointContextSupportedConfigs || {}).browseEndpointContextMusicConfig || {}).pageType || '' } : null; };
   const secs = s => { if (!/^\d+(:\d\d){1,2}$/.test(s || '')) return null; return s.split(':').reduce((n, p) => n * 60 + +p, 0); };
-  // Biggest picture, asked for at `size` px (googleusercontent pictures take a size suffix), like the PC's thumb().
+  // A sharp picture: googleusercontent pictures asked for at `size` px; video frames at YouTube's largest (1280x720).
+  // Some pictures only exist at the sizes YouTube listed, so the listed one rides along after "#orig=" (never sent to the
+  // server): the page falls back to it if the sharp one won't load (app.js).
   const thumb = (o, size = 800) => {
     const list = all(o, 'thumbnails').find(l => Array.isArray(l) && l.length);
     if (!list) return null;
-    const url = list[list.length - 1].url || '';
-    return /googleusercontent/.test(url) ? url.replace(/=(w\d+-h\d+|s\d+).*$/, `=w${size}-h${size}-l90-rj`) : url;
+    const url = list[list.length - 1].url || '', vid = /^https:\/\/i\d?\.ytimg\.com\/vi\/([\w-]{11})\//.exec(url);
+    const sharp = vid ? `https://i.ytimg.com/vi/${vid[1]}/maxresdefault.jpg` : /googleusercontent/.test(url) ? url.replace(/=(w\d+-h\d+|s\d+).*$/, `=w${size}-h${size}-l90-rj`) : url;
+    return sharp === url ? url : `${sharp}#orig=${encodeURIComponent(url)}`;
   };
   const cols = r => (r.flexColumns || []).map(c => (c.musicResponsiveListItemFlexColumnRenderer || {}).text || {});
   const explicit = r => JSON.stringify(r.badges || r.subtitleBadges || []).includes('EXPLICIT');

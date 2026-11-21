@@ -24,6 +24,14 @@ jobs:
           -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build
           CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
 
+      # Unsigned builds carry no entitlements; an ad-hoc signature stamps the app group into the app and the widget so the
+      # installer (Sideloadly) sets it up when it signs them with your Apple ID.
+      - name: Stamp entitlements
+        run: |
+          APP=build/Build/Products/Release-iphoneos/Orbit.app
+          codesign -f -s - --entitlements Entitlements/OrbitWidget.entitlements "$APP/PlugIns/OrbitWidget.appex"
+          codesign -f -s - --entitlements Entitlements/Orbit.entitlements "$APP"
+
       - name: Package Orbit.ipa
         run: |
           mkdir Payload

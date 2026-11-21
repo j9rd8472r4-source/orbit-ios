@@ -12,7 +12,7 @@
   const CODE = decodeURIComponent((location.hash.match(/code=([^&]+)/) || [])[1] || '');
   const KEY = 'orbitLibrary';
   const { arrangeSearch } = window.OrbitCore.matcher, { computeStats } = window.OrbitCore.stats;
-  const { parseFeed, matchArtists, newest } = window.OrbitCore.news, { createLyrics } = window.OrbitCore.lyrics;
+  const { parseFeed, matchArtists, newest, originalOf, pagePictures } = window.OrbitCore.news, { createLyrics } = window.OrbitCore.lyrics;
 
   // ---- HTTP (see the header). r: { url, method, headers, body, timeout }
   async function net(url, o = {}) {
@@ -83,7 +83,36 @@
     try { const s = await p; streams.set(t.id, s); return s.url; } catch (e) { streams.delete(t.id); throw e; }
   }
 
-  // ---- Home: the PC's main/home.js, phone-sized (no picture-size checks: a story without a picture is a text row)
+  // ---- News pictures: only really high-resolution ones (like the PC: at least minImageWidth wide). Tries the feed's
+  // picture at full size, then the article's own preview picture; none big enough = a text row, never a blurry photo.
+  const probe = (url, minW) => new Promise(res => {
+    const im = new Image(), t = setTimeout(() => res(null), 6000);
+    im.onload = () => { clearTimeout(t); res(im.naturalWidth >= minW && im.naturalHeight >= minW * 0.5 ? url : null); };
+    im.onerror = () => { clearTimeout(t); res(null); };
+    im.src = url;
+  });
+  async function hdImage(item, minW) {
+    const key = `newsImg:${item.link}`, hit = cacheGet(key);
+    if (hit) return hit.data;
+    let found = null;
+    for (const u of [...new Set([item.image && originalOf(item.image), item.image].filter(Boolean))]) if ((found = await probe(u, minW))) break;
+    if (!found) {
+      try {
+        const html = (await (await net(item.link, { timeout: 8 })).text()).slice(0, 400000);
+        for (const u of pagePictures(html, item.link).slice(0, 3)) if ((found = await probe(u, minW))) break;
+      } catch { return ''; }   // offline: try again next time
+    }
+    cacheSet(key, found || '');
+    return found || '';
+  }
+  async function withHdImages(items, minW) {
+    const out = items.map(i => ({ ...i, image: '' }));
+    let next = 0;
+    await Promise.all(Array.from({ length: 4 }, async () => { while (next < items.length) { const k = next++; out[k].image = await hdImage(items[k], minW); } }));
+    return out;
+  }
+
+  // ---- Home: the PC's main/home.js, phone-sized
   let homeInflight = null;
   const configP = fetch('phone-config.json').then(r => r.json()).catch(() => ({ home: { chartCountry: 'ZZ', refreshMinutes: 20, tasteArtists: 8, mixes: 3, newFromArtistsMax: 12, trendingMax: 14, trendingChart: 'Daily Top', news: { feeds: [], perFeed: 8, max: 14 } }, shelfTitles: {} }));
   const uniqueBy = (list, key) => { const seen = new Set(); return list.filter(x => { const k = key(x); if (seen.has(k)) return false; seen.add(k); return true; }); };
@@ -96,7 +125,10 @@
     const [world, news, newFrom, mixes, because] = await Promise.all([
       quiet(yt.world(cfg.chartCountry, cfg.trendingChart)),
       quiet(Promise.all((cfg.news.feeds || []).map(f => net(f.url, { timeout: 8 }).then(r => r.text()).then(x => parseFeed(x, { source: f.name, max: cfg.news.perFeed })).catch(() => [])))
-        .then(lists => { const items = uniqueBy(newest(lists.flat()), i => i.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').slice(0, 40)).slice(0, cfg.news.max); return { all: items, mine: matchArtists(items, names).slice(0, 8), ok: lists.some(l => l.length) }; })),
+        .then(async lists => {
+          const items = await withHdImages(uniqueBy(newest(lists.flat()), i => i.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').slice(0, 40)).slice(0, cfg.news.max), cfg.news.minImageWidth || 1200);
+          return { all: items, mine: matchArtists(items, names).slice(0, 8), ok: lists.some(l => l.length) };
+        })),
       Promise.all(taste.filter(a => a.id && /^UC/.test(a.id)).slice(0, 6).map(a => quiet(yt.artist(a.id).then(r => ({ a, r }))))),
       Promise.all(taste.slice(0, cfg.mixes).map(a => quiet(yt.radio(a.track.id).then(r => ({ a, r }))))),
       seed ? quiet(yt.radio(seed.id).then(r => ({ seed, r }))) : null,
@@ -169,15 +201,15 @@
     addToPlaylist(id, t) { const p = playlistById(id); if (p) { p.tracks.push(slim(t)); save(); } },
     removeFromPlaylist(id, trackId) { const p = playlistById(id), i = p ? p.tracks.findIndex(t => t.id === trackId) : -1; if (i >= 0) { p.tracks.splice(i, 1); save(); } },
 
-    // Plays: kept on the phone (the newest 5000) and copied to the PC by sync().
+    // Plays: kept on the phone (the newest 10000, the PC's included) and copied to the PC by sync().
     addHistory(t, ms) {
       const h = { id: D.nextId++, t: slim(t), at: Date.now(), startup: ms ?? null, listened: null };
-      D.history.push(h); if (D.history.length > 5000) D.history.splice(0, D.history.length - 5000);
+      D.history.push(h); if (D.history.length > 10000) D.history.splice(0, D.history.length - 10000);
       save(); return h.id;
     },
     setListened(id, ms) { const h = D.history.find(x => x.id === +id); if (h) { h.listened = Math.max(0, Math.round(+ms) || 0); save(); } },
     recent: n => recent(+n || 20),
-    stats: days => computeStats(D.history.map(h => ({ at: h.at, listened: h.listened, startup: h.startup, device: 'iphone', t: h.t })), D.likes.map(l => l.at), days ? +days : null),
+    stats: days => computeStats(D.history.map(h => ({ at: h.at, listened: h.listened, startup: h.startup, device: h.device === 'pc' ? null : 'iphone', t: h.t })), D.likes.map(l => l.at), days ? +days : null),
     searches: () => D.searches.slice(0, 10),
     addSearch(q) { q = String(q).trim().slice(0, 200); if (!q) return; D.searches = [q, ...D.searches.filter(x => x !== q)].slice(0, 30); save(); },
     removeSearch(q) { D.searches = D.searches.filter(x => x !== q); save(); },
@@ -208,7 +240,8 @@
       const r = await net(`http://${host}/api/ping`, { headers: { Authorization: `Bearer ${code}` }, timeout: 8 });
       if (r.status === 401) throw new Error("That code isn't right. It's in Orbit on the PC: Settings › iPhone.");
       if (!r.ok) throw new Error(`The PC answered ${r.status}.`);
-      D.pc = { host, code }; D.base = null; save();
+      const info = await r.json().catch(() => ({}));
+      D.pc = { host, code, hosts: [...new Set([host, ...(info.addresses || [])])] }; D.base = null; D.pcCursor = 0; save();
       return sync();
     },
     unlinkPc() { D.pc = null; D.base = null; save(); },
@@ -230,6 +263,19 @@
     for (const k of there) if (!here.has(k)) (base.has(k) ? out.delThere : out.addHere).push(k);
     return out;
   }
+  // Which of the PC's addresses answers right now (home Wi-Fi, Tailscale...): tried quickly, the last good one first.
+  async function reach() {
+    for (const host of [...new Set([D.pc.host, ...(D.pc.hosts || [])])]) {
+      const r = await net(`http://${host}/api/ping`, { headers: { Authorization: `Bearer ${D.pc.code}` }, timeout: 3 }).catch(() => null);
+      if (r && r.status === 401) throw new Error("The PC's code has changed: unlink and link again.");
+      if (r && r.ok) {
+        const info = await r.json().catch(() => ({}));
+        D.pc.host = host; if (info.addresses) D.pc.hosts = [...new Set([host, ...info.addresses, ...(D.pc.hosts || [])])].slice(0, 8);
+        return true;
+      }
+    }
+    throw new Error("Can't reach the PC right now. It syncs by itself next time it can.");
+  }
   let syncing = null, syncTimer = 0, syncError = '';
   const syncSoon = () => { clearTimeout(syncTimer); if (D.pc) syncTimer = setTimeout(sync, 8000); };
   function sync() {
@@ -238,10 +284,21 @@
     return syncing;
   }
   async function doSync() {
+    await reach();
     const base = D.base || { likes: [], playlists: {} }, done = { likes: [], playlists: {} };
+    let changed = false;
+    // the PC's own plays, for the phone's stats (the phone's plays the PC already has come back marked iphone: skipped).
+    // A play still going on the PC (no length yet, under 3 h old) waits for the next sync.
+    for (const r of await pc('historySince', [D.pcCursor || 0])) {
+      if (r.listened == null && Date.now() - r.at < 3 * 3600e3) break;
+      D.pcCursor = r.at;
+      if (r.device === 'iphone') continue;
+      D.history.push({ id: D.nextId++, t: slim(r.t), at: r.at, startup: r.startup, listened: r.listened, device: 'pc', synced: true }); changed = true;
+    }
+    if (changed) { D.history.sort((a, b) => a.at - b.at); if (D.history.length > 10000) D.history.splice(0, D.history.length - 10000); }
     // plays (finished ones: the current one is copied once it has ended)
     for (const h of D.history.filter(x => !x.synced && (x.listened != null || Date.now() - x.at > 3 * 3600e3)).slice(0, 200)) {
-      const id = await pc('addHistory', [h.t, h.startup]);
+      const id = await pc('addHistory', [h.t, h.startup, h.at]);
       if (h.listened != null) await pc('setListened', [id, h.listened]);
       h.synced = true;
     }
@@ -249,6 +306,7 @@
     const pcLikes = await pc('likes'), pcIds = new Set(pcLikes.map(t => t.id)), myIds = new Set(D.likes.map(l => l.t.id));
     const m = merge(new Set(base.likes), myIds, pcIds);
     for (const id of [...m.addThere, ...m.delThere]) await pc('toggleLike', [m.addThere.includes(id) ? D.likes.find(l => l.t.id === id).t : pcLikes.find(t => t.id === id)]);
+    if (m.delHere.length || m.addHere.length) changed = true;
     D.likes = D.likes.filter(l => !m.delHere.includes(l.t.id));
     for (const id of m.addHere) D.likes.push({ t: slim(pcLikes.find(t => t.id === id)), at: Date.now() });
     done.likes = D.likes.map(l => l.t.id);
@@ -257,6 +315,7 @@
     const pm = merge(new Set(Object.keys(base.playlists)), new Set(D.playlists.map(p => p.name)), new Set(byName.keys()));
     for (const name of pm.addThere) byName.set(name, { id: await pc('createPlaylist', [name]), name });
     for (const name of pm.delThere) { await pc('deletePlaylist', [byName.get(name).id]); byName.delete(name); }
+    if (pm.delHere.length || pm.addHere.length) changed = true;
     D.playlists = D.playlists.filter(p => !pm.delHere.includes(p.name));
     for (const name of pm.addHere) D.playlists.push({ id: D.nextId++, name, at: Date.now(), tracks: [] });
     for (const p of D.playlists) {
@@ -265,14 +324,18 @@
       const tm = merge(new Set(base.playlists[p.name] || []), new Set(p.tracks.map(t => t.id)), new Set(pcTracks.map(t => t.id)));
       for (const id of tm.addThere) await pc('addToPlaylist', [there.id, p.tracks.find(t => t.id === id)]);
       for (const id of tm.delThere) await pc('removeFromPlaylist', [there.id, id]);
+      if (tm.delHere.length || tm.addHere.length) changed = true;
       p.tracks = p.tracks.filter(t => !tm.delHere.includes(t.id)).concat(tm.addHere.map(id => slim(pcTracks.find(t => t.id === id))));
       done.playlists[p.name] = p.tracks.map(t => t.id);
     }
     D.base = done; D.lastSync = Date.now();
     clearTimeout(saveTimer); const s = JSON.stringify(D);   // save without scheduling another sync
     if (NATIVE) window.webkit.messageHandlers.orbit.postMessage({ cmd: 'save', data: s }); else try { localStorage.setItem(KEY, s); } catch { /* ignore */ }
+    if (changed) window.dispatchEvent(new Event('orbit-synced'));   // app.js redraws the library
   }
-  setTimeout(sync, 3000); setInterval(sync, 5 * 60e3);
+  // In the background, like Spotify: on launch, whenever the app comes back to the front, and every 2 minutes.
+  setTimeout(sync, 1500); setInterval(sync, 2 * 60e3);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 
   window.orbitLocal = {
     async call(name, args) {
