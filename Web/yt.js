@@ -148,6 +148,19 @@
   }
   // The first comments page's token, on a watch page.
   const commentsToken = j => { const sec = all(j, 'itemSectionRenderer').find(x => x.sectionIdentifier === 'comment-item-section'); return sec ? (all(sec, 'continuationCommand')[0] || {}).token || null : null; };
+  // Chapters written in a description, YouTube's rule: lines with a time, the first at 0:00, at least three, rising.
+  function descChapters(d) {
+    const out = [];
+    for (const line of String(d || '').split('\n')) {
+      const m = /^\s*[[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*[-–—:|.]?\s*(.+)$/.exec(line) || /^(.+?)\s*[-–—:|]?\s*[[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*$/.exec(line);
+      if (!m) continue;
+      const [t, title] = /\d:\d\d/.test(m[1]) && /^[\d:]+$/.test(m[1]) ? [m[1], m[2]] : [m[2], m[1]];
+      const start = t.split(':').reduce((n, p) => n * 60 + +p, 0);
+      if (out.length && start <= out[out.length - 1].start) return [];
+      out.push({ title: title.trim().slice(0, 100), time: t, start, art: null });
+    }
+    return out.length >= 3 && out[0].start === 0 ? out.slice(0, 100) : [];
+  }
   // A watch page ("next" answer) -> the watch details. Signed in, it also says whether you like the video or follow the channel.
   function watchPage(id, j) {
     const p = all(j, 'videoPrimaryInfoRenderer')[0] || {}, sec = all(j, 'videoSecondaryInfoRenderer')[0] || {};
@@ -162,10 +175,12 @@
       const pic = (all(m.thumbnail || {}, 'thumbnails')[0] || []).slice(-1)[0];
       return { title: text(m.title), time: text(m.timeDescription), start: +(all(m.onTap || {}, 'startTimeSeconds')[0]), art: pic && /^https:/.test(pic.url) ? pic.url : null };
     }).filter(c => c.title && Number.isFinite(c.start) && !seen.has(c.start) && seen.add(c.start)).sort((a, b) => a.start - b.start).slice(0, 100);
+    const description = ((sec.attributedDescription || {}).content || '').slice(0, 5000);
+    if (!chapters.length) chapters.push(...descChapters(description));
     return {
       id, title: text(p.title), views: text(vc.viewCount) || text(vc.shortViewCount), shortViews: text(vc.shortViewCount), date: text(p.dateText), ago: text(p.relativeDateText),
       channel: text(o.title), channelId: CHANNEL_ID.test(chId || '') ? chId : null, channelArt: avatar(o.thumbnail), subs: text(o.subscriberCountText),
-          description: ((sec.attributedDescription || {}).content || '').slice(0, 5000), art: frameBig(id), related: uniq(videosIn(side).filter(v => v.id !== id)), relatedMore: moreToken(side), likes,
+          description, art: frameBig(id), related: uniq(videosIn(side).filter(v => v.id !== id)), relatedMore: moreToken(side), likes,
       commentsCount: text((all(j, 'commentsEntryPointHeaderRenderer')[0] || {}).commentCount), commentsToken: commentsToken(j),
       likeStatus: all(j, 'likeStatusEntity').map(e => e && e.likeStatus).find(Boolean) || 'INDIFFERENT',
       subscribed: sub !== null ? sub : flag('subscriptionStateEntity', x => x && x.subscribed), chapters,
@@ -346,11 +361,11 @@
         const j = await r.json().catch(() => null);
         return Array.isArray(j) && Array.isArray(j[1]) ? j[1].filter(x => typeof x === 'string').slice(0, 6) : [];
       },
-      // Videos and channels for a search (no Shorts).
+      // Videos, channels and the Shorts shelf for a search.
       async vsearch(q) {
         const j = await vapi('search', { query: String(q).slice(0, 200) });
         const channels = all(j, 'channelRenderer').map(c => ({ id: c.channelId, name: text(c.title), art: avatar(c.thumbnail), subs: text(c.videoCountText) || text(c.subscriberCountText) })).filter(c => CHANNEL_ID.test(c.id || ''));
-        return { channels: uniq(channels).slice(0, 4), videos: uniq(videosIn(j)) };
+        return { channels: uniq(channels).slice(0, 4), videos: uniq(videosIn(j)), shorts: shortsIn(j).slice(0, 12) };
       },
       // The watch page: details, the channel, and what to watch next.
       async vwatch(id) {
@@ -429,6 +444,6 @@
     return yt;
   }
 
-  const out = { createYT, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
+  const out = { createYT, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { descChapters, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitYT = out;
 })(typeof window !== 'undefined' ? window : globalThis);

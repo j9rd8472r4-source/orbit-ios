@@ -117,6 +117,21 @@
   async function pool(items, n, fn) { const out = []; let k = 0; await Promise.all(Array.from({ length: n }, async () => { while (k < items.length) { const i = k++; out[i] = await fn(items[i]).catch(() => null); } })); return out; }
   // The parts of the video Home that come from the phone itself: always current (the rest is cached).
   const liveParts = () => ({ resume: D.watched.filter(w => resumeAt(w) > 0).slice(0, 12).map(w => ({ ...w.v, pos: w.pos, dur: w.dur })), subs: D.subs.map(s => ({ id: s.id, name: s.name, art: s.art })) });
+  // Home never opens on the same videos twice: what topped the last refreshes moves down (oldest-shown first) and
+  // unseen ones come up. The first 10 of each refresh count as shown. D.vShown: id -> when, bounded.
+  function freshFirst(list) {
+    const shown = D.vShown || (D.vShown = {}), stale = Date.now() - 3 * 86400e3;
+    const isNew = v => !(shown[v.id] > stale);
+    const out = [...list.filter(isNew), ...list.filter(v => !isNew(v)).sort((a, b) => shown[a.id] - shown[b.id])];
+    const now = Date.now();
+    out.slice(0, 10).forEach((v, i) => { shown[v.id] = now - i; });
+    const keys = Object.keys(shown);
+    if (keys.length > 800) keys.sort((a, b) => shown[a] - shown[b]).slice(0, keys.length - 800).forEach(k => delete shown[k]);
+    save();
+    return out;
+  }
+  // Up next: what you've already finished goes to the end.
+  const unwatchedFirst = l => [...(l || []).filter(v => !finished(watchedOf(v.id))), ...(l || []).filter(v => finished(watchedOf(v.id)))];
   let vHomeInflight = null;
   async function buildVideoHome() {
     const keep = (D.watched || []).slice(0, 300);
@@ -126,11 +141,13 @@
     const art = new Map(D.subs.map(s => [s.id, s.art]));
     const latest = feeds.flat().filter(Boolean).sort((a, b) => b.at - a.at).slice(0, 50).map(v => ({ ...v, channelArt: art.get(v.channelId) || null, ago: agoText(v.at) }));
     // For you: what YouTube suggests next to the last few videos you watched, mixed together, minus what you've seen.
-    const seeds = [...new Set(keep.map(w => w.v.id))].slice(0, 4);
-    const lists = await pool(seeds, 4, id => remember(`vwatch:${id}`, 30 * 60e3, () => yt.vwatch(id)).then(w => w.related));
+    // Seeds: the last two you watched plus three picked at random from the last 25, so each refresh draws on different ones.
+    const ids = [...new Set(keep.map(w => w.v.id))], older = ids.slice(2, 25).sort(() => Math.random() - 0.5);
+    const seeds = [...ids.slice(0, 2), ...older.slice(0, 3)];
+    const lists = await pool(seeds, 5, id => remember(`vwatch:${id}`, 30 * 60e3, () => yt.vwatch(id)).then(w => w.related));
     const seen = new Set(keep.filter(finished).map(w => w.v.id).concat(latest.map(v => v.id))), mix = [];
-    for (let i = 0; i < 12; i++) for (const l of lists) { const v = l && l[i]; if (v && !seen.has(v.id)) { seen.add(v.id); mix.push(v); } }
-    const home = { generatedAt: Date.now(), resume, latest, forYou: mix.slice(0, 30), subs };
+    for (let i = 0; i < 14; i++) for (const l of lists) { const v = l && l[i]; if (v && !v.short && !seen.has(v.id)) { seen.add(v.id); mix.push(v); } }
+    const home = { generatedAt: Date.now(), resume, latest, forYou: mix.slice(0, 40), subs };
     cacheSet('vHome', home);
     return home;
   }
@@ -293,7 +310,7 @@
     vWatch: id => remember(`vwatch:${id}`, 30 * 60e3, async () => {
       if (!await account()) return yt.vwatch(String(id));
       return window.OrbitYT.watchPage(String(id), await signed('next', '', { videoId: String(id) }));
-    }),
+    }).then(w => ({ ...w, related: unwatchedFirst(w.related) })),
     vComments: (id, token) => remember(`vcomments:${id}:${token || ''}`, 60e3, async () => {
       if (!await account()) return yt.vcomments(String(id), token || null);
       if (!token) {
@@ -372,7 +389,8 @@
     vSearches: () => D.vsearches.slice(0, 10),
     addVSearch(q) { q = String(q).trim().slice(0, 200); if (!q) return; D.vsearches = [q, ...D.vsearches.filter(x => x !== q)].slice(0, 30); save(); },
     removeVSearch(q) { D.vsearches = D.vsearches.filter(x => x !== q); save(); },
-    vSettings: () => ({ autoplay: D.vAutoplay !== false, icon: D.vIcon || 'AppIcon' }),
+    vSettings: () => ({ autoplay: D.vAutoplay !== false, icon: D.vIcon || 'AppIcon', hideShorts: !!D.vHideShorts }),
+    setVHideShorts(on) { D.vHideShorts = !!on; save(); return D.vHideShorts; },
     setVIcon(name) { if (/^[A-Za-z]{2,20}$/.test(name || '')) { D.vIcon = name; save(); } return D.vIcon; },
     setVAutoplay(on) { D.vAutoplay = !!on; save(); return D.vAutoplay; },
     vHomeCached: () => { if (signal()) return null; const h = (cacheGet('vHome') || {}).data; return h ? { ...h, ...liveParts() } : null; },
@@ -390,13 +408,14 @@
           const ids = new Set(forYou.map(v => v.id));
           forYou = [...forYou, ...((guest && guest.forYou) || []).filter(v => !ids.has(v.id))];
         }
-        if (home || forYou.length) return { resume: liveParts().resume, subs: channels, latest: subscriptions?.videos || [], forYou,
+        if (home || forYou.length) return { resume: liveParts().resume, subs: channels, latest: subscriptions?.videos || [], forYou: freshFirst(forYou.filter(v => !v.short)),
           shorts: home && home.shorts.length ? home.shorts : shorts?.shorts || [] };
       }
       const c = cacheGet('vHome');
       if (!force && c && Date.now() - c.at < 10 * 60e3) return { ...c.data, ...liveParts() };
       if (!vHomeInflight) vHomeInflight = buildVideoHome().finally(() => { vHomeInflight = null; });
-      return vHomeInflight;
+      const h = await vHomeInflight;
+      return { ...h, forYou: freshFirst(h.forYou) };
     },
 
     // ---- the optional PC link

@@ -40,6 +40,11 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         guard let web else { return .zero }
         let b = web.bounds
         if lastMini.width > 0, lastMini.maxX <= b.width + 1, lastMini.maxY <= b.height { return lastMini }
+        #if SIGNAL
+        // Signal: a floating half-width video card at the bottom right, above the tab bar (app.css #vmini-slot)
+        let cw = isPad ? 360 : (b.width * 0.5).rounded(), ch = (cw * 9 / 16).rounded()
+        return CGRect(x: b.width - (isPad ? 16 : 8) - cw, y: b.height - web.safeAreaInsets.bottom - 82 - 10 - ch, width: cw, height: ch)
+        #endif
         let w = isPad ? 440 : b.width - 16
         return CGRect(x: isPad ? b.width - 16 - w : 8, y: b.height - web.safeAreaInsets.bottom - 136, width: w, height: 64)
     }
@@ -82,7 +87,15 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             pip?.canStartPictureInPictureAutomaticallyFromInline = true   // swipe home while watching -> picture in picture
             pip?.delegate = self
         }
+        // Back in the app: picture in picture ends at once and the video snaps back into its place on the page (the
+        // watch page's box, or the mini bar), never full screen. PiP is for while you're outside the app.
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, self.pipOn, let pip = self.pip, pip.isPictureInPictureActive else { return }
+            self.returning = true
+            pip.stopPictureInPicture()
+        }
     }
+    private var returning = false
 
     private var position: Double { let s = av.currentTime().seconds; return s.isFinite ? s : 0 }
     private var duration: Double { let s = av.currentItem?.duration.seconds ?? 0; return s.isFinite ? s : 0 }
@@ -178,7 +191,10 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         let b = web.bounds, landscape = b.width > b.height
         // Sideways is only for a video on its watch page (or the old full-screen pages).
         allowLandscape(active && (mode == .watch || !pageKnowsLayout))
-        guard active, mode != .hidden || !pageKnowsLayout, !pipOn else { placeBehind(web, false); view.isHidden = true; return }
+        // In picture in picture the box on the watch page stays, with a PiP mark (and the small window flies back into it).
+        let pipBox = pipOn && mode == .watch && pageKnowsLayout
+        view.setPip(pipBox)
+        guard active, mode != .hidden || !pageKnowsLayout, !pipOn || pipBox else { placeBehind(web, false); view.isHidden = true; return }
         if mode == .short, pageKnowsLayout {
             placeBehind(web, true)
             view.isHidden = false
@@ -188,7 +204,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         }
         placeBehind(web, false)
         let style: VideoView.Style, frame: CGRect
-        if !pageKnowsLayout || (mode == .watch && (isPad ? padFull : landscape)) {
+        if !pageKnowsLayout || (mode == .watch && !pipBox && (isPad ? padFull : landscape)) {
             style = .full; frame = b
         } else if mode == .mini {
             style = .mini; frame = CGRect(x: max(0, rect.minX), y: rect.minY, width: min(rect.width, b.width), height: rect.height)
@@ -249,8 +265,22 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         }
         switch action {
         case .toggle: if playing { av.pause() } else { if duration > 0, position >= duration - 0.5 { av.seek(to: .zero) }; av.play() }
-        case .seekBy(let s): av.seek(to: CMTime(seconds: max(0, min(duration > 0 ? duration - 1 : .infinity, position + s)), preferredTimescale: 600))
-        case .seekTo(let s): av.seek(to: CMTime(seconds: s, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        case .seekBy(let s):
+            // Taps in a row add up from where the last one aimed (the player may not have got there yet).
+            let from = Date().timeIntervalSince(seekBase.at) < 1.5 ? seekBase.to : position
+            let to = max(0, min(duration > 0 ? duration - 1 : .infinity, from + s))
+            seekBase = (to, Date())
+            av.seek(to: CMTime(seconds: to, preferredTimescale: 600))
+        case .scrub(let s): scrub(to: s)
+        case .seekTo(let s):
+            // End of a drag (or a tap on the bar): the exact frame, then carry on if it was playing.
+            let resume = scrubbing ? scrubWasPlaying : playing
+            scrubbing = false; chaseTarget = nil
+            av.seek(to: CMTime(seconds: s, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                DispatchQueue.main.async { if resume { self?.av.play() } }
+            }
+        case .hold(let on): hold(on)
+        case .dragProgress(let p): report("drag", extra: ["p": p])   // the page shows what's underneath as you pull
         case .previous: if position > 3 { av.seek(to: .zero) } else { report("previous") }
         case .next: report("next")
         case .fullScreen: setFullScreen(!view.isFull)
@@ -294,10 +324,29 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         if info?.id == id { view.setChapters(list) }
     }
 
-    // Holding a Short: 2x while your finger is down, then back to your speed.
+    // Holding a Short or a video: 2x while your finger is down, then back to your speed.
     func hold(_ on: Bool) {
         guard playing else { return }
         av.rate = on ? 2 : speed
+    }
+
+    // Dragging along the bar: the video itself shows the frame you're on (not a thumbnail). Seeks chase the finger:
+    // one at a time, each aimed at the latest spot, so the picture keeps up without piling up requests.
+    private var seekBase: (to: Double, at: Date) = (0, .distantPast)
+    private var scrubbing = false, scrubWasPlaying = false, chasing = false
+    private var chaseTarget: Double?
+    private func scrub(to s: Double) {
+        if !scrubbing { scrubbing = true; scrubWasPlaying = playing; av.pause() }
+        chaseTarget = s
+        if !chasing { chase() }
+    }
+    private func chase() {
+        guard scrubbing, let t = chaseTarget else { chasing = false; return }
+        chasing = true; chaseTarget = nil
+        let near = CMTime(seconds: 0.4, preferredTimescale: 600)
+        av.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: near, toleranceAfter: near) { [weak self] _ in
+            DispatchQueue.main.async { self?.chase() }
+        }
     }
 
     // "More videos" (full screen): the lists from the page.
@@ -336,9 +385,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             self.autoplay = !self.autoplay
             self.report("autoplay", extra: ["on": self.autoplay])
         })
-        if let pip, pip.isPictureInPicturePossible {
-            rows.append(PlayerMenu.Row(title: "Picture in picture") { pip.startPictureInPicture() })
-        }
+        // (No "Picture in picture" row: PiP starts by itself when you leave the app, and ends when you come back.)
         rows.append(PlayerMenu.Row(title: "Lock screen") { [weak self] in self?.view.setLocked(true) })
         PlayerMenu.present(rows: rows)
     }
@@ -425,24 +472,20 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         layout(animated: true)
     }
 
-    // Back from the small window: the video returns full screen, and the small window flies straight into it. The
-    // watch page opens quietly behind it, so leaving full screen lands on the right page.
+    // Back from the small window: it flies straight into the video's place on the page (the watch page's box, which
+    // stayed put with a PiP mark, or the mini bar). Not full screen.
     func pictureInPictureController(_ c: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler done: @escaping (Bool) -> Void) {
         restoring = true
-        report("expand")   // the page opens the watch page underneath
         pipOn = false
-        mode = .watch
-        setFullScreen(true)
-        // iOS animates the small window into the player's place: wait until that place is the whole screen
-        DispatchQueue.main.asyncAfter(deadline: .now() + (isPad ? 0.05 : 0.45)) {
-            self.layout(animated: false)
-            done(true)
-        }
+        if mode == .hidden { mode = .watch; report("expand") }   // the page had nowhere for it: open its watch page
+        layout(animated: false)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { done(true) }
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) {
         pipOn = false
-        if restoring { restoring = false; layout(animated: true); return }
+        report("pip", extra: ["on": false])
+        if restoring || returning { restoring = false; returning = false; layout(animated: true); return }
         // Closed with the small window's ✕ while you're in the app: stop, like YouTube. (With the phone locked, PiP ends
         // too but the sound carries on in the background.)
         if UIApplication.shared.applicationState == .active { close() } else { layout(animated: false) }
@@ -524,7 +567,7 @@ final class CutButton: UIButton {
 // As the mini bar: the picture on the left, title and channel, play/pause and ✕. As a Short: just the picture.
 final class VideoView: UIView, UIGestureRecognizerDelegate {
     enum Style { case inline, full, mini, short }
-    enum Action { case toggle, seekBy(Double), seekTo(Double), previous, next, fullScreen, minimise, expand, close, settings, autoplay, share, comments, save, rate, dislike, upNext, pick(String), chapters }
+    enum Action { case toggle, seekBy(Double), seekTo(Double), scrub(Double), hold(Bool), dragProgress(Double), previous, next, fullScreen, minimise, expand, close, settings, autoplay, share, comments, save, rate, dislike, upNext, pick(String), chapters }
 
     var onAction: ((Action) -> Void)?
     var style: Style = .inline { didSet { if style != oldValue { styleChanged() } } }
@@ -554,7 +597,14 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     private let actions = UIView()              // full screen: Like … More
     private let actionButtons: [(UIButton, Action)] = ([("hand.thumbsup", .rate), ("hand.thumbsdown", .dislike), ("text.bubble", .comments), ("bookmark", .save), ("arrowshape.turn.up.right", .share), ("ellipsis", .settings)] as [(String, Action)]).map { (VideoView.icon($0.0, 19), $0.1) }
     private let moreVideos = CutButton(type: .system)
-    private let line = UIView(), lineFill = UIView()   // the thin red progress line when the controls are hidden
+    private let line = UIView(), lineFill = UIView()   // the mini bar's thin progress line
+    private let pipNote = UIStackView()                // in picture in picture: the mark left in the video's box
+    private let speedBadge = UILabel()                 // "2×" while you hold the video
+    private lazy var holdPress = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
+    private var skipTotal: Double = 0, skipDir: Double = 0, skipAt = Date.distantPast   // double-tap skips in a row add up
+    private var lastDragP: Double = 0
+    // Signal's mini player is a video card (about 16:9); Orbit's is a wide bar with the title.
+    private var miniCard: Bool { style == .mini && bounds.height > 0 && bounds.width / bounds.height < 2.6 }
     private let spinner = UIActivityIndicatorView(style: .large)
     private let skipLabel = UILabel()
     private let miniTitle = UILabel(), miniChannel = UILabel()
@@ -598,8 +648,20 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         unlock.setTitle("  Tap to unlock", for: .normal); unlock.titleLabel?.font = .systemFont(ofSize: 14, weight: .bold)
         unlock.setImage(UIImage(systemName: "lock.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold)), for: .normal)
         unlock.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
-        for v in [minimise, titleLabel, channelLabel, autoplay, route, gear, prev, playPause, nextButton, timePill, chapterPill, fullButton, scrubber, actions, moreVideos] as [UIView] { chrome.addSubview(v) }
+        for v in [minimise, titleLabel, channelLabel, autoplay, route, gear, prev, playPause, nextButton, timePill, chapterPill, fullButton, actions, moreVideos] as [UIView] { chrome.addSubview(v) }
         addSubview(chrome)
+        // The bar sits outside the controls: on the watch page it stays as a thin line (chapter gaps and all) when they
+        // hide, and you can drag it any time; full screen it hides with them.
+        addSubview(scrubber)
+        let pipIcon = UIImageView(image: UIImage(systemName: "pip", withConfiguration: UIImage.SymbolConfiguration(pointSize: 34, weight: .semibold)))
+        pipIcon.tintColor = Self.bone.withAlphaComponent(0.55)
+        let pipText = UILabel(); pipText.text = "PLAYING IN PICTURE IN PICTURE"; pipText.font = .monospacedSystemFont(ofSize: 11, weight: .bold); pipText.textColor = Self.bone.withAlphaComponent(0.5)
+        pipNote.axis = .vertical; pipNote.alignment = .center; pipNote.spacing = 8; pipNote.isHidden = true
+        pipNote.addArrangedSubview(pipIcon); pipNote.addArrangedSubview(pipText)
+        addSubview(pipNote)
+        speedBadge.text = "2×  ▸▸"; speedBadge.font = Self.display(16); speedBadge.textColor = .white; speedBadge.textAlignment = .center
+        speedBadge.backgroundColor = UIColor.black.withAlphaComponent(0.55); speedBadge.alpha = 0
+        addSubview(speedBadge)
         line.backgroundColor = UIColor.white.withAlphaComponent(0.3); lineFill.backgroundColor = Self.red
         line.addSubview(lineFill); addSubview(line)
         spinner.color = .white; spinner.hidesWhenStopped = true; addSubview(spinner)
@@ -622,7 +684,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         tap(fullButton, .fullScreen, true); tap(autoplay, .autoplay, true); tap(moreVideos, .upNext, false); tap(miniPlay, .toggle, false); tap(miniClose, .close, false)
         for (b, a) in actionButtons { tap(b, a, true) }
         scrubber.onSeek = { [weak self] s in self?.onAction?(.seekTo(s)); self?.keepShowing() }
-        scrubber.onDrag = { [weak self] in self?.keepShowing() }
+        scrubber.onScrub = { [weak self] s in self?.onAction?(.scrub(s)); self?.keepShowing() }
         for (v, label) in [(minimise, "Minimise"), (gear, "Settings"), (prev, "Previous"), (playPause, "Play or pause"), (nextButton, "Next video"), (fullButton, "Full screen"),
                            (autoplay, "Autoplay"), (moreVideos, "More videos"), (miniPlay, "Play or pause"), (miniClose, "Close video")] as [(UIView, String)] { v.accessibilityLabel = label }
         for ((b, _), label) in zip(actionButtons, ["Like", "Dislike", "Comments", "Save", "Share", "More"]) { b.accessibilityLabel = label }
@@ -636,6 +698,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         addGestureRecognizer(double); addGestureRecognizer(single)
         dragPan.delegate = self
         addGestureRecognizer(dragPan)
+        // Hold the video: 2x until you let go (a finger that moves first is a drag instead).
+        holdPress.minimumPressDuration = 0.4; holdPress.allowableMovement = 12; holdPress.delegate = self
+        addGestureRecognizer(holdPress)
         setAutoplay(true)
         styleChanged()
     }
@@ -671,7 +736,34 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     }
 
     // Chapters: the pill shows the one you're in; tapping it lists them all (on the page).
-    func setChapters(_ list: [(String, Double)]) { chapters = list; chapterPill.isHidden = list.isEmpty; setNeedsLayout() }
+    func setChapters(_ list: [(String, Double)]) { chapters = list; chapterPill.isHidden = list.isEmpty; scrubber.chapterStarts = list.map { $0.1 }; setNeedsLayout() }
+
+    // Picture in picture is on and this box stays on the page: black, with the PiP mark, no controls.
+    private var inPip = false
+    func setPip(_ on: Bool) {
+        guard on != inPip else { return }
+        inPip = on
+        pipNote.isHidden = !on
+        surface.isHidden = on; poster.isHidden = on
+        showControls(!on)
+        scrubber.isHidden = on || !(style == .inline || style == .full)
+    }
+
+    @objc private func held(_ g: UILongPressGestureRecognizer) {
+        switch g.state {
+        case .began:
+            guard playing, style == .inline || style == .full else { return }
+            onAction?(.hold(true))
+            showControls(false)
+            UIView.animate(withDuration: 0.15) { self.speedBadge.alpha = 1 }
+        case .ended, .cancelled, .failed:
+            guard speedBadge.alpha > 0 else { return }
+            heldUntil = Date()
+            onAction?(.hold(false))
+            UIView.animate(withDuration: 0.2) { self.speedBadge.alpha = 0 }
+        default: break
+        }
+    }
 
     // Lock screen (settings): no controls, no taps, no drags, until "Tap to unlock".
     func setLocked(_ on: Bool) {
@@ -698,42 +790,70 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     // MARK: showing and hiding
 
     func showControls(_ on: Bool) {
-        shown = on && !locked && (style == .inline || style == .full)
+        shown = on && !locked && !inPip && (style == .inline || style == .full)
         hideTimer?.invalidate()
+        // Full screen has no faint line when the controls hide; the watch page keeps its thin bar.
+        let barVisible = !locked && (shown || style == .inline)
         UIView.animate(withDuration: 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
             self.chrome.alpha = self.shown ? 1 : 0
-            self.line.alpha = self.style == .mini || (self.style != .short && !self.shown) ? 1 : 0
+            self.line.alpha = self.style == .mini ? 1 : 0
+            self.scrubber.alpha = barVisible ? 1 : 0
         }
         chrome.isUserInteractionEnabled = shown
+        scrubber.isUserInteractionEnabled = barVisible
+        scrubber.showDot = shown
         if shown, playing { hideTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in self?.showControls(false) } }
     }
     private func keepShowing() { if shown { showControls(true) } }
 
+    // Which third of the video a tap is in: -1 left, 1 right, 0 the middle.
+    private func side(_ g: UIGestureRecognizer) -> Double {
+        let x = g.location(in: self).x
+        return x < bounds.width / 3 ? -1 : x > bounds.width * 2 / 3 ? 1 : 0
+    }
+    // Right after a double-tap skip, each further tap on that side adds another 10 s, like YouTube.
+    private var skipping: Bool { Date().timeIntervalSince(skipAt) < 0.8 }
+
+    private var heldUntil = Date.distantPast   // letting go of a 2× hold is not a tap
     @objc private func singleTap(_ g: UITapGestureRecognizer) {
         if style == .mini { onAction?(.expand); return }
+        if Date().timeIntervalSince(heldUntil) < 0.3 || speedBadge.alpha > 0 { return }
+        if style == .inline || style == .full, skipping {
+            // the second tap of the double tap that started this run is the double tap's, not another skip
+            if Date().timeIntervalSince(skipAt) > 0.08, side(g) == skipDir { skip(skipDir) }
+            return
+        }
         showControls(!shown)
     }
 
     @objc private func doubleTap(_ g: UITapGestureRecognizer) {
         guard style == .inline || style == .full else { return }
-        let x = g.location(in: self).x
-        if x < bounds.width / 3 { skip(-10) } else if x > bounds.width * 2 / 3 { skip(10) } else { onAction?(.toggle) }
+        if skipping { return }   // already counted, tap by tap
+        let s = side(g)
+        if s == 0 { onAction?(.toggle) } else { skip(s) }
     }
 
-    private func skip(_ s: Double) {
-        onAction?(.seekBy(s))
-        skipLabel.text = s < 0 ? "‹‹  10 SECONDS" : "10 SECONDS  ››"
-        let w: CGFloat = 150
-        skipLabel.frame = CGRect(x: s < 0 ? bounds.width * 0.18 - w / 2 : bounds.width * 0.82 - w / 2, y: bounds.midY - 17, width: w, height: 34)
+    // dir: -1 back, 1 forward. Skips in a row add up on screen: +10, +20, +30 …
+    private func skip(_ dir: Double) {
+        skipTotal = skipping && dir == skipDir ? skipTotal + 10 : 10
+        skipDir = dir; skipAt = Date()
+        onAction?(.seekBy(dir * 10))
+        let n = Int(skipTotal)
+        skipLabel.text = dir < 0 ? "‹‹  −\(n) SECONDS" : "+\(n) SECONDS  ››"
+        let w: CGFloat = 170
+        skipLabel.frame = CGRect(x: dir < 0 ? bounds.width * 0.18 - w / 2 : bounds.width * 0.82 - w / 2, y: bounds.midY - 17, width: w, height: 34)
+        skipLabel.layer.removeAllAnimations()
         skipLabel.alpha = 1
-        UIView.animate(withDuration: 0.3, delay: 0.6, options: []) { self.skipLabel.alpha = 0 }
+        UIView.animate(withDuration: 0.3, delay: 0.7, options: [.allowUserInteraction]) { self.skipLabel.alpha = 0 }
     }
 
     // Taps on the buttons and the scrubber are theirs, not "show/hide".
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if !more.isHidden || locked { return false }   // "More videos" handles its own touches; locked: nothing
         if g === dragPan { return !(touch.view?.isDescendant(of: scrubber) ?? false) }
-        return !(touch.view is UIControl) && !(touch.view?.isDescendant(of: scrubber) ?? false) && !(touch.view?.isDescendant(of: route) ?? false) && !(touch.view?.isDescendant(of: actions) ?? false)
+        // the thin bar (controls hidden) lets a tap through to show them; a drag on it is still a scrub
+        let onBar = (touch.view?.isDescendant(of: scrubber) ?? false) && (scrubber.showDot || g === holdPress)
+        return !(touch.view is UIControl) && !onBar && !(touch.view?.isDescendant(of: route) ?? false) && !(touch.view?.isDescendant(of: actions) ?? false)
     }
 
     // MARK: dragging, like YouTube: it only matters roughly where and which way
@@ -756,9 +876,19 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0.3, options: [.beginFromCurrentState, .allowUserInteraction], animations: changes) { _ in done?() }
         }
         let reset = { spring({ self.transform = .identity; self.alpha = 1 }, nil) }
-        // the video's own part of the mini player (its left end); the bar grows out of it once the page has moved on
-        let target: CGRect = { let m = miniTarget?() ?? .zero; return CGRect(x: m.minX, y: m.minY, width: (m.height * 16 / 9).rounded(), height: m.height) }()
+        // the video's own part of the mini player (its right end: pulled down, the video always heads bottom right);
+        // the bar grows out of it once the page has moved on
+        // (Signal's card is all video: the whole card is the target)
+        let target: CGRect = {
+            let m = miniTarget?() ?? .zero, w = (m.height * 16 / 9).rounded()
+            return m.height > 0 && m.width / m.height < 2.6 ? m : CGRect(x: m.maxX - w, y: m.minY, width: w, height: m.height)
+        }()
         let progress = { () -> CGFloat in min(1, max(0, t.y / max(80, target.minY - self.dragStart.minY))) }
+        // tell the page how far along (it fades the watch page and shows what's underneath), ~1% steps
+        let tellPage = { (p: CGFloat) in
+            guard abs(Double(p) - self.lastDragP) >= 0.01 || (p == 0 && self.lastDragP != 0) else { return }
+            self.lastDragP = Double(p); self.onAction?(.dragProgress(Double(p)))
+        }
         switch g.state {
         case .began:
             dragStart = frame
@@ -767,12 +897,15 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             switch style {
             case .inline:
                 if t.y > 0, target.width > 0 {
-                    let p = progress(), e = 1 - (1 - p) * (1 - p)   // eases in as it nears the corner
+                    // follows the finger down and shrinks the whole way, heading for the card's corner (like YouTube)
+                    let p = progress(), e = 1 - (1 - p) * (1 - p)
                     transform = .identity
                     frame = CGRect(x: dragStart.minX + (target.minX - dragStart.minX) * e, y: dragStart.minY + (target.minY - dragStart.minY) * p,
                                    width: dragStart.width + (target.width - dragStart.width) * e, height: dragStart.height + (target.height - dragStart.height) * e)
+                    tellPage(p)
                 } else {
                     transform = CGAffineTransform(translationX: 0, y: max(-40, t.y * 0.5))
+                    tellPage(0)
                 }
             case .full: transform = CGAffineTransform(translationX: 0, y: max(0, t.y) * 0.5)
             case .mini: transform = CGAffineTransform(translationX: t.x, y: min(t.y, 50)); alpha = 1 - min(0.7, abs(t.x) / 300)
@@ -782,10 +915,12 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             switch style {
             case .inline:
                 if t.y > 0, target.width > 0, progress() > 0.18 || v.y > 600 {
-                    onAction?(.minimise)   // the player springs into the mini position from right here; the page follows
+                    lastDragP = 0
+                    onAction?(.minimise)   // the player springs into the card from right here; the page follows
                 } else if t.y < -45 || v.y < -700 {
-                    reset(); onAction?(.fullScreen)
+                    tellPage(0); reset(); onAction?(.fullScreen)
                 } else {
+                    tellPage(0)
                     spring({ self.frame = self.dragStart; self.transform = .identity }, { self.showControls(true) })
                 }
             case .full:
@@ -799,7 +934,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             case .short: reset()
             }
         case .cancelled, .failed:
-            if style == .inline { spring({ self.frame = self.dragStart; self.transform = .identity }, nil) } else { reset() }
+            if style == .inline { tellPage(0); spring({ self.frame = self.dragStart; self.transform = .identity }, nil) } else { reset() }
         default: break
         }
     }
@@ -811,7 +946,8 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         if !full { more.isHidden = true }
         for v in [miniTitle, miniChannel, miniPlay, miniClose] as [UIView] { v.isHidden = !mini }
         chrome.isHidden = mini || short
-        line.isHidden = short
+        line.isHidden = !mini
+        scrubber.isHidden = mini || short || inPip
         for v in [titleLabel, channelLabel, actions, moreVideos] as [UIView] { v.isHidden = !full }
         // A Short fills its screen (upright video, no bars) and leaves the touches to the page over it.
         surface.playerLayer.videoGravity = short ? .resizeAspectFill : .resizeAspect
@@ -832,15 +968,32 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         unlock.frame = CGRect(x: b.midX - uw / 2, y: b.height - 64, width: uw, height: 38)
         spinner.center = CGPoint(x: b.midX, y: b.midY)
         line.frame = CGRect(x: 0, y: b.height - 2, width: b.width, height: 2)
-        if style == .mini {
-            let vw = (b.height * 16 / 9).rounded(), bx = b.width - 96
-            surface.frame = CGRect(x: 0, y: 0, width: vw, height: b.height - 2); poster.frame = surface.frame
-            miniTitle.frame = CGRect(x: vw + 12, y: b.height / 2 - 19, width: bx - vw - 12, height: 20)
-            miniChannel.frame = CGRect(x: vw + 12, y: b.height / 2 + 1, width: bx - vw - 12, height: 18)
+        let ps = pipNote.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        pipNote.frame = CGRect(x: b.midX - ps.width / 2, y: b.midY - ps.height / 2, width: ps.width, height: ps.height)
+        let sw = speedBadge.intrinsicContentSize.width + 28
+        speedBadge.frame = CGRect(x: b.midX - sw / 2, y: style == .full ? max(16, safeAreaInsets.top) : 12, width: sw, height: 32)
+        maskCut(speedBadge, 8)
+        if miniCard {
+            // Signal's card, like YouTube's: all video, pause top left and ✕ top right on it, the progress line along the bottom
+            surface.frame = b; poster.frame = b
+            for v in [miniTitle, miniChannel] as [UIView] { v.isHidden = true }
+            miniPlay.frame = CGRect(x: 4, y: 4, width: 36, height: 36)
+            miniClose.frame = CGRect(x: b.width - 40, y: 4, width: 36, height: 36)
+            for v in [miniPlay, miniClose] { v.backgroundColor = UIColor.black.withAlphaComponent(0.45); v.layer.cornerRadius = 18 }
+            layer.cornerRadius = 10   // (a radius animates with the spring; a mask path would crop it mid-animation)
+        } else if style == .mini {
+            layer.cornerRadius = 0
+            for v in [miniPlay, miniClose] { v.backgroundColor = .clear }
+            // the video at the right end (where a pulled-down video lands), title, then play and ✕ beside it
+            let vw = (b.height * 16 / 9).rounded(), vx = b.width - vw, bx = vx - 96
+            surface.frame = CGRect(x: vx, y: 0, width: vw, height: b.height - 2); poster.frame = surface.frame
+            miniTitle.frame = CGRect(x: 14, y: b.height / 2 - 19, width: bx - 18, height: 20)
+            miniChannel.frame = CGRect(x: 14, y: b.height / 2 + 1, width: bx - 18, height: 18)
             miniPlay.frame = CGRect(x: bx, y: 0, width: 48, height: b.height)
             miniClose.frame = CGRect(x: bx + 48, y: 0, width: 48, height: b.height)
         } else {
             surface.frame = b; poster.frame = b
+            layer.cornerRadius = 0
         }
         lineFill.frame = CGRect(x: 0, y: 0, width: line.bounds.width * progress, height: line.bounds.height)
         guard style == .inline || style == .full else { return }
@@ -869,12 +1022,12 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             for (i, (bt, _)) in actionButtons.enumerated() { bt.frame = CGRect(x: 6 + CGFloat(i) * 50, y: 0, width: 50, height: barH) }
             maskCut(actions, 10)
             moreVideos.frame = CGRect(x: right - 160, y: bottom - barH, width: 160, height: barH)
-            scrubber.frame = CGRect(x: side, y: actions.frame.minY - 38, width: right - side, height: 30)
+            scrubber.frame = CGRect(x: side, y: actions.frame.minY - 44, width: right - side, height: 40)
             timePill.frame = CGRect(x: side, y: scrubber.frame.minY - 34, width: timePill.intrinsicContentSize.width, height: 28)
             chapterPill.frame = CGRect(x: timePill.frame.maxX + 8, y: timePill.frame.minY, width: min(chapterPill.intrinsicContentSize.width, right - timePill.frame.maxX - 70), height: 28)
             fullButton.frame = CGRect(x: right - 40, y: scrubber.frame.minY - 42, width: 44, height: 44)
         } else {
-            scrubber.frame = CGRect(x: 0, y: b.height - 26, width: b.width, height: 26)
+            scrubber.frame = CGRect(x: 0, y: b.height - 28, width: b.width, height: 28)   // a touch anywhere along it grabs it
             timePill.frame = CGRect(x: side, y: b.height - 56, width: timePill.intrinsicContentSize.width, height: 26)
             chapterPill.frame = CGRect(x: timePill.frame.maxX + 6, y: timePill.frame.minY, width: min(chapterPill.intrinsicContentSize.width, right - timePill.frame.maxX - 56), height: 26)
             fullButton.frame = CGRect(x: right - 36, y: b.height - 64, width: 44, height: 44)
@@ -903,11 +1056,16 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
 // The red scrubber: a thin track that grows a red dot while you drag, like YouTube's. On the inline video it sits on the
 // very bottom edge (`edge`), in full screen above the action bar.
+// Drag from anywhere along it (not just the dot): the video shows each frame you pass (onScrub), and letting go seeks
+// there exactly (onSeek). Chapters split it into segments with small gaps, like YouTube's.
 final class Scrubber: UIView {
     var onSeek: ((Double) -> Void)?
-    var onDrag: (() -> Void)?
+    var onScrub: ((Double) -> Void)?
     var edge = true { didSet { setNeedsLayout() } }
-    private let track = UIView(), fill = UIView(), dot = UIView()
+    var showDot = true { didSet { if showDot != oldValue { setNeedsLayout() } } }   // hidden: just the thin line
+    var chapterStarts: [Double] = [] { didSet { setNeedsLayout() } }
+    private let bar = UIView(), track = UIView(), fill = UIView(), dot = UIView()
+    private let gaps = CAShapeLayer()
     private var duration: Double = 0, position: Double = 0, dragging = false
 
     override init(frame: CGRect) {
@@ -915,7 +1073,9 @@ final class Scrubber: UIView {
         track.backgroundColor = UIColor.white.withAlphaComponent(0.35)
         fill.backgroundColor = VideoView.red
         dot.backgroundColor = VideoView.red
-        for v in [track, fill, dot] { addSubview(v); v.isUserInteractionEnabled = false }
+        bar.addSubview(track); bar.addSubview(fill)
+        for v in [bar, track, fill, dot] { v.isUserInteractionEnabled = false }
+        addSubview(bar); addSubview(dot)
         addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(pan(_:))))
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap(_:))))
         accessibilityTraits = .adjustable; isAccessibilityElement = true; accessibilityLabel = "Position"
@@ -930,29 +1090,50 @@ final class Scrubber: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let h: CGFloat = dragging ? 5 : 3, y = edge ? bounds.height - h : bounds.midY - h / 2
-        track.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
+        let h: CGFloat = dragging ? 5 : showDot ? 3 : 2, y = edge ? bounds.height - h : bounds.midY - h / 2, w = bounds.width
+        bar.frame = CGRect(x: 0, y: y, width: w, height: h)
+        track.frame = bar.bounds
         let p = duration > 0 ? CGFloat(min(1, position / duration)) : 0
-        fill.frame = CGRect(x: 0, y: y, width: bounds.width * p, height: h)
+        fill.frame = CGRect(x: 0, y: 0, width: w * p, height: h)
+        // chapter gaps: the bar is drawn only between them
+        if duration > 0, chapterStarts.count > 1 {
+            let path = UIBezierPath(), gap: CGFloat = 1.5
+            var x0: CGFloat = 0
+            for s in chapterStarts.dropFirst() where s > 0 && s < duration {
+                let x = w * CGFloat(s / duration)
+                if x - gap > x0 { path.append(UIBezierPath(rect: CGRect(x: x0, y: 0, width: x - gap - x0, height: h))) }
+                x0 = x + gap
+            }
+            path.append(UIBezierPath(rect: CGRect(x: x0, y: 0, width: max(0, w - x0), height: h)))
+            gaps.path = path.cgPath
+            bar.layer.mask = gaps
+        } else { bar.layer.mask = nil }
         let d: CGFloat = dragging ? 18 : 12
-        dot.frame = CGRect(x: max(0, bounds.width * p - d / 2), y: (edge ? bounds.height - h / 2 : bounds.midY) - d / 2, width: d, height: d)
+        dot.isHidden = !(showDot || dragging)
+        dot.frame = CGRect(x: max(0, w * p - d / 2), y: (edge ? bounds.height - h / 2 : bounds.midY) - d / 2, width: d, height: d)
         dot.layer.cornerRadius = d / 2
     }
 
     private func value(at x: CGFloat) -> Double { duration * Double(max(0, min(1, x / max(1, bounds.width)))) }
 
+    // Sideways only: a finger going down near the bottom edge is not a scrub.
+    override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        if let p = g as? UIPanGestureRecognizer { let v = p.velocity(in: self); return abs(v.x) >= abs(v.y) }
+        return super.gestureRecognizerShouldBegin(g)
+    }
+
     @objc private func pan(_ g: UIPanGestureRecognizer) {
         guard duration > 0 else { return }
         position = value(at: g.location(in: self).x)
         switch g.state {
-        case .began, .changed: dragging = true; onDrag?()
+        case .began, .changed: dragging = true; onScrub?(position)
         default: dragging = false; onSeek?(position)
         }
         setNeedsLayout()
     }
 
     @objc private func tap(_ g: UITapGestureRecognizer) {
-        guard duration > 0 else { return }
+        guard duration > 0, showDot else { return }   // controls hidden: a tap there just shows them
         position = value(at: g.location(in: self).x)
         onSeek?(position)
         setNeedsLayout()

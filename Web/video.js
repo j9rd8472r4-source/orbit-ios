@@ -85,6 +85,7 @@ function openPanel(title, html, foot = '') {
   requestAnimationFrame(() => el.classList.add('open'));
   el.onclick = e => {
     if (e.target.closest('[data-vpanel-close]')) return closePanel();
+    if (e.target.closest('[data-go]')) closePanel();   // opening a page from the panel (the page itself opens via app.js)
     const o = e.target.closest('[data-vopen]'); if (o) return send('open', { url: o.dataset.vopen });
     const t = e.target.closest('[data-vseek]'); if (t) return send('videoSeek', { seconds: +t.dataset.vseek });
     return null;
@@ -134,7 +135,20 @@ async function showVideoComments(v) {
   };
   // One tap handler at a time: the panel is reused, and stacked handlers made a single tap like and then unlike.
   if (panel._comments) panel.removeEventListener('click', panel._comments);
+  let lastTap = { el: null, at: 0 };
   panel._comments = async e => {
+    // double tap a comment (not its buttons or links): like it, like YouTube (a double tap never unlikes)
+    const tapped = e.isTrusted && !e.target.closest('button') && e.target.closest('.vc');
+    if (tapped) {
+      if (lastTap.el === tapped && Date.now() - lastTap.at < 320) {
+        lastTap = { el: null, at: 0 };
+        likeBurst(tapped, e.clientX, e.clientY);
+        const c = commentStore.get(tapped.dataset.cid), b = $('[data-cact="like"]', tapped);
+        if (c && !c.liked && b) b.click();
+        return null;
+      }
+      lastTap = { el: tapped, at: Date.now() };
+    }
     const sort = e.target.closest('[data-csort]');
     if (sort && sort.dataset.csort === 'Timed') {
       panel.querySelectorAll('[data-csort]').forEach(b => b.classList.toggle('on', b === sort));
@@ -223,18 +237,29 @@ function showDescription(v, w) {
 }
 
 const buzz = (style = 'light') => { if (NATIVE) send('haptic', { style }); };
+// Double tap to like (Shorts, comments): a thumb pops where you tapped and floats off.
+function likeBurst(host, x, y) {
+  const r = host.getBoundingClientRect(), b = document.createElement('i');
+  b.className = 'vburst'; b.innerHTML = icon('thumbup');
+  b.style.left = `${x - r.left}px`; b.style.top = `${y - r.top}px`;
+  host.append(b); setTimeout(() => b.remove(), 800);
+  buzz('medium');
+}
 
 // Like / dislike a video with your account (tap again to undo). The watch page shows which you chose.
 const WSTATE = new Map();   // video id -> its watch details (likeStatus is kept up to date here)
 async function rateVideo(v, kind) {
   if (!(await call('vAccount').catch(() => null))) return signInPrompt(`Sign in to ${kind} videos`);
-  const w = WSTATE.get(v.id), cur = (w && w.likeStatus) || 'INDIFFERENT';
+  let w = WSTATE.get(v.id);
+  if (!w) WSTATE.set(v.id, w = {});   // a Short (no watch page): its like is remembered here
+  const cur = w.likeStatus || 'INDIFFERENT';
   const rating = kind === 'like' ? (cur === 'LIKE' ? 'removelike' : 'like') : (cur === 'DISLIKE' ? 'removelike' : 'dislike');
   const now = rating === 'like' ? 'LIKE' : rating === 'dislike' ? 'DISLIKE' : 'INDIFFERENT';
   const show = st => {
-    if (w) w.likeStatus = st;
-    document.querySelectorAll(`.watch[data-vid="${CSS.escape(v.id)}"] [data-vaction="like"]`).forEach(b => b.classList.toggle('on', st === 'LIKE'));
-    document.querySelectorAll(`.watch[data-vid="${CSS.escape(v.id)}"] [data-vaction="dislike"]`).forEach(b => b.classList.toggle('on', st === 'DISLIKE'));
+    w.likeStatus = st;
+    const id = CSS.escape(v.id);
+    document.querySelectorAll(`.watch[data-vid="${id}"] [data-vaction="like"], .vshort-page[data-vid="${id}"] [data-vaction="rate"]`).forEach(b => b.classList.toggle('on', st === 'LIKE'));
+    document.querySelectorAll(`.watch[data-vid="${id}"] [data-vaction="dislike"], .vshort-page[data-vid="${id}"] [data-vaction="dislike"]`).forEach(b => b.classList.toggle('on', st === 'DISLIKE'));
   };
   show(now); buzz();   // at once; YouTube confirms in the background
   try { await call('vRate', v.id, rating); } catch (e) { show(cur); return toast(`Couldn't save that: ${e.message}`); }
@@ -295,11 +320,22 @@ window.orbitVideo = e => {
   if (e.event === 'next') { if (VS && VS.short) { const n = VS.short.nextElementSibling; if (n) n.scrollIntoView({ behavior: 'smooth' }); } else playNextVideo(); }
   if (e.event === 'previous' && VS && VS.back.length) playVideo(VS.back[VS.back.length - 1], { replace: true, fromBack: true });
   if (e.event === 'minimise') { closePanel(); leaveWatch(); }
-  // picture in picture: the floating window is the player, so the watch page tucks away (no empty box left behind)
-  if (e.event === 'pip' && e.on) { document.documentElement.classList.add('pip-on'); closePanel(); leaveWatch(); }
+  // picture in picture (you left the app): the watch page stays, its video box shows a PiP mark; coming back, the app
+  // ends PiP and the video snaps straight back into that box
+  if (e.event === 'pip') { document.documentElement.classList.toggle('pip-on', !!e.on); if (e.on) closePanel(); }
   if (e.event === 'expand' || e.event === 'closed') document.documentElement.classList.remove('pip-on');
-  if (e.event === 'expand' && VS) { const top = stacks[tab][stacks[tab].length - 1]; if (!(top && $(`.watch[data-vid="${VS.v.id}"]`, top.el))) go('watch', VS.v); }
-  if (e.event === 'closed' && (!VS || VS.v.id === e.id)) { document.documentElement.classList.remove('shorts-live'); VS = null; closePanel(); videoLayout(); refreshBars(); if (videoHomeRedraw) videoHomeRedraw(); }
+  if (e.event === 'drag') peekUnder(e.p || 0);
+  if (e.event === 'expand' && VS) {
+    const top = stacks[tab][stacks[tab].length - 1];
+    if (!(top && $(`.watch[data-vid="${VS.v.id}"]`, top.el))) {
+      go('watch', VS.v);
+      // like YouTube: the page fades up into place while the card grows back to the top (no sideways slide)
+      const t = stacks[tab][stacks[tab].length - 1];
+      if (t) { t.el.classList.remove('enter'); t.el.classList.add('rise'); }
+    }
+  }
+  // (Home isn't redrawn here any more: the feed reshuffled under you every time a video closed)
+  if (e.event === 'closed' && (!VS || VS.v.id === e.id)) { document.documentElement.classList.remove('shorts-live'); VS = null; closePanel(); videoLayout(); refreshBars(); }
   if (e.event === 'error') toast(e.message || "This video couldn't play.");
   // The player's own Autoplay switch, and the full-screen buttons the page carries out.
   if (e.event === 'autoplay') {
@@ -349,11 +385,40 @@ async function sendMoreVideos() {
 function leaveWatch() {
   const top = stacks[tab][stacks[tab].length - 1];
   if (!top || !$('.watch', top.el) || top.el.classList.contains('leaving')) return;
+  if (peek && peek.top === top) { endPeek(); back(); return; }   // dragged down: the page is already gone, Home already showing
   top.el.classList.add('leaving');
   setTimeout(() => { if (stacks[tab][stacks[tab].length - 1] === top) back(); }, 230);
 }
 
-// Where the native player goes: on its own watch page, at the top; anywhere else, as the mini bar above the tabs.
+// Dragging the video down (the app sends drag progress p, 0..1, as it follows your finger), like YouTube: the screen
+// underneath shows through at once, the watch page fades out within the first fifth of the drag, and a dim over the
+// screen underneath lifts as the video shrinks toward its card. p = 0 (let go short) puts everything back.
+let peek = null;
+function peekUnder(p) {
+  const s = stacks[tab], top = s[s.length - 1], under = s[s.length - 2];
+  if (p <= 0 || !top || !under || !$('.watch', top.el)) return endPeek();
+  let scrim = $('#vscrim');
+  if (!scrim) { scrim = document.createElement('div'); scrim.id = 'vscrim'; document.body.append(scrim); }
+  if (!peek) {
+    peek = { top, under };
+    under.el.classList.add('vpeek-under'); top.el.classList.add('vpeek-top');
+    document.documentElement.classList.add('vpeek');
+    closePanel();
+  }
+  scrim.style.transition = 'none';
+  top.el.style.opacity = String(Math.max(0, 1 - p * 5));
+  scrim.style.opacity = String((0.6 * (1 - p)).toFixed(3));
+}
+function endPeek() {
+  if (!peek) return;
+  const scrim = $('#vscrim');
+  peek.top.el.style.opacity = ''; peek.top.el.classList.remove('vpeek-top'); peek.under.el.classList.remove('vpeek-under');
+  peek = null;
+  if (scrim) { scrim.style.transition = 'opacity .25s'; scrim.style.opacity = '0'; }
+  setTimeout(() => { if (!peek) document.documentElement.classList.remove('vpeek'); }, 260);
+}
+
+// Where the native player goes: on its own watch page, at the top; anywhere else, as the floating card above the tabs.
 // Both places are fixed boxes in the page (#vwatch-slot, #vmini-slot); their rectangles go to the app (VideoPlayer.swift).
 function videoLayout() {
   let ws = $('#vwatch-slot'), ms = $('#vmini-slot');
@@ -382,7 +447,7 @@ function videoLayout() {
   html.classList.toggle('vmini-on', !!VS && !onWatch);
   if (VS) $('span', ms).textContent = VS.v.title;
   const tabs = $('#tabs').getBoundingClientRect();
-  ms.style.top = `${Math.round((tabs.height ? tabs.top : innerHeight) - 72)}px`;
+  ms.style.top = `${Math.round((tabs.height ? tabs.top : innerHeight) - (window.VIDEO_ONLY ? ms.offsetHeight + 10 : 72))}px`;
   if (!NATIVE) return;
   if (!VS) return send('videoLayout', { mode: 'hidden' });
   const r = (onWatch ? ws : ms).getBoundingClientRect();
@@ -438,14 +503,13 @@ function VideoScreen(body) {
   const draw = (h, searches) => {
     lastHome = h; lastSearches = searches;
     if (window.VIDEO_ONLY) {
-      const resume = h?.resume || [], latest = h?.latest || [], suggested = h?.forYou || [], shorts = h?.shorts || [];
+      const latest = h?.latest || [], suggested = h?.forYou || [], shorts = h?.shorts || [];
       const all = [...new Map([...suggested, ...latest].map(v => [v.id, v])).values()];
       const pattern = homeFilter === 'Music' ? /music|song|album|official/i : homeFilter === 'Gaming' ? /game|gaming|playthrough|stream/i : /podcast|interview|episode/i;
       const videos = homeFilter === 'Subs' || homeFilter === 'Latest' ? latest : homeFilter === 'Home' ? all :
         all.filter(v => homeFilter === 'Live' ? v.live : pattern.test(`${v.title} ${v.channel}`));
-      const rail = shorts.length && homeFilter === 'Home' ? `<section class="vshorts-rail"><div class="vshorts-head"><b>${icon('shorts')} Shorts</b><button data-tab="vshorts">See all ${icon('back')}</button></div><div class="vshorts-scroll">${vlist(shorts.slice(0, 12), (v, ref) => `<button class="vshort-tile" data-vshort="${ref}" data-vid="${esc(v.id)}">${img(v.art)}<span>${esc(v.title)}</span></button>`)}</div></section>` : '';
-      out.innerHTML = `${homeFilter === 'Home' && resume.length ? shelf('Continue watching', vlist(resume, vsmall)) : ''}
-        ${vlist(videos.slice(0, 2))}${rail}${vlist(videos.slice(2))}
+      const rail = homeFilter === 'Home' && !vNoShorts ? shortsRail(shorts, 'vhome-rail') : '';
+      out.innerHTML = `${vlist(videos.slice(0, 2))}${rail}${vlist(videos.slice(2))}
         ${!videos.length && !rail ? `<div class="vempty"><b>${homeFilter === 'Home' ? 'Find something to watch' : `No ${esc(homeFilter)} videos yet`}</b><p class="hint">${homeFilter === 'Home' ? 'Search or watch a video to start your feed.' : 'Try another category.'}</p><div class="chips wrap">${['Music videos', 'Podcasts', 'Gaming', 'News'].map(q => `<button class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>` : ''}`;
       return;
     }
@@ -458,15 +522,80 @@ function VideoScreen(body) {
       ${h && h.latest.length ? `<h2 class="sh">Latest from subscriptions</h2>${vlist(h.latest.slice(0, 20))}` : ''}
       ${h && h.forYou.length ? `<h2 class="sh">For you</h2>${vlist(h.forYou)}` : ''}`;
   };
-  const refresh = async force => {
+  // quiet: keep what's on screen until the new feed is in (pull to refresh, coming back to the app)
+  const refresh = async (force, quiet = false) => {
     const searches = await call('vSearches').catch(() => []);
-    const cached = await call('vHomeCached').catch(() => null);
-    if (cached) draw(cached, searches); else out.innerHTML = skeleton();
-    try { draw(await call('vHomeRefresh', !!force), searches); } catch (e) { if (!cached) { out.innerHTML = errBox(e.message); $('[data-retry]', out).onclick = () => refresh(true); } }
+    const cached = quiet ? null : await call('vHomeCached').catch(() => null);
+    if (cached) draw(cached, searches); else if (!quiet) out.innerHTML = skeleton();
+    try { draw(await call('vHomeRefresh', !!force), searches); } catch (e) { if (quiet) toast(e.message); else if (!cached) { out.innerHTML = errBox(e.message); $('[data-retry]', out).onclick = () => refresh(true); } }
   };
-  refresh(false);
+  // A fresh feed on every launch (the saved one shows meanwhile), on pull down, and after the app was away a while.
+  refresh(true);
   videoHomeRedraw = () => refresh(false);
+  if (window.VIDEO_ONLY) {
+    const screen = body.closest('.screen');
+    screen.classList.add('vhome-screen');
+    pullToRefresh(screen, out, () => refresh(true, true));
+    let awayAt = 0;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { awayAt = Date.now(); return; }
+      if (awayAt && Date.now() - awayAt > HOME_STALE_MS) { refresh(true, true); if (stacks.video.length === 1) screen.scrollTop = 0; }
+    });
+  }
 }
+const HOME_STALE_MS = 20 * 60e3;   // away longer than this: Home is rebuilt when you come back
+
+// Pull down at the top of Home: only the feed moves (the title, buttons and categories stay put), by at most MAX px,
+// with the refresh mark in the gap. Let go past AT to refresh; a half pull eased back off does nothing.
+function pullToRefresh(screen, area, onRefresh) {
+  const MAX = 74, AT = 58;
+  const mark = document.createElement('div');
+  mark.className = 'vpull'; mark.innerHTML = `<i>${icon('refresh')}</i>`;
+  area.before(mark);
+  let y0 = null, d = 0, busy = false;
+  const set = (px, anim) => {
+    area.style.transition = mark.style.transition = anim ? '' : 'none';
+    area.style.transform = px ? `translateY(${px}px)` : '';
+    mark.style.setProperty('--p', Math.min(1, px / AT).toFixed(3));
+    mark.classList.toggle('ready', px >= AT);
+  };
+  screen.addEventListener('touchstart', e => {
+    y0 = !busy && screen.scrollTop <= 0 && !document.documentElement.classList.contains('watching') ? e.touches[0].clientY : null; d = 0;
+  }, { passive: true });
+  screen.addEventListener('touchmove', e => {
+    if (y0 == null) return;
+    const dy = e.touches[0].clientY - y0;
+    if (!d && dy < -4) { y0 = null; return; }   // scrolling the feed, not pulling
+    if (!d && dy <= 0) return;                    // finger jitter before it goes anywhere
+    if (e.cancelable) e.preventDefault();         // no rubber band: the header stays where it is
+    const was = d;
+    d = Math.min(MAX, Math.max(0, dy) * 0.42);
+    if (was < AT && d >= AT) buzz();
+    set(d, false);
+  }, { passive: false });
+  const end = async () => {
+    if (y0 == null) return;
+    y0 = null;
+    if (d < AT) { set(0, true); return; }
+    busy = true; mark.classList.add('busy'); set(AT, true);
+    try { await onRefresh(); } finally { busy = false; mark.classList.remove('busy'); set(0, true); }
+  };
+  screen.addEventListener('touchend', end, { passive: true });
+  screen.addEventListener('touchcancel', end, { passive: true });
+}
+
+// The Shorts shelf (Home, search results). Tapping one opens the Shorts feed there (or just that Short: Hide Shorts).
+const shortsRail = (list, cls = '') => (list && list.length ? `<section class="vshorts-rail ${cls}"><div class="vshorts-head"><b>${icon('shorts')} Shorts</b>${cls === 'vhome-rail' ? `<button data-tab="vshorts">See all ${icon('back')}</button>` : ''}</div><div class="vshorts-scroll">${vlist(list.slice(0, 12), (v, ref) => `<button class="vshort-tile" data-vshort="${ref}" data-vid="${esc(v.id)}">${img(v.art)}<span>${esc(v.title)}</span></button>`)}</div></section>` : '');
+
+// Hide Shorts (You › Settings): no Shorts tab, no Shorts on Home. Shorts still show in search, but one opened from
+// there plays alone: no swiping on to the next.
+let vNoShorts = false;
+function setNoShorts(on) {
+  vNoShorts = !!on;
+  document.documentElement.classList.toggle('no-shorts', vNoShorts);
+  if (vNoShorts && stacks.vshorts.length && tab !== 'vshorts') { for (const s of stacks.vshorts) s.el.remove(); stacks.vshorts = []; }
+}
+call('vSettings').then(s => setNoShorts(s.hideShorts)).catch(() => {});
 let videoHomeRedraw = null;
 
 // Signal's account-backed navigation. Guest playback and local resume points remain available.
@@ -487,19 +616,32 @@ function VSubsScreen(body) {
 // (the app's player sits behind the page there, so the caption and buttons stay on top), loops, and a tap pauses it.
 // Works without an account (local.js vShorts); more load as you go.
 let shortsStart = null;   // a Shorts tile tapped on Home: start the feed there
+let shortsLock = false, shortsFrom = 'video';   // Hide Shorts: one Short alone, no swiping on; Back returns to shortsFrom
 function openShorts(list, i) {
-  shortsStart = list.slice(i);
+  shortsLock = vNoShorts;
+  shortsStart = shortsLock ? [list[i]] : list.slice(i);
+  shortsFrom = tab === 'vshorts' ? shortsFrom : tab;
   for (const s of stacks.vshorts) s.el.remove();
   stacks.vshorts = [];
   switchTab('vshorts');
 }
+// Leaving a lone Short (Hide Shorts) drops it, so the Shorts feed can't be reached from it later.
+switchTab = (sw => t => {
+  const s = stacks.vshorts[0];
+  if (tab === 'vshorts' && t !== 'vshorts' && s && s.el.classList.contains('shorts-locked')) { for (const x of stacks.vshorts) x.el.remove(); stacks.vshorts = []; }
+  sw(t);
+})(switchTab);
 function VShortsScreen(body) {
-  body.closest('.screen').classList.add('shorts-screen');
+  const screen = body.closest('.screen'), locked = shortsLock;
+  screen.classList.add('shorts-screen');
+  screen.classList.toggle('shorts-locked', locked);
   const all = [];
-  let more = null, busy = false, view = null;
+  let more = null, busy = false, view = null, tagShown = false;
+  // The "Shorts" mark shows once, on the first one, with a quick skewed wipe, then fades out of the way.
+  const top = () => (locked ? `<button class="vshort-back" data-vshort-back aria-label="Back">${icon('back')}</button>` : tagShown ? '<span></span>' : (tagShown = true, '<b class="vshort-tag">Shorts</b>'));
   const page = (v, ref) => `<article class="vshort-page" data-vid="${esc(v.id)}" data-sref="${ref}">
     <div class="vshort-poster">${img(v.art)}</div><span class="vshort-paused">${icon('play')}</span>
-    <div class="vshort-overlay"><div class="vshort-top"><b>Shorts</b><button data-vshort-search aria-label="Search">${icon('search')}</button></div>
+    <div class="vshort-overlay"><div class="vshort-top">${top()}${locked ? '' : `<button data-vshort-search aria-label="Search">${icon('search')}</button>`}</div>
       <div class="vshort-side">${vActions(ref)}</div>
       <div class="vshort-caption"><p>${esc(v.title)}</p>${v.views ? `<small>${esc(v.views)}</small>` : ''}</div></div></article>`;
   // The page most on screen is the one playing.
@@ -526,6 +668,7 @@ function VShortsScreen(body) {
   };
   const draw = () => load(body, async () => {
     const start = shortsStart; shortsStart = null;
+    if (locked) { body.innerHTML = '<div class="vshorts-view"></div>'; view = $('.vshorts-view', body); add(start || []); return; }
     const r = await call('vShorts');
     more = r.more;
     if (!(start || []).length && !r.shorts.length) {
@@ -537,27 +680,37 @@ function VShortsScreen(body) {
     view = $('.vshorts-view', body);
     add([...(start || []), ...r.shorts]);
   });
-  // hold anywhere on the playing Short: 2x while your finger is down, like YouTube
+  // hold anywhere on the playing Short: 2x while your finger is down, like YouTube. The feed can't scroll while held.
   let holdTimer = 0, held = false, holdAt = null;
   const holdEnd = () => {
-    clearTimeout(holdTimer);
-    if (held) { send('videoHold', { on: false }); body.querySelectorAll('.vshort-page.fast').forEach(p => p.classList.remove('fast')); }
+    clearTimeout(holdTimer); holdAt = null;
+    if (held) { send('videoHold', { on: false }); body.querySelectorAll('.vshort-page.fast').forEach(p => p.classList.remove('fast')); if (view) view.classList.remove('holding'); }
   };
   body.addEventListener('touchstart', e => {
     const page = e.target.closest('.vshort-page.live');
     if (!page || e.target.closest('button')) return;
     held = false; holdAt = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-    holdTimer = setTimeout(() => { held = true; page.classList.add('fast'); send('videoHold', { on: true }); buzz(); }, 380);
+    holdTimer = setTimeout(() => { held = true; page.classList.add('fast'); view.classList.add('holding'); send('videoHold', { on: true }); buzz(); }, 380);
   }, { passive: true });
-  body.addEventListener('touchmove', e => { if (holdAt && Math.hypot(e.touches[0].clientX - holdAt.x, e.touches[0].clientY - holdAt.y) > 10 && !held) clearTimeout(holdTimer); }, { passive: true });
+  body.addEventListener('touchmove', e => {
+    if (held) { if (e.cancelable) e.preventDefault(); return; }   // hard stop: no swiping to the next Short at 2x
+    if (holdAt && Math.hypot(e.touches[0].clientX - holdAt.x, e.touches[0].clientY - holdAt.y) > 10) clearTimeout(holdTimer);
+  }, { passive: false });
   body.addEventListener('touchend', holdEnd, { passive: true });
   body.addEventListener('touchcancel', holdEnd, { passive: true });
+  // One tap pauses (a moment later, in case it's a double tap); a double tap likes, with a burst where you tapped.
+  let lastTap = 0, tapTimer = 0;
   body.onclick = e => {
     if (held) { held = false; return; }
+    if (e.target.closest('[data-vshort-back]')) { switchTab(shortsFrom); return; }
     if (e.target.closest('[data-vshort-search]')) { switchTab('video'); const form = $('.searchbox', stacks.video[0].el); if (form) { form.hidden = false; $('input', form).focus(); } return; }
     if (e.target.closest('button')) return;
-    const p = e.target.closest('.vshort-page.live');   // tap: pause / play, like YouTube
-    if (p) { p.classList.toggle('paused'); send('videoToggle'); }
+    const p = e.target.closest('.vshort-page.live');
+    if (!p) return;
+    clearTimeout(tapTimer);
+    if (Date.now() - lastTap < 320) { lastTap = 0; likeBurst(p, e.clientX, e.clientY); const r = fromRef(p.dataset.sref); if (r && r.track && (WSTATE.get(r.track.id) || {}).likeStatus !== 'LIKE') rateVideo(r.track, 'like'); return; }
+    lastTap = Date.now();
+    tapTimer = setTimeout(() => { p.classList.toggle('paused'); send('videoToggle'); }, 320);
   };
   draw();
 }
@@ -595,6 +748,7 @@ window.signalIconSet = async (name, ok) => {
   if (!ok) return toast("Couldn't change the icon.");
   await call('setVIcon', name);
   document.querySelectorAll('[data-vicon]').forEach(b => b.classList.toggle('on', b.dataset.vicon === name));
+  document.querySelectorAll('.vicon-now').forEach(i => { i.src = `icon-${name}.png`; });
 };
 function VYouScreen(body) {
   const draw = () => load(body, async () => {
@@ -607,13 +761,31 @@ function VYouScreen(body) {
       <div class="signal-you-links"><button class="btn" data-vaccount>${acct ? 'Manage account' : 'Sign in to YouTube'}</button><button class="btn" data-tab="vsubs">Subscriptions</button></div>
       <section class="signal-you-history"><div class="signal-section-title"><button data-go="vhistory">History ${icon('back')}</button></div>${history.length ? `<div class="row-scroll">${vlist(history.slice(0, 12), vsmall)}</div>` : '<p class="hint">Videos you watch will appear here.</p>'}</section>
       <section class="signal-you-library"><h2>Library</h2>
-        <button class="vlink" data-go="vsaved">${icon('bookmark')}<span>Saved on this phone</span>${icon('back')}</button>
+        <button class="vlink" data-go="vsaved">${icon('bookmark')}<span>Saved</span>${icon('back')}</button>
         ${acct ? `<button class="vlink" data-go="vplaylist" data-arg="VLLL">${icon('heart')}<span>Liked videos</span>${icon('back')}</button>
           <button class="vlink" data-go="vplaylist" data-arg="VLWL">${icon('clock')}<span>Watch later</span>${icon('back')}</button>
-          ${playlists.map(p => `<button class="vlink" data-go="vplaylist" data-arg="${esc(p.id)}">${icon('video')}<span>${esc(p.title)}</span>${icon('back')}</button>`).join('')}` : '<p class="hint">Sign in for your YouTube playlists.</p>'}</section>
-      ${NATIVE || PREVIEW ? `<section class="signal-icons"><h2>App icon</h2><div class="signal-icon-grid">${SIGNAL_ICONS.map(([k, label]) => `<button class="${k === (S.icon || 'AppIcon') ? 'on' : ''}" data-vicon="${k}"><img src="icon-${k}.png" alt=""><span>${label}</span></button>`).join('')}</div></section>` : ''}`;
+          ${playlists.length ? `<button class="vlink" data-vplaylists>${icon('queue')}<span>Your playlists</span><small class="vcount">${playlists.length}</small>${icon('back')}</button>` : ''}` : '<p class="hint">Sign in for your YouTube playlists.</p>'}</section>
+      <section class="signal-settings"><h2>Settings</h2>
+        <button class="vlink vswitch ${S.hideShorts ? 'on' : ''}" data-vhideshorts role="switch" aria-checked="${!!S.hideShorts}">${icon('shorts')}<span>Hide Shorts<small>Only in search, one at a time</small></span><i class="vtoggle"></i></button>
+        ${NATIVE || PREVIEW ? `<button class="vlink" data-vicons>${icon('grid')}<span>App icon</span><img class="vicon-now" src="icon-${esc(S.icon || 'AppIcon')}.png" alt="">${icon('back')}</button>` : ''}</section>`;
     body.querySelectorAll('[data-vaccount]').forEach(b => { b.onclick = () => send('googleSignIn'); });   // both sign-in buttons ($() only found the first)
-    body.querySelectorAll('[data-vicon]').forEach(b => { b.onclick = () => { if (NATIVE) send('setIcon', { name: b.dataset.vicon }); else window.signalIconSet(b.dataset.vicon, true); }; });
+    // Your playlists and the icon choices live behind one row each, so the whole screen fits without scrolling.
+    const pls = $('[data-vplaylists]', body);
+    if (pls) pls.onclick = () => openPanel('Your playlists', playlists.map(p => `<button class="vlink" data-go="vplaylist" data-arg="${esc(p.id)}">${icon('video')}<span>${esc(p.title)}</span>${icon('back')}</button>`).join(''));
+    const icons = $('[data-vicons]', body);
+    if (icons) icons.onclick = async () => {
+      const cur = (await call('vSettings').catch(() => ({}))).icon || 'AppIcon';
+      const panel = openPanel('App icon', `<div class="signal-icon-grid">${SIGNAL_ICONS.map(([k, label]) => `<button class="${k === cur ? 'on' : ''}" data-vicon="${k}"><img src="icon-${k}.png" alt=""><span>${label}</span></button>`).join('')}</div>`);
+      panel.querySelectorAll('[data-vicon]').forEach(b => { b.onclick = () => { if (NATIVE) send('setIcon', { name: b.dataset.vicon }); else window.signalIconSet(b.dataset.vicon, true); }; });
+    };
+    $('[data-vhideshorts]', body).onclick = e => {
+      const b = e.currentTarget, on = !b.classList.contains('on');
+      b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on));
+      setNoShorts(on); buzz();
+      call('setVHideShorts', on).catch(err => toast(err.message));
+      if (videoHomeRedraw) videoHomeRedraw();
+      toast(on ? 'Shorts hidden' : 'Shorts are back');
+    };
     $('[data-vsearch]', body).onclick = () => { switchTab('video'); const form = $('.searchbox', stacks.video[0].el); if (form) { form.hidden = false; $('input', form).focus(); } };
   });
   draw();
@@ -638,7 +810,7 @@ function VResultsScreen(q) {
     const r = await call('vSearch', q);
     body.innerHTML = `<h1 class="title left vq">${esc(q)}</h1>
       ${r.channels.length ? `<div class="vchan-hits">${r.channels.map(c => `<button class="vchan-hit" data-go="vchannel" data-arg="${esc(c.id)}">${avatarImg(c.art, c.name)}<span><b>${esc(c.name)}</b><small>${esc(c.subs)}</small></span>${icon('back')}</button>`).join('')}</div>` : ''}
-      <div class="vfeed">${vlist(r.videos) || '<p class="hint">No videos found.</p>'}</div>`;
+      <div class="vfeed">${vlist(r.videos.slice(0, 3))}${shortsRail(r.shorts, 'vsearch-rail')}${vlist(r.videos.slice(3)) || (r.videos.length ? '' : '<p class="hint">No videos found.</p>')}</div>`;
   });
 }
 
@@ -650,7 +822,7 @@ function WatchScreen(v) {
     setTitle(v.channel || '');
     const screen = body.closest('.screen');
     screen.classList.add('watch-screen');
-    const poster = `<div class="wtopbar"></div><button class="wposter" data-vreplay aria-label="Play">${img(v.art)}<span class="vplay">${icon('play')}</span></button>`;
+    const poster = `<div class="wtopbar"></div><button class="wposter" data-vreplay aria-label="Play">${img(v.art)}<span class="vplay">${icon('play')}</span><span class="wpip">${icon('pip')}<small>Playing in picture in picture</small></span></button>`;
     const head = (t, meta) => `<button class="whead" data-wdesc><h1 class="wtitle">${esc(t)}</h1><span class="wmeta">${esc(meta)} <b>...more</b></span></button>`;
     // What the tapped card already knows shows at once; the rest fills in.
     const fill = async () => {

@@ -765,3 +765,99 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .vchap-art img { width: 100%; height: 100%; object-fit: cover; }
 .vchap b { display: block; font-size: 15px; }
 .vchap small { color: var(--accent); font: 700 13px var(--mono); }
+
+/* ---- Signal 1.24 */
+/* Home: pull to refresh. Only the feed moves; the gap is capped and holds the refresh mark. No rubber band on Home. */
+.vhome-screen { overscroll-behavior-y: none; }
+.vfeed { transition: transform .32s cubic-bezier(.2, .8, .2, 1); will-change: auto; }
+.vpull { position: relative; height: 0; z-index: 1; --p: 0; }
+.vpull i { position: absolute; left: 50%; top: 14px; display: grid; place-items: center; width: 34px; height: 34px; margin-left: -17px; background: var(--panel-2); color: var(--sub); clip-path: var(--cut-s);
+  opacity: var(--p); transform: scale(calc(.5 + var(--p) * .5)) rotate(calc(var(--p) * 300deg)); transition: opacity .2s, transform .2s, color .15s; }
+.vpull i svg { width: 18px; height: 18px; }
+.vpull.ready i { color: var(--accent); }
+.vpull.busy i { opacity: 1; color: var(--accent); animation: vpull-spin .7s linear infinite; }
+@keyframes vpull-spin { from { transform: rotate(0); } to { transform: rotate(360deg); } }
+
+/* Hide Shorts */
+.no-shorts #tabs [data-tab="vshorts"], .no-shorts .vhome-rail { display: none !important; }
+
+/* Shorts: the "Shorts" mark wipes in skewed behind a red slash, then gets out of the way */
+.vshort-tag { position: relative; display: inline-block; padding: 2px 10px 2px 14px; background: rgba(0, 0, 0, .4); opacity: 0; animation: vshort-tag 1.9s cubic-bezier(.2, .8, .2, 1) .15s forwards; }
+.vshort-tag::before { content: ''; position: absolute; left: 0; top: 2px; bottom: 2px; width: 5px; background: var(--accent); transform: skewX(-14deg); }
+@keyframes vshort-tag {
+  0% { opacity: 0; transform: translateX(-18px) skewX(-14deg); clip-path: inset(0 100% 0 0); }
+  22% { opacity: 1; transform: translateX(0) skewX(-8deg); clip-path: inset(0 0 0 0); }
+  62% { opacity: 1; transform: translateX(0) skewX(-8deg); }
+  100% { opacity: 0; transform: translateX(6px) skewX(-8deg); }
+}
+.vshort-back svg { width: 26px; height: 26px; filter: drop-shadow(0 1px 2px #000); }
+.shorts-locked, .shorts-locked .vshorts-view, .vshorts-view.holding { overflow: hidden !important; touch-action: none; }
+.vshort-page.fast::after { content: '2×  ▸▸'; position: absolute; left: 50%; top: calc(var(--sat) + 14px); transform: translateX(-50%); padding: 6px 14px; background: rgba(0, 0, 0, .55); color: #fff; font: 800 15px var(--disp); letter-spacing: .06em; clip-path: var(--cut-s); pointer-events: none; }
+.vshort-side button.on svg { color: var(--accent); fill: currentColor; }
+/* smoother swiping: pages off screen skip layout and paint until they come near */
+.vshort-page:not(.live) { content-visibility: auto; contain-intrinsic-size: auto 100vw auto 100dvh; }
+.vshort-page { contain: layout paint; }
+.vshorts-view { scroll-snap-stop: always; }
+.vshort-page { scroll-snap-stop: always; }
+
+/* Double tap to like: the thumb burst */
+.vburst { position: absolute; z-index: 5; width: 74px; height: 74px; margin: -37px 0 0 -37px; color: var(--accent); pointer-events: none; animation: vburst .8s cubic-bezier(.2, .8, .2, 1) forwards; }
+.vburst svg { width: 100%; height: 100%; fill: currentColor; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, .5)); }
+.vc .vburst { width: 40px; height: 40px; margin: -20px 0 0 -20px; }
+@keyframes vburst { 0% { opacity: 0; transform: scale(.3) rotate(-18deg); } 25% { opacity: 1; transform: scale(1.15) rotate(-8deg); } 55% { transform: scale(1) rotate(-8deg); } 100% { opacity: 0; transform: translateY(-60px) scale(1.1) rotate(-8deg); } }
+
+/* Watch page in picture in picture: a PiP mark on the empty video box */
+.wpip { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: #000; color: var(--sub); }
+.wpip svg { width: 46px; height: 46px; }
+.wpip small { font: 700 12px var(--mono); text-transform: uppercase; letter-spacing: .06em; }
+.pip-on .wposter .wpip { display: flex; }
+
+/* You: settings rows (Hide Shorts switch, App icon behind one row) */
+.signal-settings { padding: 9px 0; }
+.signal-settings h2 { padding: 0 16px; font: 800 23px var(--disp); text-transform: uppercase; }
+.vlink > svg:last-child { width: 16px; transform: rotate(180deg); color: var(--sub); }
+.vlink span small { display: block; color: var(--sub); font-size: 12px; }
+.vicon-now { width: 28px; height: 28px; border-radius: 22%; }
+.vtoggle { position: relative; flex: none; width: 44px; height: 26px; background: var(--panel-2); clip-path: var(--cut-s); transition: background .15s; }
+.vtoggle::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; background: var(--sub); transition: transform .15s, background .15s; }
+.vswitch.on .vtoggle { background: var(--accent); }
+.vswitch.on .vtoggle::after { transform: translateX(18px); background: #fff; }
+#vpanel .signal-icon-grid { padding: 10px 0 4px; }
+/* You fits one phone screen: tighter sections, smaller history cards */
+.signal-you-profile { padding: 12px 16px 4px; }
+.signal-you-links { padding: 10px 16px 12px; }
+.signal-you-history .vsmall { width: 150px; }
+.signal-you-history .row-scroll { padding-bottom: 6px; }
+.signal-you-library, .signal-settings { padding: 4px 0; }
+.signal-you-library h2, .signal-settings h2 { margin: 6px 0 2px; font-size: 19px; }
+.signal-section-title button { font-size: 19px; }
+.video-only .vlink { padding: 9px 16px; }
+.vcount { color: var(--sub); font: 700 12px var(--mono); }
+/* Library and Settings as two-column tiles (fits a signed-in account's rows too) */
+.video-only .signal-you-library, .video-only .signal-settings { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px 16px; }
+.video-only .signal-you-library > :not(.vlink), .video-only .signal-settings > :not(.vlink) { grid-column: 1 / -1; padding: 0; }
+.video-only .signal-you-library .vlink, .video-only .signal-settings .vlink { gap: 9px; min-width: 0; padding: 11px 10px; background: var(--panel-2); clip-path: var(--cut-s); font-size: 14px; font-weight: 600; }
+.video-only .signal-you-library .vlink span, .video-only .signal-settings .vlink span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.video-only .signal-you-library .vlink > svg:last-child, .video-only .signal-settings .vlink > svg:last-child, .video-only .signal-settings .vlink small { display: none; }
+.video-only .signal-you-library .vlink svg, .video-only .signal-settings .vlink svg { width: 20px; flex: none; }
+.video-only .signal-settings .vtoggle { width: 36px; height: 22px; }
+.video-only .signal-settings .vtoggle::after { width: 16px; height: 16px; }
+.video-only .signal-settings .vswitch.on .vtoggle::after { transform: translateX(14px); }
+.video-only .signal-settings .vicon-now { width: 22px; height: 22px; }
+.vpull i { width: 38px; height: 38px; margin-left: -19px; background: none; color: var(--text); transition: color .15s; }
+.vpull i svg { width: 24px; height: 24px; stroke-width: 2.4; }
+
+/* ---- Signal 1.24: YouTube-style minimise. The mini player is a floating half-width video card at the bottom right,
+   above the tab bar (the app draws the video, pause and ✕ in it; this box is its place and the preview's stand-in). */
+.video-only #vmini-slot { left: auto; right: 8px; width: 50%; height: auto; aspect-ratio: 16 / 9; padding: 8px; align-items: flex-end; background: #000; font-size: 11px; box-shadow: 0 6px 18px rgba(0, 0, 0, .5); }
+.video-only.vmini-on .screen { padding-bottom: calc(var(--sab) + 82px + 50vw * .5625 + 16px); }
+/* dragging the video down: the watch page fades out fast and Home shows through under a dim that lifts as it shrinks */
+#vscrim { display: none; position: fixed; inset: 0; z-index: 5; background: #000; opacity: 0; pointer-events: none; }
+.vpeek #vscrim { display: block; }
+.screen.vpeek-under { display: block !important; }
+.screen.vpeek-top { transition: none; }
+.screen.vpeek-top .wposter { visibility: hidden; }
+/* back to the watch page from the card: it fades up into place while the video grows back to the top */
+.screen.rise { animation: vrise .28s cubic-bezier(.2, .8, .2, 1); }
+@keyframes vrise { from { opacity: 0; transform: translateY(5%); } }
+@media (min-width: 700px) { .video-only #vmini-slot { width: 360px; right: 16px; } .video-only.vmini-on .screen { padding-bottom: calc(var(--sab) + 300px); } }
