@@ -87,8 +87,8 @@ targets:
         buildPhase: resources
     settings:
       base:
-        MARKETING_VERSION: "1.34"
-        CURRENT_PROJECT_VERSION: "39"
+        MARKETING_VERSION: "1.35"
+        CURRENT_PROJECT_VERSION: "40"
         PRODUCT_BUNDLE_IDENTIFIER: app.signal.videos
         TARGETED_DEVICE_FAMILY: "1,2"          # iPhone and iPad
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -100,8 +100,8 @@ targets:
         CFBundleDisplayName: Signal
         UIRequiresFullScreen: true             # iPad: no split screen, so it may turn any way
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        CFBundleShortVersionString: "1.34"
-        CFBundleVersion: "39"
+        CFBundleShortVersionString: "1.35"
+        CFBundleVersion: "40"
         UIBackgroundModes: [audio]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]

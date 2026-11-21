@@ -1261,7 +1261,7 @@ function stopPreview() {
 function schedulePreview() {
   clearTimeout(pvTimer);
   if (!(NATIVE && window.VIDEO_ONLY)) return;
-  pvTimer = setTimeout(pickPreview, 200);   // quick to start: the feed settling is enough
+  pvTimer = setTimeout(pickPreview, 0);   // at once: the feed settling is enough
 }
 function pickPreview() {
   const html = document.documentElement;
@@ -1269,13 +1269,13 @@ function pickPreview() {
   // not while a video is open on its page, a Short is playing, a panel or menu is up, or the app is in the background
   if (!top || html.classList.contains('watching') || html.classList.contains('shorts-live') || document.hidden || ($('#vpanel') && $('#vpanel').classList.contains('open')) || !$('#sheet').hidden) return stopPreview();
   // the card whose picture is most on screen, its middle in the middle of the screen (most of it need only be visible)
-  const mid = innerHeight * 0.5, bottom = innerHeight - 90;
+  const mid = innerHeight * 0.5, bottom = innerHeight - 60;
   let best = null, bestD = Infinity;
   top.el.querySelectorAll('.vcard .vthumb').forEach(th => {
     const r = th.getBoundingClientRect();
     if (r.height < 60) return;
     const shown = Math.min(r.bottom, bottom) - Math.max(r.top, 0);
-    if (shown < r.height * 0.5) return;   // at least half its picture on screen (above the tab bar)
+    if (shown < r.height * 0.35) return;   // about a third of its picture on screen (above the tab bar) is enough
     const d = Math.abs((r.top + r.bottom) / 2 - mid);
     if (d < bestD) { bestD = d; best = th; }
   });
@@ -1343,6 +1343,7 @@ document.addEventListener('scroll', e => {
   schedulePreview();
 }, true);
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopPreview(); else schedulePreview(); });
+setInterval(() => { if (NATIVE && window.VIDEO_ONLY && !pv && !document.hidden) pickPreview(); }, 700);
 
 // ---------------------------------------------------------------- taps
 document.addEventListener('click', e => {
