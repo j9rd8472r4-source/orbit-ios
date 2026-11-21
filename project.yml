@@ -87,8 +87,8 @@ targets:
         buildPhase: resources
     settings:
       base:
-        MARKETING_VERSION: "1.2"
-        CURRENT_PROJECT_VERSION: "7"
+        MARKETING_VERSION: "1.3"
+        CURRENT_PROJECT_VERSION: "8"
         PRODUCT_BUNDLE_IDENTIFIER: app.signal.videos
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -97,8 +97,8 @@ targets:
       path: Config/Signal-Info.plist
       properties:
         CFBundleDisplayName: Signal
-        CFBundleShortVersionString: "1.2"
-        CFBundleVersion: "7"
+        CFBundleShortVersionString: "1.3"
+        CFBundleVersion: "8"
         UIBackgroundModes: [audio]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]

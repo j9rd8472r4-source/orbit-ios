@@ -298,7 +298,7 @@ function go(kind, arg, title) {
     liked: () => ListScreen('Liked songs', () => call('likes')), recent: () => ListScreen('Recently played', () => call('recent', 60)), stats: () => StatsScreen,
     // the Video tab (video.js)
     watch: v => WatchScreen(v), vchannel: id => VChannelScreen(id), vresults: q => VResultsScreen(q), vhistory: () => VHistoryScreen,
-    vplaylist: id => VSignedListScreen(id), vsaved: () => VSavedScreen, vnotifications: () => VSignedListScreen('FEnotifications') }[kind];
+    vplaylist: id => VSignedListScreen(id), vplist: id => VPlaylistScreen(id), vsaved: () => VSavedScreen, vnotifications: () => VSignedListScreen('FEnotifications') }[kind];
   if (screen) push(screen(arg));
 }
 

@@ -282,8 +282,13 @@
     vSuggest: q => remember(`vsug:${String(q).toLowerCase()}`, 10 * 60e3, () => yt.vsuggest(String(q).slice(0, 100))),
     vSearch: q => remember(`vsearch:${String(q).toLowerCase()}`, 5 * 60e3, () => yt.vsearch(String(q).slice(0, 200))),
     vWatch: id => remember(`vwatch:${id}`, 30 * 60e3, () => yt.vwatch(String(id))),
-    vComments: id => remember(`vcomments:${id}`, 2 * 60e3, () => yt.vcomments(String(id))),
+    vComments: (id, token) => remember(`vcomments:${id}:${token || ""}`, 2 * 60e3, () => yt.vcomments(String(id), token || null)),
+    vRelated: token => remember(`vrel:${token}`, 10 * 60e3, () => yt.vrelated(String(token))),
     vChannel: id => remember(`vchan:${id}`, 15 * 60e3, () => yt.vchannel(String(id))),
+    vChannelSorted: (id, token) => remember(`vchansort:${token}`, 15 * 60e3, () => yt.vchannelSorted(String(id), String(token))),
+    vChannelPlaylists: id => remember(`vchanpl:${id}`, 15 * 60e3, () => yt.vchannelPlaylists(String(id))),
+    vChannelPosts: id => remember(`vchanpo:${id}`, 15 * 60e3, () => yt.vchannelPosts(String(id))),
+    vPlaylist: id => remember(`vpl:${id}`, 15 * 60e3, () => yt.vplaylist(String(id))),
     // Starting a video: its stream address and where to start; it goes to the top of your history.
     async vPlay(v) {
       v = vslim(v);

@@ -420,9 +420,17 @@ h1.vq { margin: 4px 16px 14px; }
 /* Signal shares YouTube's five-position navigation while keeping its own visual style. */
 .video-only .screen { padding-bottom: calc(var(--sab) + 82px); }
 .video-only #player:not(.open) { pointer-events: none; }
-.video-only #tabs [data-tab="create"] svg { width: 29px; height: 29px; border: 2px solid currentColor; border-radius: 50%; padding: 2px; }
-.video-only .vtopics { padding: 4px 12px 12px; }
-.video-only .vtopics .chip { padding: 8px 13px; font-size: 13px; }
+.video-only #tabs { margin: 0 16px calc(var(--sab) + 8px); height: 56px; flex: none; padding: 4px; border: 1px solid var(--line); border-radius: 32px; background: color-mix(in srgb, var(--panel) 90%, transparent); }
+.video-only #tabs button { border-radius: 27px; }
+.video-only #tabs button.on { color: var(--text); background: color-mix(in srgb, var(--text) 20%, transparent); }
+.video-only #tabs button.on::before { display: none; }
+.video-only #tabs button svg { width: 26px; height: 26px; }
+.video-only #tabs [data-tab="create"] svg { width: 30px; height: 30px; border: 2px solid currentColor; border-radius: 50%; padding: 2px; }
+.video-only #tabs [data-tab="vyou"] svg { background: var(--accent); color: var(--on-accent); padding: 5px; border-radius: 50%; }
+.video-only .vtopics { display: flex; gap: 25px; overflow-x: auto; padding: 0 16px 10px; scrollbar-width: none; }
+.video-only .vtopics button { position: relative; flex: none; padding: 9px 0 10px; color: var(--sub); font: 700 17px var(--sys); }
+.video-only .vtopics button.on { color: var(--text); }
+.video-only .vtopics button.on::after { content: ''; position: absolute; bottom: 0; left: 0; right: 0; height: 3px; background: var(--accent); }
 .video-only .vfeed > .vcard { margin-bottom: 14px; border-bottom: 1px solid var(--line); }
 .vshorts-rail { margin: 14px 0 20px; padding: 10px 0 14px; border-block: 1px solid var(--line); }
 .vshorts-head { display: flex; justify-content: space-between; align-items: center; padding: 0 16px 10px; }
@@ -443,3 +451,166 @@ h1.vq { margin: 4px 16px 14px; }
 .vlink span { flex: 1; }
 .vshort .vthumb { aspect-ratio: 9/16; max-height: 65vh; }
 .vshort { margin: 0 16px 18px; }
+
+/* Signal 1.2: YouTube's familiar arrangement in Signal's ink, bone and red. */
+.video-only .vtop:first-child { padding-top: 10px; }
+.video-only .vtop .head-btns { display: flex; gap: 9px; }
+.video-only .vtop b { font-size: 28px; }
+.video-only .vfeed > .vsignal-card { margin: 0 0 16px; border-bottom: 1px solid var(--line); }
+.vsignal-card { cursor: pointer; }
+.vsignal-card-info { padding: 11px 15px 16px; }
+.vsignal-card-info > b { display: block; font: 800 19px/1.18 var(--disp); }
+.vsignal-byline { display: flex; align-items: center; gap: 9px; margin-top: 11px; color: var(--sub); font-size: 12px; }
+.vsignal-byline > span:not(.vav) { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vsignal-byline .vav { width: 34px; height: 34px; }
+.vsignal-card-actions { display: flex; align-items: center; gap: 2px; }
+.vsignal-card-actions button { display: grid; place-items: center; width: 34px; height: 38px; color: var(--text); }
+.vsignal-card-actions svg { width: 21px; height: 21px; }
+.signal-watch { padding-bottom: 18px; }
+.signal-watch .vtitle { font-size: 22px; }
+.signal-watch-actions { display: flex; gap: 5px; overflow-x: auto; padding: 7px 15px 16px; scrollbar-width: none; }
+.signal-watch-actions button { display: flex; align-items: center; gap: 6px; flex: none; padding: 9px 12px; background: var(--panel-2); clip-path: var(--cut-s); font: 700 12px var(--sys); }
+.signal-watch-actions svg { width: 20px; height: 20px; }
+.signal-watch .vowner { border-top: 1px solid var(--line); padding-top: 13px; }
+.signal-watch .vdesc { margin-bottom: 12px; padding-bottom: 12px; }
+.signal-comments-card { display: flex; flex-direction: column; gap: 8px; width: calc(100% - 32px); margin: 12px 16px; padding: 15px; text-align: left; background: var(--panel-2); clip-path: var(--cut-s); }
+.signal-comments-card b { font-size: 17px; }
+.signal-comments-card small { color: var(--sub); }
+.vcomments-sheet { height: min(75vh, 740px); display: flex; flex-direction: column; }
+.vcomments-head { display: flex; justify-content: space-between; align-items: center; padding: 17px; border-bottom: 1px solid var(--line); }
+.vcomments-head b { font: 800 22px var(--disp); text-transform: uppercase; }
+.vcomments-head button { width: 40px; height: 40px; font-size: 26px; }
+.vcomments-body { flex: 1; overflow-y: auto; padding: 12px 16px; }
+.vcomment { display: flex; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.vcomment .vav { width: 32px; height: 32px; }
+.vcomment > div { flex: 1; }
+.vcomment small { color: var(--sub); }
+.vcomment p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 7px 0; }
+.vshorts-view { height: calc(100dvh - var(--sat) - var(--sab) - 82px); overflow-y: auto; scroll-snap-type: y mandatory; scrollbar-width: none; }
+.vshort-page { position: relative; height: 100%; min-height: 510px; scroll-snap-align: start; background: var(--panel); }
+.vshort-poster { position: absolute; inset: 0; width: 100%; height: 100%; }
+.vshort-poster img, .vshort-poster .noimg { width: 100%; height: 100%; object-fit: cover; }
+.vshort-poster > span { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 18px; background: var(--accent); clip-path: var(--slant); }
+.vshort-overlay { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(transparent 60%, #000b); color: #fff; }
+.vshort-overlay button { pointer-events: auto; }
+.vshort-overlay > button { position: absolute; top: 15px; right: 15px; padding: 12px; }
+.vshort-side { position: absolute; right: 10px; bottom: 105px; display: flex; flex-direction: column; gap: 10px; }
+.vshort-side button { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 58px; font-size: 11px; text-shadow: 0 1px 2px #000; }
+.vshort-side svg { width: 25px; height: 25px; }
+.vshort-caption { position: absolute; bottom: 18px; left: 16px; right: 78px; text-shadow: 0 1px 2px #000; }
+.vshort-caption b { font: 800 19px var(--disp); }
+.vshort-caption p { margin: 7px 0 0; font-size: 13px; }
+.signal-you-top > button { width: auto; padding: 9px 13px; background: var(--panel-2); clip-path: var(--cut-s); font: 700 13px var(--sys); }
+.signal-you-top > button svg { width: 15px; transform: rotate(270deg); }
+.signal-you-profile { display: flex; align-items: center; gap: 15px; padding: 20px 16px 8px; }
+.signal-you-profile .vav { width: 66px; height: 66px; font-size: 30px; }
+.signal-you-profile h1 { margin: 0 0 3px; font: 800 25px var(--disp); }
+.signal-you-profile small { color: var(--sub); }
+.signal-you-links { display: flex; gap: 8px; padding: 12px 16px 22px; }
+.signal-you-links .btn { flex: 1; background: var(--panel-2); }
+.signal-section-title { padding: 5px 16px 12px; }
+.signal-section-title button, .signal-you-library h2 { font: 800 23px var(--disp); text-transform: uppercase; }
+.signal-section-title svg { width: 16px; transform: rotate(180deg); }
+.signal-you-history .row-scroll { padding-bottom: 15px; }
+.signal-you-library { padding: 9px 0; }
+.signal-you-library h2 { padding: 0 16px; }
+
+/* ---- YouTube's layout in Signal's look: the watch page, the panel under the video, the mini player, channels ---- */
+/* where the app's native player sits (video.js videoLayout): measured, never seen */
+#vwatch-slot { position: fixed; top: var(--sat); left: 0; width: 100%; aspect-ratio: 16 / 9; pointer-events: none; visibility: hidden; }
+#vmini-slot { position: fixed; left: 8px; right: 8px; z-index: 6; display: none; align-items: center; height: 64px; padding: 0 14px 0 128px; background: var(--panel-2); color: var(--text); font-weight: 700; font-size: 14px; clip-path: var(--cut-s); overflow: hidden; }
+#vmini-slot span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vmini-on #vmini-slot { display: flex; }
+.vmini-on .screen { padding-bottom: calc(var(--sab) + 160px); }
+/* the watch page: no tab bar and no back button (the chevron on the video minimises, like YouTube) */
+.watching #tabs, .watching #vmini-slot { display: none; }
+.screen.watch-screen .topbar { display: none; }
+.screen.watch-screen .body { padding-top: calc(var(--sat) + 56.25vw) !important; }
+.screen.watch-screen { padding-bottom: calc(var(--sab) + 24px); }
+.wtopbar { position: fixed; top: 0; left: 0; right: 0; z-index: 3; height: var(--sat); background: #000; }
+.wposter { position: fixed; top: var(--sat); left: 0; z-index: 3; width: 100%; aspect-ratio: 16 / 9; background: #000; }
+.wposter img, .wposter .noimg { width: 100%; height: 100%; object-fit: cover; opacity: .85; }
+.wposter .vplay { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.wtitle { margin: 12px 14px 4px; font: 800 20px/1.2 var(--disp); letter-spacing: .01em; }
+.wmeta { display: block; margin: 0 14px 12px; color: var(--sub); font-size: 13px; text-align: left; }
+.wmeta b { color: var(--text); }
+.wchannel { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 2px 14px 12px; }
+.wchannel-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.wchannel-main .vav { width: 38px; height: 38px; flex: none; }
+.wchannel-main b { font-size: 15.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wchannel-main small { color: var(--sub); font-size: 12.5px; flex: none; }
+.wsub, .ch-sub { padding: 10px 17px; background: var(--text); color: var(--bg); font: 800 14px var(--sys); clip-path: var(--cut-s); flex: none; }
+.wsub.on, .ch-sub.on { background: var(--panel-2); color: var(--text); }
+.wactions { display: flex; gap: 8px; overflow-x: auto; padding: 0 14px 14px; scrollbar-width: none; }
+.wactions::-webkit-scrollbar { display: none; }
+.wactions > button, .wlike { display: flex; align-items: center; gap: 6px; flex: none; height: 36px; padding: 0 13px; background: var(--panel-2); font: 700 13px var(--sys); clip-path: var(--cut-s); }
+.wactions svg { width: 19px; height: 19px; }
+.wlike { padding: 0; }
+.wlike button { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; }
+.wlike i { width: 1px; height: 20px; background: var(--line); }
+.wauto.on svg { color: var(--accent); }
+.wcomments { display: block; width: calc(100% - 28px); margin: 0 14px 16px; padding: 12px 13px; background: var(--panel-2); text-align: left; clip-path: var(--cut-s); }
+.wcomments > span:first-child { display: flex; gap: 8px; align-items: baseline; }
+.wcomments b { font-size: 15px; }
+.wcomments small { color: var(--sub); font-size: 13px; }
+.wcomment-first { display: flex; align-items: center; gap: 9px; margin-top: 9px; color: var(--sub); font-size: 13px; }
+.wcomment-first .vav { width: 24px; height: 24px; flex: none; font-size: 11px; }
+.wcomment-first > span:last-child { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--text); }
+.wnext { border-top: 1px solid var(--line); padding-top: 12px; }
+/* the panel under the video (comments, description, a channel's about) */
+#vpanel { position: fixed; left: 0; right: 0; bottom: 0; top: 22%; z-index: 7; display: flex; flex-direction: column; background: var(--bg); border-top: 1px solid var(--line); transform: translateY(105%); transition: transform .25s cubic-bezier(.2, .8, .2, 1); }
+.watching #vpanel { top: calc(var(--sat) + 56.25vw); }
+#vpanel.open { transform: none; }
+.vpanel-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 8px 10px 16px; border-bottom: 1px solid var(--line); }
+.vpanel-head b { font: 800 20px var(--disp); text-transform: uppercase; letter-spacing: .04em; }
+.vpanel-head button { width: 44px; height: 44px; font-size: 28px; line-height: 1; }
+.vpanel-body { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 4px 16px calc(var(--sab) + 20px); }
+.vcomment-foot { display: flex; align-items: center; gap: 6px; color: var(--sub); font-size: 12.5px; }
+.vcomment-foot svg { width: 15px; height: 15px; }
+.vcomment-foot em { margin-left: 10px; color: var(--accent); font-style: normal; font-weight: 700; }
+.vcreator { padding: 0 5px; background: var(--panel-2); color: var(--text); font-size: 11px; }
+.vlinkout, .vstamp { display: inline; padding: 0; color: var(--accent); font: inherit; word-break: break-all; text-align: left; }
+.vdesc-title { margin: 14px 0 12px; font: 800 19px/1.25 var(--disp); }
+.vdesc-stats { display: flex; justify-content: space-around; padding: 8px 0 14px; border-bottom: 1px solid var(--line); text-align: center; color: var(--sub); font-size: 12px; }
+.vdesc-stats b { display: block; color: var(--text); font-size: 16px; }
+.vdesc-text { margin: 14px 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; }
+.vdesc-channel { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); width: 100%; text-align: left; }
+.vdesc-channel .vav { width: 44px; height: 44px; }
+.vdesc-channel b, .vdesc-channel small { display: block; }
+.vdesc-channel small { color: var(--sub); }
+/* a channel */
+.ch-banner { margin: 6px 14px 0; aspect-ratio: 16 / 4.2; background: var(--panel-2) center / cover; clip-path: var(--cut); }
+.ch-head { display: flex; align-items: center; gap: 16px; padding: 16px 14px 8px; }
+.ch-head .vav { width: 84px; height: 84px; flex: none; font-size: 34px; }
+.ch-head h1 { margin: 0 0 4px; font: 800 26px/1.1 var(--disp); overflow-wrap: anywhere; }
+.ch-head p { margin: 2px 0 0; color: var(--sub); font-size: 13.5px; }
+.ch-about { display: block; width: 100%; padding: 2px 14px 4px; color: var(--sub); font-size: 13.5px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-about b { color: var(--text); }
+.ch-sub { display: flex; align-items: center; justify-content: center; gap: 6px; width: calc(100% - 28px); margin: 10px 14px 6px; padding: 13px; font-size: 15px; }
+.ch-sub svg { width: 18px; height: 18px; }
+.ch-tabs { display: flex; gap: 28px; padding: 0 14px; border-bottom: 1px solid var(--line); }
+.ch-tabs button { position: relative; padding: 13px 0 11px; color: var(--sub); font: 700 16px var(--sys); }
+.ch-tabs button.on { color: var(--text); }
+.ch-tabs button.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: var(--accent); }
+.ch-sorts { display: flex; gap: 8px; padding: 12px 14px 6px; }
+.ch-sorts button { padding: 8px 15px; background: var(--panel-2); font: 700 14px var(--sys); clip-path: var(--cut-s); }
+.ch-sorts button.on { background: var(--text); color: var(--bg); }
+.ch-playlist { display: grid; grid-template-columns: 46% 1fr; gap: 12px; align-items: start; width: 100%; padding: 8px 14px; text-align: left; }
+.ch-pl-art { position: relative; display: block; aspect-ratio: 16 / 9; background: var(--panel-2); clip-path: var(--cut-s); }
+.ch-pl-art img, .ch-pl-art .noimg { width: 100%; height: 100%; object-fit: cover; }
+.ch-pl-art em { position: absolute; right: 6px; bottom: 6px; display: flex; align-items: center; gap: 4px; padding: 2px 6px; background: rgba(0, 0, 0, .8); color: #fff; font: 700 12px var(--mono); font-style: normal; }
+.ch-pl-art em svg { width: 14px; height: 14px; }
+.ch-post { padding: 14px; border-bottom: 1px solid var(--line); }
+.ch-post-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.ch-post-head .vav { width: 36px; height: 36px; }
+.ch-post-head b, .ch-post-head small { display: block; }
+.ch-post-head small { color: var(--sub); font-size: 12.5px; }
+.ch-post p { margin: 0 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14.5px; line-height: 1.45; }
+.ch-post-img img { width: 100%; max-height: 420px; object-fit: cover; margin-bottom: 10px; clip-path: var(--cut-s); }
+.ch-post .vrow { padding-left: 0; }
+.pl-head { padding: 6px 14px 10px; }
+.pl-head img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; clip-path: var(--cut); }
+.pl-head h1 { margin: 12px 0 2px; font: 800 24px/1.1 var(--disp); }
+.pl-head .hint { margin: 0; }
+.pl-head .ch-sub { width: 100%; margin: 12px 0 0; }
+.screen.watch-screen .watch { margin-top: 0; }

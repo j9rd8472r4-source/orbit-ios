@@ -108,6 +108,14 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                   let s = body["url"] as? String, let url = URL(string: s), url.scheme == "https" else { break }
             let info = VideoPlayer.Info(id: id, title: v["title"] as? String ?? "", channel: v["channel"] as? String ?? "", art: (v["art"] as? String).flatMap { URL(string: $0) })
             video.play(info, url: url, start: (body["start"] as? NSNumber)?.doubleValue ?? 0, live: body["live"] as? Bool ?? false)
+        // Where the video goes (Web/video.js): "watch" (top of its page), "mini" (the bar above the tabs) or "hidden",
+        // with the page's rectangle for it in points.
+        case "videoLayout":
+            let mode = VideoPlayer.Mode(rawValue: body["mode"] as? String ?? "") ?? .hidden
+            let n = { (k: String) -> CGFloat in CGFloat((body[k] as? NSNumber)?.doubleValue ?? 0) }
+            video.setLayout(mode, rect: CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h")))
+        case "videoClose": video.close()
+        case "videoSeek": if let s = (body["seconds"] as? NSNumber)?.doubleValue { video.remote(.seek(s)) }
         case "shuffle": player.toggleShuffle()
         case "repeat": player.cycleRepeat()
         #if SIGNAL

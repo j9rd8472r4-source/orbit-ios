@@ -110,7 +110,26 @@
     return { id: l.contentId, title: (m.title || {}).content || '', channel: rows.length > 1 ? rows[0][0] || '' : '', channelId: ch || null, channelArt: avatar(m.image),
       art: frame(l.contentId), duration: dur ?? null, views: flat.find(t => /views?$|watching|^[\d.,]+[KMB]?$/.test(t)) || '', ago: flat.find(t => /ago$|^Streamed|^Premiere/.test(t)) || '', live: badge.some(b => /LIVE/i.test(b)) };
   }
-  const videosIn = j => all(j, 'videoRenderer').map(fromRenderer).concat(all(j, 'lockupViewModel').map(fromLockup)).filter(Boolean);
+  const videosIn = j => all(j, 'videoRenderer').concat(all(j, 'playlistVideoRenderer')).map(fromRenderer).concat(all(j, 'lockupViewModel').map(fromLockup)).filter(Boolean);
+  // The "load more" token at the end of a list (Up next, comments): YouTube's continuation.
+  const moreToken = j => all(j, 'continuationItemRenderer').map(c => (all(c, 'continuationCommand')[0] || {}).token).filter(Boolean).pop() || null;
+  // Comments in YouTube's current format (entity payloads), newest page first.
+  const commentsIn = j => all(j, 'commentEntityPayload').map(p => {
+    const pr = p.properties || {}, a = p.author || {}, t = p.toolbar || {};
+    return { id: pr.commentId || '', author: a.displayName || '', art: /^https:/.test(a.avatarThumbnailUrl || '') ? a.avatarThumbnailUrl : null, body: ((pr.content || {}).content || '').slice(0, 4000),
+      ago: pr.publishedTime || '', likes: t.likeCountNotliked || '', replies: +(t.replyCount || 0) || 0, creator: !!a.isCreator };
+  }).filter(c => c.body);
+  // A channel's playlist tile and community post.
+  const playlistOf = l => {
+    if (!l || l.contentType !== 'LOCKUP_CONTENT_TYPE_PLAYLIST' || !/^[A-Za-z0-9_-]{10,80}$/.test(l.contentId || '')) return null;
+    const src = (all(l.contentImage || {}, 'sources')[0] || []).slice(-1)[0];
+    return { id: l.contentId, title: (((l.metadata || {}).lockupMetadataViewModel || {}).title || {}).content || '', count: all(l.contentImage || {}, 'thumbnailBadgeViewModel').map(b => b.text).find(Boolean) || '', art: src && /^https:/.test(src.url) ? src.url : null };
+  };
+  const postOf = p => {
+    const imgs = all(p.backstageAttachment || {}, 'thumbnails').map(l => (l || []).slice(-1)[0]).filter(x => x && /^https:/.test(x.url)).map(x => x.url);
+    const v = all(p.backstageAttachment || {}, 'videoRenderer').map(fromRenderer).find(Boolean) || null;
+    return { id: p.postId || '', author: text(p.authorText), art: avatar(p.authorThumbnail), ago: text(p.publishedTimeText), body: text(p.contentText).slice(0, 4000), likes: text(p.voteCount), image: v ? null : imgs[0] || null, video: v };
+  };
   // Signed-in browse answers use the same video renderers, plus playlist and guide entries.
   const signedVideos = j => uniq(videosIn(j));
   const signedChannels = j => uniq(all(j, 'guideEntryRenderer').concat(all(j, 'channelRenderer'), all(j, 'gridChannelRenderer')).map(c => {
@@ -280,21 +299,32 @@
         const o = (sec.owner || {}).videoOwnerRenderer || {}, chId = (all(o, 'browseEndpoint')[0] || {}).browseId || null;
         const vc = all(p, 'videoViewCountRenderer')[0] || {}, side = all(j, 'secondaryResults')[0] || {};
         const related = uniq(videosIn(side).filter(v => v.id !== id));
+        const teaser = all(j, 'commentsEntryPointTeaserRenderer')[0] || {};
+        const likes = all(all(j, 'segmentedLikeDislikeButtonViewModel')[0] || {}, 'likeButtonViewModel').map(b => all(b, 'title')[0]).find(t => typeof t === 'string') || '';
         return {
-          id, title: text(p.title), views: text(vc.viewCount) || text(vc.shortViewCount), date: text(p.dateText), ago: text(p.relativeDateText),
+          id, title: text(p.title), views: text(vc.viewCount) || text(vc.shortViewCount), shortViews: text(vc.shortViewCount), date: text(p.dateText), ago: text(p.relativeDateText),
           channel: text(o.title), channelId: CHANNEL_ID.test(chId || '') ? chId : null, channelArt: avatar(o.thumbnail), subs: text(o.subscriberCountText),
-          description: ((sec.attributedDescription || {}).content || '').slice(0, 5000), art: frame(id), related,
+          description: ((sec.attributedDescription || {}).content || '').slice(0, 5000), art: frame(id), related, relatedMore: moreToken(side), likes,
           commentsCount: text((all(j, 'commentsEntryPointHeaderRenderer')[0] || {}).commentCount),
+          topComment: text(teaser.teaserContent) ? { body: text(teaser.teaserContent).slice(0, 300), art: avatar(teaser.teaserAvatar) } : null,
         };
       },
-      async vcomments(id) {
-        if (!VIDEO_ID.test(id)) throw new Error('bad id');
-        const j = await vapi('next', { videoId: id });
-        const comments = all(j, 'commentRenderer').map(c => ({
-          id: c.commentId || '', author: text(c.authorText), body: text(c.contentText),
-          likes: text(c.voteCount), ago: text(c.publishedTimeText), art: avatar(c.authorThumbnail),
-        })).filter(c => c.body).slice(0, 40);
-        return { comments, count: text((all(j, 'commentsEntryPointHeaderRenderer')[0] || {}).commentCount) };
+      // More of Up next (YouTube's list is endless): the videos after `token`, and the next token.
+      async vrelated(token) {
+        const j = await vapi('next', { continuation: String(token) });
+        return { videos: uniq(videosIn(j)), more: moreToken(j) };
+      },
+      // Comments: the first page for a video, or the page after `token`.
+      async vcomments(id, token) {
+        if (!token) {
+          if (!VIDEO_ID.test(id)) throw new Error('bad id');
+          const w = await vapi('next', { videoId: id });
+          const sec = all(w, 'itemSectionRenderer').find(s => s.sectionIdentifier === 'comment-item-section');
+          token = sec && (all(sec, 'continuationCommand')[0] || {}).token;
+          if (!token) return { comments: [], count: '', more: null, off: true };   // comments turned off
+        }
+        const j = await vapi('next', { continuation: String(token) });
+        return { comments: commentsIn(j), count: text((all(j, 'commentsHeaderRenderer')[0] || {}).countText), more: moreToken(j) };
       },
       // A channel: its header and latest videos.
       async vchannel(id) {
@@ -305,7 +335,31 @@
         const name = ((all(h.title || {}, 'text')[0]) || {}).content || ((all(j, 'channelMetadataRenderer')[0]) || {}).title || '';
         const banner = (all(h.banner || {}, 'sources')[0] || []).slice(-1)[0];
         const videos = uniq(videosIn(j)).map(v => ({ ...v, channel: v.channel || name, channelId: id }));
-        return { id, name, art: avatar(h.image), banner: banner && /^https:/.test(banner.url) ? banner.url : null, handle: parts.find(t => t.startsWith('@')) || '', subs: parts.find(t => /subscriber/.test(t)) || '', count: parts.find(t => /videos?$/.test(t)) || '', videos };
+        // Latest / Popular / Oldest: each chip carries the token for its order
+        const sorts = Object.fromEntries(all(j, 'chipViewModel').map(c => [c.text, (all(c, 'continuationCommand')[0] || {}).token]).filter(([t, tok]) => /^(Latest|Popular|Oldest)$/.test(t) && tok));
+        const about = ((all(h, 'descriptionPreviewViewModel')[0] || {}).description || {}).content || '';
+        return { id, name, art: avatar(h.image), banner: banner && /^https:/.test(banner.url) ? banner.url : null, handle: parts.find(t => t.startsWith('@')) || '', subs: parts.find(t => /subscriber/.test(t)) || '', count: parts.find(t => /videos?$/.test(t)) || '', about: about.slice(0, 1000), videos, sorts };
+      },
+      // A channel's videos in another order (a token from vchannel's sorts).
+      async vchannelSorted(id, token) {
+        const j = await vapi('browse', { continuation: String(token) });
+        return uniq(videosIn(j)).map(v => ({ ...v, channelId: id }));
+      },
+      async vchannelPlaylists(id) {
+        if (!CHANNEL_ID.test(id)) throw new Error('bad id');
+        return uniq(all(await vapi('browse', { browseId: id, params: 'EglwbGF5bGlzdHPyBgQKAkIA' }), 'lockupViewModel').map(playlistOf));
+      },
+      async vchannelPosts(id) {
+        if (!CHANNEL_ID.test(id)) throw new Error('bad id');
+        return all(await vapi('browse', { browseId: id, params: 'Egljb21tdW5pdHnyBgQKAkoA' }), 'backstagePostRenderer').map(postOf).filter(p => p.body || p.image || p.video).slice(0, 30);
+      },
+      // A public playlist's videos.
+      async vplaylist(id) {
+        id = String(id).replace(/^VL/, '');
+        if (!/^[A-Za-z0-9_-]{10,80}$/.test(id)) throw new Error('bad id');
+        const j = await vapi('browse', { browseId: `VL${id}` });
+        const h = all(j, 'pageHeaderViewModel')[0] || {};
+        return { id, title: ((all(h.title || {}, 'content')[0]) || '') || text((all(j, 'playlistHeaderRenderer')[0] || {}).title), videos: uniq(videosIn(j)) };
       },
       // A channel's newest uploads from its public feed (cheap: subscriptions are built from these). Shorts left out.
       async vfeed(id) {
@@ -325,6 +379,6 @@
     return yt;
   }
 
-  const out = { createYT, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { byline, secs, thumb, fromRenderer, fromLockup, parseFeed } };
+  const out = { createYT, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitYT = out;
 })(typeof window !== 'undefined' ? window : globalThis);
