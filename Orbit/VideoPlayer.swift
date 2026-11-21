@@ -401,10 +401,19 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         layout(animated: true)
     }
 
+    // Back from the small window: the video returns full screen, and the small window flies straight into it. The
+    // watch page opens quietly behind it, so leaving full screen lands on the right page.
     func pictureInPictureController(_ c: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler done: @escaping (Bool) -> Void) {
         restoring = true
-        report("expand")   // back to its watch page
-        done(true)
+        report("expand")   // the page opens the watch page underneath
+        pipOn = false
+        mode = .watch
+        setFullScreen(true)
+        // iOS animates the small window into the player's place: wait until that place is the whole screen
+        DispatchQueue.main.asyncAfter(deadline: .now() + (isPad ? 0.05 : 0.45)) {
+            self.layout(animated: false)
+            done(true)
+        }
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) {
