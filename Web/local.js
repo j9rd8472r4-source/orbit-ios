@@ -351,7 +351,7 @@
       const w = { v: { ...(old ? old.v : {}), ...v }, at: Date.now(), pos: old ? old.pos : 0, dur: s.duration || (old && old.dur) || v.duration || 0 };
       D.watched = [w, ...D.watched.filter(x => x.v.id !== v.id)].slice(0, 500);
       save();
-      return { url: s.url, start: s.live ? 0 : resumeAt(old), live: s.live, duration: w.dur };
+      return { url: s.url, start: s.live ? 0 : resumeAt(old), live: s.live, duration: w.dur, storyboard: s.storyboard || null };
     },
     // The likeliest next taps' streams, fetched ahead so they start at once (a few at a time).
     vPrefetch(ids) { (ids || []).slice(0, 4).forEach((id, i) => setTimeout(() => videoStream(String(id)).catch(() => {}), i * 300)); return null; },

@@ -141,6 +141,17 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 return VideoPlayer.Replayed(from: from, to: to, at: at, label: String((m["label"] as? String ?? "Most replayed").prefix(40)))
             }
             video.setHeat(id, heat, Array(marks))
+        // Scrub previews (Web/video.js, from YouTube's storyboard): the sprite sheets and how frames sit in them.
+        case "videoStoryboard":
+            guard let id = body["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { break }
+            let urls = (body["urls"] as? [String] ?? []).prefix(80).compactMap { s -> URL? in
+                guard s.hasPrefix("https://i.ytimg.com/") else { return nil }
+                return URL(string: s)
+            }
+            let n = { (k: String) in (body[k] as? NSNumber)?.intValue ?? 0 }
+            guard !urls.isEmpty, n("w") > 0, n("h") > 0, n("count") > 0, n("cols") > 0, n("rows") > 0 else { break }
+            video.setStoryboard(id, VideoPlayer.Storyboard(urls: Array(urls), w: n("w"), h: n("h"), count: n("count"), cols: n("cols"), rows: n("rows"),
+                                                           interval: (body["interval"] as? NSNumber)?.doubleValue ?? 0))
         case "videoHold": video.hold(body["on"] as? Bool ?? false)
         case "haptic": UIImpactFeedbackGenerator(style: body["style"] as? String == "medium" ? .medium : .light).impactOccurred()
         // "More videos" in full screen (Web/video.js sendMoreVideos): checked here, then shown over the video.

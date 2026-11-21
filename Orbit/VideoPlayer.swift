@@ -117,6 +117,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         artwork = nil
         pendingStart = live ? 0 : start
         view.setTitle(info.title, channel: info.channel)
+        view.showPreview(nil)
         view.setChapters(chaptersFor.id == info.id ? chaptersFor.list : [])
         view.setHeat(heatFor.id == info.id ? heatFor.heat : [], heatFor.id == info.id ? heatFor.marks : [])
         let item = AVPlayerItem(url: url)
@@ -282,7 +283,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             let resume = scrubbing ? scrubWasPlaying : playing
             scrubbing = false; chaseTarget = nil
             av.seek(to: CMTime(seconds: s, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-                DispatchQueue.main.async { if resume { self?.av.play() } }
+                DispatchQueue.main.async { self?.view.showPreview(nil); if resume { self?.av.play() } }   // the real frame replaces the preview
             }
         case .hold(let on): hold(on)
         case .dragProgress(let p): report("drag", extra: ["p": p])   // the page shows what's underneath as you pull
@@ -350,8 +351,36 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     private var chaseTarget: Double?
     private func scrub(to s: Double) {
         if !scrubbing { scrubbing = true; scrubWasPlaying = playing; av.pause() }
+        // Like YouTube: the storyboard frame for that moment, over the whole video, at once (no seeking while you drag;
+        // one exact seek when you let go). Without a storyboard (yet), the old way: seeks that chase the finger.
+        if let frame = storyboardFrame(at: s) { view.showPreview(frame); return }
         chaseTarget = s
         if !chasing { chase() }
+    }
+
+    // YouTube's storyboard: fetched as soon as the video starts (a few small sprite sheets), cut into frames on demand.
+    struct Storyboard { let urls: [URL]; let w: Int; let h: Int; let count: Int; let cols: Int; let rows: Int; let interval: Double }
+    private var board: (id: String, sb: Storyboard, sheets: [Int: CGImage]) = ("", Storyboard(urls: [], w: 0, h: 0, count: 0, cols: 0, rows: 0, interval: 0), [:])
+    func setStoryboard(_ id: String, _ sb: Storyboard) {
+        guard board.id != id else { return }
+        board = (id, sb, [:])
+        for (i, url) in sb.urls.enumerated() {
+            URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+                guard let data, let image = UIImage(data: data)?.cgImage else { return }
+                DispatchQueue.main.async { if self?.board.id == id { self?.board.sheets[i] = image } }
+            }.resume()
+        }
+    }
+    private func storyboardFrame(at t: Double) -> UIImage? {
+        let sb = board.sb
+        guard board.id == info?.id, duration > 0, sb.count > 0 else { return nil }
+        let i = max(0, min(sb.count - 1, sb.interval > 0 ? Int(t * 1000 / sb.interval) : Int(t / duration * Double(sb.count))))
+        let per = sb.cols * sb.rows, k = i % per
+        guard let sheet = board.sheets[i / per] else { return nil }
+        // the sheet's real size decides each frame's (YouTube scales some sheets)
+        let fw = CGFloat(sheet.width) / CGFloat(sb.cols), fh = CGFloat(sheet.height) / CGFloat(sb.rows)
+        guard let frame = sheet.cropping(to: CGRect(x: CGFloat(k % sb.cols) * fw, y: CGFloat(k / sb.cols) * fh, width: fw, height: fh).integral) else { return nil }
+        return UIImage(cgImage: frame)
     }
     private func chase() {
         guard scrubbing, let t = chaseTarget else { chasing = false; return }
@@ -617,6 +646,8 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     private let moreVideos = CutButton(type: .system)
     private let line = UIView(), lineFill = UIView()   // the mini bar's thin progress line
     private let pipNote = UIStackView()                // in picture in picture: the mark left in the video's box
+    private let preview = UIImageView()                // while scrubbing: YouTube's storyboard frame, over the whole video
+    private var lastDuration: Double = 0
     private let speedBadge = UILabel()                 // "2×" while you hold the video
     private lazy var holdPress = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
     private var skipTotal: Double = 0, skipDir: Double = 0, skipAt = Date.distantPast   // double-tap skips in a row add up
@@ -641,6 +672,8 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         surface.playerLayer.videoGravity = .resizeAspect
         poster.contentMode = .scaleAspectFit
         addSubview(poster); addSubview(surface)
+        preview.contentMode = .scaleAspectFit; preview.backgroundColor = .black; preview.isHidden = true
+        addSubview(preview)
         shade.colors = [UIColor.black.withAlphaComponent(0.6).cgColor, UIColor.black.withAlphaComponent(0.25).cgColor, UIColor.black.withAlphaComponent(0.25).cgColor, UIColor.black.withAlphaComponent(0.7).cgColor]
         shade.locations = [0, 0.3, 0.6, 1]
         chrome.layer.addSublayer(shade)
@@ -702,7 +735,12 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         tap(fullButton, .fullScreen, true); tap(autoplay, .autoplay, true); tap(moreVideos, .upNext, false); tap(miniPlay, .toggle, false); tap(miniClose, .close, false)
         for (b, a) in actionButtons { tap(b, a, true) }
         scrubber.onSeek = { [weak self] s in self?.onAction?(.seekTo(s)); self?.keepShowing() }
-        scrubber.onScrub = { [weak self] s in self?.onAction?(.scrub(s)); self?.keepShowing() }
+        scrubber.onScrub = { [weak self] s in
+            guard let self else { return }
+            self.onAction?(.scrub(s)); self.keepShowing()
+            // the time where you're dragging to (the video itself waits for you to let go)
+            if self.lastDuration > 0 { self.timePill.setTitle("\(Self.clock(s)) / \(Self.clock(self.lastDuration))", for: .normal); self.setNeedsLayout() }
+        }
         for (v, label) in [(minimise, "Minimise"), (gear, "Settings"), (prev, "Previous"), (playPause, "Play or pause"), (nextButton, "Next video"), (fullButton, "Full screen"),
                            (autoplay, "Autoplay"), (moreVideos, "More videos"), (miniPlay, "Play or pause"), (miniClose, "Close video")] as [(UIView, String)] { v.accessibilityLabel = label }
         for ((b, _), label) in zip(actionButtons, ["Like", "Dislike", "Comments", "Save", "Share", "More"]) { b.accessibilityLabel = label }
@@ -735,10 +773,17 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         autoplay.accessibilityValue = on ? "On" : "Off"
     }
 
+    // Scrub preview: a storyboard frame filling the video (nil hides it).
+    func showPreview(_ image: UIImage?) {
+        preview.image = image
+        preview.isHidden = image == nil
+    }
+
     func update(position: Double, duration: Double, playing: Bool, buffering: Bool) {
         self.playing = playing
+        lastDuration = duration
         progress = duration > 0 ? min(1, position / duration) : 0
-        timePill.setTitle(duration > 0 ? "\(Self.clock(position)) / \(Self.clock(duration))" : "LIVE", for: .normal)
+        if preview.isHidden { timePill.setTitle(duration > 0 ? "\(Self.clock(position)) / \(Self.clock(duration))" : "LIVE", for: .normal) }   // while scrubbing it shows the drag target
         scrubber.set(position: position, duration: duration)
         if let now = chapters.last(where: { $0.1 <= position + 0.5 }) {
             let title = "\(now.0)  ›"
@@ -1014,6 +1059,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             surface.frame = b; poster.frame = b
             layer.cornerRadius = 0
         }
+        preview.frame = surface.frame
         // a Short fills its screen; shrunk above its comments it shows whole (letterboxed), like YouTube
         if style == .short {
             let small = b.height < (window?.bounds.height ?? .infinity) * 0.6
@@ -1118,8 +1164,12 @@ final class Scrubber: UIView {
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    // after you let go, the dot stays where you put it until the player gets there (no flick back to the old spot)
+    private var heldAt: Double = 0, heldUntil = Date.distantPast
+    private func hold(at t: Double) { heldAt = t; heldUntil = Date().addingTimeInterval(1.5) }
     func set(position: Double, duration: Double) {
         self.duration = duration
+        if Date() < heldUntil, abs(position - heldAt) > 1 { return }
         if !dragging { self.position = position; setNeedsLayout() }
         accessibilityValue = VideoView.clock(position)
     }
@@ -1189,12 +1239,16 @@ final class Scrubber: UIView {
         return super.gestureRecognizerShouldBegin(g)
     }
 
+    // Dragging, like YouTube: from wherever you grab the bar, the position moves by how far you drag (it never jumps
+    // to your finger), so a drag anywhere along it nudges from where you are now. A tap still jumps (tap(_:)).
+    private var panFrom: Double = 0
     @objc private func pan(_ g: UIPanGestureRecognizer) {
         guard duration > 0 else { return }
-        position = value(at: g.location(in: self).x)
+        if g.state == .began { panFrom = position }
+        position = max(0, min(duration, panFrom + Double(g.translation(in: self).x / max(1, bounds.width)) * duration))
         switch g.state {
         case .began, .changed: dragging = true; onScrub?(position)
-        default: dragging = false; onSeek?(position)
+        default: dragging = false; hold(at: position); onSeek?(position)
         }
         setNeedsLayout()
     }
@@ -1202,7 +1256,7 @@ final class Scrubber: UIView {
     @objc private func tap(_ g: UITapGestureRecognizer) {
         guard duration > 0, showDot else { return }   // controls hidden: a tap there just shows them
         position = value(at: g.location(in: self).x)
-        onSeek?(position)
+        hold(at: position); onSeek?(position)
         setNeedsLayout()
     }
 

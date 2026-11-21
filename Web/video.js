@@ -325,6 +325,8 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false } 
   try {
     const r = await call('vPlay', v);
     if (VS && VS.v.id === v.id) send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel, art: (v.art || '').split('#')[0] }, url: r.url, start: r.start, live: r.live, autoplay: vAutoOn });
+      // scrub previews (YouTube's storyboard frames): the app fetches the sheets now, so dragging shows frames at once
+      if (VS && VS.v.id === v.id && r.storyboard) send('videoStoryboard', { id: v.id, ...r.storyboard });
   } catch (e) { toast(e.message); }
 }
 // Next: the playlist's next video, else the first Up next suggestion you haven't finished.

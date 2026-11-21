@@ -161,6 +161,21 @@
     }
     return out.length >= 3 && out[0].start === 0 ? out.slice(0, 100) : [];
   }
+  // Scrub previews, as YouTube shows them: the video's storyboard, sprite sheets of small frames (player answer
+  // storyboards.playerStoryboardSpecRenderer.spec = "base|level0|level1|…", each level "w#h#count#cols#rows#ms#name#sigh").
+  // The sharpest level is kept: { urls (one per sheet), w, h, count, cols, rows, interval (ms per frame; 0 = spread evenly) }.
+  function storyboardOf(j) {
+    const spec = (((j || {}).storyboards || {}).playerStoryboardSpecRenderer || {}).spec;
+    if (typeof spec !== 'string') return null;
+    const parts = spec.split('|'), base = parts[0], lv = parts.length - 1;
+    if (lv < 1 || !/^https:\/\/i\.ytimg\.com\//.test(base)) return null;
+    const s = parts[lv].split('#');
+    const [w, h, count, cols, rows, interval] = s.slice(0, 6).map(Number);
+    if (!(w > 0 && h > 0 && count > 0 && cols > 0 && rows > 0)) return null;
+    const sheets = Math.min(80, Math.ceil(count / (cols * rows)));
+    const urls = Array.from({ length: sheets }, (_, i) => base.replace('$L', String(lv - 1)).replace('$N', s[6] || '').replace('$M', String(i)) + (s[7] ? `&sigh=${encodeURIComponent(s[7])}` : ''));
+    return { urls, w, h, count, cols, rows, interval: interval > 0 ? interval : 0 };
+  }
   // "Most replayed": YouTube's heatmap (frameworkUpdates … macroMarkersListEntity, MARKER_TYPE_HEATMAP), evenly spaced
   // intensities 0..1 across the video, and the moments it labels "Most replayed" ({ from, to, at } in seconds: the
   // label shows while the scrub position is between from and to, pointing at `at`).
@@ -452,12 +467,12 @@
         const j = await player(id, "This video can't play"), sd = j.streamingData || {}, d = j.videoDetails || {};
         if (!/^https:\/\//.test(sd.hlsManifestUrl || '')) throw new Error('No playable stream for this video.');
         const expire = +(/\/expire\/(\d+)/.exec(sd.hlsManifestUrl) || [])[1] || Math.floor(Date.now() / 1000) + 3600;
-        return { url: sd.hlsManifestUrl, expire, duration: +d.lengthSeconds || null, live: !!d.isLive };
+        return { url: sd.hlsManifestUrl, expire, duration: +d.lengthSeconds || null, live: !!d.isLive, storyboard: storyboardOf(j) };
       },
     };
     return yt;
   }
 
-  const out = { createYT, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { descChapters, heatmapOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
+  const out = { createYT, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitYT = out;
 })(typeof window !== 'undefined' ? window : globalThis);
