@@ -419,7 +419,20 @@ h1.vq { margin: 4px 16px 14px; }
 
 /* Signal shares YouTube's five-position navigation while keeping its own visual style. */
 .video-only .screen { padding-bottom: calc(var(--sab) + 82px); }
+.video-only #player:not(.open) { pointer-events: none; }
 .video-only #tabs [data-tab="create"] svg { width: 29px; height: 29px; border: 2px solid currentColor; border-radius: 50%; padding: 2px; }
+.video-only .vtopics { padding: 4px 12px 12px; }
+.video-only .vtopics .chip { padding: 8px 13px; font-size: 13px; }
+.video-only .vfeed > .vcard { margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+.vshorts-rail { margin: 14px 0 20px; padding: 10px 0 14px; border-block: 1px solid var(--line); }
+.vshorts-head { display: flex; justify-content: space-between; align-items: center; padding: 0 16px 10px; }
+.vshorts-head b { display: flex; align-items: center; gap: 7px; color: var(--accent); font: 800 22px var(--disp); text-transform: uppercase; }
+.vshorts-head button { display: flex; align-items: center; gap: 5px; color: var(--sub); font: 700 12px var(--mono); text-transform: uppercase; }
+.vshorts-head button svg { width: 14px; transform: rotate(180deg); }
+.vshorts-scroll { display: flex; gap: 8px; overflow-x: auto; padding: 0 16px; scroll-snap-type: x proximity; scrollbar-width: none; }
+.vshort-tile { position: relative; flex: 0 0 39%; height: 245px; overflow: hidden; background: var(--panel-2); clip-path: var(--cut-s); scroll-snap-align: start; }
+.vshort-tile img, .vshort-tile .noimg { width: 100%; height: 100%; object-fit: cover; }
+.vshort-tile span { position: absolute; inset: auto 0 0; padding: 26px 8px 9px; background: linear-gradient(transparent, #000c); color: #fff; font-size: 12px; font-weight: 700; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .vtop { display: flex; justify-content: space-between; align-items: center; padding: 0 16px 10px; }
 .vtop b { font: 800 24px/1 var(--disp); letter-spacing: .04em; text-transform: uppercase; }
 .vtop button { width: 42px; height: 42px; display: grid; place-items: center; }

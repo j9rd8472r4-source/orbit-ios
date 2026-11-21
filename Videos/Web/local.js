@@ -326,10 +326,12 @@
     vHomeCached: () => { if (signal()) return null; const h = (cacheGet('vHome') || {}).data; return h ? { ...h, ...liveParts() } : null; },
     async vHomeRefresh(force) {
       if (await account()) {
-        const [home, subscriptions, channels] = await Promise.all([
-          signedPage('FEwhat_to_watch').catch(() => null), signedPage('FEsubscriptions').catch(() => null), calls.subs().catch(() => []),
+        const [home, subscriptions, channels, shorts] = await Promise.all([
+          signedPage('FEwhat_to_watch').catch(() => null), signedPage('FEsubscriptions').catch(() => null),
+          calls.subs().catch(() => []), signedPage('FEshorts').catch(() => null),
         ]);
-        if (home) return { resume: liveParts().resume, subs: channels, latest: subscriptions?.videos || [], forYou: home.videos };
+        if (home) return { resume: liveParts().resume, subs: channels, latest: subscriptions?.videos || [], forYou: home.videos,
+          shorts: home.shorts.length ? home.shorts : shorts?.shorts || [] };
       }
       const c = cacheGet('vHome');
       if (!force && c && Date.now() - c.at < 10 * 60e3) return { ...c.data, ...liveParts() };

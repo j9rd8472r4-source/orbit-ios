@@ -68,14 +68,16 @@ async function refreshBars() {
 // ---------------------------------------------------------------- screens
 function VideoScreen(body) {
   const header = window.VIDEO_ONLY
-    ? `<div class="vtop"><b>Signal</b><span class="head-btns"><button data-vrefresh aria-label="Refresh">${icon('refresh')}</button><button data-vsearch aria-label="Search">${icon('search')}</button><button data-tab="vyou" aria-label="You">${icon('clock')}</button></span></div>`
+    ? `<div class="vtop"><b>Signal</b><span class="head-btns"><button data-go="vnotifications" aria-label="Notifications">${icon('bell')}</button><button data-vsearch aria-label="Search">${icon('search')}</button><button data-tab="vyou" aria-label="You">${icon('person')}</button></span></div>`
     : `<div class="head"><div><small class="kicker">No ads · PiP · background</small><h1 class="big">Video</h1></div>
       <div class="head-btns"><button class="icon-btn" data-go="vhistory" aria-label="History">${icon('clock')}</button><button class="icon-btn" data-vrefresh aria-label="Refresh">${icon('refresh')}</button></div></div>`;
   body.innerHTML = `${header}
-    <form class="searchbox" autocomplete="off">${icon('search')}<input type="search" placeholder="Search YouTube" enterkeyhint="search" autocorrect="off" autocapitalize="off" spellcheck="false"></form>
-    <div class="sugg chips wrap"></div><div class="vfeed"></div>`;
+    <form class="searchbox" autocomplete="off" ${window.VIDEO_ONLY ? 'hidden' : ''}>${icon('search')}<input type="search" placeholder="Search YouTube" enterkeyhint="search" autocorrect="off" autocapitalize="off" spellcheck="false"></form>
+    <div class="sugg chips wrap"></div>
+    ${window.VIDEO_ONLY ? `<div class="vtopics chips">${['All', 'Music', 'Live', 'Gaming', 'Podcasts', 'Latest'].map((f, i) => `<button class="chip ${i ? '' : 'on'}" data-vfilter="${f}">${f}</button>`).join('')}</div>` : ''}
+    <div class="vfeed"></div>`;
   const input = $('input', body), sugg = $('.sugg', body), out = $('.vfeed', body);
-  let typing = 0;
+  let typing = 0, homeFilter = 'All', lastHome = null, lastSearches = [];
   const search = q => { q = q.trim(); if (!q) return; input.value = ''; sugg.innerHTML = ''; input.blur(); call('addVSearch', q).catch(() => {}); go('vresults', q); };
   $('form', body).onsubmit = e => { e.preventDefault(); search(input.value); };
   input.oninput = () => {
@@ -88,12 +90,27 @@ function VideoScreen(body) {
     }, 200);
   };
   body.addEventListener('click', e => {
-    if (e.target.closest('[data-vsearch]')) { input.focus(); return; }
+    if (e.target.closest('[data-vsearch]')) { $('form', body).hidden = false; input.focus(); return; }
     const x = e.target.closest('[data-xq]'); if (x) { call('removeVSearch', x.dataset.xq).catch(() => {}); x.closest('.rc').remove(); return; }
     const q = e.target.closest('[data-q]'); if (q) search(q.dataset.q);
+    const filter = e.target.closest('[data-vfilter]');
+    if (filter) { homeFilter = filter.dataset.vfilter; body.querySelectorAll('[data-vfilter]').forEach(b => b.classList.toggle('on', b === filter)); draw(lastHome, lastSearches); }
     if (e.target.closest('[data-vrefresh]')) refresh(true);
   });
   const draw = (h, searches) => {
+    lastHome = h; lastSearches = searches;
+    if (window.VIDEO_ONLY) {
+      const resume = h?.resume || [], latest = h?.latest || [], suggested = h?.forYou || [], shorts = h?.shorts || [];
+      const all = [...new Map([...suggested, ...latest].map(v => [v.id, v])).values()];
+      const pattern = homeFilter === 'Music' ? /music|song|album|official/i : homeFilter === 'Gaming' ? /game|gaming|playthrough|stream/i : /podcast|interview|episode/i;
+      const videos = homeFilter === 'Latest' ? latest : homeFilter === 'All' ? all :
+        all.filter(v => homeFilter === 'Live' ? v.live : pattern.test(`${v.title} ${v.channel}`));
+      const rail = shorts.length && homeFilter === 'All' ? `<section class="vshorts-rail"><div class="vshorts-head"><b>${icon('video')} Shorts</b><button data-tab="vshorts">See all ${icon('back')}</button></div><div class="vshorts-scroll">${vlist(shorts.slice(0, 12), (v, ref) => `<button class="vshort-tile" data-video="${ref}" data-vid="${esc(v.id)}">${img(v.art)}<span>${esc(v.title)}</span></button>`)}</div></section>` : '';
+      out.innerHTML = `${homeFilter === 'All' && resume.length ? shelf('Continue watching', vlist(resume, vsmall)) : ''}
+        ${vlist(videos.slice(0, 2))}${rail}${vlist(videos.slice(2))}
+        ${!videos.length && !rail ? `<div class="vempty"><b>${homeFilter === 'All' ? 'Find something to watch' : `No ${esc(homeFilter)} videos yet`}</b><p class="hint">${homeFilter === 'All' ? 'Search or watch a video to start your feed.' : 'Try another category.'}</p><div class="chips wrap">${['Music videos', 'Podcasts', 'Gaming', 'News'].map(q => `<button class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>` : ''}`;
+      return;
+    }
     const empty = !h || (!h.resume.length && !h.latest.length && !h.forYou.length);
     out.innerHTML = `${searches.length ? `<div class="chips">${searches.map(q => `<span class="chip rc"><button data-q="${esc(q)}">${icon('clock')}${esc(q)}</button><button class="rx" data-xq="${esc(q)}" aria-label="Remove ${esc(q)}">×</button></span>`).join('')}</div>` : ''}
       ${empty ? `<div class="vempty"><b>Your feed builds itself</b><p class="hint">Search for something, subscribe to channels you like, and watch a few videos. New uploads and suggestions show up here.</p>
@@ -131,9 +148,9 @@ function VSubsScreen(body) {
 function VShortsScreen(body) {
   const draw = () => load(body, async () => {
     const acct = await call('vAccount');
-    const page = acct ? await call('vSignedPage', 'FEshorts') : null;
+    const page = acct ? await call('vSignedPage', 'FEshorts').catch(() => ({ shorts: [] })) : null;
     body.innerHTML = `<div class="vtop"><b>Shorts</b><button data-vrefresh aria-label="Refresh">${icon('refresh')}</button></div>
-      ${page ? vlist(page.shorts.slice(0, 30), (v, ref) => `<div class="vshort">${vcard(v, ref)}</div>`) : '<p class="hint">Sign in to see Shorts.</p>'}`;
+      ${page ? vlist(page.shorts.slice(0, 30), (v, ref) => `<div class="vshort">${vcard(v, ref)}</div>`) || '<p class="hint">No Shorts available right now. Try refreshing.</p>' : '<p class="hint">Sign in to see Shorts.</p>'}`;
     $('[data-vrefresh]', body).onclick = draw;
   });
   draw();
@@ -160,7 +177,7 @@ function VYouScreen(body) {
         <button class="vlink" data-go="vplaylist" data-arg="VLLL">${icon('heart')}<span>Liked videos</span>${icon('back')}</button>
         ${playlists.map(p => `<button class="vlink" data-go="vplaylist" data-arg="${esc(p.id)}">${icon('video')}<span>${esc(p.title)}</span>${icon('back')}</button>`).join('')}` : '<p class="hint">Sign in to see your YouTube playlists and subscriptions.</p>'}`;
     $('[data-vaccount]', body).onclick = () => send('googleSignIn');
-    $('[data-vsearch]', body).onclick = () => { switchTab('video'); const input = $('.searchbox input', stacks.video[0].el); if (input) input.focus(); };
+    $('[data-vsearch]', body).onclick = () => { switchTab('video'); const form = $('.searchbox', stacks.video[0].el); if (form) { form.hidden = false; $('input', form).focus(); } };
   });
   draw();
 }

@@ -49,6 +49,8 @@ const I = {
   list: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   wave: '<path d="M2 12h3l2-7 3 14 3-11 2 8 2-4h5"/>',
   video: '<rect x="3" y="5.5" width="18" height="13" rx="1"/><path d="M10 9.5v5l4.5-2.5z" fill="currentColor"/>',
+  bell: '<path d="M6 9a6 6 0 0 1 12 0v4l2 3H4l2-3zM10 19a2 2 0 0 0 4 0"/>',
+  person: '<circle cx="12" cy="8" r="3.5"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>',
   wifi: '<path d="M3 9a13 13 0 0 1 18 0M6 12.5a8.5 8.5 0 0 1 12 0M9 16a4 4 0 0 1 6 0"/><circle cx="12" cy="19" r="1" fill="currentColor"/>',
 };
 const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
@@ -257,7 +259,7 @@ function markPlaying() {
 }
 
 // ---------------------------------------------------------------- navigation: a stack of screens per tab
-const stacks = { home: [], search: [], video: [], library: [] };
+const stacks = { home: [], search: [], video: [], library: [], vshorts: [], vsubs: [], vyou: [] };
 let tab = 'home';
 function show() {
   for (const [k, stack] of Object.entries(stacks)) stack.forEach((s, i) => { s.el.hidden = !(k === tab && i === stack.length - 1); });

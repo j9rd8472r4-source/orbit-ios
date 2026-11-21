@@ -87,8 +87,8 @@ targets:
         buildPhase: resources
     settings:
       base:
-        MARKETING_VERSION: "1.0"
-        CURRENT_PROJECT_VERSION: "5"
+        MARKETING_VERSION: "1.1"
+        CURRENT_PROJECT_VERSION: "6"
         PRODUCT_BUNDLE_IDENTIFIER: app.signal.videos
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
