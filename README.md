@@ -23,6 +23,10 @@ After the first code it reconnects by itself: the phone remembers all the PC's a
 
 A simple, YouTube-style video app (videos only, iPhone and iPad), built from the same Swift code with the `VIDEOS` switch (`project.yml` target **Videos**, bundle id `app.videos.simple`). Screens: `Videos/Web` (copied from `orbit-app/phone-videos/` plus `phone/yt.js` and `phone/local.js` by `sync-web.js`). Icon: `Videos/make-icon.js`. The cloud build makes **Videos.ipa** (artifact **Videos-ipa**) next to Orbit.ipa.
 
+## The Signal app (third app)
+
+The user's own video app in the styled look: Orbit's screens showing only the Video tab (`Signal/Web`, made by `sync-web.js`, which adds `mode.js`), target **Signal**, bundle id `app.signal.videos`. Icon: `node Videos/make-icon.js signal`. Artifact **Signal-ipa**.
+
 ## Build and install
 
 Every push to `main` builds an unsigned `Orbit.ipa` on a cloud Mac (`.github/workflows/build-ipa.yml`; artifact **Orbit-ipa**). Install with Sideloadly using your Apple ID, then on the phone: Developer Mode on, and trust your Apple ID under VPN & Device Management. Free Apple IDs: reinstall every 7 days, limited installs per week.

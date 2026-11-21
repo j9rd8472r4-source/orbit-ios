@@ -22,3 +22,12 @@ for (const f of fs.readdirSync(path.join(APP, 'phone-videos'))) if (/\.(html|js|
 for (const f of ['yt.js', 'local.js']) fs.copyFileSync(path.join(APP, 'phone', f), path.join(VOUT, f));
 for (const [name, body] of Object.entries(phoneFiles(config))) if (/^core-|^phone-config/.test(name)) fs.writeFileSync(path.join(VOUT, name), body);
 console.log(`Videos/Web/: ${fs.readdirSync(VOUT).length} files`);
+
+// "Signal": the standalone video app in the styled look (Signal target): the screens above, Video tab only.
+const SOUT = path.join(__dirname, 'Signal', 'Web');
+fs.rmSync(SOUT, { recursive: true, force: true });
+fs.cpSync(OUT, SOUT, { recursive: true });
+fs.writeFileSync(path.join(SOUT, 'mode.js'), 'window.VIDEO_ONLY = true;\n');
+const shtml = fs.readFileSync(path.join(SOUT, 'index.html'), 'utf8');
+fs.writeFileSync(path.join(SOUT, 'index.html'), shtml.replace('<script src="app.js">', '<script src="mode.js"></script>\n<script src="app.js">').replace(/<title>[^<]*<\/title>/, '<title>Signal</title>'));
+console.log(`Signal/Web/: ${fs.readdirSync(SOUT).length} files`);

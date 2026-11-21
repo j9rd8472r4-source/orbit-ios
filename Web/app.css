@@ -416,3 +416,7 @@ h1.vq { margin: 4px 16px 14px; }
 .vav { position: relative; display: grid; place-items: center; overflow: hidden; background: var(--accent); color: var(--on-accent); font: 800 16px var(--disp); }
 .vav img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .card .vav img { width: 100%; height: 100%; margin: 0; clip-path: none; }
+
+/* the standalone video app (Signal): no tab bar, the page runs to the bottom edge */
+.video-only #tabs { display: none; }
+.video-only .screen { padding-bottom: calc(var(--sab) + 24px); }

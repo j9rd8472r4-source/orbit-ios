@@ -787,8 +787,12 @@ document.addEventListener('touchend', e => {
     const tick = () => { $('.sb-time').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M/i, ''); };
     tick(); setInterval(tick, 15000);
   }
-  $('#tabs').innerHTML = [['home', 'Home'], ['search', 'Search'], ['video', 'Video'], ['library', 'Library']].map(([k, l]) => `<button data-tab="${k}">${icon(k)}<span>${l}</span></button>`).join('');
-  switchTab('home');
+  // The standalone video app (Signal: ios/sync-web.js adds mode.js, which sets window.VIDEO_ONLY) shows only the Video tab.
+  if (window.VIDEO_ONLY) { document.documentElement.classList.add('video-only'); switchTab('video'); }
+  else {
+    $('#tabs').innerHTML = [['home', 'Home'], ['search', 'Search'], ['video', 'Video'], ['library', 'Library']].map(([k, l]) => `<button data-tab="${k}">${icon(k)}<span>${l}</span></button>`).join('');
+    switchTab('home');
+  }
   refreshLibrary();
   if (NATIVE) send('ready');
 })();

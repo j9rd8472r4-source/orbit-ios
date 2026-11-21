@@ -1,5 +1,5 @@
 # Builds UNSIGNED Orbit.ipa and Videos.ipa (the simple video app) on a free cloud Mac. Sideloadly signs it with your Apple ID when you install it.
-name: Build apps (Orbit and Videos)
+name: Build apps (Orbit, Videos, Signal)
 
 on:
   workflow_dispatch:      # the "Run workflow" button on the Actions tab
@@ -60,3 +60,21 @@ jobs:
         with:
           name: Videos-ipa
           path: Videos.ipa
+
+      # "Signal": your standalone video app (styled), its own bundle id.
+      - name: Build Signal (unsigned)
+        run: >
+          xcodebuild -project Orbit.xcodeproj -scheme Signal -configuration Release
+          -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build
+          CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+
+      - name: Package Signal.ipa
+        run: |
+          rm -rf Payload && mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Signal.app Payload/
+          zip -qry Signal.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Signal-ipa
+          path: Signal.ipa
