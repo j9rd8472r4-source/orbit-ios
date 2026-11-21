@@ -68,13 +68,13 @@ jobs:
           -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build
           CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
 
-      - name: Package Signal-1.10.ipa
+      - name: Package Signal-1.11.ipa
         run: |
           rm -rf Payload && mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Signal.app Payload/
-          zip -qry Signal-1.10.ipa Payload
+          zip -qry Signal-1.11.ipa Payload
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Signal-1.10-ipa
-          path: Signal-1.10.ipa
+          name: Signal-1.11-ipa
+          path: Signal-1.11.ipa

@@ -734,3 +734,17 @@ html.shorts-live, .shorts-live body, .shorts-live #app, .shorts-live #screens, .
 /* the page as a whole never scrolls or wobbles sideways (screens scroll inside themselves) */
 html, body { overflow: hidden; overscroll-behavior: none; touch-action: pan-y; }
 #app, #screens, .screen { overflow-x: hidden; }
+
+/* leaving the watch page: it slides down and fades while the video drops into the mini player (video.js leaveWatch) */
+.screen.leaving { transform: translateY(14%); opacity: 0; transition: transform .23s cubic-bezier(.4, 0, 1, 1), opacity .2s; pointer-events: none; }
+/* picture in picture: the floating window is the player, so no mini bar stand-in either */
+.pip-on #vmini-slot { display: none !important; }
+.pip-on .screen { padding-bottom: calc(var(--sab) + 82px); }
+/* replies loading: three dots, at once */
+.vc-loading { display: flex; gap: 6px; padding: 14px 0 10px 4px; }
+.vc-loading i { width: 7px; height: 7px; border-radius: 50%; background: var(--sub); animation: vdots 1s infinite ease-in-out; }
+.vc-loading i:nth-child(2) { animation-delay: .15s; }
+.vc-loading i:nth-child(3) { animation-delay: .3s; }
+@keyframes vdots { 0%, 80%, 100% { opacity: .25; transform: scale(.8); } 40% { opacity: 1; transform: none; } }
+/* comments grow when a thread opens: no placeholder sizes there */
+.vc { content-visibility: visible; contain-intrinsic-size: none; }

@@ -110,6 +110,8 @@ async function showVideoComments(v) {
       }
       list.insertAdjacentHTML('beforeend', r.comments.map(c => commentHtml(c)).join('') || (r.off ? '<p class="hint">Comments are turned off.</p>' : first ? '<p class="hint">No comments yet.</p>' : ''));
       more = r.more;
+      // the replies of the comments on screen load in the background, so opening a thread is instant
+      r.comments.filter(c => c.repliesToken).slice(0, 10).forEach((c, i) => setTimeout(() => call('vComments', v.id, c.repliesToken).catch(() => {}), 150 * i));
     } catch (e) { if (first) list.innerHTML = `<p class="hint">${esc(e.message)}</p>`; }
     busy = false;
   };
@@ -120,7 +122,9 @@ async function showVideoComments(v) {
     if (c) { $('span', replying).textContent = `Replying to ${c.author}`; input.placeholder = 'Add a reply…'; input.focus(); }
     else input.placeholder = signedIn ? 'Add a comment…' : 'Sign in to comment';
   };
-  panel.addEventListener('click', async e => {
+  // One tap handler at a time: the panel is reused, and stacked handlers made a single tap like and then unlike.
+  if (panel._comments) panel.removeEventListener('click', panel._comments);
+  panel._comments = async e => {
     const sort = e.target.closest('[data-csort]');
     if (sort && sorts[sort.dataset.csort]) {
       panel.querySelectorAll('[data-csort]').forEach(b => b.classList.toggle('on', b === sort));
@@ -133,14 +137,17 @@ async function showVideoComments(v) {
     const rep = e.target.closest('[data-creplies], [data-cmore]');
     if (rep) {
       const thread = $('.vc-thread', el);
-      if (rep.dataset.creplies !== undefined && thread.childElementCount) { thread.hidden = !thread.hidden; rep.classList.toggle('open', !thread.hidden); return null; }
-      rep.disabled = true;
+      if (rep.dataset.creplies !== undefined && thread.querySelector('.vc')) { thread.hidden = !thread.hidden; rep.classList.toggle('open', !thread.hidden); return null; }
+      if (rep.disabled) return null;
+      // open at once: a loading row shows until the replies are in (usually they already are: see preload below)
+      rep.disabled = true; rep.classList.add('open'); thread.hidden = false;
+      const wait = document.createElement('div'); wait.className = 'vc-loading'; wait.innerHTML = '<i></i><i></i><i></i>';
+      if (rep.dataset.cmore) rep.replaceWith(wait); else thread.append(wait);
       try {
         const r = await call('vComments', v.id, rep.dataset.cmore || c.repliesToken);
-        if (rep.dataset.cmore) rep.remove();
-        thread.insertAdjacentHTML('beforeend', r.comments.map(x => commentHtml(x, true)).join('') + (r.more ? `<button class="vc-more" data-cmore="${esc(r.more)}">${icon('down')}<span>Show more replies</span></button>` : ''));
-        thread.hidden = false; rep.classList.add('open');
-      } catch (err) { toast(err.message); }
+        wait.insertAdjacentHTML('beforebegin', r.comments.map(x => commentHtml(x, true)).join('') + (r.more ? `<button class="vc-more" data-cmore="${esc(r.more)}">${icon('down')}<span>Show more replies</span></button>` : ''));
+      } catch (err) { toast(err.message); if (!rep.dataset.cmore) rep.classList.remove('open'); }
+      wait.remove();
       rep.disabled = false;
       return null;
     }
@@ -150,12 +157,19 @@ async function showVideoComments(v) {
     const token = like ? (on ? c.act.unlike : c.act.like) : (on ? c.act.undislike : c.act.dislike);
     if (!token) return signInPrompt(`Sign in to ${like ? 'like' : 'dislike'} comments`);
     const before = [c.liked, c.disliked];
-    const paint = () => { $('[data-cact="like"]', el).classList.toggle('on', c.liked); $('[data-cact="dislike"]', el).classList.toggle('on', c.disliked); };
+    if (c.firstLiked === undefined) c.firstLiked = c.liked;
+    const paint = () => {
+      const likeBtn = $('[data-cact="like"]', el);
+      likeBtn.classList.toggle('on', c.liked); $('[data-cact="dislike"]', el).classList.toggle('on', c.disliked);
+      // an exact count ("402") moves with your like; a rounded one ("2.7K") stays as YouTube shows it
+      if (/^\d+$/.test(c.likes || '0')) $('span', likeBtn).textContent = String((+c.likes || 0) + (c.liked ? 1 : 0) - (c.firstLiked ? 1 : 0) || '');
+    };
     if (like) { c.liked = !on; if (c.liked) c.disliked = false; } else { c.disliked = !on; if (c.disliked) c.liked = false; }
     paint(); buzz();   // at once; YouTube confirms in the background
     try { await call('vCommentAction', token); } catch (err) { [c.liked, c.disliked] = before; paint(); toast(err.message); }
     return null;
-  });
+  };
+  panel.addEventListener('click', panel._comments);
   input.onfocus = () => { if (!signedIn) { input.blur(); signInPrompt('Sign in to comment'); } };
   $('.vc-compose', panel).onsubmit = async e => {
     e.preventDefault();
@@ -253,7 +267,10 @@ window.orbitVideo = e => {
   if (e.event === 'ended' && vAutoOn) playNextVideo();
   if (e.event === 'next') { if (VS && VS.short) { const n = VS.short.nextElementSibling; if (n) n.scrollIntoView({ behavior: 'smooth' }); } else playNextVideo(); }
   if (e.event === 'previous' && VS && VS.back.length) playVideo(VS.back[VS.back.length - 1], { replace: true, fromBack: true });
-  if (e.event === 'minimise') { closePanel(); if ($('.screen:not([hidden]) .watch')) back(); }
+  if (e.event === 'minimise') { closePanel(); leaveWatch(); }
+  // picture in picture: the floating window is the player, so the watch page tucks away (no empty box left behind)
+  if (e.event === 'pip' && e.on) { document.documentElement.classList.add('pip-on'); closePanel(); leaveWatch(); }
+  if (e.event === 'expand' || e.event === 'closed') document.documentElement.classList.remove('pip-on');
   if (e.event === 'expand' && VS) { const top = stacks[tab][stacks[tab].length - 1]; if (!(top && $(`.watch[data-vid="${VS.v.id}"]`, top.el))) go('watch', VS.v); }
   if (e.event === 'closed' && (!VS || VS.v.id === e.id)) { document.documentElement.classList.remove('shorts-live'); VS = null; closePanel(); videoLayout(); refreshBars(); if (videoHomeRedraw) videoHomeRedraw(); }
   if (e.event === 'error') toast(e.message || "This video couldn't play.");
@@ -297,6 +314,15 @@ async function sendMoreVideos() {
     { title: 'Related', videos: related.slice(0, 30).map(pack) },
     ...(forYou.length ? [{ title: 'For you', videos: forYou.slice(0, 30).map(pack) }] : []),
   ] });
+}
+
+// Leaving the watch page (minimise, picture in picture): it slides down and fades while the video drops into its corner,
+// instead of vanishing.
+function leaveWatch() {
+  const top = stacks[tab][stacks[tab].length - 1];
+  if (!top || !$('.watch', top.el) || top.el.classList.contains('leaving')) return;
+  top.el.classList.add('leaving');
+  setTimeout(() => { if (stacks[tab][stacks[tab].length - 1] === top) back(); }, 230);
 }
 
 // Where the native player goes: on its own watch page, at the top; anywhere else, as the mini bar above the tabs.

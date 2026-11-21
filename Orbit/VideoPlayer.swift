@@ -32,6 +32,17 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     private var landscapeAllowed = false
     private let isPad = UIDevice.current.userInterfaceIdiom == .pad
     private var padFull = false
+    private var lastMini: CGRect = .zero
+    private var pipOn = false, restoring = false
+
+    // The mini player's place: where the page last put it, else where it goes on this screen (above the tab bar).
+    private func miniRect() -> CGRect {
+        guard let web else { return .zero }
+        let b = web.bounds
+        if lastMini.width > 0, lastMini.maxX <= b.width + 1, lastMini.maxY <= b.height { return lastMini }
+        let w = isPad ? 440 : b.width - 16
+        return CGRect(x: isPad ? b.width - 16 - w : 8, y: b.height - web.safeAreaInsets.bottom - 136, width: w, height: 64)
+    }
     private var pendingStart: Double = 0
     private var speed: Float = 1
     private var artwork: MPMediaItemArtwork?
@@ -48,6 +59,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         view.surface.playerLayer.player = av
         view.isHidden = true
         view.onAction = { [weak self] in self?.handle($0) }
+        view.miniTarget = { [weak self] in self?.miniRect() ?? .zero }
         av.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] _ in
             guard let self, self.active else { return }
             self.view.update(position: self.position, duration: self.duration, playing: self.playing, buffering: self.av.timeControlStatus == .waitingToPlayAtSpecifiedRate)
@@ -165,7 +177,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         let b = web.bounds, landscape = b.width > b.height
         // Sideways is only for a video on its watch page (or the old full-screen pages).
         allowLandscape(active && (mode == .watch || !pageKnowsLayout))
-        guard active, mode != .hidden || !pageKnowsLayout else { placeBehind(web, false); view.isHidden = true; return }
+        guard active, mode != .hidden || !pageKnowsLayout, !pipOn else { placeBehind(web, false); view.isHidden = true; return }
         if mode == .short, pageKnowsLayout {
             placeBehind(web, true)
             view.isHidden = false
@@ -179,6 +191,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             style = .full; frame = b
         } else if mode == .mini {
             style = .mini; frame = CGRect(x: max(0, rect.minX), y: rect.minY, width: min(rect.width, b.width), height: rect.height)
+            lastMini = frame
         } else {
             // Always the screen's width at 16:9 under the status bar: a size the page measured while the phone was
             // sideways (just before leaving full screen) must never stick.
@@ -189,7 +202,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         view.isHidden = false
         web.bringSubviewToFront(view)
         let apply = { self.view.frame = frame; self.view.style = style; self.view.layoutIfNeeded() }
-        if animated, !view.frame.isEmpty { UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState], animations: apply) } else { apply() }
+        if animated, !view.frame.isEmpty {
+            UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 0.88, initialSpringVelocity: 0.2, options: [.beginFromCurrentState, .allowUserInteraction], animations: apply)
+        } else { apply() }
     }
 
     // A Short sits behind the page, which turns see-through there; everything else sits on top of the page.
@@ -358,9 +373,24 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
 
     // MARK: - Picture in picture
 
+    func pictureInPictureControllerWillStartPictureInPicture(_ c: AVPictureInPictureController) {
+        pipOn = true
+        report("pip", extra: ["on": true])   // the page tucks the watch page away
+        layout(animated: true)
+    }
+
     func pictureInPictureController(_ c: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler done: @escaping (Bool) -> Void) {
+        restoring = true
         report("expand")   // back to its watch page
         done(true)
+    }
+
+    func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) {
+        pipOn = false
+        if restoring { restoring = false; layout(animated: true); return }
+        // Closed with the small window's ✕ while you're in the app: stop, like YouTube. (With the phone locked, PiP ends
+        // too but the sound carries on in the background.)
+        if UIApplication.shared.applicationState == .active { close() } else { layout(animated: false) }
     }
 
     // MARK: - Reporting to the page, lock screen
@@ -473,6 +503,8 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     private var hideTimer: Timer?
     private let more = MoreVideosView()
     private lazy var dragPan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
+    var miniTarget: (() -> CGRect)?   // where the mini player sits (VideoPlayer)
+    private var dragStart: CGRect = .zero
     private var shown = true, playing = true, progress: Double = 0, autoplayOn = true
 
     override init(frame: CGRect) {
@@ -529,7 +561,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         let double = UITapGestureRecognizer(target: self, action: #selector(doubleTap(_:)))
         double.numberOfTapsRequired = 2; double.delegate = self
         let single = UITapGestureRecognizer(target: self, action: #selector(singleTap(_:)))
-        single.require(toFail: double); single.delegate = self
+        // No waiting to see if a second tap comes: one tap shows / hides at once. A double tap's two taps cancel out
+        // (show, hide) while the double tap skips 10 s.
+        single.delegate = self
         addGestureRecognizer(double); addGestureRecognizer(single)
         dragPan.delegate = self
         addGestureRecognizer(dragPan)
@@ -582,7 +616,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     func showControls(_ on: Bool) {
         shown = on && (style == .inline || style == .full)
         hideTimer?.invalidate()
-        UIView.animate(withDuration: 0.2) {
+        UIView.animate(withDuration: 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
             self.chrome.alpha = self.shown ? 1 : 0
             self.line.alpha = self.style == .mini || (self.style != .short && !self.shown) ? 1 : 0
         }
@@ -633,11 +667,28 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
     @objc private func drag(_ g: UIPanGestureRecognizer) {
         let t = g.translation(in: superview), v = g.velocity(in: superview)
-        let reset = { UIView.animate(withDuration: 0.22) { self.transform = .identity; self.alpha = 1 } }
+        let spring = { (changes: @escaping () -> Void, done: (() -> Void)?) in
+            UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0.3, options: [.beginFromCurrentState, .allowUserInteraction], animations: changes) { _ in done?() }
+        }
+        let reset = { spring({ self.transform = .identity; self.alpha = 1 }, nil) }
+        // the video's own part of the mini player (its left end); the bar grows out of it once the page has moved on
+        let target: CGRect = { let m = miniTarget?() ?? .zero; return CGRect(x: m.minX, y: m.minY, width: (m.height * 16 / 9).rounded(), height: m.height) }()
+        let progress = { () -> CGFloat in min(1, max(0, t.y / max(80, target.minY - self.dragStart.minY))) }
         switch g.state {
+        case .began:
+            dragStart = frame
+            if style == .inline { showControls(false) }
         case .changed:
             switch style {
-            case .inline: transform = CGAffineTransform(translationX: 0, y: max(-40, t.y * 0.7)); alpha = 1 - min(0.35, max(0, t.y) / 700)
+            case .inline:
+                if t.y > 0, target.width > 0 {
+                    let p = progress(), e = 1 - (1 - p) * (1 - p)   // eases in as it nears the corner
+                    transform = .identity
+                    frame = CGRect(x: dragStart.minX + (target.minX - dragStart.minX) * e, y: dragStart.minY + (target.minY - dragStart.minY) * p,
+                                   width: dragStart.width + (target.width - dragStart.width) * e, height: dragStart.height + (target.height - dragStart.height) * e)
+                } else {
+                    transform = CGAffineTransform(translationX: 0, y: max(-40, t.y * 0.5))
+                }
             case .full: transform = CGAffineTransform(translationX: 0, y: max(0, t.y) * 0.5)
             case .mini: transform = CGAffineTransform(translationX: t.x, y: min(t.y, 50)); alpha = 1 - min(0.7, abs(t.x) / 300)
             case .short: break
@@ -645,9 +696,14 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         case .ended:
             switch style {
             case .inline:
-                if t.y > 70 || v.y > 700 { transform = .identity; alpha = 1; onAction?(.minimise) }
-                else if t.y < -45 || v.y < -700 { reset(); onAction?(.fullScreen) }
-                else { reset() }
+                if t.y > 0, target.width > 0, progress() > 0.18 || v.y > 600 {
+                    onAction?(.minimise)   // the page moves on while the video settles into the corner
+                    spring({ self.frame = target }, nil)
+                } else if t.y < -45 || v.y < -700 {
+                    reset(); onAction?(.fullScreen)
+                } else {
+                    spring({ self.frame = self.dragStart; self.transform = .identity }, { self.showControls(true) })
+                }
             case .full:
                 reset()
                 if t.y > 60 || v.y > 700 { onAction?(.minimise) }   // minimise in full screen = leave full screen
@@ -658,7 +714,8 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
                 } else { reset() }
             case .short: reset()
             }
-        case .cancelled, .failed: reset()
+        case .cancelled, .failed:
+            if style == .inline { spring({ self.frame = self.dragStart; self.transform = .identity }, nil) } else { reset() }
         default: break
         }
     }
