@@ -30,10 +30,19 @@ const loaded = img => { img.classList.add('in'); const box = img.parentElement; 
 document.addEventListener('load', e => { if (e.target.tagName === 'IMG' && e.target.matches(fadeSel)) loaded(e.target); }, true);
 function markLoaded() { document.querySelectorAll(fadeSel).forEach(img => { if (!img.classList.contains('in') && img.complete && img.naturalWidth) loaded(img); }); }
 function splashDone() { const el = $('#vsplash'); if (!el || el.classList.contains('out')) return; el.classList.add('out'); setTimeout(() => el.remove(), 400); }
+// Startup: SIGNAL's selected "04 Redline Scan" (the supplied design: O2A Phase Cut wordmark revealed left to right as a
+// red scanline sweeps down, a faint flash, phase dots, a decorative rail), 1.8 s on its own clock, then Home. It never
+// waits on loading (the rail is decoration, not progress). Reduce Motion: the still wordmark, briefly.
 if (window.VIDEO_ONLY) {
-  const addSplash = () => { if (!$('#vsplash')) document.body.insertAdjacentHTML('beforeend', '<div id="vsplash" aria-hidden="true"><b>Signal</b><i></i></div>'); };
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const addSplash = () => {
+    if ($('#vsplash')) return;
+    document.body.insertAdjacentHTML('beforeend', `<div id="vsplash" class="${still ? 'still' : 'scan'}" aria-hidden="true"><div class="flash"></div>
+      <div class="brand"><div class="logo"><img src="signal-wordmark.svg" alt="" draggable="false"></div></div>
+      <div class="phase-dots">⋅ ⋅ ⋅ ⋅ ⋅</div><div class="loader"><div class="loader-progress"></div></div><div class="scanline"></div></div>`);
+    setTimeout(splashDone, still ? 500 : 1800);
+  };
   if (document.body) addSplash(); else document.addEventListener('DOMContentLoaded', addSplash, { once: true });
-  setTimeout(splashDone, 6000);
 }
 // Counts as YouTube writes them: 9.7K, 1.2M.
 const compact = n => (n == null ? '' : new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(n));
@@ -554,7 +563,6 @@ function VideoScreen(body) {
       const videos = homeFilter === 'Subs' || homeFilter === 'Latest' ? latest : homeFilter === 'Home' ? all :
         all.filter(v => homeFilter === 'Live' ? v.live : pattern.test(`${v.title} ${v.channel}`));
       const rail = homeFilter === 'Home' && !vNoShorts ? shortsRail(shorts, 'vhome-rail') : '';
-      requestAnimationFrame(splashDone);
       if (homeFilter === 'Subs') { out.innerHTML = subsTab(h); return; }
       // Music and Live are YouTube's own pages (their shelves), More is YouTube's list of the rest
       if (homeFilter === 'Music' || homeFilter === 'Live') { topicInto(out, homeFilter); return; }
@@ -897,7 +905,7 @@ function VSavedScreen(body, setTitle) {
 }
 
 // The home-screen icons Signal can switch to (ios/Signal/make-icons.js; previews are icon-<Name>.png).
-const SIGNAL_ICONS = [['AppIcon', 'Classic'], ['Beacon', 'Beacon'], ['Bars', 'Bars'], ['Wave', 'Wave'], ['CutPlay', 'Cut play'], ['Tower', 'Tower'], ['Eye', 'Eye'], ['Pulse', 'Pulse'], ['Blocks', 'Blocks'], ['Static', 'Static']];
+const SIGNAL_ICONS = [['AppIcon', 'Beacon 05'], ['Beacon', 'Beacon'], ['Bars', 'Bars'], ['Wave', 'Wave'], ['CutPlay', 'Cut play'], ['Tower', 'Tower'], ['Eye', 'Eye'], ['Pulse', 'Pulse'], ['Blocks', 'Blocks'], ['Static', 'Static']];
 // iOS answers after it asks you to confirm the change.
 window.signalIconSet = async (name, ok) => {
   if (!ok) return toast("Couldn't change the icon.");
@@ -1249,6 +1257,7 @@ document.addEventListener('contextmenu', e => { if (e.target.closest && e.target
 // the video playing muted (WKWebView plays YouTube's HLS itself), with a sound button, the time left and a thin red line.
 // Scrolling on, opening anything, or leaving the screen stops it. Only in the app (the desktop preview can't play HLS).
 let pv = null, pvTimer = 0;
+const pvWarm = new Set();   // ids whose streams were fetched ahead for a preview
 function stopPreview() {
   clearTimeout(pvTimer);
   if (!pv) return;
@@ -1279,6 +1288,9 @@ function pickPreview() {
     if (d < bestD) { bestD = d; best = th; }
   });
   const card = best && best.closest('.vcard');
+  // fetch the streams of the cards nearest the middle ahead, so whichever starts doesn't wait on the network
+  const near = [...top.el.querySelectorAll('.vcard')].map(c => [c, Math.abs(c.getBoundingClientRect().top + 110 - mid)]).sort((a, b) => a[1] - b[1]).slice(0, 3).map(([c]) => c.dataset.vid).filter(id => id && !pvWarm.has(id));
+  if (near.length) { near.forEach(id => pvWarm.add(id)); call('vPrefetch', near).catch(() => {}); }
   if (!card) return stopPreview();
   if (pv && pv.card === card) return null;
   // the same video on a redrawn card (Home refreshed under it): keep it playing, just move it over
@@ -1342,7 +1354,7 @@ document.addEventListener('scroll', e => {
   schedulePreview();
 }, true);
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopPreview(); else schedulePreview(); });
-setInterval(() => { if (NATIVE && window.VIDEO_ONLY && !pv && !document.hidden) pickPreview(); }, 700);
+setInterval(() => { if (NATIVE && window.VIDEO_ONLY && !pv && !document.hidden) pickPreview(); }, 250);
 
 // ---------------------------------------------------------------- taps
 document.addEventListener('click', e => {

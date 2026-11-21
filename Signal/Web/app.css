@@ -919,13 +919,30 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .vnative-on .wposter img, .vnative-on .wposter .noimg, .vnative-on .wposter .vplay { visibility: hidden; }
 
 /* ---- Loading placeholders (quick stand-ins until the design revamp) */
-#vsplash { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: var(--bg); transition: opacity .35s; }
+/* Startup: 04 Redline Scan (supplied design; keyframes as supplied, 1.8 s). Colours are the design's own. */
+#vsplash { position: fixed; inset: 0; z-index: 100; overflow: hidden; background: #050505; transition: opacity .25s; }
 #vsplash.out { opacity: 0; pointer-events: none; }
-#vsplash b { font: 800 38px/1 var(--disp); letter-spacing: .06em; text-transform: uppercase; animation: vsplash-in .5s cubic-bezier(.2, .8, .2, 1); }
-#vsplash i { position: relative; width: 120px; height: 3px; overflow: hidden; background: var(--line); }
-#vsplash i::after { content: ''; position: absolute; inset: 0; width: 40%; background: var(--accent); animation: vsplash-bar 1s ease-in-out infinite; }
-@keyframes vsplash-in { from { opacity: 0; transform: scale(.92); } }
-@keyframes vsplash-bar { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+#vsplash .brand { position: absolute; width: 93%; aspect-ratio: 327 / 104; left: 50%; top: 49%; transform: translate(-50%, -50%); z-index: 3; }
+#vsplash .logo { position: absolute; inset: 0; opacity: 0; }
+#vsplash .logo img { width: 100%; height: 100%; display: block; }
+#vsplash .flash { position: absolute; inset: 0; background: #ff3026; opacity: 0; z-index: 4; pointer-events: none; }
+#vsplash .scanline { position: absolute; inset: -10% -10%; background: linear-gradient(180deg, transparent 46%, #ff30260e 49%, #ff302645 50%, #ff30260e 51%, transparent 54%); opacity: 0; transform: translateY(-100%); pointer-events: none; z-index: 4; }
+#vsplash .phase-dots { position: absolute; top: 59%; left: 50%; transform: translateX(-50%); font: 13px ui-monospace, monospace; color: #ff3026; opacity: 0; letter-spacing: 5px; white-space: nowrap; }
+#vsplash .loader { position: absolute; z-index: 4; left: 30%; top: 56%; width: 40%; height: 3px; background: #292929; opacity: 0; overflow: hidden; }
+#vsplash .loader-progress { background: #ff3026; height: 100%; width: 0; }
+#vsplash.scan .logo { animation: scan-logo 1.8s forwards; }
+#vsplash.scan .scanline { animation: scan-beam 1.8s forwards; }
+#vsplash.scan .flash { animation: scan-flash 1.8s forwards; }
+#vsplash.scan .phase-dots { animation: scan-dots 1.8s forwards; }
+#vsplash.scan .loader { animation: loader-in 1.8s forwards; }
+#vsplash.scan .loader-progress { animation: progress 1.8s forwards; }
+#vsplash.still .logo { opacity: 1; }
+@keyframes scan-logo { 0%, 12% { opacity: 0; clip-path: inset(0 100% 0 0); } 18% { opacity: 1; } 61%, 100% { opacity: 1; clip-path: inset(0 0 0 0); } }
+@keyframes scan-beam { 0%, 9% { opacity: 0; transform: translateY(-100%); } 17% { opacity: 1; } 64% { opacity: 1; transform: translateY(100%); } 76%, 100% { opacity: 0; transform: translateY(130%); } }
+@keyframes scan-flash { 0%, 14% { opacity: 0; } 16% { opacity: .09; } 19%, 100% { opacity: 0; } }
+@keyframes scan-dots { 0%, 40% { opacity: 0; } 45% { opacity: .9; } 72% { opacity: 0; } 100% { opacity: 0; } }
+@keyframes loader-in { 0%, 45% { opacity: 0; } 53%, 94% { opacity: .7; } 100% { opacity: 0; } }
+@keyframes progress { 0%, 45% { width: 0; } 93%, 100% { width: 100%; } }
 /* pictures fade in over a softly pulsing box (the pulse stops once loaded) */
 .vthumb img, .vshort-tile img, .ch-post-img img, .vshort-poster img { opacity: 0; transition: opacity .3s ease-out; }
 .vthumb img.in, .vshort-tile img.in, .ch-post-img img.in, .vshort-poster img.in { opacity: 1; }
@@ -971,3 +988,4 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .vmore .vlink svg { width: 24px; height: 24px; }
 .vmore hr { margin: 8px 0; border: 0; border-top: 1px solid var(--line); }
 .vmore .vapp svg { color: var(--accent); }
+#vsplash img { background: none; }
