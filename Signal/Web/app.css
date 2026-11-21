@@ -686,7 +686,7 @@ html.shorts-live, .shorts-live body, .shorts-live #app, .shorts-live #screens, .
 
 /* iPad and other wide screens: YouTube's tablet layout in Signal's look */
 @media (min-width: 700px) {
-  :root { --wcol: calc(100vw - 420px); }
+  :root { --wcol: calc(100vw - 418px); }   /* the column: width less the 380px Up next column, the 20px gap and the 18px right margin */
   /* Home, search, subscriptions: a grid of videos; rails and headings span the width */
   .video-only .vfeed { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px 18px; padding: 0 18px; }
   .video-only .vfeed > :not(.vcard) { grid-column: 1 / -1; }
@@ -694,7 +694,7 @@ html.shorts-live, .shorts-live body, .shorts-live #app, .shorts-live #screens, .
   .video-only .vsignal-card .vthumb { clip-path: var(--cut); }
   .video-only .vsignal-card-info { padding: 10px 2px 12px; }
   /* the watch page: video and details on the left, Up next on the right */
-  .screen.watch-screen .watch { display: grid; grid-template-columns: minmax(0, 1fr) 380px; column-gap: 20px; padding-right: 18px; }
+  .screen.watch-screen .watch { display: grid; grid-template-columns: var(--wcol) 380px; column-gap: 20px; padding-right: 18px; }
   .screen.watch-screen .watch > * { grid-column: 1; }
   .screen.watch-screen .wnext { grid-column: 2; grid-row: 1 / span 40; margin-top: calc(-1 * var(--wcol) * 0.5625); padding-top: 14px; border-top: 0; }
   .screen.watch-screen .wnext .vsignal-card .vthumb { clip-path: var(--cut-s); }

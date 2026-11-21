@@ -993,9 +993,12 @@ final class PlayerMenu: UIViewController {
         if let header { stack.addArrangedSubview(header) }
         for (i, row) in rows.enumerated() { stack.addArrangedSubview(rowView(row, index: i)) }
 
+        // On an iPad the card is a readable width in the middle, not the whole screen
+        let cardWidth: NSLayoutConstraint = UIDevice.current.userInterfaceIdiom == .pad
+            ? card.widthAnchor.constraint(equalToConstant: 520)
+            : card.widthAnchor.constraint(equalTo: view.widthAnchor)
         NSLayoutConstraint.activate([
-            card.leadingAnchor.constraint(equalTo: view.leadingAnchor), card.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            card.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            card.centerXAnchor.constraint(equalTo: view.centerXAnchor), cardWidth, card.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             grab.topAnchor.constraint(equalTo: card.topAnchor, constant: 8), grab.centerXAnchor.constraint(equalTo: card.centerXAnchor),
             grab.widthAnchor.constraint(equalToConstant: 40), grab.heightAnchor.constraint(equalToConstant: 5),
             stack.topAnchor.constraint(equalTo: grab.bottomAnchor, constant: 10), stack.leadingAnchor.constraint(equalTo: card.leadingAnchor),
