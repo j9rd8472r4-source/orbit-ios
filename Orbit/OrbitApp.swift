@@ -37,7 +37,7 @@ final class OrbitAppDelegate: NSObject, UIApplicationDelegate {
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
             scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
             #if !VIDEOS
-            if !on { scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) }
+            if !on, UIDevice.current.userInterfaceIdiom != .pad { scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) }
             #endif
         }
     }
@@ -46,6 +46,7 @@ final class OrbitAppDelegate: NSObject, UIApplicationDelegate {
         #if VIDEOS
         return .all   // the Videos app turns freely (an iPad lies any way round)
         #else
+        if UIDevice.current.userInterfaceIdiom == .pad { return .all }   // an iPad lies any way round
         return Self.landscape ? .allButUpsideDown : .portrait
         #endif
     }

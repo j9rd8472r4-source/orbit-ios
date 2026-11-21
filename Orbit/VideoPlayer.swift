@@ -30,6 +30,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     private var rect: CGRect = .zero
     private var pageKnowsLayout = false
     private var landscapeAllowed = false
+    private let isPad = UIDevice.current.userInterfaceIdiom == .pad
+    private var padFull = false
     private var pendingStart: Double = 0
     private var speed: Float = 1
     private var artwork: MPMediaItemArtwork?
@@ -124,6 +126,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     func setLayout(_ mode: Mode, rect: CGRect) {
         pageKnowsLayout = true
         self.mode = mode
+        if mode != .watch { padFull = false }
         if rect.width > 10, rect.height > 10 { self.rect = rect }
         layout(animated: true)
     }
@@ -172,7 +175,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         }
         placeBehind(web, false)
         let style: VideoView.Style, frame: CGRect
-        if !pageKnowsLayout || (landscape && mode == .watch) {
+        if !pageKnowsLayout || (mode == .watch && (isPad ? padFull : landscape)) {
             style = .full; frame = b
         } else if mode == .mini {
             style = .mini; frame = CGRect(x: max(0, rect.minX), y: rect.minY, width: min(rect.width, b.width), height: rect.height)
@@ -180,7 +183,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             // Always the screen's width at 16:9 under the status bar: a size the page measured while the phone was
             // sideways (just before leaving full screen) must never stick.
             style = .inline
-            frame = CGRect(x: 0, y: web.safeAreaInsets.top, width: b.width, height: (b.width * 9 / 16).rounded())
+            let fits = rect.width > 100 && rect.width <= b.width + 1 && abs(rect.height - rect.width * 9 / 16) < 3 && rect.minY < b.height / 2
+            frame = fits ? rect : CGRect(x: 0, y: web.safeAreaInsets.top, width: b.width, height: (b.width * 9 / 16).rounded())
         }
         view.isHidden = false
         web.bringSubviewToFront(view)
@@ -211,6 +215,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     }
 
     private func setFullScreen(_ on: Bool) {
+        if isPad { padFull = on; layout(animated: true); return }
         guard let scene = web?.window?.windowScene else { return }
         if on { allowLandscape(true) }
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: on ? .landscapeRight : .portrait))
@@ -219,7 +224,12 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
 
     // MARK: - The controls
 
+    private let tick = UIImpactFeedbackGenerator(style: .light)
     private func handle(_ action: VideoView.Action) {
+        switch action {
+        case .toggle, .next, .previous, .fullScreen, .minimise, .expand, .seekBy, .autoplay: tick.impactOccurred()
+        default: break
+        }
         switch action {
         case .toggle: if playing { av.pause() } else { if duration > 0, position >= duration - 0.5 { av.seek(to: .zero) }; av.play() }
         case .seekBy(let s): av.seek(to: CMTime(seconds: max(0, min(duration > 0 ? duration - 1 : .infinity, position + s)), preferredTimescale: 600))

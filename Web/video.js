@@ -149,11 +149,11 @@ async function showVideoComments(v) {
     const like = act.dataset.cact === 'like', on = like ? c.liked : c.disliked;
     const token = like ? (on ? c.act.unlike : c.act.like) : (on ? c.act.undislike : c.act.dislike);
     if (!token) return signInPrompt(`Sign in to ${like ? 'like' : 'dislike'} comments`);
-    try {
-      await call('vCommentAction', token);
-      if (like) { c.liked = !on; if (c.liked) c.disliked = false; } else { c.disliked = !on; if (c.disliked) c.liked = false; }
-      $('[data-cact="like"]', el).classList.toggle('on', c.liked); $('[data-cact="dislike"]', el).classList.toggle('on', c.disliked);
-    } catch (err) { toast(err.message); }
+    const before = [c.liked, c.disliked];
+    const paint = () => { $('[data-cact="like"]', el).classList.toggle('on', c.liked); $('[data-cact="dislike"]', el).classList.toggle('on', c.disliked); };
+    if (like) { c.liked = !on; if (c.liked) c.disliked = false; } else { c.disliked = !on; if (c.disliked) c.liked = false; }
+    paint(); buzz();   // at once; YouTube confirms in the background
+    try { await call('vCommentAction', token); } catch (err) { [c.liked, c.disliked] = before; paint(); toast(err.message); }
     return null;
   });
   input.onfocus = () => { if (!signedIn) { input.blur(); signInPrompt('Sign in to comment'); } };
@@ -186,17 +186,23 @@ function showDescription(v, w) {
     ${w.channelId ? `<button class="vdesc-channel" data-go="vchannel" data-arg="${esc(w.channelId)}">${avatarImg(w.channelArt, w.channel)}<span><b>${esc(w.channel)}</b><small>${esc(w.subs)}</small></span></button>` : ''}`);
 }
 
+const buzz = (style = 'light') => { if (NATIVE) send('haptic', { style }); };
+
 // Like / dislike a video with your account (tap again to undo). The watch page shows which you chose.
 const WSTATE = new Map();   // video id -> its watch details (likeStatus is kept up to date here)
 async function rateVideo(v, kind) {
+  if (!(await call('vAccount').catch(() => null))) return signInPrompt(`Sign in to ${kind} videos`);
   const w = WSTATE.get(v.id), cur = (w && w.likeStatus) || 'INDIFFERENT';
   const rating = kind === 'like' ? (cur === 'LIKE' ? 'removelike' : 'like') : (cur === 'DISLIKE' ? 'removelike' : 'dislike');
-  try { await call('vRate', v.id, rating); } catch (e) { return /sign in/i.test(e.message) ? signInPrompt(`Sign in to ${kind} videos`) : toast(e.message); }
   const now = rating === 'like' ? 'LIKE' : rating === 'dislike' ? 'DISLIKE' : 'INDIFFERENT';
-  if (w) w.likeStatus = now;
-  document.querySelectorAll(`.watch[data-vid="${CSS.escape(v.id)}"] [data-vaction="like"]`).forEach(b => b.classList.toggle('on', now === 'LIKE'));
-  document.querySelectorAll(`.watch[data-vid="${CSS.escape(v.id)}"] [data-vaction="dislike"]`).forEach(b => b.classList.toggle('on', now === 'DISLIKE'));
-  return toast(now === 'LIKE' ? 'Added to Liked videos' : now === 'DISLIKE' ? 'You disliked this video' : 'Rating removed');
+  const show = st => {
+    if (w) w.likeStatus = st;
+    document.querySelectorAll(`.watch[data-vid="${CSS.escape(v.id)}"] [data-vaction="like"]`).forEach(b => b.classList.toggle('on', st === 'LIKE'));
+    document.querySelectorAll(`.watch[data-vid="${CSS.escape(v.id)}"] [data-vaction="dislike"]`).forEach(b => b.classList.toggle('on', st === 'DISLIKE'));
+  };
+  show(now); buzz();   // at once; YouTube confirms in the background
+  try { await call('vRate', v.id, rating); } catch (e) { show(cur); return toast(`Couldn't save that: ${e.message}`); }
+  return now === 'LIKE' ? toast('Added to Liked videos') : null;
 }
 
 async function videoAction(button) {
@@ -205,7 +211,7 @@ async function videoAction(button) {
   switch (button.dataset.vaction) {
   case 'comments': return showVideoComments(v);
   case 'share': return send('share', { videoId: v.id });
-  case 'save': return toast((await call('vToggleSaved', v)) ? 'Saved on this phone' : 'Removed from saved videos');
+  case 'save': buzz(); return toast((await call('vToggleSaved', v)) ? 'Saved on this phone' : 'Removed from saved videos');
   case 'rate': case 'like': return rateVideo(v, 'like');
   case 'dislike': return rateVideo(v, 'dislike');
   case 'more': return videoMenu(button.dataset.vref);
@@ -415,7 +421,7 @@ function VSubsScreen(body) {
     const [channels, feed] = await Promise.all([call('subs').catch(() => []), call('vSignedPage', 'FEsubscriptions').catch(() => ({ videos: [] }))]);
     body.innerHTML = `<div class="vtop"><b>Subscriptions</b><button data-vrefresh aria-label="Refresh">${icon('refresh')}</button></div>
       ${channels.length ? `<div class="row-scroll">${channels.map(chanCard).join('')}</div>` : ''}
-      ${vlist(feed.videos) || '<p class="hint">No recent uploads found.</p>'}`;
+      <div class="vfeed">${vlist(feed.videos) || '<p class="hint">No recent uploads found.</p>'}</div>`;
     $('[data-vrefresh]', body).onclick = draw;
   });
   draw();
@@ -496,7 +502,7 @@ function VSignedListScreen(id) {
     const title = id === 'VLWL' ? 'Watch later' : id === 'VLLL' ? 'Liked videos' : id === 'FEnotifications' ? 'Notifications' : 'Playlist';
     setTitle(title);
     const page = await call('vSignedPage', id);
-    body.innerHTML = `<h1 class="big">${esc(title)}</h1>${vlist(page.videos) || '<p class="hint">Nothing here yet.</p>'}`;
+    body.innerHTML = `<h1 class="big">${esc(title)}</h1><div class="vfeed">${vlist(page.videos) || '<p class="hint">Nothing here yet.</p>'}</div>`;
   });
 }
 
@@ -504,7 +510,7 @@ function VSavedScreen(body, setTitle) {
   setTitle('Saved videos');
   load(body, async () => {
     const saved = await call('vSaved');
-    body.innerHTML = `<h1 class="big">Saved on this phone</h1>${vlist(saved) || '<p class="hint">Use Save on a video to keep it here.</p>'}`;
+    body.innerHTML = `<h1 class="big">Saved on this phone</h1><div class="vfeed">${vlist(saved) || '<p class="hint">Use Save on a video to keep it here.</p>'}</div>`;
   });
 }
 
@@ -540,6 +546,7 @@ function VYouScreen(body) {
 }
 
 window.signalAccountChanged = () => {
+  if (window.orbitLocal.forgetAccount) window.orbitLocal.forgetAccount();
   for (const key of ['video', 'vshorts', 'vsubs', 'vyou']) {
     for (const s of stacks[key]) s.el.remove();
     stacks[key] = [];
@@ -557,7 +564,7 @@ function VResultsScreen(q) {
     const r = await call('vSearch', q);
     body.innerHTML = `<h1 class="title left vq">${esc(q)}</h1>
       ${r.channels.length ? `<div class="vchan-hits">${r.channels.map(c => `<button class="vchan-hit" data-go="vchannel" data-arg="${esc(c.id)}">${avatarImg(c.art, c.name)}<span><b>${esc(c.name)}</b><small>${esc(c.subs)}</small></span>${icon('back')}</button>`).join('')}</div>` : ''}
-      ${vlist(r.videos) || '<p class="hint">No videos found.</p>'}`;
+      <div class="vfeed">${vlist(r.videos) || '<p class="hint">No videos found.</p>'}</div>`;
   });
 }
 
@@ -570,7 +577,7 @@ function WatchScreen(v) {
     const screen = body.closest('.screen');
     screen.classList.add('watch-screen');
     const poster = `<div class="wtopbar"></div><button class="wposter" data-vreplay aria-label="Play">${img(v.art)}<span class="vplay">${icon('play')}</span></button>`;
-    const head = (t, meta) => `<h1 class="wtitle">${esc(t)}</h1><button class="wmeta" data-wdesc>${esc(meta)} <b>...more</b></button>`;
+    const head = (t, meta) => `<button class="whead" data-wdesc><h1 class="wtitle">${esc(t)}</h1><span class="wmeta">${esc(meta)} <b>...more</b></span></button>`;
     // What the tapped card already knows shows at once; the rest fills in.
     const fill = async () => {
       body.innerHTML = `<div class="watch" data-vid="${esc(v.id)}">${poster}${head(v.title, [v.views, v.ago].filter(Boolean).join('  '))}${skeleton()}</div>`;
@@ -625,7 +632,9 @@ async function toggleSub(ch, btn) {
   // what the button shows is the truth (signed in it comes from YouTube); a failure says why instead of doing nothing
   const on = btn ? /Subscribed/.test(btn.textContent) : (await call('subs')).some(s => s.id === ch.id);
   if (on && !(await confirmBox(`Unsubscribe from ${ch.name}?`, 'Their new videos stop showing in your feed.', 'Unsubscribe'))) return;
-  try { await call(on ? 'unsubscribe' : 'subscribe', on ? ch.id : ch); } catch (e) { toast(`Couldn't ${on ? 'unsubscribe' : 'subscribe'}: ${e.message}`); return; }
+  const paint = sub => { if (btn) { btn.textContent = sub ? 'Subscribed' : 'Subscribe'; btn.classList.toggle('on', sub); btn.classList.toggle('primary', !sub); } };
+  paint(!on); buzz(on ? 'light' : 'medium');   // at once; YouTube confirms in the background
+  try { await call(on ? 'unsubscribe' : 'subscribe', on ? ch.id : ch); } catch (e) { paint(on); toast(`Couldn't ${on ? 'unsubscribe' : 'subscribe'}: ${e.message}`); return; }
   if (btn) { btn.textContent = on ? 'Subscribe' : 'Subscribed'; btn.classList.toggle('primary', on); }
   toast(on ? `Unsubscribed from ${ch.name}` : `Subscribed to ${ch.name}`);
   call('vHomeRefresh', true).then(() => videoHomeRedraw && videoHomeRedraw()).catch(() => {});
@@ -732,4 +741,7 @@ document.addEventListener('click', e => {
   const r = fromRef(el.dataset.video); if (r && r.track) playVideo(r.track);
 });
 // A finger on a video: start fetching its stream now (it's probably about to be tapped).
-document.addEventListener('touchstart', e => { const el = e.target.closest && e.target.closest('[data-vid]'); if (el) call('vPrefetch', [el.dataset.vid]).catch(() => {}); }, { passive: true });
+document.addEventListener('touchstart', e => {
+  const el = e.target.closest && e.target.closest('[data-vid]');
+  if (el && !el.closest('.vshorts-view')) { call('vPrefetch', [el.dataset.vid]).catch(() => {}); call('vWatch', el.dataset.vid).catch(() => {}); }
+}, { passive: true });

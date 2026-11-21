@@ -116,6 +116,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             let n = { (k: String) -> CGFloat in CGFloat((body[k] as? NSNumber)?.doubleValue ?? 0) }
             video.setLayout(mode, rect: CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h")))
         case "videoClose": video.close()
+        case "haptic": UIImpactFeedbackGenerator(style: body["style"] as? String == "medium" ? .medium : .light).impactOccurred()
         // "More videos" in full screen (Web/video.js sendMoreVideos): checked here, then shown over the video.
         case "videoMore":
             let sections = (body["sections"] as? [[String: Any]] ?? []).prefix(6).map { s -> MoreVideosView.Section in

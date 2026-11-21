@@ -676,3 +676,57 @@ html.shorts-live, .shorts-live body, .shorts-live #app, .shorts-live #screens, .
 .wlike button.on svg { fill: currentColor; }
 /* panels and sheets follow your finger when dragged down */
 #vpanel, #sheet .sheet-card { touch-action: pan-y; }
+
+/* ---- every screen size: the watch page's video width is one value (--wcol) the player box, the poster and the page
+   share, so the app's native player lands exactly on it (video.js videoLayout) */
+:root { --wcol: 100vw; }
+#vwatch-slot, .wposter { width: var(--wcol); }
+.screen.watch-screen .body { padding-top: calc(var(--sat) + var(--wcol) * 0.5625) !important; }
+.watching #vpanel { top: calc(var(--sat) + var(--wcol) * 0.5625); }
+
+/* iPad and other wide screens: YouTube's tablet layout in Signal's look */
+@media (min-width: 700px) {
+  :root { --wcol: calc(100vw - 420px); }
+  /* Home, search, subscriptions: a grid of videos; rails and headings span the width */
+  .video-only .vfeed { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px 18px; padding: 0 18px; }
+  .video-only .vfeed > :not(.vcard) { grid-column: 1 / -1; }
+  .video-only .vfeed > .vsignal-card { margin: 0 0 10px; border-bottom: 0; }
+  .video-only .vsignal-card .vthumb { clip-path: var(--cut); }
+  .video-only .vsignal-card-info { padding: 10px 2px 12px; }
+  /* the watch page: video and details on the left, Up next on the right */
+  .screen.watch-screen .watch { display: grid; grid-template-columns: minmax(0, 1fr) 380px; column-gap: 20px; padding-right: 18px; }
+  .screen.watch-screen .watch > * { grid-column: 1; }
+  .screen.watch-screen .wnext { grid-column: 2; grid-row: 1 / span 40; margin-top: calc(-1 * var(--wcol) * 0.5625); padding-top: 14px; border-top: 0; }
+  .screen.watch-screen .wnext .vsignal-card .vthumb { clip-path: var(--cut-s); }
+  .screen.watch-screen .wnext .vsignal-card-info > b { font-size: 16px; }
+  /* comments and the description open in the right-hand column, next to the still-visible video */
+  #vpanel, .watching #vpanel { left: auto; right: 0; width: 420px; top: var(--sat); border-left: 1px solid var(--line); border-top: 0; }
+  /* the mini player sits bottom right, YouTube-tablet size */
+  #vmini-slot { left: auto; right: 16px; width: 440px; }
+  /* sheets and menus stay a readable width */
+  #sheet .sheet-card, #sheet .dialog { max-width: 560px; margin-left: auto; margin-right: auto; }
+  /* Shorts stay upright and centred */
+  .shorts-screen .vshorts-view { max-width: min(100%, 62vh); margin: 0 auto; }
+  /* channel and search lists: wider pictures, capped width */
+  .ch, .vchan-hits { max-width: 1100px; margin-left: auto; margin-right: auto; }
+  .vrow { grid-template-columns: 300px 1fr 32px; }
+}
+
+/* ---- snappier: everything you press answers at once */
+.video-only button, .video-only [role="button"], .video-only .vcard { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.video-only button:active, .video-only .vrow:active, .video-only .vsmall:active { transform: scale(.96); transition: transform .06s; }
+.video-only .vcard:active .vthumb { transform: scale(.985); transition: transform .08s; }
+.video-only button, .video-only .vrow, .video-only .vsmall, .video-only .vthumb { transition: transform .18s cubic-bezier(.2, .8, .2, 1), background-color .15s, color .15s; }
+/* a like / subscribe lands with a little pop */
+@keyframes vpop { 40% { transform: scale(1.18); } }
+.wlike button.on svg, .vc-acts button.on svg { animation: vpop .25s ease-out; }
+.wsub.on, .ch-sub.on { animation: vpop .25s ease-out; }
+/* the title area opens the description (YouTube): the whole block is one button */
+.whead { display: block; width: 100%; text-align: left; }
+.whead .wtitle, .whead .wmeta { pointer-events: none; }
+
+/* ---- smoother: long lists skip work for what's off screen */
+.vcard, .vsignal-card { content-visibility: auto; contain-intrinsic-size: auto 330px; }
+.vrow { content-visibility: auto; contain-intrinsic-size: auto 110px; }
+.vc { content-visibility: auto; contain-intrinsic-size: auto 120px; }
+.screen { will-change: scroll-position; }

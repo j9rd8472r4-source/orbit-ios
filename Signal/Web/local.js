@@ -30,7 +30,14 @@
     return data;
   }
   const signal = () => NATIVE && !!window.VIDEO_ONLY;
-  const account = () => signal() ? signed('status').catch(() => null) : Promise.resolve(null);
+  // Who's signed in: asked once and remembered for 5 minutes (every like, subscribe, watch page and comments load used to
+  // wait for a fresh request); forgotten the moment you sign in or out (video.js signalAccountChanged).
+  let acct = null, acctAt = 0;
+  const account = () => {
+    if (!signal()) return Promise.resolve(null);
+    if (!acct || Date.now() - acctAt > 5 * 60e3) { acctAt = Date.now(); acct = signed('status').catch(() => null); }
+    return acct;
+  };
   async function signedPage(id) {
     const j = await signed('page', id);
     return { videos: window.OrbitYT.signedVideos(j), channels: window.OrbitYT.signedChannels(j), playlists: window.OrbitYT.signedPlaylists(j), shorts: window.OrbitYT.signedShorts(j) };
@@ -496,5 +503,6 @@
       return fn(...(args || []));
     },
     _merge: merge,
+    forgetAccount: () => { acct = null; },
   };
 })();
