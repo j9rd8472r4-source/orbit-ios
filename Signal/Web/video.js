@@ -263,7 +263,12 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false } 
   if (!v || !v.id) return;
   closePanel();
   const onWatch = $('.screen:not([hidden]) .watch');
-  if (!replace || !onWatch) go('watch', v);
+  if (!replace || !onWatch) {
+    // one watch page at a time, like YouTube: an older one in the stack goes, so minimising lands where you came from
+    const s = stacks[tab];
+    for (let i = s.length - 1; i > 0; i--) if ($('.watch', s[i].el)) { s[i].el.remove(); s.splice(i, 1); }
+    go('watch', v);
+  }
   else { const s = stacks[tab]; s.pop().el.remove(); push(WatchScreen(v)); }
   const back = VS ? (fromBack ? VS.back.slice(0, -1) : [...VS.back, VS.v].slice(-30)) : [];
   VS = { v, related: [], queue: queue || (VS && replace && VS.queue && VS.queue[0] && VS.queue[0].id === v.id ? VS.queue.slice(1) : []), back };

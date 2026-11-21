@@ -686,14 +686,17 @@ html.shorts-live, .shorts-live body, .shorts-live #app, .shorts-live #screens, .
 
 /* iPad and other wide screens: YouTube's tablet layout in Signal's look */
 @media (min-width: 700px) {
-  :root { --wcol: calc(100vw - 418px); }   /* the column: width less the 380px Up next column, the 20px gap and the 18px right margin */
   /* Home, search, subscriptions: a grid of videos; rails and headings span the width */
   .video-only .vfeed { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px 18px; padding: 0 18px; }
   .video-only .vfeed > :not(.vcard) { grid-column: 1 / -1; }
   .video-only .vfeed > .vsignal-card { margin: 0 0 10px; border-bottom: 0; }
   .video-only .vsignal-card .vthumb { clip-path: var(--cut); }
   .video-only .vsignal-card-info { padding: 10px 2px 12px; }
-  /* the watch page: video and details on the left, Up next on the right */
+  }
+/* wide enough for two columns (an iPad held sideways): video and details on the left, Up next on the right.
+   Upright, the video is the full width like YouTube's tablet app. */
+@media (min-width: 1100px) {
+  :root { --wcol: calc(100vw - 418px); }   /* the width less the 380px Up next column, the 20px gap and the 18px right margin */
   .screen.watch-screen .watch { display: grid; grid-template-columns: var(--wcol) 380px; column-gap: 20px; padding-right: 18px; }
   .screen.watch-screen .watch > * { grid-column: 1; }
   .screen.watch-screen .wnext { grid-column: 2; grid-row: 1 / span 40; margin-top: calc(-1 * var(--wcol) * 0.5625); padding-top: 14px; border-top: 0; }
@@ -701,6 +704,8 @@ html.shorts-live, .shorts-live body, .shorts-live #app, .shorts-live #screens, .
   .screen.watch-screen .wnext .vsignal-card-info > b { font-size: 16px; }
   /* comments and the description open in the right-hand column, next to the still-visible video */
   #vpanel, .watching #vpanel { left: auto; right: 0; width: 420px; top: var(--sat); border-left: 1px solid var(--line); border-top: 0; }
+}
+@media (min-width: 700px) {
   /* the mini player sits bottom right, YouTube-tablet size */
   #vmini-slot { left: auto; right: 16px; width: 440px; }
   /* sheets and menus stay a readable width */

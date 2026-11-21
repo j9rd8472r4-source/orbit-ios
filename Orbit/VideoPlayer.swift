@@ -198,7 +198,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             // sideways (just before leaving full screen) must never stick.
             style = .inline
             let fits = rect.width > 100 && rect.width <= b.width + 1 && abs(rect.height - rect.width * 9 / 16) < 3 && rect.minY < b.height / 2
-            frame = fits ? rect : CGRect(x: 0, y: web.safeAreaInsets.top, width: b.width, height: (b.width * 9 / 16).rounded())
+            let w = b.width >= 1100 ? b.width - 418 : b.width   // the page's video column (app.css --wcol)
+            frame = fits ? rect : CGRect(x: 0, y: web.safeAreaInsets.top, width: w, height: (w * 9 / 16).rounded())
         }
         view.isHidden = false
         web.bringSubviewToFront(view)
