@@ -30,6 +30,7 @@ struct WebShell: UIViewRepresentable {
         // The page never moves as a whole (each screen scrolls inside itself), so the web view's own scrolling is off from
         // the start: no sideways wobble while the first screen is still loading.
         web.scrollView.isScrollEnabled = false
+        web.allowsLinkPreview = false   // no long-press previews or menus (the page also blocks them on pictures)
         web.scrollView.alwaysBounceHorizontal = false
         web.scrollView.showsHorizontalScrollIndicator = false
         web.scrollView.showsVerticalScrollIndicator = false
@@ -122,6 +123,14 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             let n = { (k: String) -> CGFloat in CGFloat((body[k] as? NSNumber)?.doubleValue ?? 0) }
             video.setLayout(mode, rect: CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h")))
         case "videoClose": video.close()
+        case "videoChapters":
+            guard let id = body["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { break }
+            let list = (body["chapters"] as? [[String: Any]] ?? []).prefix(100).compactMap { c -> (String, Double)? in
+                guard let start = (c["start"] as? NSNumber)?.doubleValue, start >= 0 else { return nil }
+                return (String((c["title"] as? String ?? "").prefix(120)), start)
+            }
+            video.setChapters(id, Array(list))
+        case "videoHold": video.hold(body["on"] as? Bool ?? false)
         case "haptic": UIImpactFeedbackGenerator(style: body["style"] as? String == "medium" ? .medium : .light).impactOccurred()
         // "More videos" in full screen (Web/video.js sendMoreVideos): checked here, then shown over the video.
         case "videoMore":

@@ -104,6 +104,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         artwork = nil
         pendingStart = live ? 0 : start
         view.setTitle(info.title, channel: info.channel)
+        view.setChapters(chaptersFor.id == info.id ? chaptersFor.list : [])
         let item = AVPlayerItem(url: url)
         loadCaptionOptions(item)
         if let old = endObserver { NotificationCenter.default.removeObserver(old) }
@@ -275,14 +276,27 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         case .pick(let id):
             view.hideMore()
             report("pick", extra: ["pick": id])
-        case .comments, .save, .rate, .dislike, .upNext:
+        case .comments, .save, .rate, .dislike, .upNext, .chapters:
             // the page does these (comments panel, Save, rating on YouTube, Up next): out of full screen first
-            let name: String = { switch action { case .comments: return "comments"; case .save: return "save"; case .rate: return "rate"; case .dislike: return "dislike"; default: return "upNext" } }()
+            let name: String = { switch action { case .comments: return "comments"; case .save: return "save"; case .rate: return "rate"; case .dislike: return "dislike"; case .chapters: return "chapters"; default: return "upNext" } }()
             if view.isFull, pageKnowsLayout { setFullScreen(false) }
             DispatchQueue.main.asyncAfter(deadline: .now() + (view.isFull ? 0.5 : 0)) { self.report("action", extra: ["action": name]) }
         }
         view.update(position: position, duration: duration, playing: playing, buffering: false)
         updateNowPlaying()
+    }
+
+    // Chapters (from the page's watch data), kept by video so they may arrive before or after the video itself.
+    private var chaptersFor: (id: String, list: [(String, Double)]) = ("", [])
+    func setChapters(_ id: String, _ list: [(String, Double)]) {
+        chaptersFor = (id, list)
+        if info?.id == id { view.setChapters(list) }
+    }
+
+    // Holding a Short: 2x while your finger is down, then back to your speed.
+    func hold(_ on: Bool) {
+        guard playing else { return }
+        av.rate = on ? 2 : speed
     }
 
     // "More videos" (full screen): the lists from the page.
@@ -321,6 +335,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         if let pip, pip.isPictureInPicturePossible {
             rows.append(PlayerMenu.Row(title: "Picture in picture") { pip.startPictureInPicture() })
         }
+        rows.append(PlayerMenu.Row(title: "Lock screen") { [weak self] in self?.view.setLocked(true) })
         PlayerMenu.present(rows: rows)
     }
 
@@ -476,7 +491,7 @@ final class CutButton: UIButton {
 // As the mini bar: the picture on the left, title and channel, play/pause and ✕. As a Short: just the picture.
 final class VideoView: UIView, UIGestureRecognizerDelegate {
     enum Style { case inline, full, mini, short }
-    enum Action { case toggle, seekBy(Double), seekTo(Double), previous, next, fullScreen, minimise, expand, close, settings, autoplay, share, comments, save, rate, dislike, upNext, pick(String) }
+    enum Action { case toggle, seekBy(Double), seekTo(Double), previous, next, fullScreen, minimise, expand, close, settings, autoplay, share, comments, save, rate, dislike, upNext, pick(String), chapters }
 
     var onAction: ((Action) -> Void)?
     var style: Style = .inline { didSet { if style != oldValue { styleChanged() } } }
@@ -497,6 +512,10 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     private let gear = VideoView.icon("gearshape.fill", 18)
     private let prev = VideoView.icon("backward.end.fill", 20), playPause = VideoView.icon("pause.fill", 30), nextButton = VideoView.icon("forward.end.fill", 20)
     private let timePill = CutButton(type: .custom)
+    private let chapterPill = CutButton(type: .system)   // the chapter you're in, like YouTube's "Introduction ›"
+    private var chapters: [(String, Double)] = []
+    private let unlock = CutButton(type: .system)        // Lock screen: the only thing a touch can do
+    private(set) var locked = false
     private let fullButton = VideoView.icon("arrow.up.left.and.arrow.down.right", 17)
     private let scrubber = Scrubber()
     private let actions = UIView()              // full screen: Like … More
@@ -539,7 +558,14 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         moreVideos.backgroundColor = UIColor.black.withAlphaComponent(0.55); moreVideos.tintColor = .white
         moreVideos.setTitle("  More videos", for: .normal); moreVideos.titleLabel?.font = Self.display(16)
         moreVideos.setImage(UIImage(systemName: "rectangle.stack.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .bold)), for: .normal)
-        for v in [minimise, titleLabel, channelLabel, autoplay, route, gear, prev, playPause, nextButton, timePill, fullButton, scrubber, actions, moreVideos] as [UIView] { chrome.addSubview(v) }
+        chapterPill.backgroundColor = UIColor.black.withAlphaComponent(0.55); chapterPill.tintColor = .white; chapterPill.isHidden = true
+        chapterPill.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .semibold); chapterPill.titleLabel?.lineBreakMode = .byTruncatingTail
+        chapterPill.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+        unlock.backgroundColor = UIColor.black.withAlphaComponent(0.65); unlock.tintColor = .white; unlock.isHidden = true
+        unlock.setTitle("  Tap to unlock", for: .normal); unlock.titleLabel?.font = .systemFont(ofSize: 14, weight: .bold)
+        unlock.setImage(UIImage(systemName: "lock.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold)), for: .normal)
+        unlock.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
+        for v in [minimise, titleLabel, channelLabel, autoplay, route, gear, prev, playPause, nextButton, timePill, chapterPill, fullButton, scrubber, actions, moreVideos] as [UIView] { chrome.addSubview(v) }
         addSubview(chrome)
         line.backgroundColor = UIColor.white.withAlphaComponent(0.3); lineFill.backgroundColor = Self.red
         line.addSubview(lineFill); addSubview(line)
@@ -552,6 +578,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         for v in [miniTitle, miniChannel, miniPlay, miniClose] as [UIView] { addSubview(v) }
         more.isHidden = true
         addSubview(more)
+        addSubview(unlock)
+        unlock.addAction(UIAction { [weak self] _ in self?.setLocked(false) }, for: .touchUpInside)
+        chapterPill.addAction(UIAction { [weak self] _ in self?.onAction?(.chapters) }, for: .touchUpInside)
         more.onClose = { [weak self] in self?.hideMore() }
         more.onPick = { [weak self] id in self?.onAction?(.pick(id)) }
 
@@ -595,6 +624,10 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         progress = duration > 0 ? min(1, position / duration) : 0
         timePill.setTitle(duration > 0 ? "\(Self.clock(position)) / \(Self.clock(duration))" : "LIVE", for: .normal)
         scrubber.set(position: position, duration: duration)
+        if let now = chapters.last(where: { $0.1 <= position + 0.5 }) {
+            let title = "\(now.0)  ›"
+            if chapterPill.title(for: .normal) != title { chapterPill.setTitle(title, for: .normal); setNeedsLayout() }
+        }
         let ended = duration > 0 && position >= duration - 0.5
         playPause.setImage(UIImage(systemName: playing ? "pause.fill" : ended ? "arrow.counterclockwise" : "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: style == .full ? 34 : 28, weight: .bold)), for: .normal)
         miniPlay.setImage(UIImage(systemName: playing ? "pause.fill" : "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .bold)), for: .normal)
@@ -602,6 +635,17 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         playPause.isHidden = spinner.isAnimating
         setNeedsLayout()
         if !playing, style == .inline || style == .full, !shown, more.isHidden { showControls(true) }   // paused: the controls stay up, like YouTube
+    }
+
+    // Chapters: the pill shows the one you're in; tapping it lists them all (on the page).
+    func setChapters(_ list: [(String, Double)]) { chapters = list; chapterPill.isHidden = list.isEmpty; setNeedsLayout() }
+
+    // Lock screen (settings): no controls, no taps, no drags, until "Tap to unlock".
+    func setLocked(_ on: Bool) {
+        locked = on
+        unlock.isHidden = !on
+        showControls(!on)
+        setNeedsLayout()
     }
 
     // "More videos" (full screen only): the controls step aside while it's open; the video keeps playing behind it.
@@ -621,7 +665,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     // MARK: showing and hiding
 
     func showControls(_ on: Bool) {
-        shown = on && (style == .inline || style == .full)
+        shown = on && !locked && (style == .inline || style == .full)
         hideTimer?.invalidate()
         UIView.animate(withDuration: 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
             self.chrome.alpha = self.shown ? 1 : 0
@@ -654,7 +698,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
     // Taps on the buttons and the scrubber are theirs, not "show/hide".
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        if !more.isHidden { return false }   // "More videos" handles its own touches
+        if !more.isHidden || locked { return false }   // "More videos" handles its own touches; locked: nothing
         if g === dragPan { return !(touch.view?.isDescendant(of: scrubber) ?? false) }
         return !(touch.view is UIControl) && !(touch.view?.isDescendant(of: scrubber) ?? false) && !(touch.view?.isDescendant(of: route) ?? false) && !(touch.view?.isDescendant(of: actions) ?? false)
     }
@@ -664,6 +708,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     // sideways or down closes it. The video follows your finger while you drag.
     override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         guard g === dragPan else { return super.gestureRecognizerShouldBegin(g) }
+        if locked { return false }
         let v = dragPan.velocity(in: self)
         switch style {
         case .inline, .full: return abs(v.y) > abs(v.x)
@@ -750,6 +795,8 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         CATransaction.begin(); CATransaction.setDisableActions(true); shade.frame = b; CATransaction.commit()
         chrome.frame = b
         more.frame = b
+        let uw = unlock.intrinsicContentSize.width
+        unlock.frame = CGRect(x: b.midX - uw / 2, y: b.height - 64, width: uw, height: 38)
         spinner.center = CGPoint(x: b.midX, y: b.midY)
         line.frame = CGRect(x: 0, y: b.height - 2, width: b.width, height: 2)
         if style == .mini {
@@ -791,10 +838,12 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             moreVideos.frame = CGRect(x: right - 160, y: bottom - barH, width: 160, height: barH)
             scrubber.frame = CGRect(x: side, y: actions.frame.minY - 38, width: right - side, height: 30)
             timePill.frame = CGRect(x: side, y: scrubber.frame.minY - 34, width: timePill.intrinsicContentSize.width, height: 28)
+            chapterPill.frame = CGRect(x: timePill.frame.maxX + 8, y: timePill.frame.minY, width: min(chapterPill.intrinsicContentSize.width, right - timePill.frame.maxX - 70), height: 28)
             fullButton.frame = CGRect(x: right - 40, y: scrubber.frame.minY - 42, width: 44, height: 44)
         } else {
             scrubber.frame = CGRect(x: 0, y: b.height - 26, width: b.width, height: 26)
             timePill.frame = CGRect(x: side, y: b.height - 56, width: timePill.intrinsicContentSize.width, height: 26)
+            chapterPill.frame = CGRect(x: timePill.frame.maxX + 6, y: timePill.frame.minY, width: min(chapterPill.intrinsicContentSize.width, right - timePill.frame.maxX - 56), height: 26)
             fullButton.frame = CGRect(x: right - 36, y: b.height - 64, width: 44, height: 44)
         }
         scrubber.edge = !full

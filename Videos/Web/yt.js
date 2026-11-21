@@ -154,13 +154,19 @@
     const likes = all(all(j, 'segmentedLikeDislikeButtonViewModel')[0] || {}, 'likeButtonViewModel').map(b => all(b, 'title')[0]).find(t => typeof t === 'string') || '';
     const flag = (k, f) => { const v = all(j, k).map(f).find(x => typeof x === 'boolean'); return v === undefined ? null : v; };
     const sub = flag('subscribeButtonRenderer', x => x && x.subscribed);
+    // chapters ("In this video"): YouTube lists each twice; one per start time, in order, with their own frame
+    const seen = new Set();
+    const chapters = all(j, 'macroMarkersListItemRenderer').map(m => {
+      const pic = (all(m.thumbnail || {}, 'thumbnails')[0] || []).slice(-1)[0];
+      return { title: text(m.title), time: text(m.timeDescription), start: +(all(m.onTap || {}, 'startTimeSeconds')[0]), art: pic && /^https:/.test(pic.url) ? pic.url : null };
+    }).filter(c => c.title && Number.isFinite(c.start) && !seen.has(c.start) && seen.add(c.start)).sort((a, b) => a.start - b.start).slice(0, 100);
     return {
       id, title: text(p.title), views: text(vc.viewCount) || text(vc.shortViewCount), shortViews: text(vc.shortViewCount), date: text(p.dateText), ago: text(p.relativeDateText),
       channel: text(o.title), channelId: CHANNEL_ID.test(chId || '') ? chId : null, channelArt: avatar(o.thumbnail), subs: text(o.subscriberCountText),
       description: ((sec.attributedDescription || {}).content || '').slice(0, 5000), art: frame(id), related: uniq(videosIn(side).filter(v => v.id !== id)), relatedMore: moreToken(side), likes,
       commentsCount: text((all(j, 'commentsEntryPointHeaderRenderer')[0] || {}).commentCount), commentsToken: commentsToken(j),
       likeStatus: all(j, 'likeStatusEntity').map(e => e && e.likeStatus).find(Boolean) || 'INDIFFERENT',
-      subscribed: sub !== null ? sub : flag('subscriptionStateEntity', x => x && x.subscribed),
+      subscribed: sub !== null ? sub : flag('subscriptionStateEntity', x => x && x.subscribed), chapters,
     };
   }
   // A channel's playlist tile and community post.

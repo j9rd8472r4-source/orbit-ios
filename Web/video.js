@@ -93,11 +93,17 @@ function closePanel() { const el = $('#vpanel'); if (el) { el.classList.remove('
 
 async function showVideoComments(v) {
   const signedIn = !!(await call('vAccount').catch(() => null));
-  const body = openPanel('Comments', `<div class="vc-sorts"><button class="on" data-csort="Top">Top</button><button data-csort="Newest">Newest</button></div><div class="vc-list">${skeleton()}</div>`,
+  const body = openPanel('Comments', `<div class="vc-sorts"><button class="on" data-csort="Top">Top</button><button data-csort="Timed">Timed</button><button data-csort="Newest">Newest</button></div><div class="vc-list">${skeleton()}</div>`,
     `<div class="vc-replying" hidden><span></span><button data-cnoreply aria-label="Cancel reply">×</button></div>
      <form class="vc-compose" autocomplete="off"><input placeholder="${signedIn ? 'Add a comment…' : 'Sign in to comment'}" maxlength="10000" enterkeyhint="send"><button>Post</button></form>`);
   const panel = $('#vpanel'), list = $('.vc-list', body), input = $('.vc-compose input', panel), replying = $('.vc-replying', panel);
-  let more = null, start = null, busy = false, sorts = {}, createParams = null, replyTo = null;
+  let more = null, start = null, busy = false, sorts = {}, createParams = null, replyTo = null, timed = false;
+  const seenComments = [];   // everything loaded so far, for Timed
+  const stampOf = c => { const m = /(?:^|[\s(])((?:\d{1,2}:)?\d{1,2}:\d{2})(?=[\s).,]|$)/m.exec(c.body); return m ? m[1].split(':').reduce((n, p) => n * 60 + +p, 0) : null; };
+  const drawTimed = () => {
+    const list = seenComments.filter(c => stampOf(c) != null).sort((a, b) => stampOf(a) - stampOf(b));
+    $('.vc-list', body).innerHTML = list.map(c => commentHtml(c)).join('') || '<p class="hint">No comments point at a moment in this video yet.</p>';
+  };
   const page = async () => {
     busy = true;
     const first = !more;
@@ -108,7 +114,9 @@ async function showVideoComments(v) {
         sorts = r.sorts || sorts; createParams = r.createParams || createParams;
         list.innerHTML = '';
       }
-      list.insertAdjacentHTML('beforeend', r.comments.map(c => commentHtml(c)).join('') || (r.off ? '<p class="hint">Comments are turned off.</p>' : first ? '<p class="hint">No comments yet.</p>' : ''));
+      seenComments.push(...r.comments);
+      if (timed) drawTimed();
+      else list.insertAdjacentHTML('beforeend', r.comments.map(c => commentHtml(c)).join('') || (r.off ? '<p class="hint">Comments are turned off.</p>' : first ? '<p class="hint">No comments yet.</p>' : ''));
       more = r.more;
       // the replies of the comments on screen load in the background, so opening a thread is instant
       r.comments.filter(c => c.repliesToken).slice(0, 10).forEach((c, i) => setTimeout(() => call('vComments', v.id, c.repliesToken).catch(() => {}), 150 * i));
@@ -126,6 +134,13 @@ async function showVideoComments(v) {
   if (panel._comments) panel.removeEventListener('click', panel._comments);
   panel._comments = async e => {
     const sort = e.target.closest('[data-csort]');
+    if (sort && sort.dataset.csort === 'Timed') {
+      panel.querySelectorAll('[data-csort]').forEach(b => b.classList.toggle('on', b === sort));
+      timed = true; body.scrollTop = 0; drawTimed();
+      for (let i = 0; i < 3 && more; i++) await page();   // a few more pages, for more moments
+      return null;
+    }
+    if (sort) timed = false;
     if (sort && sorts[sort.dataset.csort]) {
       panel.querySelectorAll('[data-csort]').forEach(b => b.classList.toggle('on', b === sort));
       start = sorts[sort.dataset.csort]; more = null; list.innerHTML = skeleton(); body.scrollTop = 0; return page();
@@ -192,6 +207,10 @@ async function showVideoComments(v) {
     } catch (err) { toast(err.message); }
   };
   page();
+}
+function showChapters(v) {
+  const w = WSTATE.get(v.id) || {}, list = w.chapters || [];
+  openPanel('In this video', list.length ? list.map(c => `<button class="vchap" data-vseek="${c.start}">${c.art ? `<span class="vchap-art">${img(c.art)}</span>` : ''}<span><b>${esc(c.title)}</b><small>${esc(c.time)}</small></span></button>`).join('') : '<p class="hint">This video has no chapters.</p>');
 }
 function showDescription(v, w) {
   openPanel('Description', `<h2 class="vdesc-title">${esc(w.title || v.title)}</h2>
@@ -285,6 +304,7 @@ window.orbitVideo = e => {
   if (e.event === 'action' && VS) {
     const v = VS.v;
     if (e.action === 'comments') showVideoComments(v);
+    if (e.action === 'chapters') showChapters(v);
     if (e.action === 'save') call('vToggleSaved', v).then(on => toast(on ? 'Saved on this phone' : 'Removed from saved videos')).catch(err => toast(err.message));
     if (e.action === 'rate') rateVideo(v, 'like');
     if (e.action === 'dislike') rateVideo(v, 'dislike');
@@ -340,6 +360,7 @@ function videoLayout() {
   if (VS && VS.short) {
     if (top && top.el.contains(VS.short)) {
       if (NATIVE) html.classList.add('shorts-live');   // the preview has no player behind the page: keep the pictures
+      html.classList.remove('vmini-on', 'watching');
       const r = VS.short.parentElement.getBoundingClientRect();
       if (NATIVE) send('videoLayout', { mode: 'short', x: r.left, y: r.top, w: r.width, h: r.height });
       return;
@@ -505,7 +526,23 @@ function VShortsScreen(body) {
     view = $('.vshorts-view', body);
     add([...(start || []), ...r.shorts]);
   });
+  // hold anywhere on the playing Short: 2x while your finger is down, like YouTube
+  let holdTimer = 0, held = false, holdAt = null;
+  const holdEnd = () => {
+    clearTimeout(holdTimer);
+    if (held) { send('videoHold', { on: false }); body.querySelectorAll('.vshort-page.fast').forEach(p => p.classList.remove('fast')); }
+  };
+  body.addEventListener('touchstart', e => {
+    const page = e.target.closest('.vshort-page.live');
+    if (!page || e.target.closest('button')) return;
+    held = false; holdAt = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    holdTimer = setTimeout(() => { held = true; page.classList.add('fast'); send('videoHold', { on: true }); buzz(); }, 380);
+  }, { passive: true });
+  body.addEventListener('touchmove', e => { if (holdAt && Math.hypot(e.touches[0].clientX - holdAt.x, e.touches[0].clientY - holdAt.y) > 10 && !held) clearTimeout(holdTimer); }, { passive: true });
+  body.addEventListener('touchend', holdEnd, { passive: true });
+  body.addEventListener('touchcancel', holdEnd, { passive: true });
   body.onclick = e => {
+    if (held) { held = false; return; }
     if (e.target.closest('[data-vshort-search]')) { switchTab('video'); const form = $('.searchbox', stacks.video[0].el); if (form) { form.hidden = false; $('input', form).focus(); } return; }
     if (e.target.closest('button')) return;
     const p = e.target.closest('.vshort-page.live');   // tap: pause / play, like YouTube
@@ -611,6 +648,7 @@ function WatchScreen(v) {
       try { w = await call('vWatch', v.id); } catch (e) { body.innerHTML = `<div class="watch" data-vid="${esc(v.id)}">${poster}${head(v.title, '')}${errBox(e.message)}</div>`; $('[data-retry]', body).onclick = fill; return; }
       if (VS && VS.v.id === v.id) VS.related = w.related;
       WSTATE.set(v.id, w);
+      if (NATIVE && (w.chapters || []).length) send('videoChapters', { id: v.id, chapters: w.chapters.map(c => ({ title: c.title, start: c.start })) });
       const subbed = w.subscribed != null ? w.subscribed : (await call('subs').catch(() => [])).some(s => s.id === w.channelId);
       const me = { ...v, ...w, art: v.art }, watchRef = `${reg([me])}:0`;
       const pill = (act, glyph, label) => `<button data-vaction="${act}" data-vref="${watchRef}">${icon(glyph)}<span>${label}</span></button>`;
