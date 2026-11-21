@@ -19,7 +19,14 @@
 
   // ---- reading the answers: they are deeply nested "renderers"; these pull out what Orbit needs, tolerating missing parts
   const all = (o, key, out = []) => { if (o && typeof o === 'object') { if (key in o) out.push(o[key]); for (const v of Object.values(o)) all(v, key, out); } return out; };
-  const text = x => (x ? (x.simpleText || (x.runs || []).map(r => r.text).join('')) : '');
+  const text = x => {
+    if (typeof x === 'string') return x;
+    if (!x || typeof x !== 'object') return '';
+    if (typeof x.simpleText === 'string') return x.simpleText;
+    if (x.simpleText) return text(x.simpleText);
+    if (Array.isArray(x.runs)) return x.runs.map(r => text(r.text)).join('');
+    return typeof x.content === 'string' ? x.content : '';
+  };
   const page = run => { const b = run && run.navigationEndpoint && run.navigationEndpoint.browseEndpoint; return b ? { id: b.browseId, type: ((b.browseEndpointContextSupportedConfigs || {}).browseEndpointContextMusicConfig || {}).pageType || '' } : null; };
   const secs = s => { if (!/^\d+(:\d\d){1,2}$/.test(s || '')) return null; return s.split(':').reduce((n, p) => n * 60 + +p, 0); };
   // A sharp picture: googleusercontent pictures asked for at `size` px; video frames at YouTube's largest (1280x720).
@@ -108,7 +115,7 @@
   const signedVideos = j => uniq(videosIn(j));
   const signedChannels = j => uniq(all(j, 'guideEntryRenderer').concat(all(j, 'channelRenderer'), all(j, 'gridChannelRenderer')).map(c => {
     const id = ((c.navigationEndpoint || {}).browseEndpoint || {}).browseId || c.channelId;
-    return CHANNEL_ID.test(id || '') ? { id, name: text(c.title) || c.formattedTitle || '', art: avatar(c.thumbnail) || avatar(c.icon) } : null;
+    return CHANNEL_ID.test(id || '') ? { id, name: text(c.title) || text(c.formattedTitle), art: avatar(c.thumbnail) || avatar(c.icon) } : null;
   }));
   const signedPlaylists = j => uniq(all(j, 'gridPlaylistRenderer').concat(all(j, 'playlistRenderer'), all(j, 'lockupViewModel')).map(p => {
     const id = p.playlistId || ((p.navigationEndpoint || {}).browseEndpoint || {}).browseId || p.contentId;

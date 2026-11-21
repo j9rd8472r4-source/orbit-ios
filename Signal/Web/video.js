@@ -9,7 +9,7 @@ const vtime = s => (s == null ? '' : s >= 3600 ? `${Math.floor(s / 3600)}:${Stri
 const badge = v => (v.live ? '<span class="vbadge live">LIVE</span>' : v.duration ? `<span class="vbadge">${vtime(v.duration)}</span>` : '');
 const bar = v => (v.pos && v.dur ? `<i class="vbar" style="--p:${Math.min(100, Math.round(v.pos / v.dur * 100))}%"></i>` : '');
 // The channel's initial under its picture: if the picture can't load (app.js removes it), the initial is still there.
-const avatarImg = (u, name) => `<span class="vav">${esc((name || '?').trim().charAt(0).toUpperCase())}${safeImg(u) ? `<img src="${esc(safeImg(u))}" alt="" loading="lazy">` : ''}</span>`;
+const avatarImg = (u, name) => `<span class="vav">${esc((typeof name === 'string' ? name : '?').trim().charAt(0).toUpperCase())}${safeImg(u) ? `<img src="${esc(safeImg(u))}" alt="" loading="lazy">` : ''}</span>`;
 // A big card (feeds, search), a compact row (up next, history) and a small card (continue watching shelf).
 const vcard = (v, ref) => `<div class="vcard" role="button" data-video="${ref}" data-vid="${esc(v.id)}"><div class="vthumb">${img(v.art)}${badge(v)}${bar(v)}</div>
   <div class="vinfo">${v.channelId ? `<button class="vav-btn" data-go="vchannel" data-arg="${esc(v.channelId)}" aria-label="${esc(v.channel)}">${avatarImg(v.channelArt, v.channel)}</button>` : ''}

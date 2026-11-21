@@ -27,7 +27,9 @@ A simple, YouTube-style video app (videos only, iPhone and iPad), built from the
 
 Signal is now the shared app for the user and their mum. Its bottom navigation is Home, Shorts, Create, Subscriptions and You in the styled design. Signed-in sections use native requests with WebKit's account cookies; YouTube's private response shape may change. The native player uses Signal controls, and watch progress is stored locally. Create opens the YouTube website for uploading. Test all of these on the iPhone after building. The Videos target is legacy.
 
-The user's own video app in the styled look: Orbit's screens showing only the Video tab (`Signal/Web`, made by `sync-web.js`, which adds `mode.js`), target **Signal**, bundle id `app.signal.videos`. The Video screen offers a test-only YouTube sign-in; the native handler is built only with the `SIGNAL` switch. It checks the account but does not use it for feeds or streams. Icon: `node Videos/make-icon.js signal`. Artifact **Signal-ipa**.
+Signal versions are numbered from `1.0`. The workflow names its IPA `Signal-1.0.ipa` and artifact `Signal-1.0-ipa`; increment both the app version in `project.yml` and the workflow filename for the next release. The bundle ID remains `app.signal.videos` so Sideloadly can replace the installed copy.
+
+The shared video app in the styled look: Orbit's video screens (`Signal/Web`, made by `sync-web.js`, which adds `mode.js`), target **Signal**, bundle id `app.signal.videos`. The native account handler is built only with the `SIGNAL` switch. Cookies are used for signed-in browsing and subscriptions; streams remain anonymous. Icon: `node Videos/make-icon.js signal`. Artifact **Signal-ipa**.
 
 ## Build and install
 
