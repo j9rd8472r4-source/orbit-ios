@@ -691,10 +691,9 @@ async function topicInto(el, name) {
     schedulePreview();
   } catch (e) { el.innerHTML = `<p class="hint">${esc(e.message)}</p>`; }
 }
-// More, like YouTube's: its topic pages, then YouTube's other apps (they open outside)
-const YT_APPS = [['YouTube Premium', 'https://www.youtube.com/premium'], ['YouTube Studio', 'https://studio.youtube.com'], ['YouTube Music', 'https://music.youtube.com'], ['YouTube Kids', 'https://www.youtubekids.com'], ['YouTube Create', 'https://www.youtube.com/create']];
+// More, like YouTube's: its topic pages
 const moreList = () => `<div class="vmore">${['Gaming', 'Podcasts', 'News', 'Sports', 'Learning', 'Fashion & Beauty'].map(n => `<button class="vlink" data-go="vtopic" data-arg="${esc(n)}">${icon(TOPICS[n].icon)}<span>${esc(n)}</span></button>`).join('')}
-  <hr>${YT_APPS.map(([n, u]) => `<button class="vlink vapp" data-vopen="${esc(u)}">${icon('video')}<span>${esc(n)}</span></button>`).join('')}</div>`;
+</div>`;
 document.addEventListener('click', e => { const o = e.target.closest && e.target.closest('.vmore [data-vopen]'); if (o) send('open', { url: o.dataset.vopen }); });
 function VTopicScreen(name) {
   return (body, setTitle) => { setTitle(name); body.innerHTML = `<h1 class="big">${esc(name)}</h1><div class="vfeed"></div>`; topicInto($('.vfeed', body), name); };
