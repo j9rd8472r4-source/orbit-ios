@@ -1,43 +1,41 @@
 # Orbit for iPhone
 
-The iPhone client for Orbit. It uses **Orbit on your PC** as its engine: search, streams, Home feed, likes, playlists and history all come from the desktop app over your Wi-Fi, or from anywhere through Tailscale. iPhones can't run yt-dlp, so the PC resolves each song and streams it to the phone as AAC.
+A thin native app around **Orbit on your PC**. The PC does the work (search, streams as AAC, Home feed, likes, playlists, history, lyrics, stats) over your Wi-Fi, or from anywhere through Tailscale. iPhones can't run yt-dlp.
 
-**What it does:** Home (mixes, new releases from your artists, trending, charts, news), search (artist first, songs, artists, albums), artist and album pages, Liked songs, your playlists (create, rename, delete, add, remove), Recently played, a full player (scrubbing, shuffle, repeat, queue with "Up next"), song menus (play next, add to queue, like, add to playlist, song radio, go to artist or album), autoplay of similar songs at the end of the queue, background audio, and the lock screen with artwork. Plays are logged to the PC, so the desktop's Stats include your phone listening.
+## How it's built
 
-**What it needs:** the PC on, with Orbit open and iPhone access turned on. With the PC off, nothing plays (there's no offline mode yet).
+- **Native (this repo):** pairing with the PC (address + code, code in the Keychain), a full-screen web view, and audio through AVPlayer (background audio, lock screen and headphone controls, now-playing artwork).
+- **Screens (on the PC):** every screen is `orbit-app/phone/` in the desktop project, served by the PC at `/app/`. The app loads them each time it opens, so **screen changes reach the phone without reinstalling**.
+- **Laptop preview:** desktop Orbit › Settings › iPhone › **Open iPhone preview** runs the same screens at the phone's exact size (iPhone 16 Pro by default; 16 Pro Max and 16 too) and plays audio in the window. Try changes there before they reach the phone.
 
-## Connect the phone to the PC
+Only changes to the Swift code here need a new `.ipa` and a sideload.
 
-1. On the PC: Orbit › **Settings › iPhone** › tick **Let the Orbit iPhone app use this PC**. If Windows asks, allow Orbit on **private networks**.
-2. Settings shows one or more addresses (e.g. `192.168.1.20:47800`) and a code (e.g. `ABCDE-FGHJK`).
-3. On the iPhone, open Orbit, enter one address and the code, and tap **Connect**. Allow **Local Network** access when iOS asks.
+## What it does
 
-**Away from home:** install [Tailscale](https://tailscale.com) on the PC and the iPhone and sign in to both with the same account. Settings then also lists a `100.x.x.x` address, which works from anywhere. The plain Wi-Fi address only works at home.
+Home (mixes, new releases from your artists, trending, charts, news), search, artist and album pages, Liked songs, playlists (create, rename, delete, add, remove), Recently played, Stats, a full player (scrubbing, shuffle, repeat, queue, karaoke lyrics), song menus, autoplay of similar songs, background audio and the lock screen. Plays are logged to the PC as iPhone plays.
 
-**Security:** the code is the only thing that lets a device in. It's stored in the iPhone's Keychain. Ten wrong codes from one device lock it out for ten minutes. **New code** in the desktop Settings disconnects every phone. Traffic on your Wi-Fi isn't encrypted; Tailscale's is. iPhone access is off by default, and the PC answers nothing on the network while it's off.
+Needs the PC on, with Orbit open and iPhone access turned on. No offline mode yet.
 
-## Build and install (Windows, no Mac)
+## Connect the phone
 
-Every push to `main` builds an unsigned `Orbit.ipa` on a free GitHub Mac (`.github/workflows/build-ipa.yml`). Download the **Orbit-ipa** artifact from the run on the **Actions** tab, unzip it, and install it with **Sideloadly** using your Apple ID. On the phone: Settings › Privacy & Security › **Developer Mode** on, then Settings › General › VPN & Device Management › your Apple ID › **Trust**. A free Apple ID's install lasts 7 days; reinstall the same file to renew (your library is on the PC, nothing is lost).
+1. PC: Orbit › **Settings › iPhone** › tick **Let the Orbit iPhone app use this PC** (allow Orbit on private networks if Windows asks).
+2. Phone: open Orbit, enter one of the addresses shown (e.g. `192.168.1.20:47800`) and the code, tap **Connect**, allow **Local Network**.
+3. Away from home: Tailscale on both, then use the `100.x.x.x` address.
 
-## Layout
+The code is the only key; ten wrong codes lock a device out for ten minutes; **New code** disconnects every phone. Wi-Fi traffic isn't encrypted; Tailscale's is.
+
+## Build and install
+
+Every push to `main` builds an unsigned `Orbit.ipa` on a cloud Mac (`.github/workflows/build-ipa.yml`; artifact **Orbit-ipa**). Install with Sideloadly using your Apple ID, then on the phone: Developer Mode on, and trust your Apple ID under VPN & Device Management. Free Apple IDs: reinstall every 7 days, limited installs per week.
+
+## Files
 
 | File | Role |
 |---|---|
-| `project.yml` | XcodeGen spec: bundle id `app.orbit.test`, iOS 16+, iPhone only, background audio, local-network permission |
-| `Orbit/OrbitApp.swift` | App entry, tabs (Home, Search, Library), bar colours |
-| `Orbit/Server.swift` | Pairing, Keychain, `call(name, args)` to the desktop API, stream URLs |
-| `Orbit/Player.swift` | Queue, AVPlayer, shuffle/repeat, autoplay, history, lock screen and remote commands |
-| `Orbit/Library.swift` | Liked songs and playlists (stored on the PC) |
-| `Orbit/Models.swift` | The desktop's JSON shapes |
-| `Orbit/Route.swift` | Navigation routes and `navigate` for song menus |
-| `Orbit/HomeView.swift`, `SearchView.swift`, `DetailViews.swift`, `LibraryView.swift` | Screens |
-| `Orbit/NowPlayingView.swift` | Mini player, full player, queue |
+| `project.yml` | XcodeGen spec (bundle id `app.orbit.test`, iOS 16+, background audio, local network) |
+| `Orbit/OrbitApp.swift` | App entry: pairing screen or the web shell |
 | `Orbit/PairView.swift` | First-run connection screen |
-| `Orbit/Components.swift`, `Theme.swift` | Shared views and the Orbit palette |
-
-The desktop side is `orbit-app/main/phone-server.js` (allow-list of calls, pairing code, lockout, AAC stream forwarding).
-
-## Not yet
-
-Offline downloads, the Stage waves, Stats on the phone, artist photos (the phone shows catalogue art), and CarPlay.
+| `Orbit/WebShell.swift` | Web view + bridge: page commands to the player, player state back to the page, error screen |
+| `Orbit/Player.swift` | Queue, AVPlayer, shuffle/repeat, autoplay, history, lock screen |
+| `Orbit/Server.swift` | Pairing, Keychain, API calls, stream and screen URLs |
+| `Orbit/Models.swift`, `Theme.swift` | Track shape, colours |
