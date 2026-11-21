@@ -43,6 +43,8 @@ const I = {
   clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
   queue: '<path d="M4 6h12M4 11h12M4 16h7M15 15.5v4.5l4-2.25z"/>',
+  muted: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor" stroke="none"/><path d="m16 9.5 5 5M21 9.5l-5 5"/>',
+  sound: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor" stroke="none"/><path d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/>',
   check: '<circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="m8 12.2 2.7 2.7L16.2 9.4" stroke="var(--bg)" stroke-width="2.2"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2"/>',
   stats: '<path d="M5 20V11M11 20V5M17 20v-7"/>',
@@ -87,10 +89,18 @@ function preloadAll(data, d = 0) {
 setTimeout(() => { ['homeFeedCached', 'likes', 'libraryArtists', 'libraryAlbums'].forEach(n => call(n).catch(() => {})); call('recent', 60).catch(() => {}); }, 0);
 
 let toastTimer;
-function toast(msg) {
+// action (optional): a button in the toast, e.g. Undo
+function toast(msg, action, onAction) {
   const el = $('#toast');
-  el.textContent = msg; el.hidden = false;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.hidden = true; }, 2600);
+  el.textContent = msg;
+  if (action && onAction) {
+    const b = document.createElement('button');
+    b.className = 'toast-act'; b.textContent = action;
+    b.onclick = e => { e.stopPropagation(); el.hidden = true; onAction(); };
+    el.append(b);
+  }
+  el.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.hidden = true; }, action ? 4500 : 2600);
 }
 
 // ---------------------------------------------------------------- player

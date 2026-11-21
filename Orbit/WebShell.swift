@@ -21,6 +21,7 @@ struct WebShell: UIViewRepresentable {
         config.userContentController.addUserScript(WKUserScript(source: "window.orbitSaved = \(Library.load());", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.setURLSchemeHandler(context.coordinator.scheme, forURLScheme: "orbit")
         config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []   // Home's muted previews start by themselves, like YouTube's
         let web = WKWebView(frame: .zero, configuration: config)
         web.isOpaque = false
         web.backgroundColor = UIColor(Color.appBg)
@@ -186,6 +187,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "share":
             if let id = body["videoId"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil,
                let url = URL(string: "https://www.youtube.com/watch?v=\(id)") {
+                presentOnTop(UIActivityViewController(activityItems: [url], applicationActivities: nil))
+            } else if let post = body["postId"] as? String, post.range(of: #"^Ug[A-Za-z0-9_-]{10,60}$"#, options: .regularExpression) != nil,
+                      let url = URL(string: "https://www.youtube.com/post/\(post)") {   // a channel post
                 presentOnTop(UIActivityViewController(activityItems: [url], applicationActivities: nil))
             }
         default: break

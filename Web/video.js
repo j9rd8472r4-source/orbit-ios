@@ -55,7 +55,7 @@ const vActions = (ref, compact = false) => (compact ? [['thumbup', 'Like on YouT
 // ---------------------------------------------------------------- the panel under the video (comments, description)
 // Like YouTube: it fills the space below the player, so the video keeps playing above while you read.
 // Links open outside; times like 4:20 jump the video there.
-const linkify = s => esc(s).replace(/https:\/\/[^\s<]+/g, u => `<button class="vlinkout" data-vopen="${u}">${u}</button>`)
+const linkify = (s, stamps = true) => !stamps ? esc(s).replace(/https:\/\/[^\s<]+/g, u => `<button class="vlinkout" data-vopen="${u}">${u}</button>`) : esc(s).replace(/https:\/\/[^\s<]+/g, u => `<button class="vlinkout" data-vopen="${u}">${u}</button>`)
   .replace(/(^|[\s(])((?:\d{1,2}:)?\d{1,2}:\d{2})(?=[\s).,]|$)/gm, (m, pre, t) => `${pre}<button class="vstamp" data-vseek="${t.split(':').reduce((n, p) => n * 60 + +p, 0)}">${t}</button>`);
 // ---- comments, laid out like YouTube's: avatar, @name · when, the text, then Like (count), Dislike, Reply; "N replies"
 // opens the thread (a line down from the avatar, the replies indented). Liking, replying and commenting go through your
@@ -117,9 +117,11 @@ function closePanel() {
   if (document.documentElement.classList.contains('shorts-panel')) { document.documentElement.classList.remove('shorts-panel'); videoLayout(); }
   const el = $('#vpanel'); if (el) { el.classList.remove('open'); setTimeout(() => { if (!el.classList.contains('open')) el.hidden = true; }, 250); } }
 
-async function showVideoComments(v) {
+// opts (a channel post's comments): { fetch: token => page, title } — the same panel, threads and sorts as a video's
+async function showVideoComments(v, opts = {}) {
+  const fetchC = opts.fetch || (tok => call('vComments', v.id, tok));
   const signedIn = !!(await call('vAccount').catch(() => null));
-  const body = openPanel('Comments', `<div class="vc-sorts"><button class="on" data-csort="Top">Top</button><button data-csort="Timed">Timed</button><button data-csort="Newest">Newest</button></div><div class="vc-list">${skeleton()}</div>`,
+  const body = openPanel(esc(opts.title || 'Comments'), `<div class="vc-sorts"><button class="on" data-csort="Top">Top</button>${opts.fetch ? '' : '<button data-csort="Timed">Timed</button>'}<button data-csort="Newest">Newest</button></div><div class="vc-list">${skeleton()}</div>`,
     `<div class="vc-replying" hidden><span></span><button data-cnoreply aria-label="Cancel reply">×</button></div>
      <form class="vc-compose" autocomplete="off"><input placeholder="${signedIn ? 'Add a comment…' : 'Sign in to comment'}" maxlength="10000" enterkeyhint="send"><button>Post</button></form>`);
   const panel = $('#vpanel'), list = $('.vc-list', body), input = $('.vc-compose input', panel), replying = $('.vc-replying', panel);
@@ -134,9 +136,9 @@ async function showVideoComments(v) {
     busy = true;
     const first = !more;
     try {
-      const r = await call('vComments', v.id, more || start);
+      const r = await fetchC(more || start);
       if (first) {
-        $('.vpanel-head b', panel).innerHTML = `Comments <small>${esc((r.count || '').replace(/\s*Comments?$/i, ''))}</small>`;
+        $('.vpanel-head b', panel).innerHTML = `${esc(opts.title || 'Comments')} <small>${esc((r.count || '').replace(/\s*Comments?$/i, ''))}</small>`;
         sorts = r.sorts || sorts; createParams = r.createParams || createParams;
         list.innerHTML = '';
       }
@@ -145,7 +147,7 @@ async function showVideoComments(v) {
       else list.insertAdjacentHTML('beforeend', r.comments.map(c => commentHtml(c)).join('') || (r.off ? '<p class="hint">Comments are turned off.</p>' : first ? '<p class="hint">No comments yet.</p>' : ''));
       more = r.more;
       // the replies of the comments on screen load in the background, so opening a thread is instant
-      r.comments.filter(c => c.repliesToken).slice(0, 10).forEach((c, i) => setTimeout(() => call('vComments', v.id, c.repliesToken).catch(() => {}), 150 * i));
+      r.comments.filter(c => c.repliesToken).slice(0, 10).forEach((c, i) => setTimeout(() => fetchC(c.repliesToken).catch(() => {}), 150 * i));
     } catch (e) { if (first) list.innerHTML = `<p class="hint">${esc(e.message)}</p>`; }
     busy = false;
   };
@@ -198,7 +200,7 @@ async function showVideoComments(v) {
       const wait = document.createElement('div'); wait.className = 'vc-loading'; wait.innerHTML = '<i></i><i></i><i></i>';
       if (rep.dataset.cmore) rep.replaceWith(wait); else thread.append(wait);
       try {
-        const r = await call('vComments', v.id, rep.dataset.cmore || c.repliesToken);
+        const r = await fetchC(rep.dataset.cmore || c.repliesToken);
         wait.insertAdjacentHTML('beforebegin', r.comments.map(x => commentHtml(x, true)).join('') + (r.more ? `<button class="vc-more" data-cmore="${esc(r.more)}">${icon('down')}<span>Show more replies</span></button>` : ''));
       } catch (err) { toast(err.message); if (!rep.dataset.cmore) rep.classList.remove('open'); }
       wait.remove();
@@ -309,6 +311,7 @@ let vAutoOn = true;
 call('vSettings').then(s => { vAutoOn = s.autoplay; }).catch(() => {});
 async function playVideo(v, { replace = false, queue = null, fromBack = false } = {}) {
   if (!v || !v.id) return;
+  stopPreview();
   closePanel();
   const onWatch = $('.screen:not([hidden]) .watch');
   if (!replace || !onWatch) {
@@ -481,7 +484,7 @@ function videoLayout() {
 }
 // Every screen change (and turning the phone) re-places it.
 // at once (a frame callback alone can be skipped, leaving the page stuck as "watching": no tab bar, video over Home), and again next frame
-show = (shown => function () { shown(); videoLayout(); requestAnimationFrame(videoLayout); })(show);
+show = (shown => function () { shown(); videoLayout(); requestAnimationFrame(videoLayout); stopPreview(); schedulePreview(); })(show);
 window.addEventListener('resize', () => requestAnimationFrame(videoLayout));
 // Progress bars on what's on screen, after watching.
 async function refreshBars() {
@@ -553,7 +556,7 @@ function VideoScreen(body) {
     const searches = await call('vSearches').catch(() => []);
     const cached = quiet ? null : await call('vHomeCached').catch(() => null);
     if (cached) draw(cached, searches); else if (!quiet) out.innerHTML = skeleton();
-    try { draw(await call('vHomeRefresh', !!force), searches); } catch (e) { if (quiet) toast(e.message); else if (!cached) { out.innerHTML = errBox(e.message); $('[data-retry]', out).onclick = () => refresh(true); } }
+    try { draw(await call('vHomeRefresh', !!force), searches); stopPreview(); schedulePreview(); } catch (e) { if (quiet) toast(e.message); else if (!cached) { out.innerHTML = errBox(e.message); $('[data-retry]', out).onclick = () => refresh(true); } }
   };
   // A fresh feed on every launch (the saved one shows meanwhile), on pull down, and after the app was away a while.
   refresh(true);
@@ -961,6 +964,7 @@ function VChannelScreen(id) {
       <div class="ch-tabs">${tabs.map(t => `<button class="${t === first ? 'on' : ''}" data-chtab="${t}">${t}</button>`).join('')}</div>
       <div class="ch-body"></div></div>`;
     const out = $('.ch-body', body);
+    let posts = [];
     // a list with Latest / Popular / Oldest (Videos, Live): the first order comes with the tab, the others by token
     let sortCtx = null;
     const listTab = async (latest, sorts, order = 'Latest', what = 'videos') => {
@@ -992,10 +996,16 @@ function VChannelScreen(id) {
       },
       Posts: async () => {
         const list = await call('vChannelPosts', id);
+        posts = list;
         const vids = list.filter(p => p.video).map(p => p.video), k = reg(vids);
-        out.innerHTML = list.length ? list.map(p => `<article class="ch-post"><div class="ch-post-head">${avatarImg(p.art || c.art, p.author || c.name)}<span><b>${esc(p.author || c.name)}</b><small>${esc(p.ago)}</small></span></div>
-          ${p.body ? `<p>${linkify(p.body)}</p>` : ''}${p.image ? `<div class="ch-post-img">${img(p.image)}</div>` : ''}
-          ${p.video ? vrow(p.video, `${k}:${vids.indexOf(p.video)}`) : ''}<span class="vcomment-foot">${icon('thumbup')}${esc(p.likes)}</span></article>`).join('') : '<p class="hint">No posts.</p>';
+        // like YouTube's posts: ⋮ (Share, Report), the text (times of day stay text), every picture in a swipeable row,
+        // polls, a video; then likes, Share and the comment count, which opens the post's comments
+        out.innerHTML = list.length ? list.map((p, i) => `<article class="ch-post" data-post="${i}"><div class="ch-post-head">${avatarImg(p.art || c.art, p.author || c.name)}<span><b>${esc(p.author || c.name)}</b><small>${esc(p.ago)}</small></span><button class="ch-post-more" data-postmore aria-label="More">${icon('more')}</button></div>
+          ${p.body ? `<p>${linkify(p.body, false)}</p>` : ''}
+          ${(p.images || []).length > 1 ? `<div class="ch-post-imgs">${p.images.map(u => `<div class="ch-post-img">${img(u)}</div>`).join('')}</div>` : p.image ? `<div class="ch-post-img">${img(p.image)}</div>` : ''}
+          ${p.poll ? `<div class="ch-poll">${p.poll.choices.map(t => `<div class="ch-poll-row">${esc(t)}</div>`).join('')}${p.poll.votes ? `<small>${esc(p.poll.votes)}</small>` : ''}</div>` : ''}
+          ${p.video ? vrow(p.video, `${k}:${vids.indexOf(p.video)}`) : ''}
+          <div class="ch-post-acts"><span>${icon('thumbup')}${esc(p.likes)}</span><span>${icon('thumbdown')}</span><i></i><button data-postshare aria-label="Share">${icon('share')}</button>${p.detail ? `<button data-postcomments aria-label="Comments">${icon('comment')}<b>${esc(p.comments)}</b></button>` : ''}</div></article>`).join('') : '<p class="hint">No posts.</p>';
       },
     };
     const showTab = async t => {
@@ -1003,6 +1013,15 @@ function VChannelScreen(id) {
       try { await render[t](); } catch (err) { out.innerHTML = `<p class="hint">${esc(err.message)}</p>`; }
     };
     body.onclick = async e => {
+      const pe = e.target.closest('[data-post]'), post = pe && posts[+pe.dataset.post];
+      if (post && e.target.closest('[data-postcomments]')) return showVideoComments({ id: '' }, { title: 'Post comments', fetch: tok => call('vPostComments', post.detail, tok) });
+      if (post && e.target.closest('[data-postshare]')) return send('share', { postId: post.id });
+      if (post && e.target.closest('[data-postmore]')) {
+        return sheet(`<div class="sheet-title">${esc(post.author || c.name)}<small>${esc(post.ago)}</small></div>`, [['Share', 'share'], ['Open on YouTube', 'open'], ['Report', 'report']], act => {
+          if (act === 'share') send('share', { postId: post.id });
+          if (act === 'open' || act === 'report') send('open', { url: `https://www.youtube.com/post/${post.id}` });   // reporting is done on YouTube
+        });
+      }
       const t = e.target.closest('[data-chtab]');
       if (t) { body.querySelectorAll('[data-chtab]').forEach(b => b.classList.toggle('on', b === t)); t.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); return showTab(t.dataset.chtab); }
       const s = e.target.closest('[data-chsort]'); if (s && sortCtx) return listTab(sortCtx.latest, sortCtx.sorts, s.dataset.chsort, sortCtx.what);
@@ -1064,16 +1083,126 @@ function VHistoryScreen(body, setTitle) {
   draw();
 }
 
+// A video's menu (⋯, or hold its picture), like YouTube's: queue it, save, share, tell Home what you don't want, report.
 function videoMenu(ref) {
   const r = fromRef(ref); if (!r || !r.track) return;
   const v = r.track;
-  const items = [...(v.channelId ? [['Go to channel', 'channel']] : []), ['Open in YouTube', 'yt'], ...(v.pos != null || v.at ? [['Remove from history', 'forget', 'danger']] : [])];
+  const items = [['Play next in queue', 'next'], ['Play last in queue', 'last'], ['Save on this phone', 'save'], ['Share', 'share'],
+    ...(v.channelId ? [['Go to channel', 'channel']] : []),
+    ['Not interested', 'nope'], ...(v.channelId ? [["Don't recommend channel", 'nochannel']] : []),
+    ...(v.pos != null || v.at ? [['Remove from history', 'forget', 'danger']] : []),
+    ['Open in YouTube', 'yt'], ['Report', 'report']];
+  buzz('medium');
   sheet(`<div class="sheet-head">${img(v.art)}<span><b>${vtitle(v)}</b><small>${esc(v.channel)}</small></span></div>`, items, async act => {
+    const card = document.querySelector(`[data-video="${ref}"], [data-vshort="${ref}"]`);
+    // nothing playing: "play next / last" just plays it
+    if ((act === 'next' || act === 'last') && !(VS && !VS.short)) return playVideo(v);
+    if (act === 'next') { VS.queue.unshift(v); toast('Playing next'); }
+    if (act === 'last') { VS.queue.push(v); toast('Added to the end of the queue'); }
+    if (act === 'save') toast((await call('vToggleSaved', v)) ? 'Saved on this phone' : 'Removed from saved videos');
+    if (act === 'share') send('share', { videoId: v.id });
     if (act === 'channel') go('vchannel', v.channelId);
-    if (act === 'yt') send('open', { url: `https://www.youtube.com/watch?v=${v.id}` });
-    if (act === 'forget') { const el = document.querySelector(`[data-video="${ref}"]`); if (el) el.remove(); call('vRemoveHistory', v.id).catch(() => {}); call('vHomeRefresh', true).catch(() => {}); }
+    if (act === 'nope' || act === 'nochannel') {
+      const ch = act === 'nochannel' ? v.channelId : null;
+      await call('vNotInterested', v.id, ch).catch(() => {});
+      // gone from the feed at once (all of the channel's cards for "Don't recommend channel"), with Undo
+      const gone = ch ? [...document.querySelectorAll('[data-video], [data-vshort]')].filter(el => { const x = fromRef(el.dataset.video || el.dataset.vshort); return x && x.track && x.track.channelId === ch; }) : (card ? [card] : []);
+      gone.forEach(el => { el.hidden = true; });
+      toast(ch ? "We won't recommend this channel" : 'Video removed', 'Undo', () => { gone.forEach(el => { el.hidden = false; }); call('vUndoNotInterested', v.id, ch).catch(() => {}); });
+    }
+    if (act === 'forget') { if (card) card.remove(); call('vRemoveHistory', v.id).catch(() => {}); call('vHomeRefresh', true).catch(() => {}); }
+    if (act === 'yt' || act === 'report') send('open', { url: `https://www.youtube.com/watch?v=${v.id}` });   // reporting is done on YouTube
+    return null;
   });
 }
+
+// Hold a video's picture (feeds, rows, Shorts tiles): its menu pops up, like YouTube. The tap that ends the hold is eaten.
+let pressTimer = 0, pressAt = null, pressed = false;
+document.addEventListener('touchstart', e => {
+  const el = e.target.closest && e.target.closest('[data-video], [data-vshort]');
+  pressed = false;
+  if (!el || e.target.closest('button:not([data-video]):not([data-vshort])') || el.closest('.vshorts-view')) return;
+  pressAt = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  clearTimeout(pressTimer);
+  pressTimer = setTimeout(() => { pressed = true; videoMenu(el.dataset.video || el.dataset.vshort); }, 480);
+}, { passive: true });
+document.addEventListener('touchmove', e => { if (pressAt && Math.hypot(e.touches[0].clientX - pressAt.x, e.touches[0].clientY - pressAt.y) > 10) clearTimeout(pressTimer); }, { passive: true });
+document.addEventListener('touchend', () => { clearTimeout(pressTimer); pressAt = null; }, { passive: true });
+document.addEventListener('click', e => { if (pressed) { pressed = false; e.stopPropagation(); e.preventDefault(); } }, true);
+document.addEventListener('contextmenu', e => { if (e.target.closest && e.target.closest('[data-video], [data-vshort]')) e.preventDefault(); });
+
+// ---------------------------------------------------------------- feed previews
+// Like YouTube's Home: when a feed comes to rest with a video card near the middle, after a moment its picture becomes
+// the video playing muted (WKWebView plays YouTube's HLS itself), with a sound button, the time left and a thin red line.
+// Scrolling on, opening anything, or leaving the screen stops it. Only in the app (the desktop preview can't play HLS).
+let pv = null, pvTimer = 0;
+function stopPreview() {
+  clearTimeout(pvTimer);
+  if (!pv) return;
+  const { video, box, card } = pv;
+  pv = null;
+  video.pause(); video.removeAttribute('src'); video.load();
+  box.remove(); card.classList.remove('previewing');
+}
+function schedulePreview() {
+  clearTimeout(pvTimer);
+  if (!(NATIVE && window.VIDEO_ONLY)) return;
+  pvTimer = setTimeout(pickPreview, 650);
+}
+function pickPreview() {
+  const html = document.documentElement;
+  const top = stacks[tab] && stacks[tab][stacks[tab].length - 1];
+  // not while a video is open on its page, a Short is playing, a panel or menu is up, or the app is in the background
+  if (!top || html.classList.contains('watching') || html.classList.contains('shorts-live') || document.hidden || ($('#vpanel') && $('#vpanel').classList.contains('open')) || !$('#sheet').hidden) return stopPreview();
+  const mid = innerHeight * 0.42;
+  let best = null, bestD = Infinity;
+  top.el.querySelectorAll('.vcard .vthumb').forEach(th => {
+    const r = th.getBoundingClientRect();
+    if (r.height < 60 || r.top < 0 || r.bottom > innerHeight - 90) return;   // wholly on screen (above the tab bar)
+    const d = Math.abs((r.top + r.bottom) / 2 - mid);
+    if (d < bestD) { bestD = d; best = th; }
+  });
+  const card = best && best.closest('.vcard');
+  if (!card) return stopPreview();
+  if (pv && pv.card === card) return null;
+  return startPreview(card, best);
+}
+async function startPreview(card, th) {
+  stopPreview();
+  const id = card.dataset.vid, box = document.createElement('div');
+  box.className = 'vpreview';
+  box.innerHTML = `<video muted playsinline webkit-playsinline preload="auto"></video><button class="vpv-sound" data-vpvsound aria-label="Sound">${icon('muted')}</button><span class="vpv-left"></span><i class="vpv-bar"></i>`;
+  const video = $('video', box), left = $('.vpv-left', box), bar = $('.vpv-bar', box);
+  pv = { card, video, box };
+  const r = await call('vPreview', id).catch(() => null);
+  if (!pv || pv.card !== card || !r) { if (pv && pv.card === card) stopPreview(); return; }
+  th.append(box);
+  video.src = r.url;
+  video.addEventListener('playing', () => { box.classList.add('on'); card.classList.add('previewing'); }, { once: true });
+  video.ontimeupdate = () => {
+    const d = isFinite(video.duration) && video.duration > 0 ? video.duration : r.duration || 0;
+    left.textContent = d ? vtime(Math.max(0, d - video.currentTime)) : '';
+    bar.style.width = d ? `${Math.min(100, video.currentTime / d * 100)}%` : '0';
+  };
+  video.onended = stopPreview;
+  video.play().catch(() => { if (pv && pv.card === card) stopPreview(); });
+}
+// the sound button: unmute / mute this preview (and nothing else: the tap doesn't open the video)
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-vpvsound]');
+  if (!b || !pv) return;
+  e.stopPropagation(); e.preventDefault();
+  pv.video.muted = !pv.video.muted;
+  b.innerHTML = icon(pv.video.muted ? 'muted' : 'sound');
+}, true);
+// any scroll: stop and look again once it settles; going away from the app stops it
+document.addEventListener('scroll', e => {
+  if (!e.target.classList || !e.target.classList.contains('screen')) return;
+  if (pv && !pv.card.isConnected) stopPreview();
+  if (pv) { const r = pv.box.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight - 90) stopPreview(); }
+  schedulePreview();
+}, true);
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopPreview(); else schedulePreview(); });
 
 // ---------------------------------------------------------------- taps
 document.addEventListener('click', e => {

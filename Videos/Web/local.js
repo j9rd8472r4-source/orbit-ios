@@ -130,6 +130,11 @@
     save();
     return out;
   }
+  // "Not interested" / "Don't recommend channel" (a video's menu): kept on the phone, left out of Home's suggestions and
+  // Shorts (not subscriptions or search, like YouTube).
+  const nope = () => D.vNope || (D.vNope = { videos: [], channels: [] });
+  const keepOut = l => (l || []).filter(v => v && !nope().videos.includes(v.id) && !(v.channelId && nope().channels.includes(v.channelId)));
+  const homeOut = h => (h ? { ...h, forYou: keepOut(h.forYou), shorts: keepOut(h.shorts) } : h);
   // Up next: what you've already finished goes to the end.
   const unwatchedFirst = l => [...(l || []).filter(v => !finished(watchedOf(v.id))), ...(l || []).filter(v => finished(watchedOf(v.id)))];
   let vHomeInflight = null;
@@ -329,6 +334,9 @@
     vChannelSorted: (id, token) => remember(`vchansort:${token}`, 15 * 60e3, () => yt.vchannelSorted(String(id), String(token))),
     vChannelPlaylists: id => remember(`vchanpl:${id}`, 15 * 60e3, () => yt.vchannelPlaylists(String(id))),
     vChannelPosts: id => remember(`vchanpo:${id}`, 15 * 60e3, () => yt.vchannelPosts(String(id))),
+    vPostComments: (detail, token) => remember(`vpostc:${detail}:${token || ''}`, 60e3, () => yt.vpostComments(String(detail || ''), token || null)),
+    // Home's muted preview of the card you stop on: just the stream (not added to your history, unlike vPlay)
+    async vPreview(id) { const s = await videoStream(String(id)); return s.live ? null : { url: s.url, duration: s.duration || null }; },
     vChannelTab: (id, params) => remember(`vchantab:${id}:${params}`, 15 * 60e3, () => yt.vchannelTab(String(id), String(params))),
     vPlaylist: id => remember(`vpl:${id}`, 15 * 60e3, () => yt.vplaylist(String(id))),
     // The Shorts feed: your account's Shorts (signed in), Shorts from channels you watch, and YouTube's own Shorts results,
@@ -417,7 +425,14 @@
     setVHideShorts(on) { D.vHideShorts = !!on; save(); return D.vHideShorts; },
     setVIcon(name) { if (/^[A-Za-z]{2,20}$/.test(name || '')) { D.vIcon = name; save(); } return D.vIcon; },
     setVAutoplay(on) { D.vAutoplay = !!on; save(); return D.vAutoplay; },
-    vHomeCached: () => { if (signal()) return null; const h = (cacheGet('vHome') || {}).data; return h ? { ...h, ...liveParts() } : null; },
+    vHomeCached: () => { if (signal()) return null; const h = (cacheGet('vHome') || {}).data; return h ? homeOut({ ...h, ...liveParts() }) : null; },
+    vNotInterested(id, channelId) {
+      const n = nope();
+      if (channelId && /^UC[\w-]{22}$/.test(channelId)) n.channels = [channelId, ...n.channels.filter(x => x !== channelId)].slice(0, 500);
+      else if (/^[\w-]{11}$/.test(String(id))) n.videos = [String(id), ...n.videos.filter(x => x !== id)].slice(0, 2000);
+      save(); return true;
+    },
+    vUndoNotInterested(id, channelId) { const n = nope(); n.videos = n.videos.filter(x => x !== id); if (channelId) n.channels = n.channels.filter(x => x !== channelId); save(); return true; },
     async vHomeRefresh(force) {
       if (await account()) {
         const [home, subscriptions, channels, shorts] = await Promise.all([
@@ -432,14 +447,14 @@
           const ids = new Set(forYou.map(v => v.id));
           forYou = [...forYou, ...((guest && guest.forYou) || []).filter(v => !ids.has(v.id))];
         }
-        if (home || forYou.length) return { resume: liveParts().resume, subs: channels, latest: subscriptions?.videos || [], forYou: freshFirst(forYou.filter(v => !v.short)),
-          shorts: home && home.shorts.length ? home.shorts : shorts?.shorts || [] };
+        if (home || forYou.length) return homeOut({ resume: liveParts().resume, subs: channels, latest: subscriptions?.videos || [], forYou: freshFirst(forYou.filter(v => !v.short)),
+          shorts: home && home.shorts.length ? home.shorts : shorts?.shorts || [] });
       }
       const c = cacheGet('vHome');
-      if (!force && c && Date.now() - c.at < 10 * 60e3) return { ...c.data, ...liveParts() };
+      if (!force && c && Date.now() - c.at < 10 * 60e3) return homeOut({ ...c.data, ...liveParts() });
       if (!vHomeInflight) vHomeInflight = buildVideoHome().finally(() => { vHomeInflight = null; });
       const h = await vHomeInflight;
-      return { ...h, forYou: freshFirst(h.forYou) };
+      return homeOut({ ...h, forYou: freshFirst(h.forYou) });
     },
 
     // ---- the optional PC link

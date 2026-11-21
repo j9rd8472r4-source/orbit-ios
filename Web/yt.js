@@ -224,7 +224,14 @@
   const postOf = p => {
     const imgs = all(p.backstageAttachment || {}, 'thumbnails').map(l => (l || []).slice(-1)[0]).filter(x => x && /^https:/.test(x.url)).map(x => x.url);
     const v = all(p.backstageAttachment || {}, 'videoRenderer').map(fromRenderer).find(Boolean) || null;
-    return { id: p.postId || '', author: text(p.authorText), art: avatar(p.authorThumbnail), ago: text(p.publishedTimeText), body: text(p.contentText).slice(0, 4000), likes: text(p.voteCount), image: v ? null : imgs[0] || null, video: v };
+    // like YouTube's post: every picture (a swipeable row), a poll's choices, the comment count and where its comments live
+    const reply = ((((p.actionButtons || {}).commentActionButtonsRenderer || {}).replyButton || {}).buttonRenderer || {}).text;
+    const detail = all(p, 'browseEndpoint').find(e => e && e.browseId === 'FEpost_detail');
+    const poll = all(p.backstageAttachment || {}, 'pollRenderer')[0];
+    return { id: p.postId || '', author: text(p.authorText), art: avatar(p.authorThumbnail), ago: text(p.publishedTimeText), body: text(p.contentText).slice(0, 4000), likes: text(p.voteCount),
+      image: v ? null : imgs[0] || null, images: v ? [] : [...new Set(imgs)].slice(0, 10), video: v,
+      comments: text(reply), detail: detail && /^[\w%=-]{4,600}$/.test(detail.params || '') ? detail.params : null,
+      poll: poll ? { choices: (poll.choices || []).map(c => text(c.text)).filter(Boolean).slice(0, 10), votes: text(poll.totalVotes) } : null };
   };
   // Signed-in browse answers use the same video renderers, plus playlist and guide entries.
   const signedVideos = j => uniq(videosIn(j));
@@ -466,7 +473,17 @@
       },
       async vchannelPosts(id) {
         if (!CHANNEL_ID.test(id)) throw new Error('bad id');
-        return all(await vapi('browse', { browseId: id, params: 'Egljb21tdW5pdHnyBgQKAkoA' }), 'backstagePostRenderer').map(postOf).filter(p => p.body || p.image || p.video).slice(0, 30);
+        return all(await vapi('browse', { browseId: id, params: 'Egljb21tdW5pdHnyBgQKAkoA' }), 'backstagePostRenderer').map(postOf).filter(p => p.body || p.image || p.video || p.poll).slice(0, 30);
+      },
+      // A post's comments, as for videos (commentsPage): the first page through the post's own page (`detail` from
+      // postOf), then any continuation token (next page, replies, Top / Newest) through browse.
+      async vpostComments(detail, token) {
+        if (token) return commentsPage(await vapi('browse', { continuation: String(token) }));
+        if (!/^[\w%=-]{4,600}$/.test(String(detail))) throw new Error('bad post');
+        const d = await vapi('browse', { browseId: 'FEpost_detail', params: String(detail) });
+        const first = (all(d, 'continuationCommand')[0] || {}).token;
+        if (!first) return { comments: [], count: '', more: null, off: true, sorts: {} };
+        return commentsPage(await vapi('browse', { continuation: first }));
       },
       // A public playlist's videos.
       async vplaylist(id) {
