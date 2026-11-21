@@ -389,7 +389,8 @@ function videoLayout() {
   send('videoLayout', { mode: onWatch ? 'watch' : 'mini', x: r.left, y: r.top, w: r.width, h: r.height });
 }
 // Every screen change (and turning the phone) re-places it.
-show = (shown => function () { shown(); requestAnimationFrame(videoLayout); })(show);
+// at once (a frame callback alone can be skipped, leaving the page stuck as "watching": no tab bar, video over Home), and again next frame
+show = (shown => function () { shown(); videoLayout(); requestAnimationFrame(videoLayout); })(show);
 window.addEventListener('resize', () => requestAnimationFrame(videoLayout));
 // Progress bars on what's on screen, after watching.
 async function refreshBars() {
