@@ -84,7 +84,9 @@
   // ---- videos: YouTube's two list shapes (the older "videoRenderer", the newer "lockupViewModel") -> one video shape
   const CHANNEL_ID = /^UC[A-Za-z0-9_-]{22}$/;
   // The video's own frame: the sharp one, with the small 16:9 one as fallback (see thumb()).
-  const frame = id => `https://i.ytimg.com/vi/${id}/maxresdefault.jpg#orig=${encodeURIComponent(`https://i.ytimg.com/vi/${id}/mqdefault.jpg`)}`;
+  const frame = id => `https://i.ytimg.com/vi/${id}/hqdefault.jpg#orig=${encodeURIComponent(`https://i.ytimg.com/vi/${id}/mqdefault.jpg`)}`;
+  // the watch page's poster is the only big one on screen
+  const frameBig = id => `https://i.ytimg.com/vi/${id}/maxresdefault.jpg#orig=${encodeURIComponent(`https://i.ytimg.com/vi/${id}/hqdefault.jpg`)}`;
   const avatar = o => {
     const l = all(o || {}, 'thumbnails').concat(all(o || {}, 'sources')).find(x => Array.isArray(x) && x.length);
     let u = l ? String(l[l.length - 1].url || '') : '';
@@ -163,7 +165,7 @@
     return {
       id, title: text(p.title), views: text(vc.viewCount) || text(vc.shortViewCount), shortViews: text(vc.shortViewCount), date: text(p.dateText), ago: text(p.relativeDateText),
       channel: text(o.title), channelId: CHANNEL_ID.test(chId || '') ? chId : null, channelArt: avatar(o.thumbnail), subs: text(o.subscriberCountText),
-      description: ((sec.attributedDescription || {}).content || '').slice(0, 5000), art: frame(id), related: uniq(videosIn(side).filter(v => v.id !== id)), relatedMore: moreToken(side), likes,
+          description: ((sec.attributedDescription || {}).content || '').slice(0, 5000), art: frameBig(id), related: uniq(videosIn(side).filter(v => v.id !== id)), relatedMore: moreToken(side), likes,
       commentsCount: text((all(j, 'commentsEntryPointHeaderRenderer')[0] || {}).commentCount), commentsToken: commentsToken(j),
       likeStatus: all(j, 'likeStatusEntity').map(e => e && e.likeStatus).find(Boolean) || 'INDIFFERENT',
       subscribed: sub !== null ? sub : flag('subscriptionStateEntity', x => x && x.subscribed), chapters,

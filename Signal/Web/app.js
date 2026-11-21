@@ -73,15 +73,13 @@ async function call(name, ...args) {
 // No blank covers: every picture in an answer is fetched into the cache at once (6 at a time), and lazy images start immediately.
 const artSeen = new Set(), artQ = []; let artBusy = 0;
 function preloadArt(list) {
-  for (const u of list) { const s = safeImg(u); if (s && !artSeen.has(s) && artQ.length < 300) { artSeen.add(s); artQ.push(s); } }
+  for (const u of list) { const s = safeImg(u); if (s && !artSeen.has(s) && artQ.length < 60) { artSeen.add(s); artQ.push(s); } }
   while (artBusy < 6 && artQ.length) { artBusy++; const im = new Image(); im.onload = im.onerror = () => { artBusy--; preloadArt([]); }; im.src = artQ.shift(); }
 }
 function preloadAll(data, d = 0) {
   const out = [], walk = (v, n) => { if (!v || n > 6) return; if (Array.isArray(v)) v.forEach(x => walk(x, n + 1)); else if (typeof v === 'object') for (const k in v) typeof v[k] === 'string' ? /^(art|image|thumb|cover|photo|picture)/i.test(k) && out.push(v[k]) : walk(v[k], n + 1); };
   walk(data, d); preloadArt(out);
 }
-new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType === 1) (n.tagName === 'IMG' ? [n] : n.querySelectorAll('img[loading=lazy]')).forEach(i => { i.loading = 'eager'; }); })))
-  .observe(document, { childList: true, subtree: true });
 // At launch, ask for the lists every tab shows before any tab is opened.
 setTimeout(() => { ['homeFeedCached', 'likes', 'libraryArtists', 'libraryAlbums'].forEach(n => call(n).catch(() => {})); call('recent', 60).catch(() => {}); }, 0);
 

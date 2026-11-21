@@ -68,8 +68,8 @@ img, .noimg { display: block; background: var(--panel-2); object-fit: cover; }
 
 /* ---------- headers of artist, album and list pages ---------- */
 .topbar { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; height: 44px; padding: var(--sat) 8px 0; box-sizing: content-box; transition: background .2s; }
-.screen.scrolled .topbar { background: color-mix(in srgb, var(--bg) 82%, transparent); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
-.back { display: grid; place-items: center; width: 38px; height: 38px; background: color-mix(in srgb, var(--bg) 55%, transparent); border-radius: 50%; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.screen.scrolled .topbar { background: var(--bg); }
+.back { display: grid; place-items: center; width: 38px; height: 38px; background: color-mix(in srgb, var(--bg) 80%, transparent); border-radius: 50%; }
 .topbar-title { flex: 1; min-width: 0; padding: 0 48px 0 10px; text-align: center; font: 800 18px var(--disp); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity .2s; }
 .screen.scrolled .topbar-title { opacity: 1; }
 .hero { display: flex; flex-direction: column; align-items: center; padding: calc(var(--sat) + 56px) 20px 22px; margin-top: calc(-1 * (44px + var(--sat))); }
@@ -212,7 +212,7 @@ html[data-audio="playing"] .eq i { animation: eq .8s ease-in-out infinite altern
 
 /* ---------- tab bar and mini player ---------- */
 #tabs { position: relative; z-index: 6; display: flex; height: calc(var(--tabh) + var(--sab)); padding-bottom: var(--sab); border-top: 1px solid var(--line);
-  background: color-mix(in srgb, var(--panel) 90%, transparent); -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px); }
+  background: var(--panel); }
 #tabs button { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--dim); font: 700 11px var(--disp); letter-spacing: .1em; text-transform: uppercase; }
 #tabs button.on { color: var(--accent); }
 #tabs button.on::before { content: ''; position: absolute; top: -1px; width: 26px; height: 3px; background: var(--accent); transform: skewX(-30deg); }
@@ -232,7 +232,7 @@ html[data-audio="playing"] .eq i { animation: eq .8s ease-in-out infinite altern
 #player { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; gap: 14px; padding: calc(var(--sat) + 4px) 22px calc(var(--sab) + 14px);
   background: linear-gradient(color-mix(in srgb, var(--tint, var(--accent)) 38%, transparent), transparent 52%, var(--bg) 92%), var(--art) center / cover, var(--bg);
   transform: translateY(105%); transition: transform .36s cubic-bezier(.2, .8, .2, 1); overflow: hidden; }
-#player::before { content: ''; position: absolute; inset: 0; z-index: -1; background: color-mix(in srgb, var(--bg) 55%, transparent); -webkit-backdrop-filter: blur(48px) saturate(1.4); backdrop-filter: blur(48px) saturate(1.4); }
+#player::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--bg); }
 #player.open { transform: none; }
 .np-top { display: flex; align-items: center; justify-content: space-between; height: 44px; }
 .np-top button { display: grid; place-items: center; width: 40px; height: 40px; }
@@ -729,7 +729,6 @@ html.shorts-live, .shorts-live body, .shorts-live #app, .shorts-live #screens, .
 .vcard, .vsignal-card { content-visibility: auto; contain-intrinsic-size: auto 330px; }
 .vrow { content-visibility: auto; contain-intrinsic-size: auto 110px; }
 .vc { content-visibility: auto; contain-intrinsic-size: auto 120px; }
-.screen { will-change: scroll-position; }
 
 /* the page as a whole never scrolls or wobbles sideways (screens scroll inside themselves) */
 html, body { overflow: hidden; overscroll-behavior: none; touch-action: pan-y; }
