@@ -115,11 +115,20 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             let n = { (k: String) -> CGFloat in CGFloat((body[k] as? NSNumber)?.doubleValue ?? 0) }
             video.setLayout(mode, rect: CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h")))
         case "videoClose": video.close()
+        case "videoToggle": video.toggle()
         case "videoSeek": if let s = (body["seconds"] as? NSNumber)?.doubleValue { video.remote(.seek(s)) }
         case "shuffle": player.toggleShuffle()
         case "repeat": player.cycleRepeat()
         #if SIGNAL
         case "googleSignIn": Task { @MainActor in GoogleSignIn.start() }   // Signal-only test
+        // The home-screen icon (You › App icon): one of the icon sets in Signal/Assets.xcassets, or "AppIcon" for the usual one.
+        case "setIcon":
+            guard let name = body["name"] as? String, name.range(of: #"^[A-Za-z]{2,20}$"#, options: .regularExpression) != nil,
+                  UIApplication.shared.supportsAlternateIcons else { break }
+            UIApplication.shared.setAlternateIconName(name == "AppIcon" ? nil : name) { [weak self] error in
+                let ok = error == nil ? "true" : "false"
+                DispatchQueue.main.async { self?.web?.evaluateJavaScript("window.signalIconSet && window.signalIconSet('\(name)', \(ok))", completionHandler: nil) }
+            }
         #endif
         case "open":
             if let s = body["url"] as? String, let u = URL(string: s), u.scheme == "https" { UIApplication.shared.open(u) }

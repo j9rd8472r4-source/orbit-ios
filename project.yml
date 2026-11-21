@@ -87,18 +87,19 @@ targets:
         buildPhase: resources
     settings:
       base:
-        MARKETING_VERSION: "1.3"
-        CURRENT_PROJECT_VERSION: "8"
+        MARKETING_VERSION: "1.4"
+        CURRENT_PROJECT_VERSION: "9"
         PRODUCT_BUNDLE_IDENTIFIER: app.signal.videos
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) SIGNAL
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES   # the other icon sets in Signal/Assets.xcassets become choices (You › App icon)
     info:
       path: Config/Signal-Info.plist
       properties:
         CFBundleDisplayName: Signal
-        CFBundleShortVersionString: "1.3"
-        CFBundleVersion: "8"
+        CFBundleShortVersionString: "1.4"
+        CFBundleVersion: "9"
         UIBackgroundModes: [audio]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]

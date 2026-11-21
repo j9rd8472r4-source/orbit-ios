@@ -33,6 +33,8 @@ Current release: `Signal-1.2.ipa` (`Signal-1.2-ipa` artifact), with layout chang
 
 The shared video app in the styled look: Orbit's video screens (`Signal/Web`, made by `sync-web.js`, which adds `mode.js`), target **Signal**, bundle id `app.signal.videos`. The native account handler is built only with the `SIGNAL` switch. Cookies are used for signed-in browsing and subscriptions; streams remain anonymous. Icon: `node Videos/make-icon.js signal`. Artifact **Signal-ipa**.
 
+Signal's icon choices: `node Signal/make-icons.js` draws them (Signal/Assets.xcassets/<Name>.appiconset, previews in Signal/icons); the build includes them as alternate icons and You › App icon switches.
+
 ## Build and install
 
 Every push to `main` builds an unsigned `Orbit.ipa` on a cloud Mac (`.github/workflows/build-ipa.yml`; artifact **Orbit-ipa**). Install with Sideloadly using your Apple ID, then on the phone: Developer Mode on, and trust your Apple ID under VPN & Device Management. Free Apple IDs: reinstall every 7 days, limited installs per week.

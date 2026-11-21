@@ -17,7 +17,7 @@ import WebKit
 final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     enum Command { case play, pause, toggle, next, previous, seek(Double) }
     struct Info { let id: String; let title: String; let channel: String; let art: URL? }
-    enum Mode: String { case watch, mini, hidden }
+    enum Mode: String { case watch, mini, short, hidden }
 
     weak var web: WKWebView? { didSet { attach() } }
     private(set) var active = false
@@ -93,8 +93,10 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         let item = AVPlayerItem(url: url)
         if let old = endObserver { NotificationCenter.default.removeObserver(old) }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
-            self?.view.showControls(true)
-            self?.report("ended")
+            guard let self else { return }
+            if self.mode == .short { self.av.seek(to: .zero); self.av.play(); return }   // Shorts loop, like YouTube
+            self.view.showControls(true)
+            self.report("ended")
         }
         statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             DispatchQueue.main.async {
@@ -159,7 +161,15 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         let b = web.bounds, landscape = b.width > b.height
         // Sideways is only for a video on its watch page (or the old full-screen pages).
         allowLandscape(active && (mode == .watch || !pageKnowsLayout))
-        guard active, mode != .hidden || !pageKnowsLayout else { view.isHidden = true; return }
+        guard active, mode != .hidden || !pageKnowsLayout else { placeBehind(web, false); view.isHidden = true; return }
+        if mode == .short, pageKnowsLayout {
+            placeBehind(web, true)
+            view.isHidden = false
+            view.frame = web.convert(rect, to: web.superview)
+            view.style = .short
+            return
+        }
+        placeBehind(web, false)
         let style: VideoView.Style, frame: CGRect
         if !pageKnowsLayout || (landscape && mode == .watch) {
             style = .full; frame = b
@@ -174,6 +184,22 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         let apply = { self.view.frame = frame; self.view.style = style; self.view.layoutIfNeeded() }
         if animated, !view.frame.isEmpty { UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState], animations: apply) } else { apply() }
     }
+
+    // A Short sits behind the page, which turns see-through there; everything else sits on top of the page.
+    private var pageColor: UIColor?
+    private func placeBehind(_ web: WKWebView, _ behind: Bool) {
+        if behind, view.superview !== web.superview, let host = web.superview {
+            pageColor = pageColor ?? web.backgroundColor
+            host.insertSubview(view, belowSubview: web)
+            web.backgroundColor = .clear; web.scrollView.backgroundColor = .clear
+        } else if !behind, view.superview !== web {
+            web.addSubview(view)
+            if let pageColor { web.backgroundColor = pageColor; web.scrollView.backgroundColor = pageColor }
+        }
+    }
+
+    // Tap on a Short (the page tells us): pause / play.
+    func toggle() { handle(.toggle) }
 
     private func allowLandscape(_ on: Bool) {
         guard on != landscapeAllowed else { return }
@@ -322,7 +348,7 @@ final class PlayerSurface: UIView {
 // middle: previous, play/pause, next; bottom: time, red scrubber, full screen; top: minimise, AirPlay, settings.
 // As the mini bar: the picture on the left, title and channel, play/pause and ✕.
 final class VideoView: UIView, UIGestureRecognizerDelegate {
-    enum Style { case inline, full, mini }
+    enum Style { case inline, full, mini, short }
     enum Action { case toggle, seekBy(Double), seekTo(Double), previous, next, fullScreen, minimise, expand, close, settings }
 
     var onAction: ((Action) -> Void)?
@@ -418,13 +444,13 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         if buffering, style != .mini { spinner.startAnimating() } else { spinner.stopAnimating() }
         playPause.isHidden = spinner.isAnimating
         setNeedsLayout()
-        if !playing, style != .mini, !shown { showControls(true) }   // paused: the controls stay up, like YouTube
+        if !playing, style == .inline || style == .full, !shown { showControls(true) }   // paused: the controls stay up, like YouTube
     }
 
     // MARK: showing and hiding
 
     func showControls(_ on: Bool) {
-        shown = on && style != .mini
+        shown = on && (style == .inline || style == .full)
         hideTimer?.invalidate()
         UIView.animate(withDuration: 0.2) {
             self.chrome.alpha = self.shown ? 1 : 0
@@ -463,13 +489,18 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     // MARK: layout
 
     private func styleChanged() {
-        let mini = style == .mini
+        let mini = style == .mini, short = style == .short
         for v in [miniTitle, miniChannel, miniPlay, miniClose] as [UIView] { v.isHidden = !mini }
-        chrome.isHidden = mini
+        chrome.isHidden = mini || short
+        line.isHidden = short
+        // A Short fills its screen (upright video, no bars) and leaves the touches to the page over it.
+        surface.playerLayer.videoGravity = short ? .resizeAspectFill : .resizeAspect
+        poster.contentMode = short ? .scaleAspectFill : .scaleAspectFit
+        isUserInteractionEnabled = !short
         titleLabel.isHidden = style != .full
         fullButton.setImage(UIImage(systemName: style == .full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)), for: .normal)
         minimise.setImage(UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)), for: .normal)
-        showControls(!mini)
+        showControls(!mini && !short)
         setNeedsLayout()
     }
 
@@ -493,7 +524,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         lineFill.frame = CGRect(x: 0, y: 0, width: line.bounds.width * progress, height: line.bounds.height)
         chrome.frame = b; dim.frame = b
         spinner.center = CGPoint(x: b.midX, y: b.midY)
-        guard style != .mini else { return }
+        guard style == .inline || style == .full else { return }
         // Full screen keeps clear of the notch and the home bar.
         let inset = style == .full ? safeAreaInsets : .zero
         let side: CGFloat = style == .full ? max(24, inset.left) : 8

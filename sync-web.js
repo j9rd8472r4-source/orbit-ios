@@ -31,3 +31,7 @@ fs.writeFileSync(path.join(SOUT, 'mode.js'), 'window.VIDEO_ONLY = true;\n');
 const shtml = fs.readFileSync(path.join(SOUT, 'index.html'), 'utf8');
 fs.writeFileSync(path.join(SOUT, 'index.html'), shtml.replace('<script src="app.js">', '<script src="mode.js"></script>\n<script src="app.js">').replace(/<title>[^<]*<\/title>/, '<title>Signal</title>'));
 console.log(`Signal/Web/: ${fs.readdirSync(SOUT).length} files`);
+// Signal's icon choices (Signal/make-icons.js), as previews for You › App icon: icon-<Name>.png, the usual one as icon-AppIcon.png.
+fs.copyFileSync(path.join(__dirname, 'Signal', 'Assets.xcassets', 'AppIcon.appiconset', 'icon.png'), path.join(SOUT, 'icon-AppIcon.png'));
+for (const f of fs.readdirSync(path.join(__dirname, 'Signal', 'icons'))) if (/^[A-Za-z]+\.png$/.test(f)) fs.copyFileSync(path.join(__dirname, 'Signal', 'icons', f), path.join(SOUT, `icon-${f}`));
+console.log(`Signal/Web/: ${fs.readdirSync(SOUT).filter(f => f.startsWith('icon-')).length} icon previews`);

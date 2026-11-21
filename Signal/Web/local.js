@@ -289,6 +289,20 @@
     vChannelPlaylists: id => remember(`vchanpl:${id}`, 15 * 60e3, () => yt.vchannelPlaylists(String(id))),
     vChannelPosts: id => remember(`vchanpo:${id}`, 15 * 60e3, () => yt.vchannelPosts(String(id))),
     vPlaylist: id => remember(`vpl:${id}`, 15 * 60e3, () => yt.vplaylist(String(id))),
+    // The Shorts feed: your account's Shorts (signed in), Shorts from channels you watch, and YouTube's own Shorts results,
+    // mixed; then more of YouTube's with `token`. Works without an account.
+    async vShorts(token) {
+      if (token) return yt.vshorts(null, String(token));
+      const names = [...new Set(D.watched.slice(0, 40).map(w => w.v.channel).filter(Boolean))].slice(0, 2);
+      const [mine, base, ...topics] = await Promise.all([
+        account().then(a => (a ? signedPage('FEshorts').then(p => p.shorts) : [])).catch(() => []),
+        yt.vshorts('shorts').catch(() => ({ shorts: [], more: null })),
+        ...names.map(n => yt.vshorts(`${n} shorts`).then(r => r.shorts).catch(() => [])),
+      ]);
+      const lists = [mine, ...topics, base.shorts], seen = new Set(), shorts = [];
+      for (let i = 0; i < 40; i++) for (const l of lists) { const s = l[i]; if (s && !seen.has(s.id)) { seen.add(s.id); shorts.push(s); } }
+      return { shorts, more: base.more };
+    },
     // Starting a video: its stream address and where to start; it goes to the top of your history.
     async vPlay(v) {
       v = vslim(v);
@@ -334,7 +348,8 @@
     vSearches: () => D.vsearches.slice(0, 10),
     addVSearch(q) { q = String(q).trim().slice(0, 200); if (!q) return; D.vsearches = [q, ...D.vsearches.filter(x => x !== q)].slice(0, 30); save(); },
     removeVSearch(q) { D.vsearches = D.vsearches.filter(x => x !== q); save(); },
-    vSettings: () => ({ autoplay: D.vAutoplay !== false }),
+    vSettings: () => ({ autoplay: D.vAutoplay !== false, icon: D.vIcon || 'AppIcon' }),
+    setVIcon(name) { if (/^[A-Za-z]{2,20}$/.test(name || '')) { D.vIcon = name; save(); } return D.vIcon; },
     setVAutoplay(on) { D.vAutoplay = !!on; save(); return D.vAutoplay; },
     vHomeCached: () => { if (signal()) return null; const h = (cacheGet('vHome') || {}).data; return h ? { ...h, ...liveParts() } : null; },
     async vHomeRefresh(force) {

@@ -614,3 +614,29 @@ h1.vq { margin: 4px 16px 14px; }
 .pl-head .hint { margin: 0; }
 .pl-head .ch-sub { width: 100%; margin: 12px 0 0; }
 .screen.watch-screen .watch { margin-top: 0; }
+
+/* ---- Shorts (video.js VShortsScreen): one upright video per screen, swipe for the next ---- */
+.screen.shorts-screen { overflow: hidden; padding-bottom: 0; }
+.screen.shorts-screen .body { height: 100%; padding-top: 0 !important; }
+.shorts-screen .vshorts-view { height: 100%; }
+.vshort-page { overflow: hidden; }
+.vshort-poster { position: absolute; inset: 0; }
+.vshort-poster img, .vshort-poster .noimg { width: 100%; height: 100%; object-fit: cover; }
+/* the app's player is behind the page: the playing Short's screen turns see-through once the video has started */
+html.shorts-live, .shorts-live body, .shorts-live #app, .shorts-live #screens, .shorts-live .shorts-screen, .shorts-live .vshorts-view, .shorts-live .vshort-page.live { background: transparent !important; }
+.shorts-live .vshort-page.live .vshort-poster { opacity: 0; transition: opacity .25s .8s; }
+.vshort-paused { position: absolute; left: 50%; top: 50%; z-index: 2; display: none; place-items: center; width: 84px; height: 84px; transform: translate(-50%, -50%); background: rgba(0, 0, 0, .45); color: #fff; clip-path: var(--slant); pointer-events: none; }
+.vshort-paused svg { width: 38px; height: 38px; }
+.vshort-page.paused .vshort-paused { display: grid; }
+.vshort-top { position: absolute; top: calc(var(--sat) + 4px); left: 16px; right: 6px; display: flex; align-items: center; justify-content: space-between; }
+.vshort-top b { font: 800 24px var(--disp); letter-spacing: .05em; text-transform: uppercase; text-shadow: 0 1px 3px #000; }
+.vshort-top button { pointer-events: auto; display: grid; place-items: center; width: 44px; height: 44px; }
+.vshort-caption small { display: block; margin-top: 5px; color: #ddd; font-size: 12px; }
+.vshort-side button span { font-size: 11px; }
+.signal-icons { padding: 18px 16px 10px; }
+.signal-icons h2 { margin: 0 0 12px; font: 800 23px var(--disp); text-transform: uppercase; }
+.signal-icon-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px 10px; }
+.signal-icon-grid button { display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--sub); font: 700 11.5px var(--sys); }
+.signal-icon-grid img { width: 100%; aspect-ratio: 1; border-radius: 22%; outline: 2px solid transparent; outline-offset: 3px; }
+.signal-icon-grid button.on { color: var(--text); }
+.signal-icon-grid button.on img { outline-color: var(--accent); }

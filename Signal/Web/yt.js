@@ -141,10 +141,19 @@
     const title = text(p.title) || ((p.metadata || {}).lockupMetadataViewModel || {}).title?.content || '';
     return /^VL[A-Za-z0-9_-]{5,80}$/.test(id || '') ? { id, title, art: thumb(p.thumbnail) || thumb(p.thumbnails) } : null;
   }));
-  const signedShorts = j => uniq(all(j, 'reelItemRenderer').map(r => {
+  // Shorts: the older "reelItemRenderer" and the current "shortsLockupViewModel". The picture is the upright first frame.
+  const shortArt = (id, o) => { const u = (all(o || {}, 'thumbnails')[0] || [])[0]; return u && /^https:\/\/i\d?\.ytimg\.com\//.test(u.url) ? u.url : `https://i.ytimg.com/vi/${id}/oar2.jpg`; };
+  const fromShortLockup = x => {
+    const w = all(x, 'reelWatchEndpoint')[0] || {}, id = w.videoId;
+    if (!VIDEO_ID.test(id || '')) return null;
+    const title = ((all(x, 'primaryText')[0] || {}).content) || String(x.accessibilityText || '').split(',')[0];
+    return { id, title, channel: '', art: shortArt(id, w.thumbnail), duration: null, views: ((all(x, 'secondaryText')[0] || {}).content) || '', short: true };
+  };
+  const shortsIn = j => uniq(all(j, 'reelItemRenderer').map(r => {
     const id = r.videoId || ((r.navigationEndpoint || {}).reelWatchEndpoint || {}).videoId;
-    return VIDEO_ID.test(id || '') ? { id, title: text(r.headline) || text(r.title), channel: '', art: frame(id), duration: null, views: text(r.viewCountText) } : null;
-  }));
+    return VIDEO_ID.test(id || '') ? { id, title: text(r.headline) || text(r.title), channel: '', art: shortArt(id, r.thumbnail), duration: null, views: text(r.viewCountText), short: true } : null;
+  }).concat(all(j, 'shortsLockupViewModel').map(fromShortLockup)));
+  const signedShorts = shortsIn;
   // A channel's Atom feed (untrusted text) -> videos, newest first. Shorts (linked as /shorts/) are left out.
   const unxml = s => String(s || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&(amp|lt|gt|quot|#39|apos);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'" }[e])).trim();
   const compact = n => (n >= 1e9 ? `${+(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${+(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}K` : String(n));
@@ -309,6 +318,11 @@
           topComment: text(teaser.teaserContent) ? { body: text(teaser.teaserContent).slice(0, 300), art: avatar(teaser.teaserAvatar) } : null,
         };
       },
+      // Shorts for anyone (no account): YouTube's own Shorts results for a topic, then the next page with `token`.
+      async vshorts(q, token) {
+        const j = await vapi('search', token ? { continuation: String(token) } : { query: String(q).slice(0, 100) });
+        return { shorts: shortsIn(j), more: moreToken(j) };
+      },
       // More of Up next (YouTube's list is endless): the videos after `token`, and the next token.
       async vrelated(token) {
         const j = await vapi('next', { continuation: String(token) });
@@ -379,6 +393,6 @@
     return yt;
   }
 
-  const out = { createYT, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf } };
+  const out = { createYT, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitYT = out;
 })(typeof window !== 'undefined' ? window : globalThis);
