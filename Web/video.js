@@ -541,7 +541,6 @@ function VideoScreen(body) {
     const q = e.target.closest('[data-q]'); if (q) search(q.dataset.q);
     const filter = e.target.closest('[data-vfilter]');
     if (filter) {
-      if (filter.dataset.vfilter === 'More') return sheet('<div class="sheet-title">Browse</div>', [['Gaming', 'Gaming'], ['Podcasts', 'Podcasts'], ['Latest', 'Latest']], choice => { if (choice) { homeFilter = choice; body.querySelectorAll('[data-vfilter]').forEach(b => b.classList.toggle('on', b.dataset.vfilter === 'More')); draw(lastHome, lastSearches); } });
       homeFilter = filter.dataset.vfilter; body.querySelectorAll('[data-vfilter]').forEach(b => b.classList.toggle('on', b === filter)); draw(lastHome, lastSearches);
     }
     if (e.target.closest('[data-vrefresh]')) refresh(true);
@@ -557,6 +556,9 @@ function VideoScreen(body) {
       const rail = homeFilter === 'Home' && !vNoShorts ? shortsRail(shorts, 'vhome-rail') : '';
       requestAnimationFrame(splashDone);
       if (homeFilter === 'Subs') { out.innerHTML = subsTab(h); return; }
+      // Music and Live are YouTube's own pages (their shelves), More is YouTube's list of the rest
+      if (homeFilter === 'Music' || homeFilter === 'Live') { topicInto(out, homeFilter); return; }
+      if (homeFilter === 'More') { out.innerHTML = moreList(); return; }
       out.innerHTML = `${vlist(videos.slice(0, 2))}${rail}${vlist(videos.slice(2))}
         ${!videos.length && !rail ? `<div class="vempty"><b>${homeFilter === 'Home' ? 'Find something to watch' : `No ${esc(homeFilter)} videos yet`}</b><p class="hint">${homeFilter === 'Home' ? 'Search or watch a video to start your feed.' : 'Try another category.'}</p><div class="chips wrap">${['Music videos', 'Podcasts', 'Gaming', 'News'].map(q => `<button class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>` : ''}`;
       return;
@@ -575,7 +577,7 @@ function VideoScreen(body) {
     const searches = await call('vSearches').catch(() => []);
     const cached = quiet ? null : await call('vHomeCached').catch(() => null);
     if (cached) draw(cached, searches); else if (!quiet) out.innerHTML = skeleton();
-    try { draw(await call('vHomeRefresh', !!force), searches); stopPreview(); schedulePreview(); } catch (e) { if (quiet) toast(e.message); else if (!cached) { splashDone(); out.innerHTML = errBox(e.message); $('[data-retry]', out).onclick = () => refresh(true); } }
+    try { draw(await call('vHomeRefresh', !!force), searches); schedulePreview(); } catch (e) { if (quiet) toast(e.message); else if (!cached) { splashDone(); out.innerHTML = errBox(e.message); $('[data-retry]', out).onclick = () => refresh(true); } }
   };
   // A fresh feed on every launch (the saved one shows meanwhile), on pull down, and after the app was away a while.
   refresh(true);
@@ -649,13 +651,53 @@ function subsTab(h) {
   const html = `${chans.length ? `<div class="vsubs-row">${chans.slice(0, 30).map(c => `<button class="vsub-av" data-go="vchannel" data-arg="${esc(c.id)}" data-chdot="${esc(c.id)}">${avatarImg(c.art, c.name)}<span>${esc(c.name)}</span></button>`).join('')}<button class="vsub-all" data-go="vsuball">All</button></div>` : ''}
     <div class="vsub-rel"></div>${vlist(vids)}`;
   // dots and Most relevant once we know which channels have something new
-  call('vSubDots', vids).then(list => {
+  const byName = new Map(chans.map(c => [String(c.name || '').toLowerCase(), c.id]));
+  const withIds = vids.map(v => (v.channelId ? v : { ...v, channelId: byName.get(String(v.channel || '').toLowerCase()) || null }));
+  call('vSubDots', withIds).then(list => {
     const dots = new Set(list || []);
     dots.forEach(id => document.querySelectorAll(`.vsubs-row [data-chdot="${CSS.escape(id)}"]`).forEach(b => { if (!$('.chdot', b)) b.insertAdjacentHTML('beforeend', '<i class="chdot" aria-label="New videos"></i>'); }));
     const rel = [...vids.filter(v => dots.has(v.channelId)), ...vids.filter(v => !dots.has(v.channelId))].slice(0, 10);
     document.querySelectorAll('.vsub-rel').forEach(el => { if (!el.innerHTML && rel.length) el.innerHTML = `<h2 class="sh">Most relevant</h2><div class="row-scroll">${vlist(rel, vsmall)}</div>`; });
   }).catch(() => {});
   return html;
+}
+
+// ---- Music, Live and the More pages: YouTube's own topic pages (their shelves), or a search where YouTube has none
+// signed out. The first shelf is big cards, the rest are rows you swipe.
+const TOPICS = {
+  Music: { id: 'UC-9-kyTW8ZkZNDHQJ6FgpwQ', extra: 'new music videos', icon: 'music' },
+  Live: { id: 'UC4R8DWoMoI7CAwX8_LjQHig', icon: 'live' },
+  Gaming: { query: 'gaming', icon: 'gamepad' },
+  Podcasts: { query: 'podcast full episode', icon: 'podcast' },
+  News: { id: 'UCYfdidRxbB8Qhf0Nx7ioOYw', icon: 'news' },
+  Sports: { id: 'UCEgdi0XIXXZ-qJOFPf4JSKw', icon: 'trophy' },
+  Learning: { id: 'UCtFRv9O2AHqOZjjynzrv-xg', icon: 'bulb' },
+  'Fashion & Beauty': { id: 'UCrpQ4p1Ql_hG8rKXIKM1MOQ', icon: 'hanger' },
+};
+async function topicShelves(name) {
+  const t = TOPICS[name];
+  const [page, extra] = await Promise.all([t.id ? call('vDestination', t.id) : null, t.query || t.extra ? call('vSearch', t.query || t.extra).then(r => r.videos).catch(() => []) : []]);
+  const shelves = (page && page.shelves) || [];
+  if (extra.length) shelves.push({ title: t.query ? name : 'More music videos', videos: extra });
+  return shelves.filter(s => s.videos.length);
+}
+async function topicInto(el, name) {
+  el.innerHTML = skeleton();
+  try {
+    const shelves = await topicShelves(name);
+    if (!el.isConnected) return;
+    el.innerHTML = shelves.map((s, i) => (i === 0 ? `<h2 class="sh">${esc(s.title)}</h2>${vlist(s.videos.slice(0, 8))}` : `<section class="ch-shelf"><h2 class="sh">${esc(s.title)}</h2><div class="row-scroll">${vlist(s.videos.slice(0, 12), vsmall)}</div></section>`)).join('')
+      || `<p class="hint">Nothing in ${esc(name)} right now.</p>`;
+    schedulePreview();
+  } catch (e) { el.innerHTML = `<p class="hint">${esc(e.message)}</p>`; }
+}
+// More, like YouTube's: its topic pages, then YouTube's other apps (they open outside)
+const YT_APPS = [['YouTube Premium', 'https://www.youtube.com/premium'], ['YouTube Studio', 'https://studio.youtube.com'], ['YouTube Music', 'https://music.youtube.com'], ['YouTube Kids', 'https://www.youtubekids.com'], ['YouTube Create', 'https://www.youtube.com/create']];
+const moreList = () => `<div class="vmore">${['Gaming', 'Podcasts', 'News', 'Sports', 'Learning', 'Fashion & Beauty'].map(n => `<button class="vlink" data-go="vtopic" data-arg="${esc(n)}">${icon(TOPICS[n].icon)}<span>${esc(n)}</span></button>`).join('')}
+  <hr>${YT_APPS.map(([n, u]) => `<button class="vlink vapp" data-vopen="${esc(u)}">${icon('video')}<span>${esc(n)}</span></button>`).join('')}</div>`;
+document.addEventListener('click', e => { const o = e.target.closest && e.target.closest('.vmore [data-vopen]'); if (o) send('open', { url: o.dataset.vopen }); });
+function VTopicScreen(name) {
+  return (body, setTitle) => { setTitle(name); body.innerHTML = `<h1 class="big">${esc(name)}</h1><div class="vfeed"></div>`; topicInto($('.vfeed', body), name); };
 }
 
 // All subscriptions (Home › Subs › All): every channel, its handle, a dot if it has something new; sorted like YouTube's
@@ -1219,7 +1261,7 @@ function stopPreview() {
 function schedulePreview() {
   clearTimeout(pvTimer);
   if (!(NATIVE && window.VIDEO_ONLY)) return;
-  pvTimer = setTimeout(pickPreview, 300);   // quick to start: the feed settling is enough
+  pvTimer = setTimeout(pickPreview, 200);   // quick to start: the feed settling is enough
 }
 function pickPreview() {
   const html = document.documentElement;
@@ -1233,13 +1275,18 @@ function pickPreview() {
     const r = th.getBoundingClientRect();
     if (r.height < 60) return;
     const shown = Math.min(r.bottom, bottom) - Math.max(r.top, 0);
-    if (shown < r.height * 0.7) return;   // at least 70% of its picture on screen (above the tab bar)
+    if (shown < r.height * 0.5) return;   // at least half its picture on screen (above the tab bar)
     const d = Math.abs((r.top + r.bottom) / 2 - mid);
     if (d < bestD) { bestD = d; best = th; }
   });
   const card = best && best.closest('.vcard');
   if (!card) return stopPreview();
   if (pv && pv.card === card) return null;
+  // the same video on a redrawn card (Home refreshed under it): keep it playing, just move it over
+  if (pv && pv.id === card.dataset.vid && pv.box) {
+    best.append(pv.box); pv.card = card; card.classList.add('previewing'); pv.video.play().catch(() => {});
+    return null;
+  }
   return startPreview(card, best);
 }
 async function startPreview(card, th) {
@@ -1248,7 +1295,7 @@ async function startPreview(card, th) {
   box.className = 'vpreview';
   box.innerHTML = `<video muted playsinline webkit-playsinline preload="auto"></video><button class="vpv-sound" data-vpvsound aria-label="Sound">${icon('muted')}</button><span class="vpv-left"></span><div class="vpv-seek"><i class="vpv-bar"></i></div>`;
   const video = $('video', box), left = $('.vpv-left', box), bar = $('.vpv-bar', box), seek = $('.vpv-seek', box);
-  pv = { card, video, box };
+  pv = { card, video, box, id };
   // Seek by dragging the bar (the thin red line, with a bigger finger area along the bottom of the preview): the picture
   // follows your finger, and letting go leaves it there. A drag or a tap on the bar doesn't open the video.
   let drag = null, dragEnded = 0;
@@ -1292,8 +1339,7 @@ document.addEventListener('click', e => {
 // any scroll: stop and look again once it settles; going away from the app stops it
 document.addEventListener('scroll', e => {
   if (!e.target.classList || !e.target.classList.contains('screen')) return;
-  if (pv && !pv.card.isConnected) stopPreview();
-  if (pv) { const r = pv.box.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight - 90) stopPreview(); }
+  if (pv && pv.card.isConnected) { const r = pv.box.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight - 90) stopPreview(); }
   schedulePreview();
 }, true);
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopPreview(); else schedulePreview(); });

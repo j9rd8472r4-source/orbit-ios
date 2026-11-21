@@ -965,3 +965,9 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .vpv-seek.dragging .vpv-bar, .vpv-seek:active .vpv-bar { height: 6px; }
 .vpv-seek .vpv-bar::after { content: ''; position: absolute; right: -6px; top: -4px; width: 11px; height: 11px; border-radius: 50%; background: var(--accent); opacity: 0; transition: opacity .12s; }
 .vpv-seek:active .vpv-bar::after { opacity: 1; }
+/* Home › More (YouTube's list): topic pages, a line, YouTube's other apps */
+.vmore { padding: 4px 0 20px; }
+.vmore .vlink { gap: 18px; padding: 13px 18px; font-size: 16px; }
+.vmore .vlink svg { width: 24px; height: 24px; }
+.vmore hr { margin: 8px 0; border: 0; border-top: 1px solid var(--line); }
+.vmore .vapp svg { color: var(--accent); }

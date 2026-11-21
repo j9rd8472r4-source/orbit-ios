@@ -176,18 +176,23 @@
     const urls = Array.from({ length: sheets }, (_, i) => base.replace('$L', String(lv - 1)).replace('$N', s[6] || '').replace('$M', String(i)) + (s[7] ? `&sigh=${encodeURIComponent(s[7])}` : ''));
     return { urls, w, h, count, cols, rows, interval: interval > 0 ? interval : 0 };
   }
-  // New uploads, for the blue-dot idea on Subscriptions: which channels have a video in `videos` that isn't in `seen`
-  // ({ channelId: [video ids seen] }). A channel seen for the first time is recorded, not flagged (no dots on first launch).
-  function newUploads(videos, seen) {
-    const byCh = new Map();
-    for (const v of videos || []) if (v && v.id && v.channelId) { if (!byCh.has(v.channelId)) byCh.set(v.channelId, []); byCh.get(v.channelId).push(v.id); }
-    const dots = [], next = { ...(seen || {}) };
-    for (const [ch, ids] of byCh) {
-      if (!next[ch]) { next[ch] = ids.slice(0, 40); continue; }
-      const known = new Set(next[ch]);
-      if (ids.some(id => !known.has(id))) dots.push(ch);
+  // New uploads, for the dots on Subscriptions (like YouTube's): channels with a recent video (the last 7 days) that you
+  // haven't watched (`watched`, a Set of ids) or looked at (`seen`: { channelId: [video ids], from opening the channel }).
+  const ageDays = v => {
+    if (v && v.at) return (Date.now() - v.at) / 864e5;
+    const m = /(\d+)\s*(second|minute|min|hour|h|day|week|wk|month|mo|year|yr)/i.exec((v && v.ago) || '');
+    if (!m) return /^(just now|yesterday)$/i.test((v && v.ago) || '') ? 1 : Infinity;
+    const n = +m[1], u = m[2].toLowerCase();
+    return u.startsWith('sec') || u.startsWith('min') ? 0 : u.startsWith('h') ? n / 24 : u.startsWith('d') ? n : u.startsWith('w') ? n * 7 : u.startsWith('mo') ? n * 30 : n * 365;
+  };
+  function newUploads(videos, seen, watched) {
+    const dots = new Set();
+    for (const v of videos || []) {
+      if (!v || !v.id || !v.channelId || dots.has(v.channelId) || ageDays(v) > 7) continue;
+      if ((watched && watched.has(v.id)) || ((seen || {})[v.channelId] || []).includes(v.id)) continue;
+      dots.add(v.channelId);
     }
-    return { dots, next };
+    return { dots: [...dots] };
   }
   // "Most replayed": YouTube's heatmap (frameworkUpdates … macroMarkersListEntity, MARKER_TYPE_HEATMAP), evenly spaced
   // intensities 0..1 across the video, and the moments it labels "Most replayed" ({ from, to, at } in seconds: the
@@ -487,6 +492,17 @@
       async vchannelPosts(id) {
         if (!CHANNEL_ID.test(id)) throw new Error('bad id');
         return all(await vapi('browse', { browseId: id, params: 'Egljb21tdW5pdHnyBgQKAkoA' }), 'backstagePostRenderer').map(postOf).filter(p => p.body || p.image || p.video || p.poll).slice(0, 30);
+      },
+      // YouTube's own topic pages (Music, Live, News, Sports, Learning, Fashion: the Home tabs and More), signed out:
+      // their shelves ("Live Now", "Today's Biggest Hits" …) with the videos in each.
+      async vdestination(id) {
+        if (!/^UC[\w-]{22}$/.test(String(id))) throw new Error('bad page');
+        const j = await vapi('browse', { browseId: String(id) });
+        const shelves = all(j, 'richShelfRenderer').concat(all(j, 'shelfRenderer')).map(s => ({ title: text(s.title), videos: uniq(videosIn(s)) })).filter(s => s.title && s.videos.length);
+        const seen = new Set(), videos = [];
+        for (const s of shelves) for (const v of s.videos) if (!seen.has(v.id)) { seen.add(v.id); videos.push(v); }
+        for (const v of uniq(videosIn(j))) if (!seen.has(v.id)) { seen.add(v.id); videos.push(v); }
+        return { shelves: shelves.slice(0, 12), videos: videos.slice(0, 120) };
       },
       // A post's comments, as for videos (commentsPage): the first page through the post's own page (`detail` from
       // postOf), then any continuation token (next page, replies, Top / Newest) through browse.
