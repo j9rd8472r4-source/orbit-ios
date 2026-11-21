@@ -9,6 +9,7 @@
 // working, the phone falls back to the PC (if linked) while the PC's engine (yt-dlp) is updated.
 (function (root) {
   const WEB = { clientName: 'WEB_REMIX', clientVersion: '1.20250101.01.00', hl: 'en' };
+  const VWEB = { clientName: 'WEB', clientVersion: '2.20251120.01.00', hl: 'en' };
   const VISION = {
     clientName: 'VISIONOS', clientVersion: '1.02', deviceMake: 'Apple', deviceModel: 'RealityDevice17,1', osName: 'visionOS', osVersion: '26.5.23O471', hl: 'en',
     userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
@@ -73,6 +74,50 @@
     return p && { id: p.id, type: p.type, title: text(r.title), subtitle: sub.join(''), year: +(sub.find(t => /^\d{4}$/.test(t)) || 0) || null, art: thumb(r.thumbnailRenderer, 640) };
   };
 
+  // ---- videos: YouTube's two list shapes (the older "videoRenderer", the newer "lockupViewModel") -> one video shape
+  const CHANNEL_ID = /^UC[A-Za-z0-9_-]{22}$/;
+  // The video's own frame: the sharp one, with the small 16:9 one as fallback (see thumb()).
+  const frame = id => `https://i.ytimg.com/vi/${id}/maxresdefault.jpg#orig=${encodeURIComponent(`https://i.ytimg.com/vi/${id}/mqdefault.jpg`)}`;
+  const avatar = o => {
+    const l = all(o || {}, 'thumbnails').concat(all(o || {}, 'sources')).find(x => Array.isArray(x) && x.length);
+    let u = l ? String(l[l.length - 1].url || '') : '';
+    if (u.startsWith('//')) u = `https:${u}`;
+    return /^https:\/\//.test(u) ? u.replace(/=s\d+-/, '=s240-') : null;
+  };
+  const uniq = l => [...new Map(l.filter(Boolean).map(x => [x.id, x])).values()];
+  const isShort = o => JSON.stringify(o.navigationEndpoint || {}).includes('reelWatchEndpoint');
+  function fromRenderer(v) {
+    if (!v || !VIDEO_ID.test(v.videoId || '') || isShort(v)) return null;
+    const run = ((v.longBylineText || v.ownerText || v.shortBylineText || {}).runs || [])[0] || {}, ch = ((run.navigationEndpoint || {}).browseEndpoint || {}).browseId;
+    const badges = JSON.stringify(v.badges || []) + JSON.stringify(v.thumbnailOverlays || []);
+    return { id: v.videoId, title: text(v.title), channel: run.text || '', channelId: CHANNEL_ID.test(ch || '') ? ch : null, channelArt: avatar(v.channelThumbnailSupportedRenderers || v.channelThumbnail),
+      art: frame(v.videoId), duration: secs(text(v.lengthText)), views: text(v.shortViewCountText) || text(v.viewCountText), ago: text(v.publishedTimeText), live: /LIVE/.test(badges) && !v.lengthText };
+  }
+  function fromLockup(l) {
+    if (!l || l.contentType !== 'LOCKUP_CONTENT_TYPE_VIDEO' || !VIDEO_ID.test(l.contentId || '')) return null;
+    const m = (l.metadata || {}).lockupMetadataViewModel || {};
+    const rows = (all(m, 'metadataRows')[0] || []).map(r => (r.metadataParts || []).map(p => ((p || {}).text || {}).content).filter(Boolean));
+    const flat = rows.flat(), ch = all(l, 'browseEndpoint').map(b => b.browseId).find(b => CHANNEL_ID.test(b || ''));
+    const badge = all(l.contentImage || {}, 'thumbnailBadgeViewModel').map(b => b.text).filter(Boolean);
+    const dur = badge.map(secs).find(x => x != null);
+    return { id: l.contentId, title: (m.title || {}).content || '', channel: rows.length > 1 ? rows[0][0] || '' : '', channelId: ch || null, channelArt: avatar(m.image),
+      art: frame(l.contentId), duration: dur ?? null, views: flat.find(t => /views?$|watching|^[\d.,]+[KMB]?$/.test(t)) || '', ago: flat.find(t => /ago$|^Streamed|^Premiere/.test(t)) || '', live: badge.some(b => /LIVE/i.test(b)) };
+  }
+  const videosIn = j => all(j, 'videoRenderer').map(fromRenderer).concat(all(j, 'lockupViewModel').map(fromLockup)).filter(Boolean);
+  // A channel's Atom feed (untrusted text) -> videos, newest first. Shorts (linked as /shorts/) are left out.
+  const unxml = s => String(s || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&(amp|lt|gt|quot|#39|apos);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'" }[e])).trim();
+  const compact = n => (n >= 1e9 ? `${+(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${+(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}K` : String(n));
+  function parseFeed(xml, channelId) {
+    const tag = (s, t) => unxml((new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`).exec(s) || [])[1]);
+    const parts = String(xml).split('<entry>'), name = tag(parts[0], 'title');
+    return parts.slice(1).map(e => {
+      const id = tag(e, 'yt:videoId'), at = Date.parse(tag(e, 'published'));
+      if (!VIDEO_ID.test(id) || /href="[^"]*\/shorts\//.test(e)) return null;
+      const views = +((/<media:statistics views="(\d+)"/.exec(e) || [])[1] || 0);
+      return { id, title: tag(e, 'title'), channel: tag(e, 'name') || name, channelId, channelArt: null, art: frame(id), duration: null, views: views ? `${compact(views)} views` : '', ago: '', at: isNaN(at) ? 0 : at, live: false };
+    }).filter(Boolean);
+  }
+
   function createYT({ net, gl = 'AU' }) {
     let visitor = '';
     async function api(ep, body) {
@@ -86,6 +131,29 @@
       return j;
     }
     const rows = j => all(j, 'musicResponsiveListItemRenderer');
+    // The visionOS player answer (see the header): AAC links for songs, the HLS address for videos.
+    async function player(id, cant) {
+      if (!VIDEO_ID.test(id)) throw new Error('bad id');
+      if (!visitor) await yt.suggest('a').catch(() => {});   // any answer carries a visitor id
+      const r = await net('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'User-Agent': VISION.userAgent, 'X-YouTube-Client-Name': '101', 'X-YouTube-Client-Version': VISION.clientVersion, ...(visitor ? { 'X-Goog-Visitor-Id': visitor } : {}) },
+        body: JSON.stringify({ context: { client: { ...VISION, gl, visitorData: visitor } }, videoId: id, contentCheckOk: true, racyCheckOk: true }),
+      });
+      const j = await r.json().catch(() => ({}));
+      const st = j.playabilityStatus || {};
+      if (st.status !== 'OK') throw new Error(st.reason || `${cant} (${st.status || r.status}).`);
+      return j;
+    }
+    // YouTube itself (www.youtube.com, the WEB client): the Video tab's search, watch pages and channels.
+    async function vapi(ep, body) {
+      const r = await net(`https://www.youtube.com/youtubei/v1/${ep}?prettyPrint=false`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://www.youtube.com', ...(visitor ? { 'X-Goog-Visitor-Id': visitor } : {}) },
+        body: JSON.stringify({ context: { client: { ...VWEB, gl, ...(visitor ? { visitorData: visitor } : {}) } }, ...body }),
+      });
+      if (r.status !== 200) throw new Error(`YouTube answered ${r.status}`);
+      return r.json();
+    }
 
     const yt = {
       // What people usually mean by a half-typed query, most popular first ("kan" -> "kanye west").
@@ -162,26 +230,69 @@
       },
       // The song's AAC audio address (AVPlayer plays it directly) -> { url, expire (s), duration }
       async resolve(id) {
-        if (!VIDEO_ID.test(id)) throw new Error('bad id');
-        if (!visitor) await yt.suggest('a').catch(() => {});   // any answer carries a visitor id
-        const r = await net('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'User-Agent': VISION.userAgent, 'X-YouTube-Client-Name': '101', 'X-YouTube-Client-Version': VISION.clientVersion, ...(visitor ? { 'X-Goog-Visitor-Id': visitor } : {}) },
-          body: JSON.stringify({ context: { client: { ...VISION, gl, visitorData: visitor } }, videoId: id, contentCheckOk: true, racyCheckOk: true }),
-        });
-        const j = await r.json().catch(() => ({}));
-        const st = j.playabilityStatus || {};
-        if (st.status !== 'OK') throw new Error(st.reason || `This song can't play (${st.status || r.status}).`);
+        const j = await player(id, "This song can't play");
         const fmts = (j.streamingData || {}).adaptiveFormats || [];
         const f = fmts.find(x => x.itag === 140 && x.url) || fmts.find(x => /^audio\/mp4/.test(x.mimeType || '') && x.url);
         if (!f) throw new Error('No AAC audio for this song.');
         const expire = +new URL(f.url).searchParams.get('expire') || Math.floor(Date.now() / 1000) + 3600;
         return { url: f.url, expire, duration: Math.round(+f.approxDurationMs / 1000) || null };
       },
+
+      // ---- videos (the Video tab). A video: { id, title, channel, channelId, channelArt, art, duration (s), views, ago, live }
+      async vsuggest(q) {
+        const r = await net(`https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=${encodeURIComponent(String(q).slice(0, 100))}`);
+        const j = await r.json().catch(() => null);
+        return Array.isArray(j) && Array.isArray(j[1]) ? j[1].filter(x => typeof x === 'string').slice(0, 6) : [];
+      },
+      // Videos and channels for a search (no Shorts).
+      async vsearch(q) {
+        const j = await vapi('search', { query: String(q).slice(0, 200) });
+        const channels = all(j, 'channelRenderer').map(c => ({ id: c.channelId, name: text(c.title), art: avatar(c.thumbnail), subs: text(c.videoCountText) || text(c.subscriberCountText) })).filter(c => CHANNEL_ID.test(c.id || ''));
+        return { channels: uniq(channels).slice(0, 4), videos: uniq(videosIn(j)) };
+      },
+      // The watch page: details, the channel, and what to watch next.
+      async vwatch(id) {
+        if (!VIDEO_ID.test(id)) throw new Error('bad id');
+        const j = await vapi('next', { videoId: id });
+        const p = all(j, 'videoPrimaryInfoRenderer')[0] || {}, sec = all(j, 'videoSecondaryInfoRenderer')[0] || {};
+        const o = (sec.owner || {}).videoOwnerRenderer || {}, chId = (all(o, 'browseEndpoint')[0] || {}).browseId || null;
+        const vc = all(p, 'videoViewCountRenderer')[0] || {}, side = all(j, 'secondaryResults')[0] || {};
+        const related = uniq(videosIn(side).filter(v => v.id !== id));
+        return {
+          id, title: text(p.title), views: text(vc.viewCount) || text(vc.shortViewCount), date: text(p.dateText), ago: text(p.relativeDateText),
+          channel: text(o.title), channelId: CHANNEL_ID.test(chId || '') ? chId : null, channelArt: avatar(o.thumbnail), subs: text(o.subscriberCountText),
+          description: ((sec.attributedDescription || {}).content || '').slice(0, 5000), art: frame(id), related,
+        };
+      },
+      // A channel: its header and latest videos.
+      async vchannel(id) {
+        if (!CHANNEL_ID.test(id)) throw new Error('bad id');
+        const j = await vapi('browse', { browseId: id, params: 'EgZ2aWRlb3PyBgQKAjoA' });   // the Videos tab
+        const h = all(j, 'pageHeaderViewModel')[0] || {};
+        const parts = all(h.metadata || {}, 'metadataParts').flat().map(x => ((x || {}).text || {}).content).filter(Boolean);
+        const name = ((all(h.title || {}, 'text')[0]) || {}).content || ((all(j, 'channelMetadataRenderer')[0]) || {}).title || '';
+        const banner = (all(h.banner || {}, 'sources')[0] || []).slice(-1)[0];
+        const videos = uniq(videosIn(j)).map(v => ({ ...v, channel: v.channel || name, channelId: id }));
+        return { id, name, art: avatar(h.image), banner: banner && /^https:/.test(banner.url) ? banner.url : null, handle: parts.find(t => t.startsWith('@')) || '', subs: parts.find(t => /subscriber/.test(t)) || '', count: parts.find(t => /videos?$/.test(t)) || '', videos };
+      },
+      // A channel's newest uploads from its public feed (cheap: subscriptions are built from these). Shorts left out.
+      async vfeed(id) {
+        if (!CHANNEL_ID.test(id)) throw new Error('bad id');
+        const r = await net(`https://www.youtube.com/feeds/videos.xml?channel_id=${id}`, { timeout: 12 });
+        if (r.status !== 200) throw new Error(`YouTube answered ${r.status}`);
+        return parseFeed(await r.text(), id);
+      },
+      // The video's HLS address: sound and picture together in every quality. AVPlayer plays it natively (PiP, background).
+      async vstream(id) {
+        const j = await player(id, "This video can't play"), sd = j.streamingData || {}, d = j.videoDetails || {};
+        if (!/^https:\/\//.test(sd.hlsManifestUrl || '')) throw new Error('No playable stream for this video.');
+        const expire = +(/\/expire\/(\d+)/.exec(sd.hlsManifestUrl) || [])[1] || Math.floor(Date.now() / 1000) + 3600;
+        return { url: sd.hlsManifestUrl, expire, duration: +d.lengthSeconds || null, live: !!d.isLive };
+      },
     };
     return yt;
   }
 
-  const out = { createYT, _test: { byline, secs, thumb } };
+  const out = { createYT, _test: { byline, secs, thumb, fromRenderer, fromLockup, parseFeed } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitYT = out;
 })(typeof window !== 'undefined' ? window : globalThis);

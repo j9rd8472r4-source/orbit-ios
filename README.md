@@ -6,6 +6,7 @@ A standalone music app: it works anywhere, with no PC. It searches and streams Y
 
 - **Native (this repo):** a full-screen web view, audio through AVPlayer (background audio, lock screen and headphone controls, now-playing artwork), the library file (`Library.json` in the app's storage), and the network relay the page uses (`orbit://app/net`: requests made natively, so the browser's cross-site rules don't apply).
 - **Screens and backend (bundled in `Web/`):** copied from `orbit-app/phone/` in the desktop project by `node ios/sync-web.js`. `local.js` is the phone's backend (library, history, Home feed, search, sync); `yt.js` talks to YouTube Music; `core-*.js` are the desktop's own search ranking, stats, news and lyrics code.
+- **Video tab:** YouTube without ads (guest). Screens in `Web/video.js`; videos play natively (`Orbit/VideoPlayer.swift`) with picture in picture and screen-off playback. Only a full-screen video can turn sideways.
 - **Laptop preview:** desktop Orbit › Settings › iPhone › **Open iPhone preview** runs the same screens and backend at the phone's exact size, so changes can be tried without sideloading.
 
 Screen changes now need a rebuild: `node ios/sync-web.js`, commit, push, then sideload the new `.ipa`. Try them in the laptop preview first.
@@ -30,6 +31,8 @@ Every push to `main` builds an unsigned `Orbit.ipa` on a cloud Mac (`.github/wor
 | `sync-web.js` | Copies the screens and shared code from `orbit-app` into `Web/` |
 | `Orbit/OrbitApp.swift` | App entry |
 | `Orbit/WebShell.swift` | Web view, `orbit://` scheme (bundled files + network relay), library file, bridge to the player |
+| `Orbit/VideoPlayer.swift` | Videos (Video tab): full-screen AVPlayerViewController on YouTube's HLS stream, picture in picture, background/screen-off play, lock-screen controls, reports progress to the page |
+| `Orbit/GoogleSignIn.swift` | TEST: YouTube sign-in with your Google account (Library › YouTube sign-in) and a check of who YouTube sees |
 | `Orbit/Backend.swift` | The player's calls into the page's backend (stream address, radio, history) |
 | `Orbit/Player.swift` | Queue, AVPlayer, shuffle/repeat, autoplay, history, lock screen |
 | `Orbit/Models.swift`, `Theme.swift` | Track shape, colours |

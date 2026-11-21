@@ -63,9 +63,10 @@ enum Library {
 }
 
 final class Bridge: NSObject, WKScriptMessageHandler {
-    weak var web: WKWebView?
+    weak var web: WKWebView? { didSet { video.web = web } }
     let scheme = AppScheme()
     private let player: Player
+    private lazy var video = VideoPlayer(music: player)
     private var watch: AnyCancellable?
     private var sentQueue = "\u{0}"
 
@@ -86,8 +87,8 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         switch cmd {
         case "ready": sentQueue = "\u{0}"; pushState()
         case "save": if let data = body["data"] as? String { Library.save(data) }
-        case "play": if let tracks = decode([Track].self, body["tracks"]) { player.play(tracks, at: int("index") ?? 0) }
-        case "toggle": player.toggle()
+        case "play": if let tracks = decode([Track].self, body["tracks"]) { video.close(); player.play(tracks, at: int("index") ?? 0) }
+        case "toggle": if !player.isPlaying { video.close() }; player.toggle()   // music starting ends a video
         case "next": player.next()
         case "previous": player.previous()
         case "seek": if let s = (body["seconds"] as? NSNumber)?.doubleValue { player.seek(s) }
@@ -95,9 +96,16 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "remove": if let i = int("index") { player.remove(at: i) }
         case "playNext": if let t = decode(Track.self, body["track"]) { player.playNext(t) }
         case "addToQueue": if let t = decode(Track.self, body["track"]) { player.addToQueue(t) }
-        case "radio": if let t = decode(Track.self, body["track"]) { player.startRadio(t) }
+        case "radio": if let t = decode(Track.self, body["track"]) { video.close(); player.startRadio(t) }
+        // A video (Web/video.js): its HLS address from YouTube, and where to start (resume point).
+        case "playVideo":
+            guard let v = body["video"] as? [String: Any], let id = v["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil,
+                  let s = body["url"] as? String, let url = URL(string: s), url.scheme == "https" else { break }
+            let info = VideoPlayer.Info(id: id, title: v["title"] as? String ?? "", channel: v["channel"] as? String ?? "", art: (v["art"] as? String).flatMap { URL(string: $0) })
+            video.play(info, url: url, start: (body["start"] as? NSNumber)?.doubleValue ?? 0, live: body["live"] as? Bool ?? false)
         case "shuffle": player.toggleShuffle()
         case "repeat": player.cycleRepeat()
+        case "googleSignIn": Task { @MainActor in GoogleSignIn.start() }   // TEST (GoogleSignIn.swift)
         case "open":
             if let s = body["url"] as? String, let u = URL(string: s), u.scheme == "https" { UIApplication.shared.open(u) }
         default: break

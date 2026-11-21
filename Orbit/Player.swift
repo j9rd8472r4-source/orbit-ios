@@ -21,6 +21,7 @@ final class Player: ObservableObject {
 
     private let backend: Backend
     private let av = AVPlayer()
+    weak var video: VideoPlayer?   // while a video is open, the lock screen and headphones control it instead
     private var endObserver: NSObjectProtocol?
     private var statusObserver: NSKeyValueObservation?
     private var playingObserver: NSKeyValueObservation?
@@ -60,7 +61,7 @@ final class Player: ObservableObject {
                   let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   AVAudioSession.InterruptionType(rawValue: raw) == .ended,
                   let opts = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt,
-                  AVAudioSession.InterruptionOptions(rawValue: opts).contains(.shouldResume) else { return }
+                  AVAudioSession.InterruptionOptions(rawValue: opts).contains(.shouldResume), self.video?.active != true else { return }
             self.av.play()
         }
         registerRemoteCommands()
@@ -131,6 +132,8 @@ final class Player: ObservableObject {
     }
 
     // MARK: - Transport
+
+    func pause() { av.pause() }   // a video is starting
 
     func toggle() {
         guard current != nil else { return }
@@ -353,7 +356,8 @@ final class Player: ObservableObject {
         }
     }
 
-    private func updateNowPlaying() {
+    func updateNowPlaying() {
+        if video?.active == true { return }   // the video's info is showing
         guard let track = current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return
@@ -373,20 +377,27 @@ final class Player: ObservableObject {
 
     private func registerRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
-        func bind(_ command: MPRemoteCommand, _ action: @escaping (Player) -> Void) {
+        // While a video is open the same buttons go to it (VideoPlayer).
+        func bind(_ command: MPRemoteCommand, _ forVideo: VideoPlayer.Command, _ action: @escaping (Player) -> Void) {
             command.addTarget { [weak self] _ in
-                DispatchQueue.main.async { if let self { action(self) } }
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if let v = self.video, v.active { v.remote(forVideo) } else { action(self) }
+                }
                 return .success
             }
         }
-        bind(center.playCommand) { $0.av.play() }
-        bind(center.pauseCommand) { $0.av.pause() }
-        bind(center.togglePlayPauseCommand) { $0.toggle() }
-        bind(center.nextTrackCommand) { $0.next() }
-        bind(center.previousTrackCommand) { $0.previous() }
+        bind(center.playCommand, .play) { $0.av.play() }
+        bind(center.pauseCommand, .pause) { $0.av.pause() }
+        bind(center.togglePlayPauseCommand, .toggle) { $0.toggle() }
+        bind(center.nextTrackCommand, .next) { $0.next() }
+        bind(center.previousTrackCommand, .previous) { $0.previous() }
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
-            DispatchQueue.main.async { self?.seek(e.positionTime) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let v = self.video, v.active { v.remote(.seek(e.positionTime)) } else { self.seek(e.positionTime) }
+            }
             return .success
         }
     }

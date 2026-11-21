@@ -24,7 +24,7 @@
   const yt = window.OrbitYT.createYT({ net });
 
   // ---- storage
-  const blank = { v: 1, likes: [], playlists: [], history: [], searches: [], cache: {}, nextId: 1, pc: null, base: null };
+  const blank = { v: 1, likes: [], playlists: [], history: [], searches: [], cache: {}, nextId: 1, pc: null, base: null, subs: [], watched: [], vsearches: [], vAutoplay: true };
   let D;
   try { D = NATIVE ? window.orbitSaved : JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { D = null; }
   D = { ...blank, ...(D && D.v === 1 ? D : {}) };
@@ -73,14 +73,46 @@
   const lyrics = createLyrics({ cache: { get: k => cacheGet(k), set: cacheSet }, fetcher: (u, o) => net(u, { headers: o.headers, timeout: 8 }) });
 
   // ---- audio: the song's own AAC link from YouTube, reused until shortly before it expires
+  // (videos use the same cache: their HLS address, key "v:<id>")
   const streams = new Map();
-  async function streamFor(t) {
-    const hit = streams.get(t.id);
-    if (hit && hit.pending) return (await hit.pending).url;   // already being fetched (a prefetch): wait for that one
-    if (hit && hit.expire * 1000 > Date.now() + 10 * 60e3) return hit.url;
-    const p = yt.resolve(t.id);
-    streams.set(t.id, { pending: p });
-    try { const s = await p; streams.set(t.id, s); return s.url; } catch (e) { streams.delete(t.id); throw e; }
+  async function cachedStream(key, get) {
+    const hit = streams.get(key);
+    if (hit && hit.pending) return hit.pending;   // already being fetched (a prefetch): wait for that one
+    if (hit && hit.expire * 1000 > Date.now() + 10 * 60e3) return hit;
+    const p = get();
+    streams.set(key, { pending: p });
+    try { const s = await p; streams.set(key, s); return s; } catch (e) { streams.delete(key); throw e; }
+  }
+  const streamFor = async t => (await cachedStream(t.id, () => yt.resolve(t.id))).url;
+  const videoStream = id => cachedStream(`v:${id}`, () => yt.vstream(id));
+
+  // ---- videos (the Video tab): subscriptions, watch history with resume points, and a feed made from them on the phone
+  // (signed out, YouTube's own Home is empty). Shapes: yt.js "A video".
+  const vslim = v => ({ id: String(v.id), title: String(v.title || '').slice(0, 300), channel: String(v.channel || ''), channelId: v.channelId || null, channelArt: v.channelArt || null, art: v.art || null, duration: v.duration ?? null, views: v.views || '', ago: v.ago || '', live: !!v.live });
+  const agoText = ms => { const m = (Date.now() - ms) / 60000; return !ms ? '' : m < 60 ? `${Math.max(1, Math.round(m))} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : m < 2 * 1440 ? 'yesterday' : m < 30 * 1440 ? `${Math.round(m / 1440)} days ago` : m < 365 * 1440 ? `${Math.round(m / 43200)} mo ago` : `${Math.round(m / 525600)} y ago`; };
+  const watchedOf = id => D.watched.find(w => w.v.id === id);
+  // Where to start: where you stopped, unless that was the very start or the end.
+  const resumeAt = w => (w && w.pos > 15 && w.dur && w.pos < w.dur - 20 ? Math.floor(w.pos) : 0);
+  const finished = w => w && w.dur && w.pos >= w.dur * 0.9;
+  async function pool(items, n, fn) { const out = []; let k = 0; await Promise.all(Array.from({ length: n }, async () => { while (k < items.length) { const i = k++; out[i] = await fn(items[i]).catch(() => null); } })); return out; }
+  // The parts of the video Home that come from the phone itself: always current (the rest is cached).
+  const liveParts = () => ({ resume: D.watched.filter(w => resumeAt(w) > 0).slice(0, 12).map(w => ({ ...w.v, pos: w.pos, dur: w.dur })), subs: D.subs.map(s => ({ id: s.id, name: s.name, art: s.art })) });
+  let vHomeInflight = null;
+  async function buildVideoHome() {
+    const keep = (D.watched || []).slice(0, 300);
+    const { resume, subs } = liveParts();
+    // Latest from your subscriptions (their public feeds, 6 at a time).
+    const feeds = await pool(D.subs.slice(0, 60), 6, s => remember(`vfeed:${s.id}`, 15 * 60e3, () => yt.vfeed(s.id)));
+    const art = new Map(D.subs.map(s => [s.id, s.art]));
+    const latest = feeds.flat().filter(Boolean).sort((a, b) => b.at - a.at).slice(0, 50).map(v => ({ ...v, channelArt: art.get(v.channelId) || null, ago: agoText(v.at) }));
+    // For you: what YouTube suggests next to the last few videos you watched, mixed together, minus what you've seen.
+    const seeds = [...new Set(keep.map(w => w.v.id))].slice(0, 4);
+    const lists = await pool(seeds, 4, id => remember(`vwatch:${id}`, 30 * 60e3, () => yt.vwatch(id)).then(w => w.related));
+    const seen = new Set(keep.filter(finished).map(w => w.v.id).concat(latest.map(v => v.id))), mix = [];
+    for (let i = 0; i < 12; i++) for (const l of lists) { const v = l && l[i]; if (v && !seen.has(v.id)) { seen.add(v.id); mix.push(v); } }
+    const home = { generatedAt: Date.now(), resume, latest, forYou: mix.slice(0, 30), subs };
+    cacheSet('vHome', home);
+    return home;
   }
 
   // ---- News pictures: only really high-resolution ones (like the PC: at least minImageWidth wide). Tries the feed's
@@ -232,6 +264,47 @@
     },
     // The next songs' audio addresses, fetched ahead so a tap starts at once (a few at a time).
     prefetch(tracks) { (tracks || []).slice(0, 6).forEach((t, i) => setTimeout(() => streamFor(t).catch(() => {}), i * 250)); return null; },
+
+    // ---- videos (the Video tab)
+    vSuggest: q => remember(`vsug:${String(q).toLowerCase()}`, 10 * 60e3, () => yt.vsuggest(String(q).slice(0, 100))),
+    vSearch: q => remember(`vsearch:${String(q).toLowerCase()}`, 5 * 60e3, () => yt.vsearch(String(q).slice(0, 200))),
+    vWatch: id => remember(`vwatch:${id}`, 30 * 60e3, () => yt.vwatch(String(id))),
+    vChannel: id => remember(`vchan:${id}`, 15 * 60e3, () => yt.vchannel(String(id))),
+    // Starting a video: its stream address and where to start; it goes to the top of your history.
+    async vPlay(v) {
+      v = vslim(v);
+      const s = await videoStream(v.id), old = watchedOf(v.id);
+      const w = { v: { ...(old ? old.v : {}), ...v }, at: Date.now(), pos: old ? old.pos : 0, dur: s.duration || (old && old.dur) || v.duration || 0 };
+      D.watched = [w, ...D.watched.filter(x => x.v.id !== v.id)].slice(0, 500);
+      save();
+      return { url: s.url, start: s.live ? 0 : resumeAt(old), live: s.live, duration: w.dur };
+    },
+    // The likeliest next taps' streams, fetched ahead so they start at once (a few at a time).
+    vPrefetch(ids) { (ids || []).slice(0, 4).forEach((id, i) => setTimeout(() => videoStream(String(id)).catch(() => {}), i * 300)); return null; },
+    vProgress(id, pos, dur) { const w = watchedOf(String(id)); if (w) { w.pos = Math.max(0, +pos || 0); if (+dur > 0) w.dur = +dur; save(); } },
+    vHistory: () => D.watched.slice(0, 200).map(w => ({ ...w.v, pos: w.pos, dur: w.dur, at: w.at })),
+    vRemoveHistory(id) { D.watched = D.watched.filter(w => w.v.id !== id); save(); },
+    vClearHistory() { D.watched = []; save(); },
+    vResume: ids => Object.fromEntries((ids || []).map(id => [id, watchedOf(id)]).filter(([, w]) => w && w.dur).map(([id, w]) => [id, Math.min(1, w.pos / w.dur)])),
+    subs: () => D.subs,
+    subscribe(ch) {
+      if (!/^UC[\w-]{22}$/.test((ch && ch.id) || '')) return false;
+      if (!D.subs.some(s => s.id === ch.id)) D.subs.unshift({ id: ch.id, name: String(ch.name || '').slice(0, 200), art: ch.art || null, at: Date.now() });
+      save(); return true;
+    },
+    unsubscribe(id) { D.subs = D.subs.filter(s => s.id !== id); save(); return false; },
+    vSearches: () => D.vsearches.slice(0, 10),
+    addVSearch(q) { q = String(q).trim().slice(0, 200); if (!q) return; D.vsearches = [q, ...D.vsearches.filter(x => x !== q)].slice(0, 30); save(); },
+    removeVSearch(q) { D.vsearches = D.vsearches.filter(x => x !== q); save(); },
+    vSettings: () => ({ autoplay: D.vAutoplay !== false }),
+    setVAutoplay(on) { D.vAutoplay = !!on; save(); return D.vAutoplay; },
+    vHomeCached: () => { const h = (cacheGet('vHome') || {}).data; return h ? { ...h, ...liveParts() } : null; },
+    vHomeRefresh(force) {
+      const c = cacheGet('vHome');
+      if (!force && c && Date.now() - c.at < 10 * 60e3) return { ...c.data, ...liveParts() };
+      if (!vHomeInflight) vHomeInflight = buildVideoHome().finally(() => { vHomeInflight = null; });
+      return vHomeInflight;
+    },
 
     // ---- the optional PC link
     pcStatus: () => ({ linked: !!D.pc, host: D.pc ? D.pc.host : '', lastSync: D.lastSync || 0, error: syncError }),

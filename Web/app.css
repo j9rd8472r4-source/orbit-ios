@@ -352,3 +352,67 @@ html[data-audio="playing"] .np-signal i { animation: sig var(--s) ease-in-out va
 .news.text { grid-template-columns: 1fr; }
 .news.text b { -webkit-line-clamp: 4; }
 .news.lead.text b { font: 800 22px/1.15 var(--disp); text-transform: uppercase; letter-spacing: .01em; }
+
+/* ---- the Video tab (video.js): 16:9 frames with the same cut corners as covers */
+.vthumb { position: relative; aspect-ratio: 16 / 9; overflow: hidden; background: var(--panel-2); clip-path: var(--cut); }
+.vthumb img, .vthumb .noimg { width: 100%; height: 100%; object-fit: cover; }
+.vbadge { position: absolute; right: 6px; bottom: 7px; padding: 2px 5px; background: color-mix(in srgb, var(--bg) 82%, transparent); color: var(--text); font: 700 11.5px var(--mono); }
+.vbadge.live { background: var(--accent); color: var(--on-accent); }
+.vbar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: color-mix(in srgb, var(--text) 30%, transparent); }
+.vbar::after { content: ''; position: absolute; inset: 0 auto 0 0; width: var(--p, 0%); background: var(--accent); }
+.vcard { margin: 0 0 18px; }
+.vcard .vthumb { clip-path: none; }
+.vinfo { display: grid; grid-template-columns: auto 1fr 36px; gap: 12px; padding: 10px 4px 0 16px; align-items: start; }
+.vinfo .more { height: 36px; }
+.vtext { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.vtext b { font-weight: 650; font-size: 15px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.vtext small { color: var(--sub); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vav { width: 36px; height: 36px; border-radius: 50%; flex: none; }
+.vrow { display: grid; grid-template-columns: 168px 1fr 32px; gap: 12px; align-items: start; padding: 6px 4px 6px 16px; }
+.vrow .vtext b { font-size: 14px; }
+.vrow .more { height: 32px; }
+.vsmall { flex: none; width: 220px; text-align: left; scroll-snap-align: start; }
+.vsmall .vthumb { margin-bottom: 8px; }
+.vch .vav { width: 96px; height: 96px; margin: 0 auto 8px; font-size: 36px; }
+.vch .ct, .vch .cs { text-align: center; }
+.card.vch { width: 104px; }
+.vempty { margin: 18px 0; }
+.vempty b { display: block; margin: 0 16px; font: 800 22px var(--disp); text-transform: uppercase; letter-spacing: .04em; }
+.vempty .chips { padding: 0 16px; }
+h1.vq { margin: 4px 16px 14px; }
+.vchan-hits { margin: 0 0 14px; }
+.vchan-hit { display: grid; grid-template-columns: 56px 1fr 20px; gap: 14px; align-items: center; width: 100%; padding: 8px 16px; text-align: left; }
+.vchan-hit .vav { width: 56px; height: 56px; }
+.vchan-hit b { display: block; font-weight: 700; }
+.vchan-hit small { color: var(--sub); font-size: 13px; }
+.vchan-hit svg { width: 18px; height: 18px; transform: rotate(180deg); color: var(--sub); }
+/* the watch page */
+.watch { margin-top: calc(-1 * (44px + var(--sat))); }
+.vhero { position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; padding-top: 0; background: var(--panel-2); }
+.vhero img, .vhero .noimg { width: 100%; height: 100%; object-fit: cover; }
+.vhero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(color-mix(in srgb, var(--bg) 55%, transparent), transparent 35%, transparent 70%, color-mix(in srgb, var(--bg) 60%, transparent)); }
+.vplay { position: absolute; z-index: 1; left: 50%; top: 50%; display: grid; place-items: center; width: 64px; height: 64px; transform: translate(-50%, -50%); background: var(--accent); color: var(--on-accent); clip-path: var(--slant); }
+.vplay svg { width: 26px; height: 26px; margin-left: 3px; }
+.vtitle { margin: 14px 16px 4px; font: 800 22px/1.15 var(--disp); letter-spacing: .01em; }
+.vsub { margin: 0 16px 12px; color: var(--sub); font-size: 13.5px; }
+.vowner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 16px 12px; }
+.vowner-main { display: flex; align-items: center; gap: 12px; min-width: 0; text-align: left; }
+.vowner-main .vav { width: 42px; height: 42px; }
+.vowner-main b { display: block; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vowner-main small { color: var(--sub); font-size: 12.5px; }
+.vowner .btn { flex: none; padding: 11px 16px; }
+.vdesc { display: block; width: calc(100% - 32px); margin: 0 16px; padding: 12px 14px 0; border-bottom: 12px solid var(--panel-2); background: var(--panel-2); color: var(--sub); font: 13.5px/1.45 var(--sys); text-align: left; white-space: pre-wrap; word-break: break-word;
+  max-height: calc(1.45em * 3 + 24px); overflow: hidden; clip-path: var(--cut-s); }
+.vdesc.open { max-height: none; }
+.vnext-head { display: flex; align-items: flex-end; justify-content: space-between; padding-right: 16px; }
+.vnext-head .chip { margin-bottom: 8px; padding: 7px 12px; font-size: 12px; }
+/* a channel */
+.vchan-top { display: flex; flex-direction: column; align-items: center; margin-top: calc(-1 * (44px + var(--sat))); padding-bottom: 6px; text-align: center; }
+.vbanner { width: 100%; aspect-ratio: 16 / 5; min-height: calc(90px + var(--sat)); background: var(--panel-2) center / cover; }
+.vbanner.none { background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 30%, var(--bg))); }
+.vchan-top > .vav { width: 92px; height: 92px; margin-top: -46px; border: 3px solid var(--bg); font-size: 34px; }
+.vchan-top h1.title { margin: 10px 16px 4px; }
+.vchan-top .hint { margin: 0 16px 6px; text-align: center; }
+.vav { position: relative; display: grid; place-items: center; overflow: hidden; background: var(--accent); color: var(--on-accent); font: 800 16px var(--disp); }
+.vav img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.card .vav img { width: 100%; height: 100%; margin: 0; clip-path: none; }

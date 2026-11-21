@@ -33,7 +33,8 @@ targets:
         CFBundleDisplayName: Orbit
         UIBackgroundModes: [audio]            # keep playing with the screen locked
         UILaunchScreen: {}
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        # Portrait, except a video full screen (OrbitAppDelegate.allowLandscape)
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UIUserInterfaceStyle: Dark
         # An optional linked PC answers plain http on your Wi-Fi or Tailscale (Tailscale encrypts the link itself).
         NSAppTransportSecurity:

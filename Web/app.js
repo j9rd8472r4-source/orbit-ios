@@ -48,6 +48,7 @@ const I = {
   grid: '<rect x="4" y="4" width="6.5" height="6.5"/><rect x="13.5" y="4" width="6.5" height="6.5"/><rect x="4" y="13.5" width="6.5" height="6.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5"/>',
   list: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   wave: '<path d="M2 12h3l2-7 3 14 3-11 2 8 2-4h5"/>',
+  video: '<rect x="3" y="5.5" width="18" height="13" rx="1"/><path d="M10 9.5v5l4.5-2.5z" fill="currentColor"/>',
   wifi: '<path d="M3 9a13 13 0 0 1 18 0M6 12.5a8.5 8.5 0 0 1 12 0M9 16a4 4 0 0 1 6 0"/><circle cx="12" cy="19" r="1" fill="currentColor"/>',
 };
 const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
@@ -256,7 +257,7 @@ function markPlaying() {
 }
 
 // ---------------------------------------------------------------- navigation: a stack of screens per tab
-const stacks = { home: [], search: [], library: [] };
+const stacks = { home: [], search: [], video: [], library: [] };
 let tab = 'home';
 function show() {
   for (const [k, stack] of Object.entries(stacks)) stack.forEach((s, i) => { s.el.hidden = !(k === tab && i === stack.length - 1); });
@@ -285,7 +286,9 @@ function switchTab(t) {
 function go(kind, arg, title) {
   closePlayer();
   const screen = { artist: ArtistScreen, album: AlbumScreen, chart: id => ListScreen(title || 'Chart', () => call('playlistTracks', id)), playlist: PlaylistScreen,
-    liked: () => ListScreen('Liked songs', () => call('likes')), recent: () => ListScreen('Recently played', () => call('recent', 60)), stats: () => StatsScreen }[kind];
+    liked: () => ListScreen('Liked songs', () => call('likes')), recent: () => ListScreen('Recently played', () => call('recent', 60)), stats: () => StatsScreen,
+    // the Video tab (video.js)
+    watch: v => WatchScreen(v), vchannel: id => VChannelScreen(id), vresults: q => VResultsScreen(q), vhistory: () => VHistoryScreen }[kind];
   if (screen) push(screen(arg));
 }
 
@@ -455,11 +458,14 @@ const pcPanel = st => (st.linked
      <div class="pc-btns"><button class="btn" data-sync>Sync now</button><button class="btn danger" data-unlink>Unlink</button></div>`
   : `<div class="pc"><span>Your PC</span><code>not linked</code></div>
      <p class="hint pc-note">Optional. Link Orbit on your PC to share likes, playlists and stats. Everything else works without it.</p>
-     <button class="btn wide" data-link>Link a PC</button>`);
+     <button class="btn wide" data-link>Link a PC</button>`)
+  // TEST: Google sign-in inside the iPhone app (ios/Orbit/GoogleSignIn.swift); the laptop preview has no app to ask
+  + (NATIVE ? `<p class="hint pc-note">Test: sign in to YouTube with your Google account.</p><button class="btn wide" data-yt>YouTube sign-in (test)</button>` : '');
 function pcActions(body, redraw) {
   const on = (sel, fn) => { const b = $(sel, body); if (b) b.onclick = fn; };
   on('[data-sync]', async () => { toast('Syncing…'); const st = await call('syncNow').catch(e => ({ error: e.message })); toast(st.error ? st.error : 'Synced'); refreshLibrary(); redraw(); });
   on('[data-unlink]', async () => { if (await confirmBox('Unlink this PC?', 'Everything stays on this phone and on the PC. They just stop syncing.', 'Unlink')) { await call('unlinkPc'); redraw(); } });
+  on('[data-yt]', () => send('googleSignIn'));
   on('[data-link]', async () => {
     const host = await ask('PC address (Orbit on the PC: Settings › iPhone)', ''); if (!host) return;
     const code = await ask('Pairing code', ''); if (!code) return;
@@ -565,7 +571,7 @@ function StatsScreen(body, setTitle) {
   load(body, draw);
 }
 
-const ROOTS = { home: HomeScreen, search: SearchScreen, library: LibraryScreen };
+const ROOTS = { home: HomeScreen, search: SearchScreen, video: b => VideoScreen(b), library: LibraryScreen };
 
 // ---------------------------------------------------------------- song menu, sheets, prompts
 function songMenu(ref) {
@@ -781,7 +787,7 @@ document.addEventListener('touchend', e => {
     const tick = () => { $('.sb-time').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M/i, ''); };
     tick(); setInterval(tick, 15000);
   }
-  $('#tabs').innerHTML = [['home', 'Home'], ['search', 'Search'], ['library', 'Library']].map(([k, l]) => `<button data-tab="${k}">${icon(k)}<span>${l}</span></button>`).join('');
+  $('#tabs').innerHTML = [['home', 'Home'], ['search', 'Search'], ['video', 'Video'], ['library', 'Library']].map(([k, l]) => `<button data-tab="${k}">${icon(k)}<span>${l}</span></button>`).join('');
   switchTab('home');
   refreshLibrary();
   if (NATIVE) send('ready');
