@@ -181,6 +181,10 @@ private struct SignInWeb: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         let web = WKWebView(frame: .zero, configuration: config)
+        // Google refuses sign-in in browsers whose user agent doesn't look like Safari ("This browser or app may not be secure").
+        // WebKit's default agent omits the Safari token, so add it.
+        let base = (web.value(forKey: "userAgent") as? String) ?? ""
+        web.customUserAgent = base.contains("Safari/") ? base : base + " Version/18.0 Safari/604.1"
         web.navigationDelegate = context.coordinator
         web.load(URLRequest(url: URL(string: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F")!))
         return web
