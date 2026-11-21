@@ -231,6 +231,7 @@ final class Player: ObservableObject {
                 guard let self, self.current?.id == track.id else { return }
                 if item.status == .readyToPlay, self.isLoading {
                     self.isLoading = false
+                    self.retried.remove(track.id)
                     self.startHistory(track)
                 } else if item.status == .failed {
                     self.failed(item.error?.localizedDescription ?? "This song couldn't play.")
@@ -241,7 +242,18 @@ final class Player: ObservableObject {
         av.play()
     }
 
+    private var retried = Set<String>()
+
     private func failed(_ message: String) {
+        // First failure of a song: try once more after a moment (the PC may just have been slow or restarted).
+        if let t = current, !retried.contains(t.id) {
+            retried.insert(t.id)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                guard let self, self.current?.id == t.id else { return }
+                self.load()
+            }
+            return
+        }
         isLoading = false
         error = message
         av.replaceCurrentItem(with: nil)
