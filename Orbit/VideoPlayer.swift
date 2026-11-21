@@ -238,6 +238,11 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             autoplay.toggle()
             report("autoplay", extra: ["on": autoplay])
         case .share: share()
+        case .upNext where view.isFull && pageKnowsLayout:
+            report("moreVideos")   // the page answers with the lists (videoMore -> showMore)
+        case .pick(let id):
+            view.hideMore()
+            report("pick", extra: ["pick": id])
         case .comments, .save, .rate, .dislike, .upNext:
             // the page does these (comments panel, Save, rating on YouTube, Up next): out of full screen first
             let name: String = { switch action { case .comments: return "comments"; case .save: return "save"; case .rate: return "rate"; case .dislike: return "dislike"; default: return "upNext" } }()
@@ -247,6 +252,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         view.update(position: position, duration: duration, playing: playing, buffering: false)
         updateNowPlaying()
     }
+
+    // "More videos" (full screen): the lists from the page.
+    func showMore(_ sections: [MoreVideosView.Section]) { view.showMore(sections) }
 
     // Autoplay (the page's setting; it tells us with each video and when it changes).
     var autoplay = true { didSet { view.setAutoplay(autoplay) } }
@@ -421,7 +429,7 @@ final class CutButton: UIButton {
 // As the mini bar: the picture on the left, title and channel, play/pause and ✕. As a Short: just the picture.
 final class VideoView: UIView, UIGestureRecognizerDelegate {
     enum Style { case inline, full, mini, short }
-    enum Action { case toggle, seekBy(Double), seekTo(Double), previous, next, fullScreen, minimise, expand, close, settings, autoplay, share, comments, save, rate, dislike, upNext }
+    enum Action { case toggle, seekBy(Double), seekTo(Double), previous, next, fullScreen, minimise, expand, close, settings, autoplay, share, comments, save, rate, dislike, upNext, pick(String) }
 
     var onAction: ((Action) -> Void)?
     var style: Style = .inline { didSet { if style != oldValue { styleChanged() } } }
@@ -453,6 +461,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     private let miniTitle = UILabel(), miniChannel = UILabel()
     private let miniPlay = VideoView.icon("pause.fill", 20), miniClose = VideoView.icon("xmark", 18)
     private var hideTimer: Timer?
+    private let more = MoreVideosView()
     private lazy var dragPan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
     private var shown = true, playing = true, progress: Double = 0, autoplayOn = true
 
@@ -492,6 +501,10 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         miniTitle.textColor = Self.bone; miniTitle.font = .systemFont(ofSize: 14, weight: .semibold)
         miniChannel.textColor = Self.bone.withAlphaComponent(0.65); miniChannel.font = .systemFont(ofSize: 12.5)
         for v in [miniTitle, miniChannel, miniPlay, miniClose] as [UIView] { addSubview(v) }
+        more.isHidden = true
+        addSubview(more)
+        more.onClose = { [weak self] in self?.hideMore() }
+        more.onPick = { [weak self] id in self?.onAction?(.pick(id)) }
 
         let tap = { (b: UIButton, a: Action, keep: Bool) in b.addAction(UIAction { [weak self] _ in self?.onAction?(a); if keep { self?.keepShowing() } }, for: .touchUpInside) }
         tap(minimise, .minimise, false); tap(gear, .settings, true); tap(prev, .previous, true); tap(playPause, .toggle, true); tap(nextButton, .next, true)
@@ -537,7 +550,21 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         if buffering, style != .mini { spinner.startAnimating() } else { spinner.stopAnimating() }
         playPause.isHidden = spinner.isAnimating
         setNeedsLayout()
-        if !playing, style == .inline || style == .full, !shown { showControls(true) }   // paused: the controls stay up, like YouTube
+        if !playing, style == .inline || style == .full, !shown, more.isHidden { showControls(true) }   // paused: the controls stay up, like YouTube
+    }
+
+    // "More videos" (full screen only): the controls step aside while it's open; the video keeps playing behind it.
+    func showMore(_ sections: [MoreVideosView.Section]) {
+        guard style == .full else { return }
+        more.show(sections)
+        more.alpha = 0
+        more.isHidden = false
+        showControls(false)
+        UIView.animate(withDuration: 0.2) { self.more.alpha = 1 }
+    }
+    func hideMore() {
+        guard !more.isHidden else { return }
+        UIView.animate(withDuration: 0.2, animations: { self.more.alpha = 0 }) { _ in self.more.isHidden = true }
     }
 
     // MARK: showing and hiding
@@ -576,6 +603,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
     // Taps on the buttons and the scrubber are theirs, not "show/hide".
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if !more.isHidden { return false }   // "More videos" handles its own touches
         if g === dragPan { return !(touch.view?.isDescendant(of: scrubber) ?? false) }
         return !(touch.view is UIControl) && !(touch.view?.isDescendant(of: scrubber) ?? false) && !(touch.view?.isDescendant(of: route) ?? false) && !(touch.view?.isDescendant(of: actions) ?? false)
     }
@@ -629,6 +657,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
     private func styleChanged() {
         let mini = style == .mini, short = style == .short, full = style == .full
+        if !full { more.isHidden = true }
         for v in [miniTitle, miniChannel, miniPlay, miniClose] as [UIView] { v.isHidden = !mini }
         chrome.isHidden = mini || short
         line.isHidden = short
@@ -647,6 +676,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         let b = bounds
         CATransaction.begin(); CATransaction.setDisableActions(true); shade.frame = b; CATransaction.commit()
         chrome.frame = b
+        more.frame = b
         spinner.center = CGPoint(x: b.midX, y: b.midY)
         line.frame = CGRect(x: 0, y: b.height - 2, width: b.width, height: 2)
         if style == .mini {
@@ -964,6 +994,152 @@ final class SpeedControl: UIView {
             b.setTitleColor(on ? .black : VideoView.bone, for: .normal)
         }
         if notify { onChange(s) }
+    }
+}
+
+// "More videos" in full screen, like YouTube's: over the video, which keeps playing (the layer is see-through), chips
+// to choose a list (All, From <channel>, Related, For you) and a row of cards to swipe through. Tapping one plays it.
+// The lists come from the page (Web/video.js sendMoreVideos), already checked in WebShell.
+final class MoreVideosView: UIView {
+    struct Item { let id, title, channel, meta, duration: String; let art, avatar: URL? }
+    struct Section { let title: String; let items: [Item] }
+
+    var onPick: ((String) -> Void)?
+    var onClose: (() -> Void)?
+    private var sections: [Section] = []
+    private var chosen = 0
+    private let shade = CAGradientLayer()
+    private let title = UILabel(), close = VideoView.icon("xmark", 20)
+    private let chips = UIScrollView(), cards = UIScrollView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        shade.colors = [UIColor.black.withAlphaComponent(0.8).cgColor, UIColor.black.withAlphaComponent(0.45).cgColor, UIColor.black.withAlphaComponent(0.8).cgColor]
+        layer.addSublayer(shade)
+        title.text = "More videos"; title.textColor = VideoView.bone; title.font = VideoView.display(24)
+        close.accessibilityLabel = "Close"
+        close.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .touchUpInside)
+        chips.showsHorizontalScrollIndicator = false
+        cards.showsHorizontalScrollIndicator = false
+        cards.decelerationRate = .fast
+        for v in [title, close, chips, cards] as [UIView] { addSubview(v) }
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func show(_ list: [Section]) {
+        sections = list.filter { !$0.items.isEmpty }
+        chosen = 0
+        build()
+    }
+
+    private func build() {
+        chips.subviews.forEach { $0.removeFromSuperview() }
+        for (i, s) in sections.enumerated() {
+            let b = CutButton(type: .system)
+            b.setTitle(s.title, for: .normal)
+            b.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+            b.contentEdgeInsets = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
+            let on = i == chosen
+            b.backgroundColor = on ? VideoView.bone : UIColor.white.withAlphaComponent(0.16)
+            b.setTitleColor(on ? .black : VideoView.bone, for: .normal)
+            b.addAction(UIAction { [weak self] _ in self?.chosen = i; self?.build() }, for: .touchUpInside)
+            chips.addSubview(b)
+        }
+        cards.subviews.forEach { $0.removeFromSuperview() }
+        if sections.indices.contains(chosen) {
+            for item in sections[chosen].items {
+                let c = MoreCard(item)
+                c.addAction(UIAction { [weak self] _ in self?.onPick?(item.id) }, for: .touchUpInside)
+                cards.addSubview(c)
+            }
+        }
+        cards.contentOffset = .zero
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let inset = safeAreaInsets, side = max(28, inset.left), top = max(14, inset.top)
+        CATransaction.begin(); CATransaction.setDisableActions(true); shade.frame = bounds; CATransaction.commit()
+        title.frame = CGRect(x: side, y: top, width: bounds.width - side * 2 - 50, height: 34)
+        close.frame = CGRect(x: bounds.width - max(28, inset.right) - 40, y: top - 5, width: 44, height: 44)
+        var x: CGFloat = 0
+        for b in chips.subviews {
+            let w = (b as? UIButton)?.intrinsicContentSize.width ?? 80
+            b.frame = CGRect(x: x, y: 0, width: w, height: 38)
+            x += w + 10
+        }
+        chips.frame = CGRect(x: side, y: title.frame.maxY + 14, width: bounds.width - side, height: 38)
+        chips.contentSize = CGSize(width: x, height: 38)
+        let w = min(420, (bounds.width - side) * 0.4), h = w * 9 / 16 + 66
+        cards.frame = CGRect(x: 0, y: min(chips.frame.maxY + 18, bounds.height - h - max(10, inset.bottom)), width: bounds.width, height: h)
+        x = side
+        for c in cards.subviews {
+            c.frame = CGRect(x: x, y: 0, width: w, height: h)
+            x += w + 20
+        }
+        cards.contentSize = CGSize(width: x + side - 20, height: h)
+    }
+}
+
+// One card: the picture (with its length), then the channel's picture, the title, and channel · views · when.
+final class MoreCard: UIButton {
+    private let thumb = UIImageView(), length = UILabel(), avatar = UIImageView(), name = UILabel(), meta = UILabel()
+
+    init(_ item: MoreVideosView.Item) {
+        super.init(frame: .zero)
+        thumb.contentMode = .scaleAspectFill; thumb.clipsToBounds = true
+        thumb.backgroundColor = UIColor.white.withAlphaComponent(0.08)
+        length.text = " \(item.duration) "; length.isHidden = item.duration.isEmpty
+        length.font = .monospacedDigitSystemFont(ofSize: 12, weight: .bold); length.textColor = .white
+        length.backgroundColor = UIColor.black.withAlphaComponent(0.75)
+        avatar.contentMode = .scaleAspectFill; avatar.clipsToBounds = true; avatar.backgroundColor = VideoView.red
+        name.text = item.title; name.textColor = VideoView.bone; name.font = .systemFont(ofSize: 16, weight: .semibold)
+        meta.text = [item.channel, item.meta].filter { !$0.isEmpty }.joined(separator: " · ")
+        meta.textColor = VideoView.bone.withAlphaComponent(0.65); meta.font = .systemFont(ofSize: 13)
+        for v in [thumb, length, avatar, name, meta] as [UIView] { v.isUserInteractionEnabled = false; addSubview(v) }
+        accessibilityLabel = item.title
+        ImageLoader.load(item.art, into: thumb)
+        ImageLoader.load(item.avatar, into: avatar)
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let w = bounds.width, th = (w * 9 / 16).rounded()
+        thumb.frame = CGRect(x: 0, y: 0, width: w, height: th)
+        cutCorner(thumb, 12)
+        length.sizeToFit()
+        length.frame = CGRect(x: w - length.bounds.width - 8, y: th - 28, width: length.bounds.width, height: 20)
+        avatar.frame = CGRect(x: 0, y: th + 14, width: 40, height: 40); avatar.layer.cornerRadius = 20
+        name.frame = CGRect(x: 52, y: th + 12, width: w - 52, height: 22)
+        meta.frame = CGRect(x: 52, y: th + 36, width: w - 52, height: 18)
+    }
+
+    override var isHighlighted: Bool { didSet { alpha = isHighlighted ? 0.6 : 1 } }
+}
+
+// Signal's cut corner (bottom right) on any view.
+func cutCorner(_ v: UIView, _ c: CGFloat) {
+    let b = v.bounds, p = UIBezierPath()
+    p.move(to: .zero); p.addLine(to: CGPoint(x: b.maxX, y: 0)); p.addLine(to: CGPoint(x: b.maxX, y: b.maxY - c))
+    p.addLine(to: CGPoint(x: b.maxX - c, y: b.maxY)); p.addLine(to: CGPoint(x: 0, y: b.maxY)); p.close()
+    let m = (v.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+    m.path = p.cgPath
+    v.layer.mask = m
+}
+
+// Pictures for the cards, kept in memory while the app runs.
+enum ImageLoader {
+    private static let cache = NSCache<NSURL, UIImage>()
+    static func load(_ url: URL?, into view: UIImageView) {
+        guard let url, url.scheme == "https" else { return }
+        if let image = cache.object(forKey: url as NSURL) { view.image = image; return }
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            guard let data, let image = UIImage(data: data) else { return }
+            cache.setObject(image, forKey: url as NSURL)
+            DispatchQueue.main.async { view.image = image }
+        }.resume()
     }
 }
 

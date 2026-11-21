@@ -257,6 +257,8 @@ window.orbitVideo = e => {
     call('setVAutoplay', vAutoOn).catch(() => {});
     document.querySelectorAll('[data-vauto]').forEach(b => { b.classList.toggle('on', vAutoOn); const t = $('span', b); if (t) t.textContent = `Autoplay ${vAutoOn ? 'on' : 'off'}`; });
   }
+  if (e.event === 'moreVideos' && VS) sendMoreVideos().catch(err => toast(err.message));
+  if (e.event === 'pick' && VS) { const v = moreSeen.get(e.pick); if (v) playVideo(v, { replace: true }); }
   if (e.event === 'action' && VS) {
     const v = VS.v;
     if (e.action === 'comments') showVideoComments(v);
@@ -266,6 +268,30 @@ window.orbitVideo = e => {
     if (e.action === 'upNext') { const n = $('.screen:not([hidden]) .wnext'); if (n) n.scrollIntoView({ behavior: 'smooth' }); }
   }
 };
+
+// "More videos" in full screen (the app shows them over the playing video): All, From <channel>, Related (Up next) and
+// For you (Home's suggestions); a pick plays here.
+const moreSeen = new Map();   // id -> video, for the pick
+async function sendMoreVideos() {
+  const v = VS.v, w = WSTATE.get(v.id) || {};
+  const [chan, home] = await Promise.all([w.channelId ? call('vChannel', w.channelId).catch(() => null) : null, call('vHomeCached').catch(() => null)]);
+  const keep = l => (l || []).filter(x => x && x.id && x.id !== v.id && !x.short);
+  const related = keep(VS.related), from = keep(chan && chan.videos), forYou = keep(home && home.forYou);
+  const all = [], seen = new Set();
+  for (let i = 0; i < 20; i++) for (const l of [related, from, forYou]) { const x = l[i]; if (x && !seen.has(x.id)) { seen.add(x.id); all.push(x); } }
+  const pack = x => {
+    moreSeen.set(x.id, x);
+    const art = safeImg(x.channelArt) || (chan && x.channelId === chan.id ? safeImg(chan.art) : '');
+    return { id: x.id, title: x.title, channel: x.channel || (chan && x.channelId === chan.id ? chan.name : ''), meta: [x.views, x.ago].filter(Boolean).join(' · '),
+      duration: x.live ? 'LIVE' : x.duration ? vtime(x.duration) : '', art: `https://i.ytimg.com/vi/${x.id}/hqdefault.jpg`, avatar: art || '' };
+  };
+  send('videoMore', { sections: [
+    { title: 'All', videos: all.slice(0, 30).map(pack) },
+    ...(from.length ? [{ title: `From ${w.channel || (chan && chan.name) || 'this channel'}`, videos: from.slice(0, 30).map(pack) }] : []),
+    { title: 'Related', videos: related.slice(0, 30).map(pack) },
+    ...(forYou.length ? [{ title: 'For you', videos: forYou.slice(0, 30).map(pack) }] : []),
+  ] });
+}
 
 // Where the native player goes: on its own watch page, at the top; anywhere else, as the mini bar above the tabs.
 // Both places are fixed boxes in the page (#vwatch-slot, #vmini-slot); their rectangles go to the app (VideoPlayer.swift).

@@ -116,6 +116,18 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             let n = { (k: String) -> CGFloat in CGFloat((body[k] as? NSNumber)?.doubleValue ?? 0) }
             video.setLayout(mode, rect: CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h")))
         case "videoClose": video.close()
+        // "More videos" in full screen (Web/video.js sendMoreVideos): checked here, then shown over the video.
+        case "videoMore":
+            let sections = (body["sections"] as? [[String: Any]] ?? []).prefix(6).map { s -> MoreVideosView.Section in
+                let items = (s["videos"] as? [[String: Any]] ?? []).prefix(40).compactMap { v -> MoreVideosView.Item? in
+                    guard let id = v["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { return nil }
+                    let link = { (k: String) -> URL? in (v[k] as? String).flatMap { URL(string: $0) }.flatMap { $0.scheme == "https" ? $0 : nil } }
+                    return MoreVideosView.Item(id: id, title: String((v["title"] as? String ?? "").prefix(300)), channel: String((v["channel"] as? String ?? "").prefix(100)),
+                                               meta: String((v["meta"] as? String ?? "").prefix(100)), duration: String((v["duration"] as? String ?? "").prefix(12)), art: link("art"), avatar: link("avatar"))
+                }
+                return MoreVideosView.Section(title: String((s["title"] as? String ?? "").prefix(60)), items: Array(items))
+            }
+            video.showMore(Array(sections))
         case "videoToggle": video.toggle()
         case "videoSeek": if let s = (body["seconds"] as? NSNumber)?.doubleValue { video.remote(.seek(s)) }
         case "shuffle": player.toggleShuffle()
