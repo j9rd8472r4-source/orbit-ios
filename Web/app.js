@@ -8,6 +8,11 @@
 // works anywhere. A PC is optional: linked in Library, it syncs likes, playlists and plays.
 // After changing these files, run `node ios/sync-web.js` and rebuild the app (the iPhone app carries its own copy).
 
+// Hard block on zoom: pinches never scale the page (belt and braces with the native pinch being off).
+document.addEventListener('gesturestart', e => e.preventDefault(), { passive: false });
+document.addEventListener('gesturechange', e => e.preventDefault(), { passive: false });
+document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+
 const params = new URLSearchParams(location.search);
 const NATIVE = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.orbit);
 const PREVIEW = params.has('preview');

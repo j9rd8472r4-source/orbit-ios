@@ -31,6 +31,9 @@ struct WebShell: UIViewRepresentable {
         // The page never moves as a whole (each screen scrolls inside itself), so the web view's own scrolling is off from
         // the start: no sideways wobble while the first screen is still loading.
         web.scrollView.isScrollEnabled = false
+        // No pinch-zoom anywhere (the page, the mini player, picture in picture, the feed previews): the web view ignores
+        // the page's own "no zoom" setting, so its pinch recognizer is switched off.
+        web.scrollView.pinchGestureRecognizer?.isEnabled = false
         web.allowsLinkPreview = false   // no long-press previews or menus (the page also blocks them on pictures)
         web.scrollView.alwaysBounceHorizontal = false
         web.scrollView.showsHorizontalScrollIndicator = false
