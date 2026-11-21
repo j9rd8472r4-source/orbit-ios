@@ -325,6 +325,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             PlayerMenu.Row(title: "Quality", value: qualityName, submenu: true) { [weak self] in self?.qualityMenu() },
             PlayerMenu.Row(title: "Playback speed", value: speed == 1 ? "Normal" : "\(speed)×", submenu: true) { [weak self] in self?.speedMenu() },
         ]
+        if audioOptions.count > 1 {
+            rows.append(PlayerMenu.Row(title: "Audio track", value: audioChoice?.displayName ?? "Original", submenu: true) { [weak self] in self?.audioMenu() })
+        }
         if !captionOptions.isEmpty {
             rows.append(PlayerMenu.Row(title: "Captions", value: captionName, submenu: true) { [weak self] in self?.captionMenu() })
         }
@@ -367,6 +370,15 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
 
     private func loadCaptionOptions(_ item: AVPlayerItem) {
         captionOptions = []; captionChoice = nil
+        audioOptions = []; audioChoice = nil
+        // Audio track: the video's languages (original and dubbed), when it has more than one
+        item.asset.loadMediaSelectionGroup(for: .audible) { [weak self] group, _ in
+            DispatchQueue.main.async {
+                guard let self, self.av.currentItem === item, let group else { return }
+                self.audioOptions = group.options
+                self.audioChoice = item.currentMediaSelection.selectedMediaOption(in: group)
+            }
+        }
         item.asset.loadMediaSelectionGroup(for: .legible) { [weak self] group, _ in
             DispatchQueue.main.async {
                 guard let self, self.av.currentItem === item else { return }
@@ -388,6 +400,17 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             })
         }
         PlayerMenu.present(rows: rows)
+    }
+
+    private var audioOptions: [AVMediaSelectionOption] = []
+    private var audioChoice: AVMediaSelectionOption?
+    private func audioMenu() {
+        PlayerMenu.present(rows: audioOptions.map { option in
+            PlayerMenu.Row(title: option.displayName, checked: audioChoice == option) { [weak self] in
+                guard let self, let item = self.av.currentItem, let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .audible) else { return }
+                item.select(option, in: group); self.audioChoice = option
+            }
+        })
     }
 
     private func legibleGroup(_ item: AVPlayerItem) -> AVMediaSelectionGroup? {
