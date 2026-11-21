@@ -382,8 +382,16 @@
           signedPage('FEwhat_to_watch').catch(() => null), signedPage('FEsubscriptions').catch(() => null),
           calls.subs().catch(() => []), signedPage('FEshorts').catch(() => null),
         ]);
-        if (home) return { resume: liveParts().resume, subs: channels, latest: subscriptions?.videos || [], forYou: home.videos,
-          shorts: home.shorts.length ? home.shorts : shorts?.shorts || [] };
+        // a new account's Home is empty until YouTube learns it: top it up with the guest picks (built from what you watch here)
+        let forYou = home ? home.videos : [];
+        if (forYou.length < 12) {
+          const c = cacheGet('vHome');
+          const guest = c && Date.now() - c.at < 10 * 60e3 ? c.data : await (vHomeInflight || (vHomeInflight = buildVideoHome().finally(() => { vHomeInflight = null; }))).catch(() => null);
+          const ids = new Set(forYou.map(v => v.id));
+          forYou = [...forYou, ...((guest && guest.forYou) || []).filter(v => !ids.has(v.id))];
+        }
+        if (home || forYou.length) return { resume: liveParts().resume, subs: channels, latest: subscriptions?.videos || [], forYou,
+          shorts: home && home.shorts.length ? home.shorts : shorts?.shorts || [] };
       }
       const c = cacheGet('vHome');
       if (!force && c && Date.now() - c.at < 10 * 60e3) return { ...c.data, ...liveParts() };
