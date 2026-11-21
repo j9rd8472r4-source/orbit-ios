@@ -16,7 +16,7 @@ Screen changes now need a rebuild: `node ios/sync-web.js`, commit, push, then si
 2. Phone: **Library › Link a PC**, enter an address shown there (e.g. `192.168.1.20:47800`) and the code, allow **Local Network**.
 3. Away from home: Tailscale on both and the `100.x.x.x` address, or just let it sync next time you're home.
 
-Sync runs on launch, every 5 minutes and after changes, whenever the PC is reachable. Likes, playlists and their songs merge both ways (adds and removals); phone plays are copied to the PC as iPhone plays. Playlists are matched by name, so renaming one on one side makes a new one on the other.
+After the first code it reconnects by itself: the phone remembers all the PC's addresses (home and Tailscale) and syncs on launch, whenever you come back to the app, every 2 minutes and after changes. The PC's plays come over too, so stats match on both. Likes, playlists and their songs merge both ways (adds and removals); phone plays are copied to the PC as iPhone plays. Playlists are matched by name, so renaming one on one side makes a new one on the other.
 
 ## Build and install
 
@@ -33,6 +33,9 @@ Every push to `main` builds an unsigned `Orbit.ipa` on a cloud Mac (`.github/wor
 | `Orbit/Backend.swift` | The player's calls into the page's backend (stream address, radio, history) |
 | `Orbit/Player.swift` | Queue, AVPlayer, shuffle/repeat, autoplay, history, lock screen |
 | `Orbit/Models.swift`, `Theme.swift` | Track shape, colours |
+| `OrbitWidget/OrbitWidget.swift` | Home-screen widgets (small, medium, large) |
+| `Shared/NowPlaying.swift` | What the app shares with the widgets (app group `group.app.orbit.test`) |
+| `Entitlements/` | App group for app and widget (stamped by the build's ad-hoc signing) |
 
 ## Limits
 
