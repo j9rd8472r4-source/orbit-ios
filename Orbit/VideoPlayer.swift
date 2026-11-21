@@ -237,9 +237,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             autoplay.toggle()
             report("autoplay", extra: ["on": autoplay])
         case .share: share()
-        case .comments, .save, .rate, .upNext:
+        case .comments, .save, .rate, .dislike, .upNext:
             // the page does these (comments panel, Save, rating on YouTube, Up next): out of full screen first
-            let name: String = { switch action { case .comments: return "comments"; case .save: return "save"; case .rate: return "rate"; default: return "upNext" } }()
+            let name: String = { switch action { case .comments: return "comments"; case .save: return "save"; case .rate: return "rate"; case .dislike: return "dislike"; default: return "upNext" } }()
             if view.isFull, pageKnowsLayout { setFullScreen(false) }
             DispatchQueue.main.asyncAfter(deadline: .now() + (view.isFull ? 0.5 : 0)) { self.report("action", extra: ["action": name]) }
         }
@@ -388,7 +388,7 @@ final class CutButton: UIButton {
 // As the mini bar: the picture on the left, title and channel, play/pause and ✕. As a Short: just the picture.
 final class VideoView: UIView, UIGestureRecognizerDelegate {
     enum Style { case inline, full, mini, short }
-    enum Action { case toggle, seekBy(Double), seekTo(Double), previous, next, fullScreen, minimise, expand, close, settings, autoplay, share, comments, save, rate, upNext }
+    enum Action { case toggle, seekBy(Double), seekTo(Double), previous, next, fullScreen, minimise, expand, close, settings, autoplay, share, comments, save, rate, dislike, upNext }
 
     var onAction: ((Action) -> Void)?
     var style: Style = .inline { didSet { if style != oldValue { styleChanged() } } }
@@ -412,7 +412,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     private let fullButton = VideoView.icon("arrow.up.left.and.arrow.down.right", 17)
     private let scrubber = Scrubber()
     private let actions = UIView()              // full screen: Like … More
-    private let actionButtons: [(UIButton, Action)] = ([("hand.thumbsup", .rate), ("hand.thumbsdown", .rate), ("text.bubble", .comments), ("bookmark", .save), ("arrowshape.turn.up.right", .share), ("ellipsis", .settings)] as [(String, Action)]).map { (VideoView.icon($0.0, 19), $0.1) }
+    private let actionButtons: [(UIButton, Action)] = ([("hand.thumbsup", .rate), ("hand.thumbsdown", .dislike), ("text.bubble", .comments), ("bookmark", .save), ("arrowshape.turn.up.right", .share), ("ellipsis", .settings)] as [(String, Action)]).map { (VideoView.icon($0.0, 19), $0.1) }
     private let moreVideos = CutButton(type: .system)
     private let line = UIView(), lineFill = UIView()   // the thin red progress line when the controls are hidden
     private let spinner = UIActivityIndicatorView(style: .large)
@@ -420,6 +420,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     private let miniTitle = UILabel(), miniChannel = UILabel()
     private let miniPlay = VideoView.icon("pause.fill", 20), miniClose = VideoView.icon("xmark", 18)
     private var hideTimer: Timer?
+    private lazy var dragPan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
     private var shown = true, playing = true, progress: Double = 0, autoplayOn = true
 
     override init(frame: CGRect) {
@@ -474,6 +475,8 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         let single = UITapGestureRecognizer(target: self, action: #selector(singleTap(_:)))
         single.require(toFail: double); single.delegate = self
         addGestureRecognizer(double); addGestureRecognizer(single)
+        dragPan.delegate = self
+        addGestureRecognizer(dragPan)
         setAutoplay(true)
         styleChanged()
     }
@@ -540,7 +543,53 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
     // Taps on the buttons and the scrubber are theirs, not "show/hide".
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        !(touch.view is UIControl) && !(touch.view?.isDescendant(of: scrubber) ?? false) && !(touch.view?.isDescendant(of: route) ?? false) && !(touch.view?.isDescendant(of: actions) ?? false)
+        if g === dragPan { return !(touch.view?.isDescendant(of: scrubber) ?? false) }
+        return !(touch.view is UIControl) && !(touch.view?.isDescendant(of: scrubber) ?? false) && !(touch.view?.isDescendant(of: route) ?? false) && !(touch.view?.isDescendant(of: actions) ?? false)
+    }
+
+    // MARK: dragging, like YouTube: it only matters roughly where and which way
+    // On the page: down minimises, up goes full screen. Full screen: down leaves it. The mini bar: up opens the video,
+    // sideways or down closes it. The video follows your finger while you drag.
+    override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard g === dragPan else { return super.gestureRecognizerShouldBegin(g) }
+        let v = dragPan.velocity(in: self)
+        switch style {
+        case .inline, .full: return abs(v.y) > abs(v.x)
+        case .mini: return true
+        case .short: return false
+        }
+    }
+
+    @objc private func drag(_ g: UIPanGestureRecognizer) {
+        let t = g.translation(in: superview), v = g.velocity(in: superview)
+        let reset = { UIView.animate(withDuration: 0.22) { self.transform = .identity; self.alpha = 1 } }
+        switch g.state {
+        case .changed:
+            switch style {
+            case .inline: transform = CGAffineTransform(translationX: 0, y: max(-40, t.y * 0.7)); alpha = 1 - min(0.35, max(0, t.y) / 700)
+            case .full: transform = CGAffineTransform(translationX: 0, y: max(0, t.y) * 0.5)
+            case .mini: transform = CGAffineTransform(translationX: t.x, y: min(t.y, 50)); alpha = 1 - min(0.7, abs(t.x) / 300)
+            case .short: break
+            }
+        case .ended:
+            switch style {
+            case .inline:
+                if t.y > 70 || v.y > 700 { transform = .identity; alpha = 1; onAction?(.minimise) }
+                else if t.y < -45 || v.y < -700 { reset(); onAction?(.fullScreen) }
+                else { reset() }
+            case .full:
+                reset()
+                if t.y > 60 || v.y > 700 { onAction?(.minimise) }   // minimise in full screen = leave full screen
+            case .mini:
+                if t.y < -30 || v.y < -500 { reset(); onAction?(.expand) }
+                else if abs(t.x) > 90 || abs(v.x) > 800 || t.y > 40 {
+                    UIView.animate(withDuration: 0.18, animations: { self.alpha = 0 }) { _ in self.transform = .identity; self.alpha = 1; self.onAction?(.close) }
+                } else { reset() }
+            case .short: reset()
+            }
+        case .cancelled, .failed: reset()
+        default: break
+        }
     }
 
     // MARK: layout

@@ -207,6 +207,9 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         let params = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let kind = params.first(where: { $0.name == "kind" })?.value ?? ""
         let id = params.first(where: { $0.name == "id" })?.value ?? ""
+        // extra values for the account actions, as JSON (each is checked again in GoogleSignIn)
+        let fields = (params.first(where: { $0.name == "data" })?.value).flatMap { $0.data(using: .utf8) }
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
         Task { @MainActor in
             do {
                 let data: Data
@@ -216,6 +219,10 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
                     data = try JSONSerialization.data(withJSONObject: ["name": name])
                 case "page": data = try await GoogleSignIn.page(id)
                 case "subs": data = try await GoogleSignIn.subscriptions()
+                case "next": data = try await GoogleSignIn.next(videoId: fields["videoId"] as? String, continuation: fields["continuation"] as? String)
+                case "rate": data = try await GoogleSignIn.rate(id, fields["rating"] as? String ?? "")
+                case "comment", "reply": data = try await GoogleSignIn.comment(params: fields["params"] as? String ?? "", text: fields["text"] as? String ?? "", reply: kind == "reply")
+                case "commentAction": data = try await GoogleSignIn.commentAction(fields["token"] as? String ?? "")
                 case "subscribe", "unsubscribe":
                     try await GoogleSignIn.changeSubscription(id, subscribe: kind == "subscribe")
                     data = Data("{}".utf8)

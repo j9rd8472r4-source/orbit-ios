@@ -23,8 +23,8 @@
   }
   const yt = window.OrbitYT.createYT({ net });
   // Signal only: native code reads WebKit's signed-in cookies. The page gets data, never cookies or auth headers.
-  async function signed(kind, id = '') {
-    const r = await fetch(`orbit://app/signed?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}`);
+  async function signed(kind, id = "", extra = null) {
+    const r = await fetch(`orbit://app/signed?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}${extra ? `&data=${encodeURIComponent(JSON.stringify(extra))}` : ""}`);
     const data = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(data.error || 'YouTube account unavailable.');
     return data;
@@ -281,8 +281,25 @@
     // ---- videos (the Video tab)
     vSuggest: q => remember(`vsug:${String(q).toLowerCase()}`, 10 * 60e3, () => yt.vsuggest(String(q).slice(0, 100))),
     vSearch: q => remember(`vsearch:${String(q).toLowerCase()}`, 5 * 60e3, () => yt.vsearch(String(q).slice(0, 200))),
-    vWatch: id => remember(`vwatch:${id}`, 30 * 60e3, () => yt.vwatch(String(id))),
-    vComments: (id, token) => remember(`vcomments:${id}:${token || ""}`, 2 * 60e3, () => yt.vcomments(String(id), token || null)),
+    // Signed in, the watch page and comments come as you see them on YouTube: your like, your subscription, your
+    // comment / reply / like buttons (and your own Up next). Signed out, YouTube's public ones.
+    vWatch: id => remember(`vwatch:${id}`, 30 * 60e3, async () => {
+      if (!await account()) return yt.vwatch(String(id));
+      return window.OrbitYT.watchPage(String(id), await signed('next', '', { videoId: String(id) }));
+    }),
+    vComments: (id, token) => remember(`vcomments:${id}:${token || ''}`, 60e3, async () => {
+      if (!await account()) return yt.vcomments(String(id), token || null);
+      if (!token) {
+        token = window.OrbitYT.commentsToken(await signed('next', '', { videoId: String(id) }));
+        if (!token) return { comments: [], count: '', more: null, off: true, sorts: {} };
+      }
+      return window.OrbitYT.commentsPage(await signed('next', '', { continuation: String(token) }));
+    }),
+    // Your account's actions (Signal, signed in). Each throws with YouTube's reason if it fails.
+    async vRate(id, rating) { if (!await account()) throw new Error('Sign in to YouTube to like videos.'); await signed('rate', String(id), { rating }); memo.delete(`vwatch:${id}`); return rating; },
+    async vComment(params, text) { if (!params) throw new Error('Sign in to YouTube to comment.'); await signed('comment', '', { params, text: String(text).slice(0, 10000) }); return true; },
+    async vReply(params, text) { if (!params) throw new Error('Sign in to YouTube to reply.'); await signed('reply', '', { params, text: String(text).slice(0, 10000) }); return true; },
+    async vCommentAction(token) { if (!token) throw new Error('Sign in to YouTube to rate comments.'); await signed('commentAction', '', { token }); return true; },
     vRelated: token => remember(`vrel:${token}`, 10 * 60e3, () => yt.vrelated(String(token))),
     vChannel: id => remember(`vchan:${id}`, 15 * 60e3, () => yt.vchannel(String(id))),
     vChannelSorted: (id, token) => remember(`vchansort:${token}`, 15 * 60e3, () => yt.vchannelSorted(String(id), String(token))),

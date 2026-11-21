@@ -114,11 +114,55 @@
   // The "load more" token at the end of a list (Up next, comments): YouTube's continuation.
   const moreToken = j => all(j, 'continuationItemRenderer').map(c => (all(c, 'continuationCommand')[0] || {}).token).filter(Boolean).pop() || null;
   // Comments in YouTube's current format (entity payloads), newest page first.
-  const commentsIn = j => all(j, 'commentEntityPayload').map(p => {
-    const pr = p.properties || {}, a = p.author || {}, t = p.toolbar || {};
-    return { id: pr.commentId || '', author: a.displayName || '', art: /^https:/.test(a.avatarThumbnailUrl || '') ? a.avatarThumbnailUrl : null, body: ((pr.content || {}).content || '').slice(0, 4000),
-      ago: pr.publishedTime || '', likes: t.likeCountNotliked || '', replies: +(t.replyCount || 0) || 0, creator: !!a.isCreator };
-  }).filter(c => c.body);
+  // Each comment's own tokens sit in other entities (by key): like / dislike and their undo, reply, and its replies page.
+  // Signed out, YouTube sends sign-in prompts instead, so those come back null.
+  const cmdAction = o => (all(o || {}, 'performCommentActionEndpoint')[0] || {}).action || null;
+  function commentsIn(j) {
+    const ents = new Map();
+    for (const m of all(j, 'mutations').flat()) if (m && m.entityKey && m.payload) ents.set(m.entityKey, m.payload);
+    const vms = new Map(all(j, 'commentViewModel').map(x => (x && x.commentViewModel) || x).filter(x => x && x.commentId).map(x => [x.commentId, x]));
+    const replyPages = new Map();
+    for (const th of all(j, 'commentThreadRenderer')) {
+      const vm = all(th, 'commentViewModel').map(x => (x && x.commentViewModel) || x).find(x => x && x.commentId);
+      const tok = (all(th.replies || {}, 'continuationCommand')[0] || {}).token;
+      if (vm && tok) replyPages.set(vm.commentId, tok);
+    }
+    return all(j, 'commentEntityPayload').map(p => {
+      const pr = p.properties || {}, a = p.author || {}, t = p.toolbar || {}, vm = vms.get(pr.commentId) || {};
+      const surf = (ents.get(vm.toolbarSurfaceKey) || {}).engagementToolbarSurfaceEntityPayload || {};
+      const state = (ents.get(vm.toolbarStateKey) || {}).engagementToolbarStateEntityPayload || {};
+      return { id: pr.commentId || '', author: a.displayName || '', art: /^https:/.test(a.avatarThumbnailUrl || '') ? a.avatarThumbnailUrl : null, body: ((pr.content || {}).content || '').slice(0, 4000),
+        ago: pr.publishedTime || '', likes: t.likeCountNotliked || '', replies: +(t.replyCount || 0) || 0, creator: !!a.isCreator, level: +pr.replyLevel || 0,
+        liked: state.likeState === 'TOOLBAR_LIKE_STATE_LIKED', disliked: state.likeState === 'TOOLBAR_LIKE_STATE_DISLIKED',
+        act: { like: cmdAction(surf.likeCommand), unlike: cmdAction(surf.unlikeCommand), dislike: cmdAction(surf.dislikeCommand), undislike: cmdAction(surf.undislikeCommand) },
+        replyParams: all(surf.replyCommand || {}, 'createReplyParams')[0] || null, repliesToken: replyPages.get(pr.commentId) || null };
+    }).filter(c => c.body);
+  }
+  // A page of comments (or replies): the header's count, Top / Newest and the "add a comment" params come with the first.
+  function commentsPage(j) {
+    const h = all(j, 'commentsHeaderRenderer')[0] || {};
+    const sorts = Object.fromEntries((all(h, 'subMenuItems')[0] || []).map(m => [m.title, (all(m, 'continuationCommand')[0] || {}).token]).filter(([t, k]) => t && k));
+    return { comments: commentsIn(j), count: text(h.countText), more: moreToken(j), sorts, createParams: all(h, 'createCommentParams')[0] || null };
+  }
+  // The first comments page's token, on a watch page.
+  const commentsToken = j => { const sec = all(j, 'itemSectionRenderer').find(x => x.sectionIdentifier === 'comment-item-section'); return sec ? (all(sec, 'continuationCommand')[0] || {}).token || null : null; };
+  // A watch page ("next" answer) -> the watch details. Signed in, it also says whether you like the video or follow the channel.
+  function watchPage(id, j) {
+    const p = all(j, 'videoPrimaryInfoRenderer')[0] || {}, sec = all(j, 'videoSecondaryInfoRenderer')[0] || {};
+    const o = (sec.owner || {}).videoOwnerRenderer || {}, chId = (all(o, 'browseEndpoint')[0] || {}).browseId || null;
+    const vc = all(p, 'videoViewCountRenderer')[0] || {}, side = all(j, 'secondaryResults')[0] || {};
+    const likes = all(all(j, 'segmentedLikeDislikeButtonViewModel')[0] || {}, 'likeButtonViewModel').map(b => all(b, 'title')[0]).find(t => typeof t === 'string') || '';
+    const flag = (k, f) => { const v = all(j, k).map(f).find(x => typeof x === 'boolean'); return v === undefined ? null : v; };
+    const sub = flag('subscribeButtonRenderer', x => x && x.subscribed);
+    return {
+      id, title: text(p.title), views: text(vc.viewCount) || text(vc.shortViewCount), shortViews: text(vc.shortViewCount), date: text(p.dateText), ago: text(p.relativeDateText),
+      channel: text(o.title), channelId: CHANNEL_ID.test(chId || '') ? chId : null, channelArt: avatar(o.thumbnail), subs: text(o.subscriberCountText),
+      description: ((sec.attributedDescription || {}).content || '').slice(0, 5000), art: frame(id), related: uniq(videosIn(side).filter(v => v.id !== id)), relatedMore: moreToken(side), likes,
+      commentsCount: text((all(j, 'commentsEntryPointHeaderRenderer')[0] || {}).commentCount), commentsToken: commentsToken(j),
+      likeStatus: all(j, 'likeStatusEntity').map(e => e && e.likeStatus).find(Boolean) || 'INDIFFERENT',
+      subscribed: sub !== null ? sub : flag('subscriptionStateEntity', x => x && x.subscribed),
+    };
+  }
   // A channel's playlist tile and community post.
   const playlistOf = l => {
     if (!l || l.contentType !== 'LOCKUP_CONTENT_TYPE_PLAYLIST' || !/^[A-Za-z0-9_-]{10,80}$/.test(l.contentId || '')) return null;
@@ -303,20 +347,7 @@
       // The watch page: details, the channel, and what to watch next.
       async vwatch(id) {
         if (!VIDEO_ID.test(id)) throw new Error('bad id');
-        const j = await vapi('next', { videoId: id });
-        const p = all(j, 'videoPrimaryInfoRenderer')[0] || {}, sec = all(j, 'videoSecondaryInfoRenderer')[0] || {};
-        const o = (sec.owner || {}).videoOwnerRenderer || {}, chId = (all(o, 'browseEndpoint')[0] || {}).browseId || null;
-        const vc = all(p, 'videoViewCountRenderer')[0] || {}, side = all(j, 'secondaryResults')[0] || {};
-        const related = uniq(videosIn(side).filter(v => v.id !== id));
-        const teaser = all(j, 'commentsEntryPointTeaserRenderer')[0] || {};
-        const likes = all(all(j, 'segmentedLikeDislikeButtonViewModel')[0] || {}, 'likeButtonViewModel').map(b => all(b, 'title')[0]).find(t => typeof t === 'string') || '';
-        return {
-          id, title: text(p.title), views: text(vc.viewCount) || text(vc.shortViewCount), shortViews: text(vc.shortViewCount), date: text(p.dateText), ago: text(p.relativeDateText),
-          channel: text(o.title), channelId: CHANNEL_ID.test(chId || '') ? chId : null, channelArt: avatar(o.thumbnail), subs: text(o.subscriberCountText),
-          description: ((sec.attributedDescription || {}).content || '').slice(0, 5000), art: frame(id), related, relatedMore: moreToken(side), likes,
-          commentsCount: text((all(j, 'commentsEntryPointHeaderRenderer')[0] || {}).commentCount),
-          topComment: text(teaser.teaserContent) ? { body: text(teaser.teaserContent).slice(0, 300), art: avatar(teaser.teaserAvatar) } : null,
-        };
+        return watchPage(id, await vapi("next", { videoId: id }));
       },
       // Shorts for anyone (no account): YouTube's own Shorts results for a topic, then the next page with `token`.
       async vshorts(q, token) {
@@ -332,13 +363,10 @@
       async vcomments(id, token) {
         if (!token) {
           if (!VIDEO_ID.test(id)) throw new Error('bad id');
-          const w = await vapi('next', { videoId: id });
-          const sec = all(w, 'itemSectionRenderer').find(s => s.sectionIdentifier === 'comment-item-section');
-          token = sec && (all(sec, 'continuationCommand')[0] || {}).token;
-          if (!token) return { comments: [], count: '', more: null, off: true };   // comments turned off
+          token = commentsToken(await vapi('next', { videoId: id }));
+          if (!token) return { comments: [], count: '', more: null, off: true, sorts: {} };   // comments turned off
         }
-        const j = await vapi('next', { continuation: String(token) });
-        return { comments: commentsIn(j), count: text((all(j, 'commentsHeaderRenderer')[0] || {}).countText), more: moreToken(j) };
+        return commentsPage(await vapi('next', { continuation: String(token) }));
       },
       // A channel: its header and latest videos.
       async vchannel(id) {
@@ -393,6 +421,6 @@
     return yt;
   }
 
-  const out = { createYT, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
+  const out = { createYT, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitYT = out;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -36,12 +36,49 @@ const vActions = (ref, compact = false) => (compact ? [['thumbup', 'Like on YouT
 // Links open outside; times like 4:20 jump the video there.
 const linkify = s => esc(s).replace(/https:\/\/[^\s<]+/g, u => `<button class="vlinkout" data-vopen="${u}">${u}</button>`)
   .replace(/(^|[\s(])((?:\d{1,2}:)?\d{1,2}:\d{2})(?=[\s).,]|$)/gm, (m, pre, t) => `${pre}<button class="vstamp" data-vseek="${t.split(':').reduce((n, p) => n * 60 + +p, 0)}">${t}</button>`);
-const commentHtml = c => `<div class="vcomment">${avatarImg(c.art, c.author)}<div><small>${esc(c.author)}${c.creator ? ' <b class="vcreator">Creator</b>' : ''} · ${esc(c.ago)}</small><p>${linkify(c.body)}</p>
-  <span class="vcomment-foot">${icon('thumbup')}${esc(c.likes)}${c.replies ? `<em>${c.replies} ${c.replies === 1 ? 'reply' : 'replies'}</em>` : ''}</span></div></div>`;
-function openPanel(title, html) {
+// ---- comments, laid out like YouTube's: avatar, @name · when, the text, then Like (count), Dislike, Reply; "N replies"
+// opens the thread (a line down from the avatar, the replies indented). Liking, replying and commenting go through your
+// account (Signal, signed in); signed out, YouTube sends no buttons for them, so tapping one asks you to sign in.
+const commentStore = new Map();
+const commentHtml = (c, reply = false) => {
+  commentStore.set(c.id, c);
+  return `<div class="vc ${reply ? 'reply' : ''}" data-cid="${esc(c.id)}">${avatarImg(c.art, c.author)}<div class="vc-main">
+    <small class="vc-meta">${esc(c.author)}${c.creator ? ' <b class="vcreator">Creator</b>' : ''} · ${esc(c.ago)}</small><p>${linkify(c.body)}</p>
+    <div class="vc-acts"><button class="${c.liked ? 'on' : ''}" data-cact="like" aria-label="Like">${icon('thumbup')}<span>${esc(c.likes)}</span></button><button class="${c.disliked ? 'on' : ''}" data-cact="dislike" aria-label="Dislike">${icon('thumbdown')}</button><button data-cact="reply" aria-label="Reply">${icon('comment')}</button></div>
+    ${c.replies && c.repliesToken ? `<button class="vc-more" data-creplies>${icon('down')}<span>${c.replies} ${c.replies === 1 ? 'reply' : 'replies'}</span></button>` : ''}<div class="vc-thread"></div></div></div>`;
+};
+function signInPrompt(why) {
+  sheet(`<div class="sheet-title">${esc(why)}<small>Your YouTube account does this.</small></div>`, [['Sign in to YouTube', 'in']], k => { if (k) send('googleSignIn'); });
+}
+
+// Drag a panel or sheet down to close it, like YouTube: from anywhere on its top part, or from its list once that is
+// scrolled to the top. Your finger doesn't have to be on a handle; a firm flick is enough.
+function dragToClose(el, close, cardSel, listSel) {
+  let y0 = null, dy = 0, t0 = 0, card = null, list = null;
+  const atTop = t => !list || !list.contains(t) || list.scrollTop <= 0;
+  el.addEventListener('touchstart', e => {
+    card = cardSel ? $(cardSel, el) : el; list = listSel ? $(listSel, el) : null;
+    y0 = card && atTop(e.target) && !e.target.closest('input, textarea') ? e.touches[0].clientY : null; dy = 0; t0 = Date.now();
+  }, { passive: true });
+  el.addEventListener('touchmove', e => {
+    if (y0 == null) return;
+    dy = e.touches[0].clientY - y0;
+    if (dy > 0 && atTop(e.target)) { card.style.transition = 'none'; card.style.transform = `translateY(${dy}px)`; if (e.cancelable) e.preventDefault(); }
+  }, { passive: false });
+  el.addEventListener('touchend', () => {
+    if (y0 == null) return;
+    const fast = dy / Math.max(1, Date.now() - t0) > 0.6;
+    card.style.transition = ''; card.style.transform = '';
+    if (dy > 110 || (fast && dy > 40)) close();
+    y0 = null;
+  }, { passive: true });
+}
+dragToClose($('#sheet'), () => $('#sheet').dispatchEvent(new MouseEvent('click', { bubbles: true })), '.sheet-card, .dialog');
+
+function openPanel(title, html, foot = '') {
   let el = $('#vpanel');
-  if (!el) { el = document.createElement('section'); el.id = 'vpanel'; document.body.append(el); }
-  el.innerHTML = `<div class="vpanel-head"><b>${title}</b><button data-vpanel-close aria-label="Close">×</button></div><div class="vpanel-body">${html}</div>`;
+  if (!el) { el = document.createElement('section'); el.id = 'vpanel'; document.body.append(el); dragToClose(el, closePanel, null, '.vpanel-body'); }
+  el.innerHTML = `<i class="vpanel-grab"></i><div class="vpanel-head"><b>${title}</b><button data-vpanel-close aria-label="Close">×</button></div><div class="vpanel-body">${html}</div>${foot ? `<div class="vpanel-foot">${foot}</div>` : ''}`;
   el.hidden = false;
   requestAnimationFrame(() => el.classList.add('open'));
   el.onclick = e => {
@@ -53,20 +90,93 @@ function openPanel(title, html) {
   return $('.vpanel-body', el);
 }
 function closePanel() { const el = $('#vpanel'); if (el) { el.classList.remove('open'); setTimeout(() => { if (!el.classList.contains('open')) el.hidden = true; }, 250); } }
+
 async function showVideoComments(v) {
-  const body = openPanel('Comments', skeleton());
-  let more = null, busy = false;
+  const signedIn = !!(await call('vAccount').catch(() => null));
+  const body = openPanel('Comments', `<div class="vc-sorts"><button class="on" data-csort="Top">Top</button><button data-csort="Newest">Newest</button></div><div class="vc-list">${skeleton()}</div>`,
+    `<div class="vc-replying" hidden><span></span><button data-cnoreply aria-label="Cancel reply">×</button></div>
+     <form class="vc-compose" autocomplete="off"><input placeholder="${signedIn ? 'Add a comment…' : 'Sign in to comment'}" maxlength="10000" enterkeyhint="send"><button>Post</button></form>`);
+  const panel = $('#vpanel'), list = $('.vc-list', body), input = $('.vc-compose input', panel), replying = $('.vc-replying', panel);
+  let more = null, start = null, busy = false, sorts = {}, createParams = null, replyTo = null;
   const page = async () => {
     busy = true;
+    const first = !more;
     try {
-      const r = await call('vComments', v.id, more);
-      if (!more) { $('#vpanel .vpanel-head b').textContent = r.count ? `Comments  ${r.count.replace(/\s*Comments?$/i, '')}` : 'Comments'; body.innerHTML = ''; }
-      body.insertAdjacentHTML('beforeend', r.comments.map(commentHtml).join('') || (r.off ? '<p class="hint">Comments are turned off.</p>' : more ? '' : '<p class="hint">No comments yet.</p>'));
+      const r = await call('vComments', v.id, more || start);
+      if (first) {
+        $('.vpanel-head b', panel).innerHTML = `Comments <small>${esc((r.count || '').replace(/\s*Comments?$/i, ''))}</small>`;
+        sorts = r.sorts || sorts; createParams = r.createParams || createParams;
+        list.innerHTML = '';
+      }
+      list.insertAdjacentHTML('beforeend', r.comments.map(c => commentHtml(c)).join('') || (r.off ? '<p class="hint">Comments are turned off.</p>' : first ? '<p class="hint">No comments yet.</p>' : ''));
       more = r.more;
-    } catch (e) { if (!more) body.innerHTML = `<p class="hint">${esc(e.message)}</p>`; }
+    } catch (e) { if (first) list.innerHTML = `<p class="hint">${esc(e.message)}</p>`; }
     busy = false;
   };
   body.onscroll = () => { if (more && !busy && body.scrollTop + body.clientHeight > body.scrollHeight - 600) page(); };   // more as you scroll
+  const setReply = c => {
+    replyTo = c;
+    replying.hidden = !c;
+    if (c) { $('span', replying).textContent = `Replying to ${c.author}`; input.placeholder = 'Add a reply…'; input.focus(); }
+    else input.placeholder = signedIn ? 'Add a comment…' : 'Sign in to comment';
+  };
+  panel.addEventListener('click', async e => {
+    const sort = e.target.closest('[data-csort]');
+    if (sort && sorts[sort.dataset.csort]) {
+      panel.querySelectorAll('[data-csort]').forEach(b => b.classList.toggle('on', b === sort));
+      start = sorts[sort.dataset.csort]; more = null; list.innerHTML = skeleton(); body.scrollTop = 0; return page();
+    }
+    if (e.target.closest('[data-cnoreply]')) return setReply(null);
+    const el = e.target.closest('[data-cid]'); if (!el) return null;
+    const c = commentStore.get(el.dataset.cid); if (!c) return null;
+    // the thread: open / close; the first time, its replies load (then "Show more replies")
+    const rep = e.target.closest('[data-creplies], [data-cmore]');
+    if (rep) {
+      const thread = $('.vc-thread', el);
+      if (rep.dataset.creplies !== undefined && thread.childElementCount) { thread.hidden = !thread.hidden; rep.classList.toggle('open', !thread.hidden); return null; }
+      rep.disabled = true;
+      try {
+        const r = await call('vComments', v.id, rep.dataset.cmore || c.repliesToken);
+        if (rep.dataset.cmore) rep.remove();
+        thread.insertAdjacentHTML('beforeend', r.comments.map(x => commentHtml(x, true)).join('') + (r.more ? `<button class="vc-more" data-cmore="${esc(r.more)}">${icon('down')}<span>Show more replies</span></button>` : ''));
+        thread.hidden = false; rep.classList.add('open');
+      } catch (err) { toast(err.message); }
+      rep.disabled = false;
+      return null;
+    }
+    const act = e.target.closest('[data-cact]'); if (!act) return null;
+    if (act.dataset.cact === 'reply') return c.replyParams ? setReply(c) : signInPrompt('Sign in to reply');
+    const like = act.dataset.cact === 'like', on = like ? c.liked : c.disliked;
+    const token = like ? (on ? c.act.unlike : c.act.like) : (on ? c.act.undislike : c.act.dislike);
+    if (!token) return signInPrompt(`Sign in to ${like ? 'like' : 'dislike'} comments`);
+    try {
+      await call('vCommentAction', token);
+      if (like) { c.liked = !on; if (c.liked) c.disliked = false; } else { c.disliked = !on; if (c.disliked) c.liked = false; }
+      $('[data-cact="like"]', el).classList.toggle('on', c.liked); $('[data-cact="dislike"]', el).classList.toggle('on', c.disliked);
+    } catch (err) { toast(err.message); }
+    return null;
+  });
+  input.onfocus = () => { if (!signedIn) { input.blur(); signInPrompt('Sign in to comment'); } };
+  $('.vc-compose', panel).onsubmit = async e => {
+    e.preventDefault();
+    const text = input.value.trim(); if (!text) return;
+    if (!signedIn) return signInPrompt('Sign in to comment');
+    const mine = { id: `mine-${Date.now()}`, author: 'You', art: null, body: text, ago: 'just now', likes: '', replies: 0, act: {}, liked: false, disliked: false };
+    try {
+      if (replyTo) {
+        await call('vReply', replyTo.replyParams, text);
+        const thread = $(`[data-cid="${CSS.escape(replyTo.id)}"] .vc-thread`, list);
+        if (thread) { thread.hidden = false; thread.insertAdjacentHTML('afterbegin', commentHtml(mine, true)); }
+      } else {
+        if (!createParams) return toast("YouTube didn't offer a comment box for this video.");
+        await call('vComment', createParams, text);
+        list.insertAdjacentHTML('afterbegin', commentHtml(mine));
+        body.scrollTop = 0;
+      }
+      input.value = ''; setReply(null); input.blur();
+      toast(replyTo ? 'Reply posted' : 'Comment posted');
+    } catch (err) { toast(err.message); }
+  };
   page();
 }
 function showDescription(v, w) {
@@ -76,6 +186,19 @@ function showDescription(v, w) {
     ${w.channelId ? `<button class="vdesc-channel" data-go="vchannel" data-arg="${esc(w.channelId)}">${avatarImg(w.channelArt, w.channel)}<span><b>${esc(w.channel)}</b><small>${esc(w.subs)}</small></span></button>` : ''}`);
 }
 
+// Like / dislike a video with your account (tap again to undo). The watch page shows which you chose.
+const WSTATE = new Map();   // video id -> its watch details (likeStatus is kept up to date here)
+async function rateVideo(v, kind) {
+  const w = WSTATE.get(v.id), cur = (w && w.likeStatus) || 'INDIFFERENT';
+  const rating = kind === 'like' ? (cur === 'LIKE' ? 'removelike' : 'like') : (cur === 'DISLIKE' ? 'removelike' : 'dislike');
+  try { await call('vRate', v.id, rating); } catch (e) { return /sign in/i.test(e.message) ? signInPrompt(`Sign in to ${kind} videos`) : toast(e.message); }
+  const now = rating === 'like' ? 'LIKE' : rating === 'dislike' ? 'DISLIKE' : 'INDIFFERENT';
+  if (w) w.likeStatus = now;
+  document.querySelectorAll(`.watch[data-vid="${CSS.escape(v.id)}"] [data-vaction="like"]`).forEach(b => b.classList.toggle('on', now === 'LIKE'));
+  document.querySelectorAll(`.watch[data-vid="${CSS.escape(v.id)}"] [data-vaction="dislike"]`).forEach(b => b.classList.toggle('on', now === 'DISLIKE'));
+  return toast(now === 'LIKE' ? 'Added to Liked videos' : now === 'DISLIKE' ? 'You disliked this video' : 'Rating removed');
+}
+
 async function videoAction(button) {
   const v = fromRef(button.dataset.vref)?.track || VS?.v;
   if (!v) return;
@@ -83,7 +206,8 @@ async function videoAction(button) {
   case 'comments': return showVideoComments(v);
   case 'share': return send('share', { videoId: v.id });
   case 'save': return toast((await call('vToggleSaved', v)) ? 'Saved on this phone' : 'Removed from saved videos');
-  case 'rate': return send('open', { url: `https://www.youtube.com/watch?v=${v.id}` });
+  case 'rate': case 'like': return rateVideo(v, 'like');
+  case 'dislike': return rateVideo(v, 'dislike');
   case 'more': return videoMenu(button.dataset.vref);
   }
 }
@@ -137,7 +261,8 @@ window.orbitVideo = e => {
     const v = VS.v;
     if (e.action === 'comments') showVideoComments(v);
     if (e.action === 'save') call('vToggleSaved', v).then(on => toast(on ? 'Saved on this phone' : 'Removed from saved videos')).catch(err => toast(err.message));
-    if (e.action === 'rate') send('open', { url: `https://www.youtube.com/watch?v=${v.id}` });
+    if (e.action === 'rate') rateVideo(v, 'like');
+    if (e.action === 'dislike') rateVideo(v, 'dislike');
     if (e.action === 'upNext') { const n = $('.screen:not([hidden]) .wnext'); if (n) n.scrollIntoView({ behavior: 'smooth' }); }
   }
 };
@@ -426,14 +551,15 @@ function WatchScreen(v) {
       let w;
       try { w = await call('vWatch', v.id); } catch (e) { body.innerHTML = `<div class="watch" data-vid="${esc(v.id)}">${poster}${head(v.title, '')}${errBox(e.message)}</div>`; $('[data-retry]', body).onclick = fill; return; }
       if (VS && VS.v.id === v.id) VS.related = w.related;
-      const subbed = (await call('subs').catch(() => [])).some(s => s.id === w.channelId);
+      WSTATE.set(v.id, w);
+      const subbed = w.subscribed != null ? w.subscribed : (await call('subs').catch(() => [])).some(s => s.id === w.channelId);
       const me = { ...v, ...w, art: v.art }, watchRef = `${reg([me])}:0`;
       const pill = (act, glyph, label) => `<button data-vaction="${act}" data-vref="${watchRef}">${icon(glyph)}<span>${label}</span></button>`;
       body.innerHTML = `<div class="watch" data-vid="${esc(v.id)}">${poster}
         ${head(w.title || v.title, [w.shortViews || w.views, w.ago || w.date].filter(Boolean).join('  '))}
         ${w.channelId ? `<div class="wchannel"><button class="wchannel-main" data-go="vchannel" data-arg="${esc(w.channelId)}">${avatarImg(w.channelArt, w.channel)}<b>${esc(w.channel)}</b><small>${esc((w.subs || '').replace(/\s*subscribers?$/i, ''))}</small></button>
           <button class="wsub ${subbed ? 'on' : ''}" data-vsub>${subbed ? 'Subscribed' : 'Subscribe'}</button></div>` : ''}
-        <div class="wactions"><span class="wlike">${pill('rate', 'thumbup', esc(w.likes || 'Like'))}<i></i>${`<button data-vaction="rate" data-vref="${watchRef}" aria-label="Dislike">${icon('thumbdown')}</button>`}</span>
+        <div class="wactions"><span class="wlike"><button class="${w.likeStatus === 'LIKE' ? 'on' : ''}" data-vaction="like" data-vref="${watchRef}">${icon('thumbup')}<span>${esc(w.likes || 'Like')}</span></button><i></i><button class="${w.likeStatus === 'DISLIKE' ? 'on' : ''}" data-vaction="dislike" data-vref="${watchRef}" aria-label="Dislike">${icon('thumbdown')}</button></span>
           ${pill('share', 'share', 'Share')}${pill('save', 'bookmark', 'Save')}<button class="wauto ${vAutoOn ? 'on' : ''}" data-vauto>${icon('play')}<span>Autoplay ${vAutoOn ? 'on' : 'off'}</span></button>${pill('more', 'more', 'More')}</div>
         <button class="wcomments" data-vaction="comments" data-vref="${watchRef}"><span><b>Comments</b><small>${esc((w.commentsCount || '').replace(/\s*Comments?$/i, ''))}</small></span><span class="wcomment-first">Tap to read the comments</span></button>
         <div class="wnext">${vlist(w.related) || '<p class="hint">Nothing suggested.</p>'}</div></div>`;
@@ -470,9 +596,10 @@ function WatchScreen(v) {
 }
 
 async function toggleSub(ch, btn) {
-  const on = (await call('subs')).some(s => s.id === ch.id);
+  // what the button shows is the truth (signed in it comes from YouTube); a failure says why instead of doing nothing
+  const on = btn ? /Subscribed/.test(btn.textContent) : (await call('subs')).some(s => s.id === ch.id);
   if (on && !(await confirmBox(`Unsubscribe from ${ch.name}?`, 'Their new videos stop showing in your feed.', 'Unsubscribe'))) return;
-  await call(on ? 'unsubscribe' : 'subscribe', on ? ch.id : ch);
+  try { await call(on ? 'unsubscribe' : 'subscribe', on ? ch.id : ch); } catch (e) { toast(`Couldn't ${on ? 'unsubscribe' : 'subscribe'}: ${e.message}`); return; }
   if (btn) { btn.textContent = on ? 'Subscribe' : 'Subscribed'; btn.classList.toggle('primary', on); }
   toast(on ? `Unsubscribed from ${ch.name}` : `Subscribed to ${ch.name}`);
   call('vHomeRefresh', true).then(() => videoHomeRedraw && videoHomeRedraw()).catch(() => {});

@@ -640,3 +640,39 @@ html.shorts-live, .shorts-live body, .shorts-live #app, .shorts-live #screens, .
 .signal-icon-grid img { width: 100%; aspect-ratio: 1; border-radius: 22%; outline: 2px solid transparent; outline-offset: 3px; }
 .signal-icon-grid button.on { color: var(--text); }
 .signal-icon-grid button.on img { outline-color: var(--accent); }
+
+/* ---- comments like YouTube's (video.js showVideoComments), in Signal's look */
+.vpanel-grab { display: block; width: 44px; height: 5px; margin: 8px auto 0; border-radius: 3px; background: var(--line); }
+.vpanel-head b small { margin-left: 8px; color: var(--sub); font: 700 15px var(--sys); text-transform: none; letter-spacing: 0; }
+.vc-sorts { display: flex; gap: 8px; padding: 10px 0 6px; }
+.vc-sorts button { padding: 8px 15px; background: var(--panel-2); font: 700 14px var(--sys); clip-path: var(--cut-s); }
+.vc-sorts button.on { background: var(--text); color: var(--bg); }
+.vc { position: relative; display: flex; gap: 12px; padding: 12px 0 4px; }
+.vc > .vav { width: 36px; height: 36px; flex: none; }
+.vc.reply > .vav { width: 26px; height: 26px; font-size: 12px; }
+.vc-main { flex: 1; min-width: 0; }
+.vc-meta { color: var(--sub); font-size: 12.5px; }
+.vc-main > p { margin: 4px 0 2px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14.5px; line-height: 1.42; }
+.vc-acts { display: flex; align-items: center; gap: 4px; margin-left: -8px; }
+.vc-acts button { display: flex; align-items: center; gap: 5px; height: 36px; padding: 0 9px; color: var(--sub); font: 600 12.5px var(--sys); }
+.vc-acts svg { width: 18px; height: 18px; }
+.vc-acts button.on { color: var(--accent); }
+.vc-acts button.on svg { fill: currentColor; }
+.vc-more { display: flex; align-items: center; gap: 6px; height: 34px; color: var(--accent); font: 700 13.5px var(--sys); }
+.vc-more svg { width: 16px; height: 16px; transition: transform .2s; }
+.vc-more.open svg { transform: rotate(180deg); }
+/* the thread: a line down from the parent's avatar, curving into each reply */
+.vc-thread { position: relative; }
+.vc-thread:not(:empty)::before { content: ""; position: absolute; left: -30px; top: 0; bottom: 18px; width: 2px; background: var(--line); }
+.vc.reply::before { content: ""; position: absolute; left: -30px; top: 0; width: 22px; height: 26px; border-left: 2px solid var(--line); border-bottom: 2px solid var(--line); border-bottom-left-radius: 12px; }
+.vpanel-foot { padding: 8px 12px calc(var(--sab) + 8px); border-top: 1px solid var(--line); background: var(--bg); }
+.vc-replying { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 6px; color: var(--sub); font-size: 12.5px; }
+.vc-replying button { width: 30px; height: 26px; font-size: 20px; }
+.vc-compose { display: flex; gap: 8px; }
+.vc-compose input { flex: 1; min-width: 0; padding: 12px 16px; border: 0; border-radius: 22px; background: var(--panel-2); color: var(--text); font: 15px var(--sys); outline: none; -webkit-user-select: text; user-select: text; }
+.vc-compose button { padding: 0 16px; background: var(--accent); color: var(--on-accent); font: 800 14px var(--sys); clip-path: var(--cut-s); }
+/* your like / dislike on the watch page */
+.wlike button.on { color: var(--accent); }
+.wlike button.on svg { fill: currentColor; }
+/* panels and sheets follow your finger when dragged down */
+#vpanel, #sheet .sheet-card { touch-action: pan-y; }

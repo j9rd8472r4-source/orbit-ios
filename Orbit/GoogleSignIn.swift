@@ -67,7 +67,38 @@ enum GoogleSignIn {
 
     static func changeSubscription(_ id: String, subscribe: Bool) async throws {
         guard id.range(of: #"^UC[A-Za-z0-9_-]{22}$"#, options: .regularExpression) != nil else { throw BackendError.message("Invalid channel.") }
-        _ = try await request(subscribe ? "subscription/subscribe" : "subscription/unsubscribe", ["channelIds": [id]])
+        // the params are what youtube.com sends with its own Subscribe / Unsubscribe buttons
+        _ = try await request(subscribe ? "subscription/subscribe" : "subscription/unsubscribe", ["channelIds": [id], "params": subscribe ? "EgIIAhgA" : "CgIIAhgA"])
+    }
+
+    // ---- what Signal's page may also do with your account. Every value is checked here; nothing else is sent.
+    private static func isVideo(_ s: String) -> Bool { s.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil }
+    private static func isToken(_ s: String) -> Bool { s.range(of: #"^[A-Za-z0-9_%=+/-]{8,6000}$"#, options: .regularExpression) != nil }
+
+    // A watch page or a page of comments / replies, as you see it (your like, your subscription, your comment buttons).
+    static func next(videoId: String?, continuation: String?) async throws -> Data {
+        if let v = videoId, isVideo(v) { return try await request("next", ["videoId": v]) }
+        if let c = continuation, isToken(c) { return try await request("next", ["continuation": c]) }
+        throw BackendError.message("Invalid request.")
+    }
+
+    // Like, dislike, or neither.
+    static func rate(_ id: String, _ rating: String) async throws -> Data {
+        guard isVideo(id), ["like", "dislike", "removelike"].contains(rating) else { throw BackendError.message("Invalid request.") }
+        return try await request("like/\(rating)", ["target": ["videoId": id]])
+    }
+
+    // A comment, or a reply to one (the params come with the comments page).
+    static func comment(params: String, text: String, reply: Bool) async throws -> Data {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isToken(params), !t.isEmpty, t.count <= 10000 else { throw BackendError.message("Invalid comment.") }
+        return try await request(reply ? "comment/create_comment_reply" : "comment/create_comment", [reply ? "createReplyParams" : "createCommentParams": params, "commentText": t])
+    }
+
+    // Like / dislike a comment (and undo): the token comes with the comment.
+    static func commentAction(_ token: String) async throws -> Data {
+        guard isToken(token) else { throw BackendError.message("Invalid request.") }
+        return try await request("comment/perform_comment_action", ["actions": [token]])
     }
 
     private static func request(_ endpoint: String, _ fields: [String: Any]) async throws -> Data {
@@ -84,8 +115,11 @@ enum GoogleSignIn {
         req.setValue("SAPISIDHASH \(time)_\(hash)", forHTTPHeaderField: "Authorization")
         req.setValue(origin, forHTTPHeaderField: "Origin")
         req.setValue(origin, forHTTPHeaderField: "X-Origin")
+        req.setValue("0", forHTTPHeaderField: "X-Goog-AuthUser")   // which signed-in account: without it YouTube may refuse account actions
+        req.setValue("1", forHTTPHeaderField: "X-Youtube-Client-Name")
+        req.setValue("2.20251120.01.00", forHTTPHeaderField: "X-Youtube-Client-Version")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        var body: [String: Any] = ["context": ["client": ["clientName": "WEB", "clientVersion": "2.20250101.00.00", "hl": "en"]]]
+        var body: [String: Any] = ["context": ["client": ["clientName": "WEB", "clientVersion": "2.20251120.01.00", "hl": "en"]]]
         body.merge(fields) { _, new in new }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await URLSession.shared.data(for: req)
