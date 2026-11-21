@@ -547,7 +547,7 @@ function VideoScreen(body) {
     if (e.target.closest('[data-vrefresh]')) refresh(true);
   });
   const draw = (h, searches) => {
-    lastHome = h; lastSearches = searches;
+    lastHome = h; lastSearches = searches; if (h) vLastHome = h;
     if (window.VIDEO_ONLY) {
       const latest = h?.latest || [], suggested = h?.forYou || [], shorts = h?.shorts || [];
       const all = [...new Map([...suggested, ...latest].map(v => [v.id, v])).values()];
@@ -556,6 +556,7 @@ function VideoScreen(body) {
         all.filter(v => homeFilter === 'Live' ? v.live : pattern.test(`${v.title} ${v.channel}`));
       const rail = homeFilter === 'Home' && !vNoShorts ? shortsRail(shorts, 'vhome-rail') : '';
       requestAnimationFrame(splashDone);
+      if (homeFilter === 'Subs') { out.innerHTML = subsTab(h); return; }
       out.innerHTML = `${vlist(videos.slice(0, 2))}${rail}${vlist(videos.slice(2))}
         ${!videos.length && !rail ? `<div class="vempty"><b>${homeFilter === 'Home' ? 'Find something to watch' : `No ${esc(homeFilter)} videos yet`}</b><p class="hint">${homeFilter === 'Home' ? 'Search or watch a video to start your feed.' : 'Try another category.'}</p><div class="chips wrap">${['Music videos', 'Podcasts', 'Gaming', 'News'].map(q => `<button class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>` : ''}`;
       return;
@@ -637,6 +638,48 @@ function pullToRefresh(screen, area, onRefresh) {
   };
   screen.addEventListener('touchend', end, { passive: true });
   screen.addEventListener('touchcancel', end, { passive: true });
+}
+
+// Home › Subs, laid out like YouTube's: your channels in a row (a dot on those with uploads you haven't seen) and All,
+// then "Most relevant" (the newest from channels with something new first) as a row of big cards, then the feed.
+let vLastHome = null;   // the Home feed last drawn (All subscriptions reuses its latest uploads)
+function subsTab(h) {
+  const chans = (h && h.subs) || [], vids = (h && h.latest) || [];
+  if (!chans.length && !vids.length) return '<div class="vempty"><b>No subscriptions yet</b><p class="hint">Subscribe to channels and their new videos show up here.</p></div>';
+  const html = `${chans.length ? `<div class="vsubs-row">${chans.slice(0, 30).map(c => `<button class="vsub-av" data-go="vchannel" data-arg="${esc(c.id)}" data-chdot="${esc(c.id)}">${avatarImg(c.art, c.name)}<span>${esc(c.name)}</span></button>`).join('')}<button class="vsub-all" data-go="vsuball">All</button></div>` : ''}
+    <div class="vsub-rel"></div>${vlist(vids)}`;
+  // dots and Most relevant once we know which channels have something new
+  call('vSubDots', vids).then(list => {
+    const dots = new Set(list || []);
+    dots.forEach(id => document.querySelectorAll(`.vsubs-row [data-chdot="${CSS.escape(id)}"]`).forEach(b => { if (!$('.chdot', b)) b.insertAdjacentHTML('beforeend', '<i class="chdot" aria-label="New videos"></i>'); }));
+    const rel = [...vids.filter(v => dots.has(v.channelId)), ...vids.filter(v => !dots.has(v.channelId))].slice(0, 10);
+    document.querySelectorAll('.vsub-rel').forEach(el => { if (!el.innerHTML && rel.length) el.innerHTML = `<h2 class="sh">Most relevant</h2><div class="row-scroll">${vlist(rel, vsmall)}</div>`; });
+  }).catch(() => {});
+  return html;
+}
+
+// All subscriptions (Home › Subs › All): every channel, its handle, a dot if it has something new; sorted like YouTube's
+// (Most relevant = your account's order, New activity = channels with something new first, A-Z).
+function VSubAllScreen(body, setTitle) {
+  setTitle('All subscriptions');
+  load(body, async () => {
+    const [chans, home] = await Promise.all([call('subs').catch(() => []), vLastHome ? Promise.resolve(vLastHome) : call('vHomeRefresh', false).catch(() => null)]);
+    const latest = (home && home.latest) || [];
+    const dots = new Set(await call('vSubDots', latest).catch(() => []));
+    const firstAt = id => { const i = latest.findIndex(v => v.channelId === id); return i < 0 ? 1e9 : i; };
+    const orders = {
+      'Most relevant': l => l,
+      'New activity': l => [...l].sort((a, b) => (dots.has(b.id) - dots.has(a.id)) || (firstAt(a.id) - firstAt(b.id))),
+      'A-Z': l => [...l].sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { sensitivity: 'base' })),
+    };
+    let order = 'Most relevant';
+    const draw = () => {
+      body.innerHTML = `<h1 class="big">All subscriptions</h1><button class="vsort" data-vsort>${esc(order)} ${icon('down')}</button>
+        ${orders[order](chans).map(c => `<button class="vsub-line" data-go="vchannel" data-arg="${esc(c.id)}" data-chdot="${esc(c.id)}">${avatarImg(c.art, c.name)}${dots.has(c.id) ? '<i class="chdot" aria-label="New videos"></i>' : ''}<span><b>${esc(c.name)}</b>${c.handle || c.subs ? `<small>${esc(c.handle || c.subs)}</small>` : ''}</span></button>`).join('') || '<p class="hint">No subscriptions yet.</p>'}`;
+      $('[data-vsort]', body).onclick = () => sheet('<div class="sheet-title">Sort</div>', Object.keys(orders).map(k => [k === order ? `✓  ${k}` : k, k]), k => { if (k) { order = k; draw(); } }, 'vmenu');
+    };
+    draw();
+  });
 }
 
 // The Shorts shelf (Home, search results). Tapping one opens the Shorts feed there (or just that Short: Hide Shorts).

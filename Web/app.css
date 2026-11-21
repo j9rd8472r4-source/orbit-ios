@@ -941,3 +941,21 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .sheet-card.vmenu .sheet-title { padding: 2px 16px 6px; }
 .sheet-card.vmenu .sheet-title small { font-size: 12px; margin-top: 0; }
 .sheet-card.vmenu .sheet-item { padding: 9px 16px; font-size: 15px; }
+
+/* Home › Subs (YouTube's layout): channel row with dots and All, Most relevant row, then the feed */
+.vsubs-row { display: flex; gap: 14px; align-items: flex-start; overflow-x: auto; scrollbar-width: none; padding: 8px 16px 14px; border-bottom: 1px solid var(--line); }
+.vsub-av { position: relative; flex: none; width: 64px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.vsub-av .vav { width: 60px; height: 60px; font-size: 24px; }
+.vsub-av span { width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: center; color: var(--sub); font-size: 12px; }
+.vsub-av .chdot { top: 44px; right: 2px; }
+.vsub-all { flex: none; align-self: center; padding: 0 6px 20px; color: var(--accent); font: 700 15px var(--sys); }
+.vsub-rel .row-scroll { padding-bottom: 14px; }
+.vsub-rel .vsmall { width: 78%; }
+/* All subscriptions */
+.vsort { display: flex; align-items: center; gap: 6px; margin: 0 16px 8px; padding: 8px 14px; background: var(--panel-2); clip-path: var(--cut-s); font: 600 14px var(--sys); }
+.vsort svg { width: 16px; height: 16px; }
+.vsub-line { position: relative; display: flex; align-items: center; gap: 14px; width: 100%; padding: 9px 16px; text-align: left; }
+.vsub-line .vav { width: 46px; height: 46px; flex: none; }
+.vsub-line .chdot { left: 50px; right: auto; top: 38px; width: 11px; height: 11px; }
+.vsub-line b { display: block; font-size: 16px; font-weight: 600; }
+.vsub-line small { display: block; color: var(--sub); font-size: 13px; }
