@@ -1219,18 +1219,21 @@ function stopPreview() {
 function schedulePreview() {
   clearTimeout(pvTimer);
   if (!(NATIVE && window.VIDEO_ONLY)) return;
-  pvTimer = setTimeout(pickPreview, 650);
+  pvTimer = setTimeout(pickPreview, 300);   // quick to start: the feed settling is enough
 }
 function pickPreview() {
   const html = document.documentElement;
   const top = stacks[tab] && stacks[tab][stacks[tab].length - 1];
   // not while a video is open on its page, a Short is playing, a panel or menu is up, or the app is in the background
   if (!top || html.classList.contains('watching') || html.classList.contains('shorts-live') || document.hidden || ($('#vpanel') && $('#vpanel').classList.contains('open')) || !$('#sheet').hidden) return stopPreview();
-  const mid = innerHeight * 0.42;
+  // the card whose picture is most on screen, its middle in the middle of the screen (most of it need only be visible)
+  const mid = innerHeight * 0.5, bottom = innerHeight - 90;
   let best = null, bestD = Infinity;
   top.el.querySelectorAll('.vcard .vthumb').forEach(th => {
     const r = th.getBoundingClientRect();
-    if (r.height < 60 || r.top < 0 || r.bottom > innerHeight - 90) return;   // wholly on screen (above the tab bar)
+    if (r.height < 60) return;
+    const shown = Math.min(r.bottom, bottom) - Math.max(r.top, 0);
+    if (shown < r.height * 0.7) return;   // at least 70% of its picture on screen (above the tab bar)
     const d = Math.abs((r.top + r.bottom) / 2 - mid);
     if (d < bestD) { bestD = d; best = th; }
   });
@@ -1243,11 +1246,30 @@ async function startPreview(card, th) {
   stopPreview();
   const id = card.dataset.vid, box = document.createElement('div');
   box.className = 'vpreview';
-  box.innerHTML = `<video muted playsinline webkit-playsinline preload="auto"></video><button class="vpv-sound" data-vpvsound aria-label="Sound">${icon('muted')}</button><span class="vpv-left"></span><i class="vpv-bar"></i>`;
-  const video = $('video', box), left = $('.vpv-left', box), bar = $('.vpv-bar', box);
+  box.innerHTML = `<video muted playsinline webkit-playsinline preload="auto"></video><button class="vpv-sound" data-vpvsound aria-label="Sound">${icon('muted')}</button><span class="vpv-left"></span><div class="vpv-seek"><i class="vpv-bar"></i></div>`;
+  const video = $('video', box), left = $('.vpv-left', box), bar = $('.vpv-bar', box), seek = $('.vpv-seek', box);
   pv = { card, video, box };
+  // Seek by dragging the bar (the thin red line, with a bigger finger area along the bottom of the preview): the picture
+  // follows your finger, and letting go leaves it there. A drag or a tap on the bar doesn't open the video.
+  let drag = null, dragEnded = 0;
+  const seekTo = clientX => {
+    const d = isFinite(video.duration) && video.duration > 0 ? video.duration : (pv && pv.dur) || 0;
+    const r = seek.getBoundingClientRect();
+    if (!d || !r.width) return;
+    const t = Math.max(0, Math.min(d - 0.3, (clientX - r.left) / r.width * d));
+    video.currentTime = t;
+    bar.style.width = `${t / d * 100}%`;
+  };
+  seek.addEventListener('touchstart', e => { drag = { x: e.touches[0].clientX, moved: false }; seekTo(drag.x); }, { passive: true });
+  seek.addEventListener('touchmove', e => { if (!drag) return; drag.moved = true; seekTo(e.touches[0].clientX); if (e.cancelable) e.preventDefault(); }, { passive: false });
+  const seekEnd = () => { if (drag && drag.moved) dragEnded = Date.now(); drag = null; };
+  seek.addEventListener('touchend', seekEnd, { passive: true });
+  seek.addEventListener('touchcancel', seekEnd, { passive: true });
+  // the taps and drags on the preview never reach the card (which would open the video), except a plain tap on the picture
+  box.addEventListener('click', e => { if (e.target.closest('[data-vpvsound]')) return; if (e.target.closest('.vpv-seek') || Date.now() - dragEnded < 400) { e.stopPropagation(); e.preventDefault(); } }, true);
   const r = await call('vPreview', id).catch(() => null);
   if (!pv || pv.card !== card || !r) { if (pv && pv.card === card) stopPreview(); return; }
+  pv.dur = r.duration || 0;
   th.append(box);
   video.src = r.url;
   video.addEventListener('playing', () => { box.classList.add('on'); card.classList.add('previewing'); }, { once: true });

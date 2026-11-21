@@ -914,7 +914,7 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .vpv-sound svg { width: 20px; height: 20px; }
 .vpv-left { position: absolute; right: 8px; bottom: 9px; padding: 2px 6px; background: rgba(0, 0, 0, .7); color: #fff; font: 700 12px var(--mono); }
 .vpv-left:empty { display: none; }
-.vpv-bar { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: var(--accent); }
+
 .previewing .vthumb > .vbadge, .previewing .vthumb > .vbar { opacity: 0; }
 .vnative-on .wposter img, .vnative-on .wposter .noimg, .vnative-on .wposter .vplay { visibility: hidden; }
 
@@ -959,3 +959,9 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .vsub-line .chdot { left: 50px; right: auto; top: 38px; width: 11px; height: 11px; }
 .vsub-line b { display: block; font-size: 16px; font-weight: 600; }
 .vsub-line small { display: block; color: var(--sub); font-size: 13px; }
+/* Feed preview: a drag area along the bottom (the thin red line in it); it grows while you hold it */
+.vpv-seek { position: absolute; left: 0; right: 0; bottom: 0; height: 26px; z-index: 3; touch-action: none; }
+.vpv-seek .vpv-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; width: 0; background: var(--accent); transition: height .12s; }
+.vpv-seek.dragging .vpv-bar, .vpv-seek:active .vpv-bar { height: 6px; }
+.vpv-seek .vpv-bar::after { content: ''; position: absolute; right: -6px; top: -4px; width: 11px; height: 11px; border-radius: 50%; background: var(--accent); opacity: 0; transition: opacity .12s; }
+.vpv-seek:active .vpv-bar::after { opacity: 1; }
