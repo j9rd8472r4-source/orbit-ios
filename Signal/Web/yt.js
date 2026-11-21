@@ -284,7 +284,17 @@
           id, title: text(p.title), views: text(vc.viewCount) || text(vc.shortViewCount), date: text(p.dateText), ago: text(p.relativeDateText),
           channel: text(o.title), channelId: CHANNEL_ID.test(chId || '') ? chId : null, channelArt: avatar(o.thumbnail), subs: text(o.subscriberCountText),
           description: ((sec.attributedDescription || {}).content || '').slice(0, 5000), art: frame(id), related,
+          commentsCount: text((all(j, 'commentsEntryPointHeaderRenderer')[0] || {}).commentCount),
         };
+      },
+      async vcomments(id) {
+        if (!VIDEO_ID.test(id)) throw new Error('bad id');
+        const j = await vapi('next', { videoId: id });
+        const comments = all(j, 'commentRenderer').map(c => ({
+          id: c.commentId || '', author: text(c.authorText), body: text(c.contentText),
+          likes: text(c.voteCount), ago: text(c.publishedTimeText), art: avatar(c.authorThumbnail),
+        })).filter(c => c.body).slice(0, 40);
+        return { comments, count: text((all(j, 'commentsEntryPointHeaderRenderer')[0] || {}).commentCount) };
       },
       // A channel: its header and latest videos.
       async vchannel(id) {

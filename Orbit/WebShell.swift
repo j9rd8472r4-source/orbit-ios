@@ -115,6 +115,11 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         #endif
         case "open":
             if let s = body["url"] as? String, let u = URL(string: s), u.scheme == "https" { UIApplication.shared.open(u) }
+        case "share":
+            if let id = body["videoId"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil,
+               let url = URL(string: "https://www.youtube.com/watch?v=\(id)") {
+                presentOnTop(UIActivityViewController(activityItems: [url], applicationActivities: nil))
+            }
         default: break
         }
     }

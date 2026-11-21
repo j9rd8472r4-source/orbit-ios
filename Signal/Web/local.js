@@ -37,7 +37,7 @@
   }
 
   // ---- storage
-  const blank = { v: 1, likes: [], playlists: [], history: [], searches: [], cache: {}, nextId: 1, pc: null, base: null, subs: [], watched: [], vsearches: [], vAutoplay: true };
+  const blank = { v: 1, likes: [], playlists: [], history: [], searches: [], cache: {}, nextId: 1, pc: null, base: null, subs: [], watched: [], savedVideos: [], vsearches: [], vAutoplay: true };
   let D;
   try { D = NATIVE ? window.orbitSaved : JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { D = null; }
   D = { ...blank, ...(D && D.v === 1 ? D : {}) };
@@ -282,6 +282,7 @@
     vSuggest: q => remember(`vsug:${String(q).toLowerCase()}`, 10 * 60e3, () => yt.vsuggest(String(q).slice(0, 100))),
     vSearch: q => remember(`vsearch:${String(q).toLowerCase()}`, 5 * 60e3, () => yt.vsearch(String(q).slice(0, 200))),
     vWatch: id => remember(`vwatch:${id}`, 30 * 60e3, () => yt.vwatch(String(id))),
+    vComments: id => remember(`vcomments:${id}`, 2 * 60e3, () => yt.vcomments(String(id))),
     vChannel: id => remember(`vchan:${id}`, 15 * 60e3, () => yt.vchannel(String(id))),
     // Starting a video: its stream address and where to start; it goes to the top of your history.
     async vPlay(v) {
@@ -302,6 +303,13 @@
       return [...local, ...remote.filter(v => !local.some(w => w.id === v.id))].slice(0, 200);
     },
     vRemoveHistory(id) { D.watched = D.watched.filter(w => w.v.id !== id); save(); },
+    vSaved: () => D.savedVideos.slice(),
+    vToggleSaved(v) {
+      v = vslim(v);
+      const had = D.savedVideos.some(x => x.id === v.id);
+      D.savedVideos = had ? D.savedVideos.filter(x => x.id !== v.id) : [v, ...D.savedVideos].slice(0, 500);
+      save(); return !had;
+    },
     vClearHistory() { D.watched = []; save(); },
     vResume: ids => Object.fromEntries((ids || []).map(id => [id, watchedOf(id)]).filter(([, w]) => w && w.dur).map(([id, w]) => [id, Math.min(1, w.pos / w.dur)])),
     async subs() {

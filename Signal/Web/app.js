@@ -49,8 +49,14 @@ const I = {
   list: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   wave: '<path d="M2 12h3l2-7 3 14 3-11 2 8 2-4h5"/>',
   video: '<rect x="3" y="5.5" width="18" height="13" rx="1"/><path d="M10 9.5v5l4.5-2.5z" fill="currentColor"/>',
+  shorts: '<path d="M10 3.5 5 7.5l3 2-2 3L3 14.5l5 2L6 20l8-3.5 5-4-3-2 2-3 3-2-5-2-3 2z"/><path d="m10 9 5 3-5 3z" fill="currentColor" stroke="none"/>',
   bell: '<path d="M6 9a6 6 0 0 1 12 0v4l2 3H4l2-3zM10 19a2 2 0 0 0 4 0"/>',
   person: '<circle cx="12" cy="8" r="3.5"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>',
+  comment: '<path d="M4 5h16v12H9l-5 3z"/><path d="M7 9h10M7 13h7"/>',
+  bookmark: '<path d="M6 4h12v17l-6-4-6 4z"/>',
+  share: '<path d="M14 4l6 5-6 5V10C8 10 5 13 4 19c0-9 4-13 10-13z"/>',
+  thumbup: '<path d="M7 10v11H3V10h4zm1 11h9a2 2 0 0 0 2-1.7l1.2-8A2 2 0 0 0 18.2 9H14l1-5a2 2 0 0 0-2-2L8 10z"/>',
+  thumbdown: '<path d="M7 14V3H3v11h4zm1-11h9a2 2 0 0 1 2 1.7l1.2 8a2 2 0 0 1-2 2.3H14l1 5a2 2 0 0 1-2 2L8 14z"/>',
   wifi: '<path d="M3 9a13 13 0 0 1 18 0M6 12.5a8.5 8.5 0 0 1 12 0M9 16a4 4 0 0 1 6 0"/><circle cx="12" cy="19" r="1" fill="currentColor"/>',
 };
 const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
@@ -292,7 +298,7 @@ function go(kind, arg, title) {
     liked: () => ListScreen('Liked songs', () => call('likes')), recent: () => ListScreen('Recently played', () => call('recent', 60)), stats: () => StatsScreen,
     // the Video tab (video.js)
     watch: v => WatchScreen(v), vchannel: id => VChannelScreen(id), vresults: q => VResultsScreen(q), vhistory: () => VHistoryScreen,
-    vplaylist: id => VSignedListScreen(id), vnotifications: () => VSignedListScreen('FEnotifications') }[kind];
+    vplaylist: id => VSignedListScreen(id), vsaved: () => VSavedScreen, vnotifications: () => VSignedListScreen('FEnotifications') }[kind];
   if (screen) push(screen(arg));
 }
 
@@ -792,8 +798,8 @@ function start() {
   // The standalone video app (Signal: ios/sync-web.js adds mode.js, which sets window.VIDEO_ONLY) shows only the Video tab.
   if (window.VIDEO_ONLY) {
     document.documentElement.classList.add('video-only');
-    $('#tabs').innerHTML = [['video', 'Home', 'home'], ['vshorts', 'Shorts', 'video'], ['create', '', 'plus'], ['vsubs', 'Subscriptions', 'library'], ['vyou', 'You', 'clock']]
-      .map(([k, label, glyph]) => `<button data-tab="${k}" aria-label="${label || 'Create'}">${icon(glyph)}${label ? `<span>${label}</span>` : ''}</button>`).join('');
+    $('#tabs').innerHTML = [['video', 'Home', 'home'], ['vshorts', 'Shorts', 'shorts'], ['create', 'Create', 'plus'], ['vyou', 'You', 'person']]
+      .map(([k, label, glyph]) => `<button data-tab="${k}" aria-label="${label}">${icon(glyph)}</button>`).join('');
     switchTab('video');
   }
   else {

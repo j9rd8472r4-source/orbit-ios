@@ -25,11 +25,11 @@ A simple, YouTube-style video app (videos only, iPhone and iPad), built from the
 
 ## The Signal app (third app)
 
-Signal is now the shared app for the user and their mum. Its bottom navigation is Home, Shorts, Create, Subscriptions and You in the styled design. Signed-in sections use native requests with WebKit's account cookies; YouTube's private response shape may change. The native player uses Signal controls, and watch progress is stored locally. Create opens the YouTube website for uploading. Test all of these on the iPhone after building. The Videos target is legacy.
+Signal is now the shared app for the user and their mum. Its bottom navigation is Home, Shorts, Create and You, with a Home/Subs/Music/Live/More row in the styled design. Signed-in sections use native requests with WebKit's account cookies; YouTube's private response shape may change. The native player uses Signal controls, and watch progress is stored locally. Comments are read-only, Save keeps a local list, and rating opens YouTube. Create opens the YouTube website for uploading. Test these on the iPhone after building. The Videos target is legacy.
 
 Signal versions are numbered from `1.0`. The workflow names its IPA `Signal-1.0.ipa` and artifact `Signal-1.0-ipa`; increment both the app version in `project.yml` and the workflow filename for the next release. The bundle ID remains `app.signal.videos` so Sideloadly can replace the installed copy.
 
-Current release: `Signal-1.1.ipa` (`Signal-1.1-ipa` artifact). It fixes the bottom tab navigation state and changes Home to a video feed with a Shorts rail when signed-in data includes Shorts.
+Current published release: `Signal-1.1.ipa`. Version 1.2 is prepared for its next cloud build as `Signal-1.2.ipa` (`Signal-1.2-ipa` artifact), with layout changes based on the supplied YouTube iOS screenshots. The bundle ID stays the same for a sideload update.
 
 The shared video app in the styled look: Orbit's video screens (`Signal/Web`, made by `sync-web.js`, which adds `mode.js`), target **Signal**, bundle id `app.signal.videos`. The native account handler is built only with the `SIGNAL` switch. Cookies are used for signed-in browsing and subscriptions; streams remain anonymous. Icon: `node Videos/make-icon.js signal`. Artifact **Signal-ipa**.
 
