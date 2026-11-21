@@ -22,6 +22,19 @@
     return { status: r.status, ok: r.ok, json: () => r.json(), text: () => r.text() };
   }
   const yt = window.OrbitYT.createYT({ net });
+  // Signal only: native code reads WebKit's signed-in cookies. The page gets data, never cookies or auth headers.
+  async function signed(kind, id = '') {
+    const r = await fetch(`orbit://app/signed?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}`);
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || 'YouTube account unavailable.');
+    return data;
+  }
+  const signal = () => NATIVE && !!window.VIDEO_ONLY;
+  const account = () => signal() ? signed('status').catch(() => null) : Promise.resolve(null);
+  async function signedPage(id) {
+    const j = await signed('page', id);
+    return { videos: window.OrbitYT.signedVideos(j), channels: window.OrbitYT.signedChannels(j), playlists: window.OrbitYT.signedPlaylists(j), shorts: window.OrbitYT.signedShorts(j) };
+  }
 
   // ---- storage
   const blank = { v: 1, likes: [], playlists: [], history: [], searches: [], cache: {}, nextId: 1, pc: null, base: null, subs: [], watched: [], vsearches: [], vAutoplay: true };
@@ -282,24 +295,42 @@
     // The likeliest next taps' streams, fetched ahead so they start at once (a few at a time).
     vPrefetch(ids) { (ids || []).slice(0, 4).forEach((id, i) => setTimeout(() => videoStream(String(id)).catch(() => {}), i * 300)); return null; },
     vProgress(id, pos, dur) { const w = watchedOf(String(id)); if (w) { w.pos = Math.max(0, +pos || 0); if (+dur > 0) w.dur = +dur; save(); } },
-    vHistory: () => D.watched.slice(0, 200).map(w => ({ ...w.v, pos: w.pos, dur: w.dur, at: w.at })),
+    async vHistory() {
+      const local = D.watched.slice(0, 200).map(w => ({ ...w.v, pos: w.pos, dur: w.dur, at: w.at }));
+      if (!await account()) return local;
+      const remote = (await signedPage('FEhistory').catch(() => ({ videos: [] }))).videos;
+      return [...local, ...remote.filter(v => !local.some(w => w.id === v.id))].slice(0, 200);
+    },
     vRemoveHistory(id) { D.watched = D.watched.filter(w => w.v.id !== id); save(); },
     vClearHistory() { D.watched = []; save(); },
     vResume: ids => Object.fromEntries((ids || []).map(id => [id, watchedOf(id)]).filter(([, w]) => w && w.dur).map(([id, w]) => [id, Math.min(1, w.pos / w.dur)])),
-    subs: () => D.subs,
-    subscribe(ch) {
+    async subs() {
+      if (!await account()) return D.subs;
+      const fromGuide = window.OrbitYT.signedChannels(await signed('subs'));
+      return fromGuide.length ? fromGuide : (await signedPage('FEchannels')).channels;
+    },
+    async subscribe(ch) {
       if (!/^UC[\w-]{22}$/.test((ch && ch.id) || '')) return false;
+      if (await account()) { await signed('subscribe', ch.id); return true; }
       if (!D.subs.some(s => s.id === ch.id)) D.subs.unshift({ id: ch.id, name: String(ch.name || '').slice(0, 200), art: ch.art || null, at: Date.now() });
       save(); return true;
     },
-    unsubscribe(id) { D.subs = D.subs.filter(s => s.id !== id); save(); return false; },
+    async unsubscribe(id) { if (await account()) { await signed('unsubscribe', id); return false; } D.subs = D.subs.filter(s => s.id !== id); save(); return false; },
+    vAccount: account,
+    vSignedPage: async id => { if (!await account()) throw new Error('Sign in to YouTube first.'); return signedPage(String(id)); },
     vSearches: () => D.vsearches.slice(0, 10),
     addVSearch(q) { q = String(q).trim().slice(0, 200); if (!q) return; D.vsearches = [q, ...D.vsearches.filter(x => x !== q)].slice(0, 30); save(); },
     removeVSearch(q) { D.vsearches = D.vsearches.filter(x => x !== q); save(); },
     vSettings: () => ({ autoplay: D.vAutoplay !== false }),
     setVAutoplay(on) { D.vAutoplay = !!on; save(); return D.vAutoplay; },
-    vHomeCached: () => { const h = (cacheGet('vHome') || {}).data; return h ? { ...h, ...liveParts() } : null; },
-    vHomeRefresh(force) {
+    vHomeCached: () => { if (signal()) return null; const h = (cacheGet('vHome') || {}).data; return h ? { ...h, ...liveParts() } : null; },
+    async vHomeRefresh(force) {
+      if (await account()) {
+        const [home, subscriptions, channels] = await Promise.all([
+          signedPage('FEwhat_to_watch').catch(() => null), signedPage('FEsubscriptions').catch(() => null), calls.subs().catch(() => []),
+        ]);
+        if (home) return { resume: liveParts().resume, subs: channels, latest: subscriptions?.videos || [], forYou: home.videos };
+      }
       const c = cacheGet('vHome');
       if (!force && c && Date.now() - c.at < 10 * 60e3) return { ...c.data, ...liveParts() };
       if (!vHomeInflight) vHomeInflight = buildVideoHome().finally(() => { vHomeInflight = null; });

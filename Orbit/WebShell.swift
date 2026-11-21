@@ -63,7 +63,12 @@ enum Library {
 }
 
 final class Bridge: NSObject, WKScriptMessageHandler {
-    weak var web: WKWebView? { didSet { video.web = web } }
+    weak var web: WKWebView? { didSet {
+        video.web = web
+        #if SIGNAL
+        Task { @MainActor in GoogleSignIn.page = web }
+        #endif
+    } }
     let scheme = AppScheme()
     private let player: Player
     private lazy var video = VideoPlayer(music: player)
@@ -164,12 +169,43 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         guard let url = task.request.url else { return }
         live.insert(ObjectIdentifier(task))
         if url.path == "/net" { return relay(task, url) }
+        #if SIGNAL
+        if url.path == "/signed" { return signed(task, url) }
+        #endif
         let name = url.path == "/" || url.path.isEmpty ? "index.html" : String(url.path.dropFirst())
         guard name.range(of: #"^[A-Za-z0-9_-]+\.[a-z]+$"#, options: .regularExpression) != nil,
               let file = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "Web"),
               let data = try? Data(contentsOf: file) else { return reply(task, 404, "text/plain", Data("Not found".utf8)) }
         reply(task, 200, Self.types[file.pathExtension] ?? "application/octet-stream", data)
     }
+
+    #if SIGNAL
+    private func signed(_ task: WKURLSchemeTask, _ url: URL) {
+        let params = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let kind = params.first(where: { $0.name == "kind" })?.value ?? ""
+        let id = params.first(where: { $0.name == "id" })?.value ?? ""
+        Task { @MainActor in
+            do {
+                let data: Data
+                switch kind {
+                case "status":
+                    let name = try await GoogleSignIn.check()
+                    data = try JSONSerialization.data(withJSONObject: ["name": name])
+                case "page": data = try await GoogleSignIn.page(id)
+                case "subs": data = try await GoogleSignIn.subscriptions()
+                case "subscribe", "unsubscribe":
+                    try await GoogleSignIn.changeSubscription(id, subscribe: kind == "subscribe")
+                    data = Data("{}".utf8)
+                default: throw BackendError.message("Unknown account request.")
+                }
+                self.reply(task, 200, "application/json", data)
+            } catch {
+                let data = (try? JSONSerialization.data(withJSONObject: ["error": error.localizedDescription])) ?? Data("{}".utf8)
+                self.reply(task, 401, "application/json", data)
+            }
+        }
+    }
+    #endif
 
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
         live.remove(ObjectIdentifier(task))

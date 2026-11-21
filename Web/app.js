@@ -278,6 +278,7 @@ function push(screen) {
 }
 function back() { const s = stacks[tab]; if (s.length > 1) { s.pop().el.remove(); show(); } }
 function switchTab(t) {
+  if (t === 'create') { window.signalCreate && window.signalCreate(); return; }
   if (t === tab) { while (stacks[t].length > 1) stacks[t].pop().el.remove(); const top = stacks[t][0]; if (top) top.el.scrollTo({ top: 0, behavior: 'smooth' }); }
   tab = t;
   if (!stacks[t].length) push(ROOTS[t]);
@@ -288,7 +289,8 @@ function go(kind, arg, title) {
   const screen = { artist: ArtistScreen, album: AlbumScreen, chart: id => ListScreen(title || 'Chart', () => call('playlistTracks', id)), playlist: PlaylistScreen,
     liked: () => ListScreen('Liked songs', () => call('likes')), recent: () => ListScreen('Recently played', () => call('recent', 60)), stats: () => StatsScreen,
     // the Video tab (video.js)
-    watch: v => WatchScreen(v), vchannel: id => VChannelScreen(id), vresults: q => VResultsScreen(q), vhistory: () => VHistoryScreen }[kind];
+    watch: v => WatchScreen(v), vchannel: id => VChannelScreen(id), vresults: q => VResultsScreen(q), vhistory: () => VHistoryScreen,
+    vplaylist: id => VSignedListScreen(id), vnotifications: () => VSignedListScreen('FEnotifications') }[kind];
   if (screen) push(screen(arg));
 }
 
@@ -568,7 +570,8 @@ function StatsScreen(body, setTitle) {
   load(body, draw);
 }
 
-const ROOTS = { home: HomeScreen, search: SearchScreen, video: b => VideoScreen(b), library: LibraryScreen };
+const ROOTS = { home: HomeScreen, search: SearchScreen, video: b => VideoScreen(b), library: LibraryScreen,
+  vshorts: b => VShortsScreen(b), vsubs: b => VSubsScreen(b), vyou: b => VYouScreen(b) };
 
 // ---------------------------------------------------------------- song menu, sheets, prompts
 function songMenu(ref) {
@@ -785,7 +788,12 @@ function start() {
     tick(); setInterval(tick, 15000);
   }
   // The standalone video app (Signal: ios/sync-web.js adds mode.js, which sets window.VIDEO_ONLY) shows only the Video tab.
-  if (window.VIDEO_ONLY) { document.documentElement.classList.add('video-only'); switchTab('video'); }
+  if (window.VIDEO_ONLY) {
+    document.documentElement.classList.add('video-only');
+    $('#tabs').innerHTML = [['video', 'Home', 'home'], ['vshorts', 'Shorts', 'video'], ['create', '', 'plus'], ['vsubs', 'Subscriptions', 'library'], ['vyou', 'You', 'clock']]
+      .map(([k, label, glyph]) => `<button data-tab="${k}" aria-label="${label || 'Create'}">${icon(glyph)}${label ? `<span>${label}</span>` : ''}</button>`).join('');
+    switchTab('video');
+  }
   else {
     $('#tabs').innerHTML = [['home', 'Home'], ['search', 'Search'], ['video', 'Video'], ['library', 'Library']].map(([k, l]) => `<button data-tab="${k}">${icon(k)}<span>${l}</span></button>`).join('');
     switchTab('home');

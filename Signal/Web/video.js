@@ -67,9 +67,11 @@ async function refreshBars() {
 
 // ---------------------------------------------------------------- screens
 function VideoScreen(body) {
-  body.innerHTML = `<div class="head"><div><small class="kicker">No ads · PiP · background</small><h1 class="big">Video</h1></div>
-      <div class="head-btns"><button class="icon-btn" data-go="vhistory" aria-label="History">${icon('clock')}</button><button class="icon-btn" data-vrefresh aria-label="Refresh">${icon('refresh')}</button></div></div>
-    ${NATIVE && window.VIDEO_ONLY ? '<button class="btn" data-yt-signin>YouTube sign-in (test)</button>' : ''}
+  const header = window.VIDEO_ONLY
+    ? `<div class="vtop"><b>Signal</b><span class="head-btns"><button data-vrefresh aria-label="Refresh">${icon('refresh')}</button><button data-vsearch aria-label="Search">${icon('search')}</button><button data-tab="vyou" aria-label="You">${icon('clock')}</button></span></div>`
+    : `<div class="head"><div><small class="kicker">No ads · PiP · background</small><h1 class="big">Video</h1></div>
+      <div class="head-btns"><button class="icon-btn" data-go="vhistory" aria-label="History">${icon('clock')}</button><button class="icon-btn" data-vrefresh aria-label="Refresh">${icon('refresh')}</button></div></div>`;
+  body.innerHTML = `${header}
     <form class="searchbox" autocomplete="off">${icon('search')}<input type="search" placeholder="Search YouTube" enterkeyhint="search" autocorrect="off" autocapitalize="off" spellcheck="false"></form>
     <div class="sugg chips wrap"></div><div class="vfeed"></div>`;
   const input = $('input', body), sugg = $('.sugg', body), out = $('.vfeed', body);
@@ -86,7 +88,7 @@ function VideoScreen(body) {
     }, 200);
   };
   body.addEventListener('click', e => {
-    if (e.target.closest('[data-yt-signin]')) { send('googleSignIn'); return; }
+    if (e.target.closest('[data-vsearch]')) { input.focus(); return; }
     const x = e.target.closest('[data-xq]'); if (x) { call('removeVSearch', x.dataset.xq).catch(() => {}); x.closest('.rc').remove(); return; }
     const q = e.target.closest('[data-q]'); if (q) search(q.dataset.q);
     if (e.target.closest('[data-vrefresh]')) refresh(true);
@@ -111,6 +113,69 @@ function VideoScreen(body) {
   videoHomeRedraw = () => refresh(false);
 }
 let videoHomeRedraw = null;
+
+// Signal's account-backed navigation. Guest playback and local resume points remain available.
+function VSubsScreen(body) {
+  const draw = () => load(body, async () => {
+    const acct = await call('vAccount');
+    if (!acct) { body.innerHTML = '<div class="vtop"><b>Subscriptions</b></div><p class="hint">Sign in from You to see your YouTube subscriptions.</p>'; return; }
+    const [channels, feed] = await Promise.all([call('subs').catch(() => []), call('vSignedPage', 'FEsubscriptions').catch(() => ({ videos: [] }))]);
+    body.innerHTML = `<div class="vtop"><b>Subscriptions</b><button data-vrefresh aria-label="Refresh">${icon('refresh')}</button></div>
+      ${channels.length ? `<div class="row-scroll">${channels.map(chanCard).join('')}</div>` : ''}
+      ${vlist(feed.videos) || '<p class="hint">No recent uploads found.</p>'}`;
+    $('[data-vrefresh]', body).onclick = draw;
+  });
+  draw();
+}
+
+function VShortsScreen(body) {
+  const draw = () => load(body, async () => {
+    const acct = await call('vAccount');
+    const page = acct ? await call('vSignedPage', 'FEshorts') : null;
+    body.innerHTML = `<div class="vtop"><b>Shorts</b><button data-vrefresh aria-label="Refresh">${icon('refresh')}</button></div>
+      ${page ? vlist(page.shorts.slice(0, 30), (v, ref) => `<div class="vshort">${vcard(v, ref)}</div>`) : '<p class="hint">Sign in to see Shorts.</p>'}`;
+    $('[data-vrefresh]', body).onclick = draw;
+  });
+  draw();
+}
+
+function VSignedListScreen(id) {
+  return (body, setTitle) => load(body, async () => {
+    const title = id === 'VLWL' ? 'Watch later' : id === 'VLLL' ? 'Liked videos' : id === 'FEnotifications' ? 'Notifications' : 'Playlist';
+    setTitle(title);
+    const page = await call('vSignedPage', id);
+    body.innerHTML = `<h1 class="big">${esc(title)}</h1>${vlist(page.videos) || '<p class="hint">Nothing here yet.</p>'}`;
+  });
+}
+
+function VYouScreen(body) {
+  const draw = () => load(body, async () => {
+    const acct = await call('vAccount');
+    const playlists = acct ? (await call('vSignedPage', 'FEplaylist_aggregation').catch(() => ({ playlists: [] }))).playlists : [];
+    body.innerHTML = `<div class="vtop"><b>You</b><button data-vsearch aria-label="Search">${icon('search')}</button></div>
+      <div class="vsection"><h2>${esc(acct ? acct.name : 'Your account')}</h2><button class="btn" data-vaccount>${acct ? 'Account / Sign out' : 'Sign in to YouTube'}</button></div>
+      <div class="vsection"><h2>History</h2></div><button class="vlink" data-go="vhistory">${icon('clock')}<span>Watch history</span>${icon('back')}</button>
+      ${acct ? `<button class="vlink" data-go="vnotifications">${icon('clock')}<span>Notifications</span>${icon('back')}</button>` : ''}
+      ${acct ? `<div class="vsection"><h2>Playlists</h2></div><button class="vlink" data-go="vplaylist" data-arg="VLWL">${icon('clock')}<span>Watch later</span>${icon('back')}</button>
+        <button class="vlink" data-go="vplaylist" data-arg="VLLL">${icon('heart')}<span>Liked videos</span>${icon('back')}</button>
+        ${playlists.map(p => `<button class="vlink" data-go="vplaylist" data-arg="${esc(p.id)}">${icon('video')}<span>${esc(p.title)}</span>${icon('back')}</button>`).join('')}` : '<p class="hint">Sign in to see your YouTube playlists and subscriptions.</p>'}`;
+    $('[data-vaccount]', body).onclick = () => send('googleSignIn');
+    $('[data-vsearch]', body).onclick = () => { switchTab('video'); const input = $('.searchbox input', stacks.video[0].el); if (input) input.focus(); };
+  });
+  draw();
+}
+
+window.signalAccountChanged = () => {
+  for (const key of ['video', 'vshorts', 'vsubs', 'vyou']) {
+    for (const s of stacks[key]) s.el.remove();
+    stacks[key] = [];
+  }
+  switchTab(tab);
+};
+
+window.signalCreate = () => sheet('<div class="sheet-title">Create</div>', [
+  ['Upload video', 'upload'], ['Create a Short', 'short'], ['Go live', 'live']],
+  act => { if (act) send('open', { url: act === 'live' ? 'https://www.youtube.com/live_dashboard' : 'https://www.youtube.com/upload' }); });
 
 function VResultsScreen(q) {
   return (body, setTitle) => load(body, async () => {
@@ -179,8 +244,8 @@ function VChannelScreen(id) {
 function VHistoryScreen(body, setTitle) {
   setTitle('History');
   const draw = () => load(body, async () => {
-    const list = await call('vHistory');
-    body.innerHTML = `<div class="head"><h1 class="big">History</h1>${list.length ? `<button class="btn" data-vclear>Clear</button>` : ''}</div>
+    const [list, acct] = await Promise.all([call('vHistory'), call('vAccount')]);
+    body.innerHTML = `<div class="head"><h1 class="big">History</h1>${list.length && !acct ? `<button class="btn" data-vclear>Clear</button>` : ''}</div>
       ${vlist(list, vrow) || '<p class="hint">Videos you watch show up here, and pick up where you left off.</p>'}`;
     const b = $('[data-vclear]', body);
     if (b) b.onclick = async () => { if (await confirmBox('Clear watch history?', 'Resume points and For you suggestions start over.', 'Clear')) { await call('vClearHistory'); draw(); call('vHomeRefresh', true).catch(() => {}); } };

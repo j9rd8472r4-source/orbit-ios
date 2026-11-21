@@ -117,6 +117,9 @@ final class VideoPlayer: NSObject, AVPlayerViewControllerDelegate {
         s.updatesNowPlayingInfoCenter = false                         // ours includes the artwork and channel
         s.modalPresentationStyle = .fullScreen
         s.onGone = { [weak self] in self?.screenGone() }
+        #if SIGNAL
+        s.installSignalControls(title: info?.title ?? "Video", close: { [weak self] in self?.close() }, next: { [weak self] in self?.report("next") })
+        #endif
         screen = s
         OrbitAppDelegate.allowLandscape(true)
         presentOnTop(s)
@@ -193,6 +196,75 @@ final class VideoPlayer: NSObject, AVPlayerViewControllerDelegate {
 // Apple's player, telling us when it leaves the screen (AVPlayerViewController has no delegate call for that).
 final class VideoScreen: AVPlayerViewController {
     var onGone: (() -> Void)?
+    #if SIGNAL
+    private var progressTimer: Timer?
+    private let playButton = UIButton(type: .system)
+    private let slider = UISlider()
+    private let elapsed = UILabel(), total = UILabel()
+    private var seeking = false
+
+    func installSignalControls(title: String, close: @escaping () -> Void, next: @escaping () -> Void) {
+        loadViewIfNeeded()
+        showsPlaybackControls = false
+        guard let host = contentOverlayView else { return }
+        let overlay = UIView()
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(overlay)
+        NSLayoutConstraint.activate([
+            overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor), overlay.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            overlay.topAnchor.constraint(equalTo: host.topAnchor), overlay.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+        ])
+        let top = UIStackView(), bottom = UIStackView()
+        for bar in [top, bottom] { bar.axis = .horizontal; bar.alignment = .center; bar.spacing = 12; bar.translatesAutoresizingMaskIntoConstraints = false; overlay.addSubview(bar) }
+        let dismiss = button("xmark", "Close") { close() }
+        let label = UILabel(); label.text = title; label.textColor = .white; label.font = .systemFont(ofSize: 16, weight: .semibold); label.lineBreakMode = .byTruncatingTail
+        top.addArrangedSubview(dismiss); top.addArrangedSubview(label)
+        let route = AVRoutePickerView(); route.tintColor = .white; route.activeTintColor = UIColor(red: 1, green: 0.2, blue: 0.13, alpha: 1)
+        top.addArrangedSubview(route); route.widthAnchor.constraint(equalToConstant: 42).isActive = true
+        playButton.setImage(UIImage(systemName: "pause.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 32, weight: .bold)), for: .normal)
+        playButton.tintColor = .white; playButton.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        playButton.layer.cornerRadius = 34; playButton.translatesAutoresizingMaskIntoConstraints = false
+        playButton.addAction(UIAction { [weak self] _ in guard let self, let player = self.player else { return }; player.rate == 0 ? player.play() : player.pause(); self.refreshControls() }, for: .touchUpInside)
+        overlay.addSubview(playButton)
+        for time in [elapsed, total] { time.textColor = .white; time.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium) }
+        slider.minimumTrackTintColor = UIColor(red: 1, green: 0.2, blue: 0.13, alpha: 1); slider.maximumTrackTintColor = UIColor.white.withAlphaComponent(0.55)
+        slider.addAction(UIAction { [weak self] _ in self?.seeking = true }, for: .valueChanged)
+        slider.addAction(UIAction { [weak self] _ in guard let self, let player = self.player else { return }; player.seek(to: CMTime(seconds: Double(self.slider.value), preferredTimescale: 600)); self.seeking = false }, for: [.touchUpInside, .touchUpOutside])
+        bottom.addArrangedSubview(elapsed); bottom.addArrangedSubview(slider); bottom.addArrangedSubview(total)
+        let nextButton = button("forward.end.fill", "Next video") { next() }; bottom.addArrangedSubview(nextButton)
+        NSLayoutConstraint.activate([
+            top.topAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.topAnchor, constant: 12), top.leadingAnchor.constraint(equalTo: overlay.leadingAnchor, constant: 16), top.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -16),
+            playButton.centerXAnchor.constraint(equalTo: overlay.centerXAnchor), playButton.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+            playButton.widthAnchor.constraint(equalToConstant: 68), playButton.heightAnchor.constraint(equalToConstant: 68),
+            bottom.leadingAnchor.constraint(equalTo: overlay.leadingAnchor, constant: 16), bottom.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -16), bottom.bottomAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+        ])
+        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.refreshControls() }
+        refreshControls()
+    }
+
+    private func button(_ symbol: String, _ label: String, action: @escaping () -> Void) -> UIButton {
+        let b = UIButton(type: .system)
+        b.setImage(UIImage(systemName: symbol), for: .normal); b.tintColor = .white; b.accessibilityLabel = label
+        b.widthAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
+        b.heightAnchor.constraint(equalToConstant: 42).isActive = true
+        b.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        return b
+    }
+
+    private func refreshControls() {
+        guard let player else { return }
+        let d = player.currentItem?.duration.seconds ?? 0, t = player.currentTime().seconds
+        slider.maximumValue = d.isFinite && d > 0 ? Float(d) : 1
+        if !seeking { slider.value = t.isFinite ? Float(t) : 0 }
+        elapsed.text = time(t); total.text = d.isFinite && d > 0 ? time(d) : "LIVE"
+        playButton.setImage(UIImage(systemName: player.rate == 0 ? "play.fill" : "pause.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 32, weight: .bold)), for: .normal)
+    }
+    private func time(_ s: Double) -> String {
+        let n = max(0, s.isFinite ? Int(s) : 0)
+        return n >= 3600 ? String(format: "%d:%02d:%02d", n / 3600, n / 60 % 60, n % 60) : String(format: "%d:%02d", n / 60, n % 60)
+    }
+    deinit { progressTimer?.invalidate() }
+    #endif
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if presentingViewController == nil { onGone?() }

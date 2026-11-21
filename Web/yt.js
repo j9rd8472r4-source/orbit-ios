@@ -104,6 +104,21 @@
       art: frame(l.contentId), duration: dur ?? null, views: flat.find(t => /views?$|watching|^[\d.,]+[KMB]?$/.test(t)) || '', ago: flat.find(t => /ago$|^Streamed|^Premiere/.test(t)) || '', live: badge.some(b => /LIVE/i.test(b)) };
   }
   const videosIn = j => all(j, 'videoRenderer').map(fromRenderer).concat(all(j, 'lockupViewModel').map(fromLockup)).filter(Boolean);
+  // Signed-in browse answers use the same video renderers, plus playlist and guide entries.
+  const signedVideos = j => uniq(videosIn(j));
+  const signedChannels = j => uniq(all(j, 'guideEntryRenderer').concat(all(j, 'channelRenderer'), all(j, 'gridChannelRenderer')).map(c => {
+    const id = ((c.navigationEndpoint || {}).browseEndpoint || {}).browseId || c.channelId;
+    return CHANNEL_ID.test(id || '') ? { id, name: text(c.title) || c.formattedTitle || '', art: avatar(c.thumbnail) || avatar(c.icon) } : null;
+  }));
+  const signedPlaylists = j => uniq(all(j, 'gridPlaylistRenderer').concat(all(j, 'playlistRenderer'), all(j, 'lockupViewModel')).map(p => {
+    const id = p.playlistId || ((p.navigationEndpoint || {}).browseEndpoint || {}).browseId || p.contentId;
+    const title = text(p.title) || ((p.metadata || {}).lockupMetadataViewModel || {}).title?.content || '';
+    return /^VL[A-Za-z0-9_-]{5,80}$/.test(id || '') ? { id, title, art: thumb(p.thumbnail) || thumb(p.thumbnails) } : null;
+  }));
+  const signedShorts = j => uniq(all(j, 'reelItemRenderer').map(r => {
+    const id = r.videoId || ((r.navigationEndpoint || {}).reelWatchEndpoint || {}).videoId;
+    return VIDEO_ID.test(id || '') ? { id, title: text(r.headline) || text(r.title), channel: '', art: frame(id), duration: null, views: text(r.viewCountText) } : null;
+  }));
   // A channel's Atom feed (untrusted text) -> videos, newest first. Shorts (linked as /shorts/) are left out.
   const unxml = s => String(s || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&(amp|lt|gt|quot|#39|apos);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'" }[e])).trim();
   const compact = n => (n >= 1e9 ? `${+(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${+(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}K` : String(n));
@@ -293,6 +308,6 @@
     return yt;
   }
 
-  const out = { createYT, _test: { byline, secs, thumb, fromRenderer, fromLockup, parseFeed } };
+  const out = { createYT, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { byline, secs, thumb, fromRenderer, fromLockup, parseFeed } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitYT = out;
 })(typeof window !== 'undefined' ? window : globalThis);

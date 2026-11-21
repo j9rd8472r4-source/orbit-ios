@@ -12,6 +12,8 @@ import CryptoKit
 //   youtube.com's own scripts (and ytmusicapi's browser auth) do.
 @MainActor   // WebKit's cookie store and UIKit live on the main thread
 enum GoogleSignIn {
+    static weak var page: WKWebView?
+    static func changed() { page?.evaluateJavaScript("window.signalAccountChanged && window.signalAccountChanged()", completionHandler: nil) }
     private static weak var sheet: UIViewController?
     private static let origin = "https://www.youtube.com"
     private static var store: WKHTTPCookieStore { WKWebsiteDataStore.default().httpCookieStore }
@@ -52,6 +54,46 @@ enum GoogleSignIn {
         return name
     }
 
+    // Signal's page may request only these YouTube sections. Cookies and the authorization header never reach JavaScript.
+    static func page(_ id: String) async throws -> Data {
+        let allowed = ["FEwhat_to_watch", "FEsubscriptions", "FEhistory", "FEchannels", "FEshorts", "FEnotifications", "VLLL", "VLWL", "FEplaylist_aggregation"]
+        guard allowed.contains(id) || id.range(of: #"^VL[A-Za-z0-9_-]{5,80}$"#, options: .regularExpression) != nil else {
+            throw BackendError.message("Unknown YouTube section.")
+        }
+        return try await request("browse", ["browseId": id])
+    }
+
+    static func subscriptions() async throws -> Data { try await request("guide", [:]) }
+
+    static func changeSubscription(_ id: String, subscribe: Bool) async throws {
+        guard id.range(of: #"^UC[A-Za-z0-9_-]{22}$"#, options: .regularExpression) != nil else { throw BackendError.message("Invalid channel.") }
+        _ = try await request(subscribe ? "subscription/subscribe" : "subscription/unsubscribe", ["channelIds": [id]])
+    }
+
+    private static func request(_ endpoint: String, _ fields: [String: Any]) async throws -> Data {
+        let cookies = await store.allCookies().filter { $0.domain == "youtube.com" || $0.domain.hasSuffix(".youtube.com") }
+        guard let sapisid = cookies.first(where: { $0.name == "SAPISID" || $0.name == "__Secure-3PAPISID" })?.value else {
+            throw BackendError.message("Sign in to YouTube first.")
+        }
+        let time = Int(Date().timeIntervalSince1970)
+        let hash = Insecure.SHA1.hash(data: Data("\(time) \(sapisid) \(origin)".utf8)).map { String(format: "%02x", $0) }.joined()
+        var req = URLRequest(url: URL(string: "\(origin)/youtubei/v1/\(endpoint)?prettyPrint=false")!, timeoutInterval: 25)
+        req.httpMethod = "POST"
+        req.httpShouldHandleCookies = false
+        req.setValue(cookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
+        req.setValue("SAPISIDHASH \(time)_\(hash)", forHTTPHeaderField: "Authorization")
+        req.setValue(origin, forHTTPHeaderField: "Origin")
+        req.setValue(origin, forHTTPHeaderField: "X-Origin")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: Any] = ["context": ["client": ["clientName": "WEB", "clientVersion": "2.20250101.00.00", "hl": "en"]]]
+        body.merge(fields) { _, new in new }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await URLSession.shared.data(for: req)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw BackendError.message("YouTube answered \(status).") }
+        return data
+    }
+
     private static func find(_ key: String, in o: Any) -> String? {
         if let d = o as? [String: Any] {
             if let v = d[key] as? [String: Any], let s = (v["simpleText"] as? String) ?? (v["runs"] as? [[String: Any]])?.compactMap({ $0["text"] as? String }).joined() { return s }
@@ -64,6 +106,7 @@ enum GoogleSignIn {
 
     static func signOut() async {
         for c in await store.allCookies() where c.domain.hasSuffix("youtube.com") || c.domain.hasSuffix("google.com") { await store.deleteCookie(c) }
+        changed()
     }
 
     static func alert(_ title: String, _ message: String, signOut: Bool = false) {
@@ -85,7 +128,7 @@ private struct SignInSheet: View {
                 Task { @MainActor in
                     GoogleSignIn.close()
                     try? await Task.sleep(nanoseconds: 500_000_000)   // let the sheet close before the alert
-                    if let name { GoogleSignIn.alert("Signed in", "It works: YouTube sees you as \(name).", signOut: true) }
+                    if let name { GoogleSignIn.changed(); GoogleSignIn.alert("Signed in", "It works: YouTube sees you as \(name).", signOut: true) }
                     else { GoogleSignIn.alert("Sign-in test failed", error ?? "Unknown error.") }
                 }
             }
