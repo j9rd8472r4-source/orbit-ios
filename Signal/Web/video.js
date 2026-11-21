@@ -606,7 +606,7 @@ function VYouScreen(body) {
           <button class="vlink" data-go="vplaylist" data-arg="VLWL">${icon('clock')}<span>Watch later</span>${icon('back')}</button>
           ${playlists.map(p => `<button class="vlink" data-go="vplaylist" data-arg="${esc(p.id)}">${icon('video')}<span>${esc(p.title)}</span>${icon('back')}</button>`).join('')}` : '<p class="hint">Sign in for your YouTube playlists.</p>'}</section>
       ${NATIVE || PREVIEW ? `<section class="signal-icons"><h2>App icon</h2><div class="signal-icon-grid">${SIGNAL_ICONS.map(([k, label]) => `<button class="${k === (S.icon || 'AppIcon') ? 'on' : ''}" data-vicon="${k}"><img src="icon-${k}.png" alt=""><span>${label}</span></button>`).join('')}</div></section>` : ''}`;
-    $('[data-vaccount]', body).onclick = () => send('googleSignIn');
+    body.querySelectorAll('[data-vaccount]').forEach(b => { b.onclick = () => send('googleSignIn'); });   // both sign-in buttons ($() only found the first)
     body.querySelectorAll('[data-vicon]').forEach(b => { b.onclick = () => { if (NATIVE) send('setIcon', { name: b.dataset.vicon }); else window.signalIconSet(b.dataset.vicon, true); }; });
     $('[data-vsearch]', body).onclick = () => { switchTab('video'); const form = $('.searchbox', stacks.video[0].el); if (form) { form.hidden = false; $('input', form).focus(); } };
   });
