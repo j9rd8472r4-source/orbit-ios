@@ -618,9 +618,9 @@ function songMenu(ref) {
 // An iOS-style action sheet: a list of [label, key, style] and Cancel.
 // onPick gets the chosen key, or '' for Cancel / a tap outside.
 let sheetSeq = 0;
-function sheet(headHtml, items, onPick) {
+function sheet(headHtml, items, onPick, cls = '') {
   const el = $('#sheet'), mine = ++sheetSeq;
-  el.innerHTML = `<div class="sheet-card">${headHtml}${items.map(([label, key, style]) => `<button class="sheet-item ${style || ''}" data-key="${esc(key)}">${esc(label)}</button>`).join('')}<button class="sheet-item cancel" data-key="">Cancel</button></div>`;
+  el.innerHTML = `<div class="sheet-card ${cls}">${headHtml}${items.map(([label, key, style]) => `<button class="sheet-item ${style || ''}" data-key="${esc(key)}">${esc(label)}</button>`).join('')}${cls === 'vmenu' ? '' : '<button class="sheet-item cancel" data-key="">Cancel</button>'}</div>`;
   el.hidden = false;
   requestAnimationFrame(() => el.classList.add('open'));
   el.onclick = e => {

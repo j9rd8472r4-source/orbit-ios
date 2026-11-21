@@ -176,6 +176,19 @@
     const urls = Array.from({ length: sheets }, (_, i) => base.replace('$L', String(lv - 1)).replace('$N', s[6] || '').replace('$M', String(i)) + (s[7] ? `&sigh=${encodeURIComponent(s[7])}` : ''));
     return { urls, w, h, count, cols, rows, interval: interval > 0 ? interval : 0 };
   }
+  // New uploads, for the blue-dot idea on Subscriptions: which channels have a video in `videos` that isn't in `seen`
+  // ({ channelId: [video ids seen] }). A channel seen for the first time is recorded, not flagged (no dots on first launch).
+  function newUploads(videos, seen) {
+    const byCh = new Map();
+    for (const v of videos || []) if (v && v.id && v.channelId) { if (!byCh.has(v.channelId)) byCh.set(v.channelId, []); byCh.get(v.channelId).push(v.id); }
+    const dots = [], next = { ...(seen || {}) };
+    for (const [ch, ids] of byCh) {
+      if (!next[ch]) { next[ch] = ids.slice(0, 40); continue; }
+      const known = new Set(next[ch]);
+      if (ids.some(id => !known.has(id))) dots.push(ch);
+    }
+    return { dots, next };
+  }
   // "Most replayed": YouTube's heatmap (frameworkUpdates … macroMarkersListEntity, MARKER_TYPE_HEATMAP), evenly spaced
   // intensities 0..1 across the video, and the moments it labels "Most replayed" ({ from, to, at } in seconds: the
   // label shows while the scrub position is between from and to, pointing at `at`).
@@ -511,6 +524,6 @@
     return yt;
   }
 
-  const out = { createYT, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
+  const out = { createYT, newUploads, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitYT = out;
 })(typeof window !== 'undefined' ? window : globalThis);

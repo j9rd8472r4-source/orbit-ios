@@ -337,6 +337,21 @@
     vPostComments: (detail, token) => remember(`vpostc:${detail}:${token || ''}`, 60e3, () => yt.vpostComments(String(detail || ''), token || null)),
     // Home's muted preview of the card you stop on: just the stream (not added to your history, unlike vPlay)
     async vPreview(id) { const s = await videoStream(String(id)); return s.live ? null : { url: s.url, duration: s.duration || null }; },
+    // Blue dots on Subscriptions: channels with a video you haven't seen (per channel: the video ids seen; see yt.js newUploads).
+    vSubDots(videos) {
+      const { dots, next } = window.OrbitYT.newUploads(videos, D.vChanSeen || {});
+      const keys = Object.keys(next);
+      if (keys.length > 300) keys.slice(0, keys.length - 300).forEach(k => delete next[k]);
+      D.vChanSeen = next; save();
+      return dots;
+    },
+    // A channel's videos were looked at (its page opened, or one of its videos was watched): they're no longer new.
+    vSeenChannel(channelId, ids) {
+      if (!/^UC[\w-]{22}$/.test(String(channelId || ''))) return false;
+      const seen = D.vChanSeen || (D.vChanSeen = {});
+      seen[channelId] = [...new Set([...(ids || []).map(String), ...(seen[channelId] || [])])].slice(0, 40);
+      save(); return true;
+    },
     vChannelTab: (id, params) => remember(`vchantab:${id}:${params}`, 15 * 60e3, () => yt.vchannelTab(String(id), String(params))),
     vPlaylist: id => remember(`vpl:${id}`, 15 * 60e3, () => yt.vplaylist(String(id))),
     // The Shorts feed: your account's Shorts (signed in), Shorts from channels you watch, and YouTube's own Shorts results,
@@ -359,6 +374,7 @@
       const s = await videoStream(v.id), old = watchedOf(v.id);
       const w = { v: { ...(old ? old.v : {}), ...v }, at: Date.now(), pos: old ? old.pos : 0, dur: s.duration || (old && old.dur) || v.duration || 0 };
       D.watched = [w, ...D.watched.filter(x => x.v.id !== v.id)].slice(0, 500);
+      if (v.channelId && D.vChanSeen && D.vChanSeen[v.channelId]) D.vChanSeen[v.channelId] = [...new Set([v.id, ...D.vChanSeen[v.channelId]])].slice(0, 40);
       save();
       return { url: s.url, start: s.live ? 0 : resumeAt(old), live: s.live, duration: w.dur, storyboard: s.storyboard || null };
     },

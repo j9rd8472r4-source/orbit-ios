@@ -935,3 +935,9 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .vfeed > *, .ch-body > *, .vh-list > *, .wnext > * { animation: vfadein .28s ease-out; }
 @keyframes vfadein { from { opacity: 0; } }
 .vthumb:has(> .noimg), .vshort-tile:has(> .noimg) { animation: none; }
+
+/* The hold menu (⋯ on a video, or a held picture): a compact list, never more than half the screen */
+.sheet-card.vmenu { max-height: 50%; padding: 6px 0 calc(var(--sab) + 4px); }
+.sheet-card.vmenu .sheet-title { padding: 2px 16px 6px; }
+.sheet-card.vmenu .sheet-title small { font-size: 12px; margin-top: 0; }
+.sheet-card.vmenu .sheet-item { padding: 9px 16px; font-size: 15px; }

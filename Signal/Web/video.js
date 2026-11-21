@@ -60,7 +60,7 @@ function vlist(videos, kind = vcard) {
   const k = reg(videos);
   return videos.map((v, i) => kind(v, `${k}:${i}`)).join('');
 }
-const chanCard = c => `<button class="card round vch" data-go="vchannel" data-arg="${esc(c.id)}">${avatarImg(c.art, c.name)}<span class="ct">${esc(c.name)}</span>${c.subs ? `<span class="cs">${esc(c.subs)}</span>` : ''}</button>`;
+const chanCard = (c, dot) => `<button class="card round vch" data-go="vchannel" data-arg="${esc(c.id)}" data-chdot="${esc(c.id)}">${avatarImg(c.art, c.name)}${dot === true ? '<i class="chdot" aria-label="New videos"></i>' : ''}<span class="ct">${esc(c.name)}</span>${c.subs ? `<span class="cs">${esc(c.subs)}</span>` : ''}</button>`;
 const vActions = (ref, compact = false) => (compact ? [['thumbup', 'Like on YouTube', 'rate'], ['comment', 'Comments', 'comments'], ['bookmark', 'Save on this phone', 'save'], ['more', 'More', 'more']] :
   [['thumbup', 'Like on YouTube', 'rate'], ['thumbdown', 'Dislike on YouTube', 'dislike'], ['share', 'Share', 'share'], ['bookmark', 'Save on this phone', 'save'], ['comment', 'Comments', 'comments'], ['more', 'More', 'more']])
   .map(([glyph, label, act]) => `<button data-vaction="${act}" data-vref="${esc(ref)}" aria-label="${label}">${icon(glyph)}${compact ? '' : `<span>${label === 'Like on YouTube' ? 'Like' : label === 'Dislike on YouTube' ? 'Dislike' : label === 'Save on this phone' ? 'Save' : label}</span>`}</button>`).join('');
@@ -659,8 +659,10 @@ function VSubsScreen(body) {
     const acct = await call('vAccount');
     if (!acct) { body.innerHTML = '<div class="vtop"><b>Subscriptions</b></div><p class="hint">Sign in from You to see your YouTube subscriptions.</p>'; return; }
     const [channels, feed] = await Promise.all([call('subs').catch(() => []), call('vSignedPage', 'FEsubscriptions').catch(() => ({ videos: [] }))]);
+    // like YouTube: a blue dot on a channel whose latest uploads include one you haven't seen yet
+    const dots = new Set(await call('vSubDots', feed.videos || []).catch(() => []));
     body.innerHTML = `<div class="vtop"><b>Subscriptions</b><button data-vrefresh aria-label="Refresh">${icon('refresh')}</button></div>
-      ${channels.length ? `<div class="row-scroll">${channels.map(chanCard).join('')}</div>` : ''}
+      ${channels.length ? `<div class="row-scroll">${channels.map(c => chanCard(c, dots.has(c.id))).join('')}</div>` : ''}
       <div class="vfeed">${vlist(feed.videos) || '<p class="hint">No recent uploads found.</p>'}</div>`;
     $('[data-vrefresh]', body).onclick = draw;
   });
@@ -968,6 +970,8 @@ function VChannelScreen(id) {
   return (body, setTitle) => load(body, async () => {
     const [c, subs] = await Promise.all([call('vChannel', id), call('subs').catch(() => [])]);
     setTitle(c.name);
+    call('vSeenChannel', id, (c.videos || []).map(v => v.id)).catch(() => {});
+    document.querySelectorAll(`[data-chdot="${CSS.escape(id)}"] .chdot`).forEach(d => d.remove());
     const subbed = subs.some(s => s.id === id);
     const known = ['Home', 'Videos', 'Shorts', 'Live', 'Playlists', 'Posts'];
     const tabs = ((c.tabs || []).length ? c.tabs.map(t => t.title) : ['Videos', 'Playlists', 'Posts']).filter((t, i, l) => known.includes(t) && l.indexOf(t) === i && !(t === 'Shorts' && vNoShorts));
@@ -1111,7 +1115,7 @@ function videoMenu(ref) {
     ...(v.pos != null || v.at ? [['Remove from history', 'forget', 'danger']] : []),
     ['Open in YouTube', 'yt'], ['Report', 'report']];
   buzz('medium');
-  sheet(`<div class="sheet-head">${img(v.art)}<span><b>${vtitle(v)}</b><small>${esc(v.channel)}</small></span></div>`, items, async act => {
+  sheet(`<div class="sheet-title">${vtitle(v)}${v.channel ? `<small>${esc(v.channel)}</small>` : ''}</div>`, items, async act => {
     const card = document.querySelector(`[data-video="${ref}"], [data-vshort="${ref}"]`);
     // nothing playing: "play next / last" just plays it
     if ((act === 'next' || act === 'last') && !(VS && !VS.short)) return playVideo(v);
@@ -1131,22 +1135,29 @@ function videoMenu(ref) {
     if (act === 'forget') { if (card) card.remove(); call('vRemoveHistory', v.id).catch(() => {}); call('vHomeRefresh', true).catch(() => {}); }
     if (act === 'yt' || act === 'report') send('open', { url: `https://www.youtube.com/watch?v=${v.id}` });   // reporting is done on YouTube
     return null;
-  });
+  }, 'vmenu');
 }
 
 // Hold a video's picture (feeds, rows, Shorts tiles): its menu pops up, like YouTube. The tap that ends the hold is eaten.
-let pressTimer = 0, pressAt = null, pressed = false;
+let pressTimer = 0, pressAt = null, pressed = 0, liftedAt = 0;   // pressed: a menu opened from a hold; liftedAt: when its finger came up
 document.addEventListener('touchstart', e => {
   const el = e.target.closest && e.target.closest('[data-video], [data-vshort]');
-  pressed = false;
+  pressed = 0; liftedAt = 0;
   if (!el || e.target.closest('button:not([data-video]):not([data-vshort])') || el.closest('.vshorts-view')) return;
   pressAt = { x: e.touches[0].clientX, y: e.touches[0].clientY };
   clearTimeout(pressTimer);
-  pressTimer = setTimeout(() => { pressed = true; videoMenu(el.dataset.video || el.dataset.vshort); }, 480);
+  pressTimer = setTimeout(() => { pressed = 1; videoMenu(el.dataset.video || el.dataset.vshort); }, 480);
 }, { passive: true });
 document.addEventListener('touchmove', e => { if (pressAt && Math.hypot(e.touches[0].clientX - pressAt.x, e.touches[0].clientY - pressAt.y) > 10) clearTimeout(pressTimer); }, { passive: true });
-document.addEventListener('touchend', () => { clearTimeout(pressTimer); pressAt = null; }, { passive: true });
-document.addEventListener('click', e => { if (pressed) { pressed = false; e.stopPropagation(); e.preventDefault(); } }, true);
+document.addEventListener('touchend', () => { clearTimeout(pressTimer); pressAt = null; if (pressed) liftedAt = Date.now(); }, { passive: true });
+// Only the click that lifting the finger makes is swallowed, and only within a moment of the menu opening. Anything later
+// (the next tap on the dimmed page, a tap on the menu) goes straight through.
+document.addEventListener('click', e => {
+  if (!pressed) return;
+  const release = liftedAt && Date.now() - liftedAt < 400;   // the click lifting the finger makes comes right after
+  pressed = 0;
+  if (release) { e.stopPropagation(); e.preventDefault(); }
+}, true);
 document.addEventListener('contextmenu', e => { if (e.target.closest && e.target.closest('[data-video], [data-vshort]')) e.preventDefault(); });
 
 // ---------------------------------------------------------------- feed previews
