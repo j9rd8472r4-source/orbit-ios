@@ -97,6 +97,8 @@ targets:
       path: Config/Signal-Info.plist
       properties:
         CFBundleDisplayName: Signal
+        CFBundleShortVersionString: "1.2"
+        CFBundleVersion: "7"
         UIBackgroundModes: [audio]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]

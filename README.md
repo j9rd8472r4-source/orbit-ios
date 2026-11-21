@@ -29,7 +29,7 @@ Signal is now the shared app for the user and their mum. Its bottom navigation i
 
 Signal versions are numbered from `1.0`. The workflow names its IPA `Signal-1.0.ipa` and artifact `Signal-1.0-ipa`; increment both the app version in `project.yml` and the workflow filename for the next release. The bundle ID remains `app.signal.videos` so Sideloadly can replace the installed copy.
 
-Current published release: `Signal-1.1.ipa`. Version 1.2 is prepared for its next cloud build as `Signal-1.2.ipa` (`Signal-1.2-ipa` artifact), with layout changes based on the supplied YouTube iOS screenshots. The bundle ID stays the same for a sideload update.
+Current release: `Signal-1.2.ipa` (`Signal-1.2-ipa` artifact), with layout changes based on the supplied YouTube iOS screenshots. The bundle ID stays the same for a sideload update.
 
 The shared video app in the styled look: Orbit's video screens (`Signal/Web`, made by `sync-web.js`, which adds `mode.js`), target **Signal**, bundle id `app.signal.videos`. The native account handler is built only with the `SIGNAL` switch. Cookies are used for signed-in browsing and subscriptions; streams remain anonymous. Icon: `node Videos/make-icon.js signal`. Artifact **Signal-ipa**.
 
