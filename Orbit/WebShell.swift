@@ -105,7 +105,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             video.play(info, url: url, start: (body["start"] as? NSNumber)?.doubleValue ?? 0, live: body["live"] as? Bool ?? false)
         case "shuffle": player.toggleShuffle()
         case "repeat": player.cycleRepeat()
-        case "googleSignIn": Task { @MainActor in GoogleSignIn.start() }   // TEST (GoogleSignIn.swift)
+        #if SIGNAL
+        case "googleSignIn": Task { @MainActor in GoogleSignIn.start() }   // Signal-only test
+        #endif
         case "open":
             if let s = body["url"] as? String, let u = URL(string: s), u.scheme == "https" { UIApplication.shared.open(u) }
         default: break

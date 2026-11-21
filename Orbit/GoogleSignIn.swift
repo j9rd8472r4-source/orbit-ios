@@ -1,10 +1,11 @@
+#if SIGNAL
 import SwiftUI
 import WebKit
 import CryptoKit
 
 // TEST: sign in to YouTube with your own Google account (Library › YouTube sign-in). Proves the one risky step before any
 // signed-in feature is built: will Google's sign-in page work inside the app?
-// - Google refuses app web views mostly by their user agent (it lacks Safari's "Version/x Safari/y"), so this one adds it.
+// - Uses WebKit's normal user agent. Google may reject embedded sign-in; this test reports that result.
 // - Cookies stay in WebKit's own store (WKWebsiteDataStore.default), NOT in the relay's URLSession storage, so streaming
 //   and every existing YouTube Music request stay anonymous. Only `check()` sends them, by hand.
 // - Signed-in YouTube requests = the cookies + "Authorization: SAPISIDHASH <time>_<sha1(time SAPISID origin)>", as
@@ -102,8 +103,6 @@ private struct SignInWeb: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
-        let v = ProcessInfo.processInfo.operatingSystemVersion
-        config.applicationNameForUserAgent = "Version/\(v.majorVersion).\(v.minorVersion) Mobile/15E148 Safari/604.1"
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
         web.load(URLRequest(url: URL(string: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F")!))
@@ -127,3 +126,5 @@ private struct SignInWeb: UIViewRepresentable {
         }
     }
 }
+
+#endif

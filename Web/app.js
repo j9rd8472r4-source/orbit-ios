@@ -458,14 +458,11 @@ const pcPanel = st => (st.linked
      <div class="pc-btns"><button class="btn" data-sync>Sync now</button><button class="btn danger" data-unlink>Unlink</button></div>`
   : `<div class="pc"><span>Your PC</span><code>not linked</code></div>
      <p class="hint pc-note">Optional. Link Orbit on your PC to share likes, playlists and stats. Everything else works without it.</p>
-     <button class="btn wide" data-link>Link a PC</button>`)
-  // TEST: Google sign-in inside the iPhone app (ios/Orbit/GoogleSignIn.swift); the laptop preview has no app to ask
-  + (NATIVE ? `<p class="hint pc-note">Test: sign in to YouTube with your Google account.</p><button class="btn wide" data-yt>YouTube sign-in (test)</button>` : '');
+     <button class="btn wide" data-link>Link a PC</button>`);
 function pcActions(body, redraw) {
   const on = (sel, fn) => { const b = $(sel, body); if (b) b.onclick = fn; };
   on('[data-sync]', async () => { toast('Syncing…'); const st = await call('syncNow').catch(e => ({ error: e.message })); toast(st.error ? st.error : 'Synced'); refreshLibrary(); redraw(); });
   on('[data-unlink]', async () => { if (await confirmBox('Unlink this PC?', 'Everything stays on this phone and on the PC. They just stop syncing.', 'Unlink')) { await call('unlinkPc'); redraw(); } });
-  on('[data-yt]', () => send('googleSignIn'));
   on('[data-link]', async () => {
     const host = await ask('PC address (Orbit on the PC: Settings › iPhone)', ''); if (!host) return;
     const code = await ask('Pairing code', ''); if (!code) return;
@@ -778,7 +775,7 @@ document.addEventListener('touchend', e => {
 }, { passive: true });
 
 // ---------------------------------------------------------------- start
-(function start() {
+function start() {
   if (PREVIEW) {
     document.documentElement.classList.add('preview');
     document.documentElement.style.setProperty('--sat', `${+params.get('sat') || 59}px`);
@@ -795,4 +792,8 @@ document.addEventListener('touchend', e => {
   }
   refreshLibrary();
   if (NATIVE) send('ready');
-})();
+}
+// video.js is loaded after this file. Signal opens the Video screen immediately, so
+// wait until all deferred page scripts have defined their screens before navigating.
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
+else start();

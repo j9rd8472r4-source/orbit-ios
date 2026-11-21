@@ -69,6 +69,7 @@ async function refreshBars() {
 function VideoScreen(body) {
   body.innerHTML = `<div class="head"><div><small class="kicker">No ads · PiP · background</small><h1 class="big">Video</h1></div>
       <div class="head-btns"><button class="icon-btn" data-go="vhistory" aria-label="History">${icon('clock')}</button><button class="icon-btn" data-vrefresh aria-label="Refresh">${icon('refresh')}</button></div></div>
+    ${NATIVE && window.VIDEO_ONLY ? '<button class="btn" data-yt-signin>YouTube sign-in (test)</button>' : ''}
     <form class="searchbox" autocomplete="off">${icon('search')}<input type="search" placeholder="Search YouTube" enterkeyhint="search" autocorrect="off" autocapitalize="off" spellcheck="false"></form>
     <div class="sugg chips wrap"></div><div class="vfeed"></div>`;
   const input = $('input', body), sugg = $('.sugg', body), out = $('.vfeed', body);
@@ -85,6 +86,7 @@ function VideoScreen(body) {
     }, 200);
   };
   body.addEventListener('click', e => {
+    if (e.target.closest('[data-yt-signin]')) { send('googleSignIn'); return; }
     const x = e.target.closest('[data-xq]'); if (x) { call('removeVSearch', x.dataset.xq).catch(() => {}); x.closest('.rc').remove(); return; }
     const q = e.target.closest('[data-q]'); if (q) search(q.dataset.q);
     if (e.target.closest('[data-vrefresh]')) refresh(true);
