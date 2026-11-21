@@ -2,7 +2,7 @@
 // "Videos": the simple app (for someone who just wants YouTube as they know it, no account). Layout close to the YouTube
 // app: a feed of big video cards, search with suggestions, a watch page with Up next, channels, subscriptions, history.
 // Autoplay is always on, so it keeps playing the next suggestion like the YouTube app does.
-// Same backend as Orbit's Video tab (../phone/local.js and yt.js, copied in by ios/sync-web.js); videos play in the
+// Same backend as the Video tab in the main app (../phone/local.js and yt.js, copied in by ios/sync-web.js); videos play in the
 // iPhone/iPad app natively (ios/Orbit/VideoPlayer.swift: picture in picture, screen off, lock screen).
 
 const NATIVE = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.orbit);

@@ -9,7 +9,7 @@ final class Backend {
     // The answer comes back as JSON text ({"v": ...}): a script that returns nothing can crash WebKit's own conversion.
     @MainActor
     func call(_ name: String, _ args: [Any] = []) async throws -> Any? {
-        guard let web else { throw BackendError.message("Orbit is still starting.") }
+        guard let web else { throw BackendError.message("Still starting. Try again in a moment.") }
         let text: Any = try await withCheckedThrowingContinuation { done in
             web.callAsyncJavaScript("return JSON.stringify({ v: await window.orbitLocal.call(name, args) })",
                                     arguments: ["name": name, "args": args], in: nil, in: .page) { result in

@@ -21,7 +21,7 @@ After the first code it reconnects by itself: the phone remembers all the PC's a
 
 ## The Videos app (second app)
 
-A simple, YouTube-style video app (videos only, iPhone and iPad), built from the same Swift code with the `VIDEOS` switch (`project.yml` target **Videos**, bundle id `app.orbit.videos`). Screens: `Videos/Web` (copied from `orbit-app/phone-videos/` plus `phone/yt.js` and `phone/local.js` by `sync-web.js`). Icon: `Videos/make-icon.js`. The cloud build makes **Videos.ipa** (artifact **Videos-ipa**) next to Orbit.ipa.
+A simple, YouTube-style video app (videos only, iPhone and iPad), built from the same Swift code with the `VIDEOS` switch (`project.yml` target **Videos**, bundle id `app.videos.simple`). Screens: `Videos/Web` (copied from `orbit-app/phone-videos/` plus `phone/yt.js` and `phone/local.js` by `sync-web.js`). Icon: `Videos/make-icon.js`. The cloud build makes **Videos.ipa** (artifact **Videos-ipa**) next to Orbit.ipa.
 
 ## Build and install
 
