@@ -254,7 +254,14 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         case .fullScreen: setFullScreen(!view.isFull)
         case .minimise:
             if view.isFull, pageKnowsLayout { setFullScreen(false) }
-            else if pageKnowsLayout { report("minimise") }
+            else if pageKnowsLayout {
+                // Commit at once: from wherever it is now (mid-drag included) it springs straight into the mini player;
+                // the page follows. Nothing can pull it back up to the top first.
+                mode = .mini
+                rect = miniRect()
+                layout(animated: true)
+                report("minimise")
+            }
             else { close() }
         case .expand: report("expand")
         case .close: close()
@@ -697,8 +704,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             switch style {
             case .inline:
                 if t.y > 0, target.width > 0, progress() > 0.18 || v.y > 600 {
-                    onAction?(.minimise)   // the page moves on while the video settles into the corner
-                    spring({ self.frame = target }, nil)
+                    onAction?(.minimise)   // the player springs into the mini position from right here; the page follows
                 } else if t.y < -45 || v.y < -700 {
                     reset(); onAction?(.fullScreen)
                 } else {
