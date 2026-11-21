@@ -59,6 +59,12 @@ final class Server: ObservableObject {
         Task { try? await run(name, args) }
     }
 
+    // The phone screens (orbit-app/phone/ on the PC). The code goes in the fragment, which never leaves the phone.
+    var appURL: URL? {
+        guard isPaired else { return nil }
+        return URL(string: "http://\(host)/app/?native=1#code=\(code)")
+    }
+
     // AVPlayer can't send headers, so the code rides in the query string (LAN or Tailscale only).
     func streamURL(_ path: String) -> URL? {
         URL(string: "http://\(host)\(path)?code=\(code)")

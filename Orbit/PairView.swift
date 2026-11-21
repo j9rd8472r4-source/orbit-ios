@@ -1,5 +1,21 @@
 import SwiftUI
 
+// The red slab button from the desktop.
+struct OrbitButton: ButtonStyle {
+    var primary = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 14, weight: .heavy))
+            .textCase(.uppercase)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 13)
+            .foregroundColor(primary ? .black : Color.orbitText)
+            .background(primary ? Color.orbitAccent : Color.orbitPanel2)
+            .opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
 // First run: connect to Orbit on the PC (desktop Settings > iPhone shows the addresses and the code).
 struct PairView: View {
     @EnvironmentObject var server: Server

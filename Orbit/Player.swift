@@ -90,10 +90,20 @@ final class Player: ObservableObject {
         load()
     }
 
-    func removeUpcoming(at offsets: IndexSet) {
-        guard let i = index else { return }
-        let absolute = offsets.map { $0 + i + 1 }.filter { queue.indices.contains($0) }
-        for k in absolute.sorted(by: >) { queue.remove(at: k) }
+    // Removes a song that hasn't played yet (an index after the current one).
+    func remove(at i: Int) {
+        guard let current = index, i > current, queue.indices.contains(i) else { return }
+        queue.remove(at: i)
+    }
+
+    // Disconnecting from the PC: nothing can play any more.
+    func stop() {
+        finishHistory()
+        av.pause()
+        av.replaceCurrentItem(with: nil)
+        queue = []
+        index = nil
+        updateNowPlaying()
     }
 
     // A song plus similar songs from YouTube Music.
