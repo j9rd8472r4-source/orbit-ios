@@ -329,6 +329,7 @@
     vChannelSorted: (id, token) => remember(`vchansort:${token}`, 15 * 60e3, () => yt.vchannelSorted(String(id), String(token))),
     vChannelPlaylists: id => remember(`vchanpl:${id}`, 15 * 60e3, () => yt.vchannelPlaylists(String(id))),
     vChannelPosts: id => remember(`vchanpo:${id}`, 15 * 60e3, () => yt.vchannelPosts(String(id))),
+    vChannelTab: (id, params) => remember(`vchantab:${id}:${params}`, 15 * 60e3, () => yt.vchannelTab(String(id), String(params))),
     vPlaylist: id => remember(`vpl:${id}`, 15 * 60e3, () => yt.vplaylist(String(id))),
     // The Shorts feed: your account's Shorts (signed in), Shorts from channels you watch, and YouTube's own Shorts results,
     // mixed; then more of YouTube's with `token`. Works without an account.

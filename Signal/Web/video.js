@@ -940,29 +940,51 @@ async function toggleSub(ch, btn) {
   call('vHomeRefresh', true).then(() => videoHomeRedraw && videoHomeRedraw()).catch(() => {});
 }
 
-// A channel, laid out like YouTube's: banner, avatar with name, handle, subscribers and videos, the about line, a
-// full-width Subscribe, then Videos (Latest / Popular / Oldest), Playlists and Posts.
+// A channel, laid out like YouTube's: banner, avatar and name (✓ when verified), handle, subscribers · videos, the about
+// line and the links line (both open About with the links), Subscribe, then the tabs the channel really has (Home,
+// Videos, Shorts, Live, Playlists, Posts; Shorts hidden with Hide Shorts). It opens on Home: the channel's own shelves.
 function VChannelScreen(id) {
   return (body, setTitle) => load(body, async () => {
     const [c, subs] = await Promise.all([call('vChannel', id), call('subs').catch(() => [])]);
     setTitle(c.name);
     const subbed = subs.some(s => s.id === id);
+    const known = ['Home', 'Videos', 'Shorts', 'Live', 'Playlists', 'Posts'];
+    const tabs = ((c.tabs || []).length ? c.tabs.map(t => t.title) : ['Videos', 'Playlists', 'Posts']).filter((t, i, l) => known.includes(t) && l.indexOf(t) === i && !(t === 'Shorts' && vNoShorts));
+    if (!tabs.includes('Videos')) tabs.splice(tabs.includes('Home') ? 1 : 0, 0, 'Videos');
+    const paramsOf = t => ((c.tabs || []).find(x => x.title === t) || {}).params;
+    const first = tabs.includes('Home') ? 'Home' : 'Videos';
     body.innerHTML = `<div class="ch">${safeImg(c.banner) ? `<div class="ch-banner" style="background-image:url('${esc(safeImg(c.banner))}')"></div>` : ''}
-      <div class="ch-head">${avatarImg(c.art, c.name)}<div><h1>${esc(c.name)}</h1><p>${esc(c.handle)}</p><p>${esc([c.subs, c.count].filter(Boolean).join(' · '))}</p></div></div>
+      <div class="ch-head">${avatarImg(c.art, c.name)}<div><h1>${esc(c.name)}${c.verified ? `<span class="ch-ok" aria-label="Verified">${icon('check')}</span>` : ''}</h1><p>${esc(c.handle)}</p><p>${esc([c.subs, c.count].filter(Boolean).join(' · '))}</p></div></div>
       ${c.about ? `<button class="ch-about" data-chabout>${esc(c.about.split('\n')[0])} <b>...more</b></button>` : ''}
+      ${c.linksText ? `<button class="ch-links" data-chabout>${icon('link')}<b>${esc(c.linksText)}</b></button>` : ''}
       <button class="ch-sub ${subbed ? 'on' : ''}" data-vsub>${subbed ? 'Subscribed' : 'Subscribe'}</button>
-      <div class="ch-tabs">${['Videos', 'Playlists', 'Posts'].map((t, i) => `<button class="${i ? '' : 'on'}" data-chtab="${t}">${t}</button>`).join('')}</div>
+      <div class="ch-tabs">${tabs.map(t => `<button class="${t === first ? 'on' : ''}" data-chtab="${t}">${t}</button>`).join('')}</div>
       <div class="ch-body"></div></div>`;
     const out = $('.ch-body', body);
-    const videos = async (order = 'Latest') => {
-      out.innerHTML = `<div class="ch-sorts">${['Latest', 'Popular', 'Oldest'].filter(s => s === 'Latest' || c.sorts[s]).map(s => `<button class="${s === order ? 'on' : ''}" data-chsort="${s}">${s}</button>`).join('')}</div><div class="ch-list">${skeleton()}</div>`;
+    // a list with Latest / Popular / Oldest (Videos, Live): the first order comes with the tab, the others by token
+    let sortCtx = null;
+    const listTab = async (latest, sorts, order = 'Latest', what = 'videos') => {
+      sortCtx = { latest, sorts, what };
+      out.innerHTML = `<div class="ch-sorts">${['Latest', 'Popular', 'Oldest'].filter(s => s === 'Latest' || sorts[s]).map(s => `<button class="${s === order ? 'on' : ''}" data-chsort="${s}">${s}</button>`).join('')}</div><div class="ch-list">${skeleton()}</div>`;
       try {
-        const list = order === 'Latest' ? c.videos : await call('vChannelSorted', id, c.sorts[order]);
-        vrowOwn = true; $('.ch-list', out).innerHTML = vlist(list, vrow) || '<p class="hint">No videos.</p>'; vrowOwn = false;
+        const list = order === 'Latest' ? latest : await call('vChannelSorted', id, sorts[order]);
+        vrowOwn = true; $('.ch-list', out).innerHTML = vlist(list, vrow) || `<p class="hint">No ${what}.</p>`; vrowOwn = false;
       } catch (e) { $('.ch-list', out).innerHTML = `<p class="hint">${esc(e.message)}</p>`; }
     };
-    const tabs = {
-      Videos: () => videos(),
+    const shelfRow = (title, html) => `<section class="ch-shelf"><h2 class="sh">${esc(title)}</h2><div class="row-scroll">${html}</div></section>`;
+    const render = {
+      Home: async () => {
+        const r = await call('vChannelTab', id, paramsOf('Home'));
+        const parts = r.shelves.map(s => (s.videos.length ? shelfRow(s.title, vlist(s.videos.slice(0, 12).map(v => ({ ...v, channel: v.channel || c.name })), vsmall)) : shelfRow(s.title, s.channels.map(chanCard).join(''))));
+        if (!vNoShorts) r.shortShelves.forEach(s => parts.splice(Math.min(1, parts.length), 0, shortsRail(s.shorts, 'ch-rail')));
+        out.innerHTML = parts.join('') || '<p class="hint">Nothing on this channel’s Home yet.</p>';
+      },
+      Videos: () => listTab(c.videos, c.sorts || {}),
+      Shorts: async () => {
+        const r = await call('vChannelTab', id, paramsOf('Shorts'));
+        out.innerHTML = r.shorts.length ? `<div class="ch-shorts">${vlist(r.shorts, (v, ref) => `<button class="vshort-tile" data-vshort="${ref}" data-vid="${esc(v.id)}">${img(v.art)}<span>${vtitle(v)}</span>${v.views ? `<em>${esc(v.views)}</em>` : ''}</button>`)}</div>` : '<p class="hint">No Shorts.</p>';
+      },
+      Live: async () => { const r = await call('vChannelTab', id, paramsOf('Live')); return listTab(r.videos, r.sorts, 'Latest', 'streams'); },
       Playlists: async () => {
         const list = await call('vChannelPlaylists', id);
         out.innerHTML = list.length ? list.map(p => `<button class="ch-playlist" data-go="vplist" data-arg="${esc(p.id)}"><span class="ch-pl-art">${img(p.art)}<em>${icon('queue')}${esc((p.count || '').replace(/\s*videos?$/i, ''))}</em></span>
@@ -976,21 +998,26 @@ function VChannelScreen(id) {
           ${p.video ? vrow(p.video, `${k}:${vids.indexOf(p.video)}`) : ''}<span class="vcomment-foot">${icon('thumbup')}${esc(p.likes)}</span></article>`).join('') : '<p class="hint">No posts.</p>';
       },
     };
+    const showTab = async t => {
+      out.innerHTML = skeleton();
+      try { await render[t](); } catch (err) { out.innerHTML = `<p class="hint">${esc(err.message)}</p>`; }
+    };
     body.onclick = async e => {
       const t = e.target.closest('[data-chtab]');
-      if (t) {
-        body.querySelectorAll('[data-chtab]').forEach(b => b.classList.toggle('on', b === t));
-        out.innerHTML = skeleton();
-        try { await tabs[t.dataset.chtab](); } catch (err) { out.innerHTML = `<p class="hint">${esc(err.message)}</p>`; }
-        return;
+      if (t) { body.querySelectorAll('[data-chtab]').forEach(b => b.classList.toggle('on', b === t)); t.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); return showTab(t.dataset.chtab); }
+      const s = e.target.closest('[data-chsort]'); if (s && sortCtx) return listTab(sortCtx.latest, sortCtx.sorts, s.dataset.chsort, sortCtx.what);
+      if (e.target.closest('[data-chabout]')) {
+        openPanel(esc(c.name), `${c.about ? `<p class="vdesc-text">${linkify(c.about)}</p>` : ''}
+          ${(c.links || []).length ? `<h3 class="sh">Links</h3>${c.links.map(u => `<button class="vlink" data-vopen="${esc(u)}">${icon('link')}<span>${esc(u.replace(/^https:\/\/(www\.)?/, ''))}</span></button>`).join('')}` : ''}
+          <p class="hint">${esc([c.handle, c.subs, c.count].filter(Boolean).join(' · '))}</p>`);
+        return null;
       }
-      const s = e.target.closest('[data-chsort]'); if (s) return videos(s.dataset.chsort);
-      if (e.target.closest('[data-chabout]')) { openPanel(esc(c.name), `<p class="vdesc-text">${linkify(c.about)}</p><p class="hint">${esc([c.handle, c.subs, c.count].filter(Boolean).join(' · '))}</p>`); return; }
       const sub = e.target.closest('[data-vsub]');
       if (sub) { await toggleSub({ id, name: c.name, art: c.art }, sub); sub.classList.toggle('on', sub.textContent === 'Subscribed'); }
       const o = e.target.closest('[data-vopen]'); if (o) send('open', { url: o.dataset.vopen });
+      return null;
     };
-    videos();
+    showTab(first);
   });
 }
 

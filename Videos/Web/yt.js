@@ -432,7 +432,28 @@
         // Latest / Popular / Oldest: each chip carries the token for its order
         const sorts = Object.fromEntries(all(j, 'chipViewModel').map(c => [c.text, (all(c, 'continuationCommand')[0] || {}).token]).filter(([t, tok]) => /^(Latest|Popular|Oldest)$/.test(t) && tok));
         const about = ((all(h, 'descriptionPreviewViewModel')[0] || {}).description || {}).content || '';
-        return { id, name, art: avatar(h.image), banner: banner && /^https:/.test(banner.url) ? banner.url : null, handle: parts.find(t => t.startsWith('@')) || '', subs: parts.find(t => /subscriber/.test(t)) || '', count: parts.find(t => /videos?$/.test(t)) || '', about: about.slice(0, 1000), videos, sorts };
+        // every tab the channel has (Home, Videos, Shorts, Live, Playlists, Posts …), each with its own browse params
+        const tabs = all(j, 'tabRenderer').map(t => ({ title: t.title, params: decodeURIComponent(((t.endpoint || {}).browseEndpoint || {}).params || '') })).filter(t => t.title && t.params);
+        // the links line ("Twitch and 3 more links"): its text, and the real addresses behind YouTube's redirects (https only)
+        const attr = all(h, 'attributionViewModel')[0];
+        const links = attr ? [...new Set(all(attr, 'url').filter(u => typeof u === 'string').map(u => { try { const x = new URL(u, 'https://www.youtube.com'); return x.searchParams.get('q') || x.href; } catch { return ''; } }).filter(u => /^https:\/\//.test(u)))].slice(0, 10) : [];
+        return { id, name, art: avatar(h.image), banner: banner && /^https:/.test(banner.url) ? banner.url : null, handle: parts.find(t => t.startsWith('@')) || '', subs: parts.find(t => /subscriber/.test(t)) || '', count: parts.find(t => /videos?$/.test(t)) || '', about: about.slice(0, 1000), videos, sorts,
+          tabs, verified: /CHECK_CIRCLE|VERIFIED/.test(JSON.stringify(h.title || {})),
+          linksText: attr ? `${((attr.text || {}).content || '').trim()} ${((attr.suffix || {}).content || '').trim()}`.trim() : '', links };
+      },
+      // Any other channel tab by its params (vchannel's tabs): Home's shelves (videos, Shorts, recommended channels),
+      // Shorts, Live (with Latest / Popular / Oldest), … Videos and Shorts come back in the usual shapes.
+      async vchannelTab(id, params) {
+        if (!CHANNEL_ID.test(id) || !/^[\w%=-]{4,200}$/.test(String(params))) throw new Error('bad channel tab');
+        const j = await vapi('browse', { browseId: id, params: String(params) });
+        const sorts = Object.fromEntries(all(j, 'chipViewModel').map(c => [c.text, (all(c, 'continuationCommand')[0] || {}).token]).filter(([t, tok]) => /^(Latest|Popular|Oldest)$/.test(t) && tok));
+        const shelves = all(j, 'shelfRenderer').map(s => ({
+          title: text(s.title),
+          videos: uniq(videosIn(s)),
+          channels: all(s, 'gridChannelRenderer').map(c => ({ id: c.channelId, name: text(c.title), art: avatar(c.thumbnail), subs: text(c.subscriberCountText) || text(c.videoCountText) })).filter(c => CHANNEL_ID.test(c.id || '')),
+        })).filter(s => s.title && (s.videos.length || s.channels.length));
+        const shortShelves = all(j, 'reelShelfRenderer').map(s => ({ title: text(s.title) || 'Shorts', shorts: shortsIn(s) })).filter(s => s.shorts.length);
+        return { videos: uniq(videosIn(j)).map(v => ({ ...v, channelId: v.channelId || id })), shorts: shortsIn(j), shelves, shortShelves, sorts };
       },
       // A channel's videos in another order (a token from vchannel's sorts).
       async vchannelSorted(id, token) {

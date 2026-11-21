@@ -871,3 +871,21 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .vhead { position: sticky; top: 0; z-index: 4; padding-top: calc(var(--sat) + 4px); background: var(--bg); transition: transform .24s cubic-bezier(.2, .8, .2, 1); }
 .vhead.away { transform: translateY(calc(-100% + var(--sat))); }
 .vh-search { margin: 4px 16px 8px; } .vh-kinds { padding: 0 16px 6px; }
+
+/* ---- Channel revamp (Signal 1.27): YouTube's channel layout in Signal's look */
+.ch-ok { display: inline-grid; vertical-align: middle; margin-left: 8px; color: var(--sub); }
+.ch-ok svg { width: 20px; height: 20px; }
+.ch-links { display: flex; align-items: center; gap: 7px; width: 100%; padding: 6px 14px 2px; text-align: left; font-size: 13.5px; }
+.ch-links svg { width: 17px; height: 17px; flex: none; color: var(--sub); }
+.ch-links b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ch-tabs { overflow-x: auto; scrollbar-width: none; gap: 26px; }
+.ch-tabs button { flex: none; }
+.ch-shelf { padding: 4px 0 6px; }
+.ch-shelf .sh { padding: 0 14px; }
+.ch-shelf .vsmall { width: 200px; }
+.ch-rail { margin: 8px 0 14px; }
+.ch-shorts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 2px 0; }
+.ch-shorts .vshort-tile { flex: none; width: auto; height: auto; aspect-ratio: 9 / 16; clip-path: none; }
+.ch-shorts .vshort-tile span { -webkit-line-clamp: 2; padding-bottom: 24px; }
+.ch-shorts .vshort-tile em { position: absolute; left: 7px; bottom: 6px; color: #fff; font: 700 11.5px var(--sys); font-style: normal; text-shadow: 0 1px 2px #000; }
+#vpanel .vlink { padding: 10px 0; }
