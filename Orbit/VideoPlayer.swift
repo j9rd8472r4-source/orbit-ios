@@ -91,6 +91,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         pendingStart = live ? 0 : start
         view.setTitle(info.title, channel: info.channel)
         let item = AVPlayerItem(url: url)
+        loadCaptionOptions(item)
         if let old = endObserver { NotificationCenter.default.removeObserver(old) }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             guard let self else { return }
@@ -257,52 +258,84 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         presentOnTop(a)
     }
 
-    private func settings() {
-        let a = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-        a.addAction(UIAlertAction(title: "Playback speed: \(speed == 1 ? "Normal" : "\(speed)×")", style: .default) { [weak self] _ in self?.speedMenu() })
-        a.addAction(UIAlertAction(title: "Quality: \(qualityName)", style: .default) { [weak self] _ in self?.qualityMenu() })
-        if let pip, pip.isPictureInPicturePossible {
-            a.addAction(UIAlertAction(title: "Picture in picture", style: .default) { _ in pip.startPictureInPicture() })
-        }
-        a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        show(a)
-    }
+    // MARK: - Menus, laid out like YouTube's: a dark card that rises from the bottom, rows with their value on the right
 
-    private func speedMenu() {
-        let a = UIAlertController(title: "Playback speed", message: nil, preferredStyle: .actionSheet)
-        for s: Float in [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] {
-            a.addAction(UIAlertAction(title: (s == 1 ? "Normal" : "\(s)×") + (s == speed ? "  ✓" : ""), style: .default) { [weak self] _ in
-                guard let self else { return }
-                self.speed = s
-                self.av.defaultRate = s
-                if self.playing { self.av.rate = s }
-            })
-        }
-        a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        show(a)
-    }
-
-    // HLS picks the quality itself (Auto); a cap keeps it at or under the one you choose.
+    var quality = CGSize.zero
     private static let qualities: [(String, CGSize)] = [("Auto", .zero), ("1080p", CGSize(width: 1920, height: 1080)), ("720p", CGSize(width: 1280, height: 720)), ("480p", CGSize(width: 854, height: 480)), ("360p", CGSize(width: 640, height: 360))]
-    private var quality = CGSize.zero
     private var qualityName: String { Self.qualities.first { $0.1 == quality }?.0 ?? "Auto" }
 
-    private func qualityMenu() {
-        let a = UIAlertController(title: "Quality", message: nil, preferredStyle: .actionSheet)
-        for (name, size) in Self.qualities {
-            a.addAction(UIAlertAction(title: name + (size == quality ? "  ✓" : ""), style: .default) { [weak self] _ in
-                self?.quality = size
-                self?.av.currentItem?.preferredMaximumResolution = size
-            })
+    // The gear (and "More" under the video): Quality, Playback speed, Captions, Autoplay, Picture in picture.
+    private func settings() {
+        var rows: [PlayerMenu.Row] = [
+            PlayerMenu.Row(title: "Quality", value: qualityName, submenu: true) { [weak self] in self?.qualityMenu() },
+            PlayerMenu.Row(title: "Playback speed", value: speed == 1 ? "Normal" : "\(speed)×", submenu: true) { [weak self] in self?.speedMenu() },
+        ]
+        if !captionOptions.isEmpty {
+            rows.append(PlayerMenu.Row(title: "Captions", value: captionName, submenu: true) { [weak self] in self?.captionMenu() })
         }
-        a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        show(a)
+        rows.append(PlayerMenu.Row(title: "Autoplay", value: autoplay ? "On" : "Off") { [weak self] in
+            guard let self else { return }
+            self.autoplay = !self.autoplay
+            self.report("autoplay", extra: ["on": self.autoplay])
+        })
+        if let pip, pip.isPictureInPicturePossible {
+            rows.append(PlayerMenu.Row(title: "Picture in picture") { pip.startPictureInPicture() })
+        }
+        PlayerMenu.present(rows: rows)
     }
 
-    private func show(_ a: UIAlertController) {
-        a.popoverPresentationController?.sourceView = view
-        a.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.maxX - 40, y: 10, width: 30, height: 30)
-        presentOnTop(a)
+    // Speed: the value, a slider with − and +, and the usual speeds as chips.
+    private func speedMenu() {
+        PlayerMenu.present(rows: [], header: SpeedControl(speed) { [weak self] s in self?.setSpeed(s) })
+    }
+
+    private func setSpeed(_ s: Float) {
+        speed = s
+        av.defaultRate = s
+        if playing { av.rate = s }
+    }
+
+    private func qualityMenu() {
+        PlayerMenu.present(rows: Self.qualities.map { name, size in
+            PlayerMenu.Row(title: name, checked: size == quality) { [weak self] in
+                self?.quality = size
+                self?.av.currentItem?.preferredMaximumResolution = size
+            }
+        })
+    }
+
+    // Captions: the video's own subtitle tracks (in the HLS stream); Off is first.
+    private var captionOptions: [AVMediaSelectionOption] = []
+    private var captionChoice: AVMediaSelectionOption?
+    private var captionName: String { captionChoice?.displayName ?? "Off" }
+
+    private func loadCaptionOptions(_ item: AVPlayerItem) {
+        captionOptions = []; captionChoice = nil
+        item.asset.loadMediaSelectionGroup(for: .legible) { [weak self] group, _ in
+            DispatchQueue.main.async {
+                guard let self, self.av.currentItem === item else { return }
+                self.captionOptions = group?.options ?? []
+                self.captionChoice = nil
+            }
+        }
+    }
+
+    private func captionMenu() {
+        var rows = [PlayerMenu.Row(title: "Off", checked: captionChoice == nil) { [weak self] in
+            guard let self, let item = self.av.currentItem, let group = self.legibleGroup(item) else { return }
+            item.select(nil, in: group); self.captionChoice = nil
+        }]
+        for option in captionOptions {
+            rows.append(PlayerMenu.Row(title: option.displayName, checked: captionChoice == option) { [weak self] in
+                guard let self, let item = self.av.currentItem, let group = self.legibleGroup(item) else { return }
+                item.select(option, in: group); self.captionChoice = option
+            })
+        }
+        PlayerMenu.present(rows: rows)
+    }
+
+    private func legibleGroup(_ item: AVPlayerItem) -> AVMediaSelectionGroup? {
+        item.asset.mediaSelectionGroup(forMediaCharacteristic: .legible)
     }
 
     // MARK: - Picture in picture
@@ -670,7 +703,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         let m = (v.layer.mask as? CAShapeLayer) ?? CAShapeLayer(); m.path = p.cgPath; v.layer.mask = m
     }
 
-    private static func icon(_ symbol: String, _ size: CGFloat) -> UIButton {
+    static func icon(_ symbol: String, _ size: CGFloat) -> UIButton {
         let b = UIButton(type: .system)
         b.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: .bold)), for: .normal)
         b.tintColor = .white
@@ -742,6 +775,196 @@ final class Scrubber: UIView {
 
     override func accessibilityIncrement() { onSeek?(min(duration, position + 10)) }
     override func accessibilityDecrement() { onSeek?(max(0, position - 10)) }
+}
+
+// A menu card, like YouTube's: rises from the bottom over a dim backdrop; rows with a check on the left, the value and
+// a chevron on the right. Tap outside, or drag it down, to close. Rows that open another menu run after it has closed.
+final class PlayerMenu: UIViewController {
+    struct Row {
+        var title: String
+        var value: String? = nil
+        var submenu = false
+        var checked = false
+        var action: () -> Void
+    }
+
+    private let rows: [Row]
+    private let header: UIView?
+    private let dim = UIView(), card = UIView(), stack = UIStackView()
+    private var entered = false, closing = false
+
+    // Shows the card over whatever is on top.
+    static func present(rows: [Row], header: UIView? = nil) {
+        let vc = PlayerMenu(rows: rows, header: header)
+        vc.modalPresentationStyle = .overFullScreen
+        vc.modalTransitionStyle = .crossDissolve
+        presentOnTop(vc)
+    }
+
+    private init(rows: [Row], header: UIView?) {
+        self.rows = rows
+        self.header = header
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        dim.frame = view.bounds; dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        dim.backgroundColor = UIColor.black.withAlphaComponent(0.5)
+        dim.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(close)))
+        view.addSubview(dim)
+
+        card.backgroundColor = UIColor(red: 0.11, green: 0.11, blue: 0.105, alpha: 1)
+        card.layer.cornerRadius = 16
+        card.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(drag(_:))))
+        view.addSubview(card)
+
+        let grab = UIView()
+        grab.backgroundColor = UIColor.white.withAlphaComponent(0.3); grab.layer.cornerRadius = 2.5
+        grab.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(grab); card.addSubview(stack)
+        if let header { stack.addArrangedSubview(header) }
+        for (i, row) in rows.enumerated() { stack.addArrangedSubview(rowView(row, index: i)) }
+
+        NSLayoutConstraint.activate([
+            card.leadingAnchor.constraint(equalTo: view.leadingAnchor), card.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            card.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            grab.topAnchor.constraint(equalTo: card.topAnchor, constant: 8), grab.centerXAnchor.constraint(equalTo: card.centerXAnchor),
+            grab.widthAnchor.constraint(equalToConstant: 40), grab.heightAnchor.constraint(equalToConstant: 5),
+            stack.topAnchor.constraint(equalTo: grab.bottomAnchor, constant: 10), stack.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor), stack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
+        ])
+    }
+
+    // The card rises once it has its size.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard !entered else { return }
+        entered = true
+        card.transform = CGAffineTransform(translationX: 0, y: card.bounds.height)
+        UIView.animate(withDuration: 0.28, delay: 0, options: [.curveEaseOut]) { self.card.transform = .identity }
+    }
+
+    private func rowView(_ row: Row, index: Int) -> UIView {
+        let b = UIButton(type: .custom)
+        b.tag = index
+        b.addTarget(self, action: #selector(tapRow(_:)), for: .touchUpInside)
+        b.heightAnchor.constraint(equalToConstant: 54).isActive = true
+        let cfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        let check = UIImageView(image: row.checked ? UIImage(systemName: "checkmark", withConfiguration: cfg) : nil)
+        check.tintColor = VideoView.bone
+        check.widthAnchor.constraint(equalToConstant: 22).isActive = true
+        let title = UILabel(); title.text = row.title; title.textColor = VideoView.bone; title.font = .systemFont(ofSize: 17, weight: .semibold)
+        let value = UILabel(); value.text = row.value; value.textColor = VideoView.bone.withAlphaComponent(0.6); value.font = .systemFont(ofSize: 15, weight: .medium)
+        let chevron = UIImageView(image: row.submenu ? UIImage(systemName: "chevron.right", withConfiguration: cfg) : nil)
+        chevron.tintColor = VideoView.bone.withAlphaComponent(0.6)
+        let line = UIStackView(arrangedSubviews: [check, title, UIView(), value, chevron])
+        line.axis = .horizontal; line.spacing = 12; line.alignment = .center
+        line.isUserInteractionEnabled = false
+        line.translatesAutoresizingMaskIntoConstraints = false
+        b.addSubview(line)
+        NSLayoutConstraint.activate([
+            line.leadingAnchor.constraint(equalTo: b.leadingAnchor, constant: 20), line.trailingAnchor.constraint(equalTo: b.trailingAnchor, constant: -20),
+            line.centerYAnchor.constraint(equalTo: b.centerYAnchor),
+        ])
+        return b
+    }
+
+    @objc private func tapRow(_ b: UIButton) { dismissMenu(then: rows[b.tag].action) }
+    @objc private func close() { dismissMenu(then: nil) }
+
+    private func dismissMenu(then next: (() -> Void)?) {
+        guard !closing else { return }
+        closing = true
+        UIView.animate(withDuration: 0.22, animations: {
+            self.card.transform = CGAffineTransform(translationX: 0, y: self.card.bounds.height)
+            self.dim.alpha = 0
+        }) { _ in
+            self.dismiss(animated: false) { next?() }
+        }
+    }
+
+    @objc private func drag(_ g: UIPanGestureRecognizer) {
+        let t = max(0, g.translation(in: view).y)
+        switch g.state {
+        case .changed: card.transform = CGAffineTransform(translationX: 0, y: t)
+        case .ended, .cancelled:
+            if t > 90 || g.velocity(in: view).y > 700 { dismissMenu(then: nil) }
+            else { UIView.animate(withDuration: 0.2) { self.card.transform = .identity } }
+        default: break
+        }
+    }
+}
+
+// The speed sheet's top: the value, a slider with − and +, and the usual speeds as chips (the chosen one is filled).
+final class SpeedControl: UIView {
+    private static let presets: [(Float, String)] = [(1, "1.0"), (1.25, "1.25"), (1.5, "1.5"), (2, "2.0"), (3, "3.0")]
+    private let onChange: (Float) -> Void
+    private let value = UILabel(), slider = UISlider()
+    private let chips = UIStackView()
+    private var current: Float
+
+    init(_ start: Float, onChange: @escaping (Float) -> Void) {
+        self.current = start
+        self.onChange = onChange
+        super.init(frame: .zero)
+        value.textColor = VideoView.bone; value.font = .systemFont(ofSize: 30, weight: .bold); value.textAlignment = .center
+
+        slider.minimumValue = 0.25; slider.maximumValue = 3
+        slider.minimumTrackTintColor = VideoView.red
+        slider.maximumTrackTintColor = UIColor.white.withAlphaComponent(0.25)
+        slider.thumbTintColor = .white
+        slider.addAction(UIAction { [weak self] _ in self?.set(self?.slider.value ?? 1, fromSlider: true) }, for: .valueChanged)
+        let minus = VideoView.icon("minus", 20), plus = VideoView.icon("plus", 20)
+        minus.addAction(UIAction { [weak self] _ in self?.set((self?.current ?? 1) - 0.05) }, for: .touchUpInside)
+        plus.addAction(UIAction { [weak self] _ in self?.set((self?.current ?? 1) + 0.05) }, for: .touchUpInside)
+        let row = UIStackView(arrangedSubviews: [minus, slider, plus])
+        row.spacing = 14; row.alignment = .center
+
+        chips.axis = .horizontal; chips.distribution = .fillEqually; chips.spacing = 8
+        for (speed, title) in Self.presets {
+            let b = UIButton(type: .system)
+            b.setTitle(title, for: .normal)
+            b.titleLabel?.font = .systemFont(ofSize: 15, weight: .bold)
+            b.layer.cornerRadius = 22
+            b.heightAnchor.constraint(equalToConstant: 44).isActive = true
+            b.addAction(UIAction { [weak self] _ in self?.set(speed) }, for: .touchUpInside)
+            chips.addArrangedSubview(b)
+        }
+
+        let stack = UIStackView(arrangedSubviews: [value, row, chips])
+        stack.axis = .vertical; stack.spacing = 16
+        stack.isLayoutMarginsRelativeArrangement = true
+        stack.layoutMargins = UIEdgeInsets(top: 8, left: 20, bottom: 14, right: 20)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+        set(start, notify: false)
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    private func set(_ v: Float, fromSlider: Bool = false, notify: Bool = true) {
+        let s = (min(3, max(0.25, v)) * 20).rounded() / 20   // steps of 0.05
+        current = s
+        if !fromSlider { slider.value = s }
+        value.text = String(format: "%.2f×", s)
+        for (i, view) in chips.arrangedSubviews.enumerated() {
+            guard let b = view as? UIButton else { continue }
+            let on = abs(Self.presets[i].0 - s) < 0.001
+            b.backgroundColor = on ? VideoView.bone : UIColor.white.withAlphaComponent(0.12)
+            b.setTitleColor(on ? .black : VideoView.bone, for: .normal)
+        }
+        if notify { onChange(s) }
+    }
 }
 
 // Shows a screen over whatever is on top (the web view, or a sheet).
