@@ -255,8 +255,18 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
 
     private func setFullScreen(_ on: Bool) {
         if isPad { padFull = on; layout(animated: true); return }
-        guard let scene = web?.window?.windowScene else { return }
-        if on { allowLandscape(true) }
+        guard let scene = web?.window?.windowScene, let web else { return }
+        if on {
+            allowLandscape(true)
+            // first the video fills the screen (black around it), then the phone turns: the page underneath never
+            // shows through mid-rotation (it used to: its thumbnail peeked out while the video caught up)
+            web.bringSubviewToFront(view)
+            UIView.animate(withDuration: 0.22, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+                self.view.transform = .identity
+                self.view.frame = web.bounds
+                self.view.layoutIfNeeded()
+            }
+        }
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: on ? .landscapeRight : .portrait))
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.layout(animated: true) }
     }
@@ -968,7 +978,10 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
                                    width: dragStart.width + (target.width - dragStart.width) * e, height: dragStart.height + (target.height - dragStart.height) * e)
                     tellPage(p)
                 } else {
-                    transform = CGAffineTransform(translationX: 0, y: max(-40, t.y * 0.5))
+                    // pulling up (towards full screen): the video grows where it is, like YouTube's; sliding it up
+                    // used to uncover the page's thumbnail underneath
+                    let s = 1 + min(0.08, max(0, -t.y) / 600)
+                    transform = CGAffineTransform(scaleX: s, y: s)
                     tellPage(0)
                 }
             case .full: transform = CGAffineTransform(translationX: 0, y: max(0, t.y) * 0.5)

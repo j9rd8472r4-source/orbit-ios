@@ -21,7 +21,20 @@ async function fixTitles() {
   }
   for (const e of els) { const t = ORIG.get(e.dataset.vt); if (t && e.textContent !== t) e.textContent = t; }
 }
-new MutationObserver(() => { clearTimeout(vtTimer); vtTimer = setTimeout(fixTitles, 120); }).observe(document.documentElement, { childList: true, subtree: true });
+new MutationObserver(() => { clearTimeout(vtTimer); vtTimer = setTimeout(() => { fixTitles(); markLoaded(); }, 120); }).observe(document.documentElement, { childList: true, subtree: true });
+
+// Loading, hidden like YouTube does (placeholder until the redesign): pictures fade in over a softly pulsing box once
+// they've loaded, and at launch a wordmark with a red line covers the first load until Home has videos (6 s at most).
+const fadeSel = '.vthumb img, .vshort-tile img, .ch-post-img img, .vshort-poster img';
+const loaded = img => { img.classList.add('in'); const box = img.parentElement; if (box) box.classList.add('loaded'); };
+document.addEventListener('load', e => { if (e.target.tagName === 'IMG' && e.target.matches(fadeSel)) loaded(e.target); }, true);
+function markLoaded() { document.querySelectorAll(fadeSel).forEach(img => { if (!img.classList.contains('in') && img.complete && img.naturalWidth) loaded(img); }); }
+function splashDone() { const el = $('#vsplash'); if (!el || el.classList.contains('out')) return; el.classList.add('out'); setTimeout(() => el.remove(), 400); }
+if (window.VIDEO_ONLY) {
+  const addSplash = () => { if (!$('#vsplash')) document.body.insertAdjacentHTML('beforeend', '<div id="vsplash" aria-hidden="true"><b>Signal</b><i></i></div>'); };
+  if (document.body) addSplash(); else document.addEventListener('DOMContentLoaded', addSplash, { once: true });
+  setTimeout(splashDone, 6000);
+}
 // Counts as YouTube writes them: 9.7K, 1.2M.
 const compact = n => (n == null ? '' : new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(n));
 const vtime = s => (s == null ? '' : s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}` : clock(s));
@@ -328,6 +341,9 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false } 
   try {
     const r = await call('vPlay', v);
     if (VS && VS.v.id === v.id) send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel, art: (v.art || '').split('#')[0] }, url: r.url, start: r.start, live: r.live, autoplay: vAutoOn });
+      // the app's player owns the video box now (it shows its own poster): the page's thumbnail behind it goes, so
+      // nothing peeks out when the video moves (pulling it up, turning full screen)
+      if (VS && VS.v.id === v.id) document.documentElement.classList.add('vnative-on');
       // scrub previews (YouTube's storyboard frames): the app fetches the sheets now, so dragging shows frames at once
       if (VS && VS.v.id === v.id && r.storyboard) send('videoStoryboard', { id: v.id, ...r.storyboard });
   } catch (e) { toast(e.message); }
@@ -471,6 +487,7 @@ function videoLayout() {
     if (NATIVE) send('videoClose');
   }
   html.classList.remove('shorts-live');
+  if (!VS) html.classList.remove('vnative-on');
   const onWatch = !!(VS && top && $(`.watch[data-vid="${VS.v.id}"]`, top.el));
   html.classList.toggle('watching', !!(top && $('.watch', top.el)));
   html.classList.toggle('vmini-on', !!VS && !onWatch);
@@ -538,6 +555,7 @@ function VideoScreen(body) {
       const videos = homeFilter === 'Subs' || homeFilter === 'Latest' ? latest : homeFilter === 'Home' ? all :
         all.filter(v => homeFilter === 'Live' ? v.live : pattern.test(`${v.title} ${v.channel}`));
       const rail = homeFilter === 'Home' && !vNoShorts ? shortsRail(shorts, 'vhome-rail') : '';
+      requestAnimationFrame(splashDone);
       out.innerHTML = `${vlist(videos.slice(0, 2))}${rail}${vlist(videos.slice(2))}
         ${!videos.length && !rail ? `<div class="vempty"><b>${homeFilter === 'Home' ? 'Find something to watch' : `No ${esc(homeFilter)} videos yet`}</b><p class="hint">${homeFilter === 'Home' ? 'Search or watch a video to start your feed.' : 'Try another category.'}</p><div class="chips wrap">${['Music videos', 'Podcasts', 'Gaming', 'News'].map(q => `<button class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>` : ''}`;
       return;
@@ -556,7 +574,7 @@ function VideoScreen(body) {
     const searches = await call('vSearches').catch(() => []);
     const cached = quiet ? null : await call('vHomeCached').catch(() => null);
     if (cached) draw(cached, searches); else if (!quiet) out.innerHTML = skeleton();
-    try { draw(await call('vHomeRefresh', !!force), searches); stopPreview(); schedulePreview(); } catch (e) { if (quiet) toast(e.message); else if (!cached) { out.innerHTML = errBox(e.message); $('[data-retry]', out).onclick = () => refresh(true); } }
+    try { draw(await call('vHomeRefresh', !!force), searches); stopPreview(); schedulePreview(); } catch (e) { if (quiet) toast(e.message); else if (!cached) { splashDone(); out.innerHTML = errBox(e.message); $('[data-retry]', out).onclick = () => refresh(true); } }
   };
   // A fresh feed on every launch (the saved one shows meanwhile), on pull down, and after the app was away a while.
   refresh(true);

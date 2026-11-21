@@ -916,3 +916,22 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .vpv-left:empty { display: none; }
 .vpv-bar { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: var(--accent); }
 .previewing .vthumb > .vbadge, .previewing .vthumb > .vbar { opacity: 0; }
+.vnative-on .wposter img, .vnative-on .wposter .noimg, .vnative-on .wposter .vplay { visibility: hidden; }
+
+/* ---- Loading placeholders (quick stand-ins until the design revamp) */
+#vsplash { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: var(--bg); transition: opacity .35s; }
+#vsplash.out { opacity: 0; pointer-events: none; }
+#vsplash b { font: 800 38px/1 var(--disp); letter-spacing: .06em; text-transform: uppercase; animation: vsplash-in .5s cubic-bezier(.2, .8, .2, 1); }
+#vsplash i { position: relative; width: 120px; height: 3px; overflow: hidden; background: var(--line); }
+#vsplash i::after { content: ''; position: absolute; inset: 0; width: 40%; background: var(--accent); animation: vsplash-bar 1s ease-in-out infinite; }
+@keyframes vsplash-in { from { opacity: 0; transform: scale(.92); } }
+@keyframes vsplash-bar { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+/* pictures fade in over a softly pulsing box (the pulse stops once loaded) */
+.vthumb img, .vshort-tile img, .ch-post-img img, .vshort-poster img { opacity: 0; transition: opacity .3s ease-out; }
+.vthumb img.in, .vshort-tile img.in, .ch-post-img img.in, .vshort-poster img.in { opacity: 1; }
+.vthumb:not(.loaded), .vshort-tile:not(.loaded) { animation: vpulse 1.3s ease-in-out infinite alternate; }
+@keyframes vpulse { from { background-color: var(--panel); } to { background-color: var(--panel-2); } }
+/* lists fade in instead of popping */
+.vfeed > *, .ch-body > *, .vh-list > *, .wnext > * { animation: vfadein .28s ease-out; }
+@keyframes vfadein { from { opacity: 0; } }
+.vthumb:has(> .noimg), .vshort-tile:has(> .noimg) { animation: none; }
