@@ -140,6 +140,10 @@ html[data-audio="playing"] .eq i { animation: eq .8s ease-in-out infinite altern
 /* ---------- search ---------- */
 .searchbox { position: sticky; top: var(--sat); z-index: 3; display: flex; align-items: center; gap: 10px; margin: 0 16px 8px; padding: 12px 14px; background: color-mix(in srgb, var(--text) 12%, var(--bg)); clip-path: var(--cut-s); }
 .searchbox svg { color: var(--accent); }
+.sugg:empty { display: none; }
+.sugg { margin: 0 16px 6px; }
+.chip.sg { display: inline-flex; align-items: center; gap: 6px; text-transform: none; letter-spacing: 0; font: 600 14px var(--sys); }
+.chip.sg svg { width: 14px; height: 14px; color: var(--accent); }
 .searchbox input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: var(--text); font: 17px var(--sys); -webkit-user-select: text; user-select: text; }
 .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 16px; }
 .btile { position: relative; height: 92px; padding: 12px; overflow: hidden; background: var(--c); clip-path: var(--cut); }

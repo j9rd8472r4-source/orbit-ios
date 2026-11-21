@@ -349,8 +349,9 @@ function SearchScreen(body) {
   body.innerHTML = `<h1 class="big">Search</h1>
     <form class="searchbox" autocomplete="off">${icon('search')}<input type="search" placeholder="Songs, artists, albums" enterkeyhint="search" autocorrect="off" autocapitalize="off" spellcheck="false"></form>
     <div class="chips" id="cat-chips">${[['all', 'All'], ['songs', 'Songs'], ['artists', 'Artists'], ['albums', 'Albums']].map(([k, l]) => `<button class="chip ${k === 'all' ? 'on' : ''}" data-cat="${k}">${l}</button>`).join('')}</div>
-    <div class="results"></div>`;
-  const form = $('form', body), input = $('input', body), out = $('.results', body);
+    <div class="sugg chips wrap"></div><div class="results"></div>`;
+  const form = $('form', body), input = $('input', body), out = $('.results', body), sugg = $('.sugg', body);
+  let seq = 0, typing = 0;   // only the newest search may draw; typing: the as-you-type timer
   let cat = 'all';   // a kind chosen before searching: only that kind of result
   $('#cat-chips', body).onclick = e => {
     const c = e.target.closest('[data-cat]'); if (!c) return;
@@ -365,12 +366,16 @@ function SearchScreen(body) {
     out.innerHTML = `${list.length ? `<h2 class="sh">Recent</h2><div class="chips wrap">${list.map(q => `<span class="chip rc"><button data-q="${esc(q)}">${icon('clock')}${esc(q)}</button><button class="rx" data-xq="${esc(q)}" aria-label="Remove ${esc(q)}">×</button></span>`).join('')}</div>` : ''}
       ${tiles.length ? `<h2 class="sh">Browse</h2><div class="tiles">${tiles.map((t, i) => `<button class="btile" data-q="${esc(t.query)}" style="--c:${esc(t.color)}"><span>${esc(t.label)}</span>${t.icon ? `<img src="browse-${esc(t.icon)}.svg" alt="" style="--rot:${+t.rotate || 0}deg">` : ''}</button>`).join('')}</div>` : '<p class="hint">Find songs, artists and albums.</p>'}`;
   };
-  const run = async q => {
+  // live: while typing (results update in place, not saved as a recent search). Enter or a tap: a real search.
+  const run = async (q, live = false) => {
     q = q.trim(); if (!q) return;
-    out.innerHTML = spinner;
+    const my = ++seq;
+    if (!live || !out.querySelector('.trow, .top-artist')) out.innerHTML = spinner;
+    if (!live) sugg.innerHTML = '';
     try {
       const r = await call('searchSmart', q, cat);
-      call('addSearch', q).catch(() => {});
+      if (my !== seq || input.value.trim() !== q) return;   // a newer search has started
+      if (!live) call('addSearch', q).catch(() => {});
       const artists = (r.artists || []).filter(a => a.id && (!r.artist || a.id !== r.artist.id));
       out.innerHTML = `${r.artist && r.artist.id ? `<button class="top-artist ambient" ${ambient(r.artist.art)} data-go="artist" data-arg="${esc(r.artist.id)}">${img(r.artist.art, 'round')}<span><small>Top result · artist</small><b>${esc(r.artist.name)}</b><em>Open profile ›</em></span></button>` : ''}
         ${(r.songs || []).length ? `<h2 class="sh">Songs</h2>${tlist(r.songs)}` : (cat === 'all' || cat === 'songs') ? '<p class="hint">No songs found.</p>' : ''}
@@ -378,15 +383,27 @@ function SearchScreen(body) {
         ${cat === 'albums' ? ((r.albums || []).length ? `<h2 class="sh">Albums</h2><div class="grid-cards">${r.albums.map(a => card(a.title, [a.year, (a.artists || []).join(', ')].filter(Boolean).join(' · '), a.art, `data-go="album" data-arg="${esc(a.id)}"`)).join('')}</div>` : '<p class="hint">No albums found.</p>') : shelf('Albums', (r.albums || []).map(a => card(a.title, [a.year, (a.artists || []).join(', ')].filter(Boolean).join(' · '), a.art, `data-go="album" data-arg="${esc(a.id)}"`)).join(''))}`;
       markPlaying();
       warm((r.songs || []).slice(0, 6));   // the likeliest taps start sooner
-    } catch (e) { out.innerHTML = errBox(e.message); $('[data-retry]', out).onclick = () => run(q); }
+    } catch (e) { if (my === seq) { out.innerHTML = errBox(e.message); $('[data-retry]', out).onclick = () => run(q); } }
+  };
+  // As you type: what people usually search for (YouTube Music's suggestions) and the results themselves, updating live.
+  const suggest = async q => {
+    const list = await call('suggest', q).catch(() => []);
+    if (input.value.trim() !== q) return;
+    sugg.innerHTML = list.filter(x => x.toLowerCase() !== q.toLowerCase()).slice(0, 5).map(x => `<button class="chip sg" data-q="${esc(x)}">${icon('search')}${esc(x)}</button>`).join('');
   };
   form.onsubmit = e => { e.preventDefault(); input.blur(); run(input.value); };
-  input.oninput = () => { if (!input.value.trim()) showRecent(); };
+  input.oninput = () => {
+    clearTimeout(typing);
+    const q = input.value.trim();
+    if (!q) { seq++; sugg.innerHTML = ''; return showRecent(); }
+    typing = setTimeout(() => { suggest(q); if (q.length >= 2) run(q, true); }, 220);
+  };
   out.addEventListener('click', e => {
     const x = e.target.closest('[data-xq]');
     if (x) { call('removeSearch', x.dataset.xq).catch(() => {}); x.closest('.rc').remove(); return; }   // the × removes just this one
     const b = e.target.closest('[data-q]'); if (b) { input.value = b.dataset.q; run(b.dataset.q); }
   });
+  sugg.addEventListener('click', e => { const b = e.target.closest('[data-q]'); if (b) { clearTimeout(typing); input.value = b.dataset.q; input.blur(); run(b.dataset.q); } });
   showRecent();
 }
 

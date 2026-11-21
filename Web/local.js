@@ -172,6 +172,7 @@
       const [songs, all] = await Promise.all([yt.songs(text), yt.searchAll(text).catch(() => ({ top: null, artists: [], albums: [] }))]);
       return { ...all, ...arrangeSearch(text, songs, all.top), showing: text === s ? null : text };
     },
+    suggest: q => remember(`sug:${String(q).toLowerCase()}`, 10 * 60e3, () => yt.suggest(String(q).slice(0, 100))),   // as-you-type
     artist: id => remember(`artist:${id}`, 30 * 60e3, () => yt.artist(String(id))),
     album: id => remember(`album:${id}`, 60 * 60e3, () => yt.album(String(id))),
     radio: id => remember(`radio:${id}`, 10 * 60e3, () => yt.radio(String(id))),
