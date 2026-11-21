@@ -20,9 +20,11 @@ const vrow = (v, ref) => `<div class="vrow" role="button" data-video="${ref}" da
   <span class="vtext"><b>${esc(v.title)}</b>${v.channel && !vrowOwn ? `<small>${esc(v.channel)}</small>` : ''}<small>${esc([v.views, v.ago].filter(Boolean).join(' · '))}</small></span><button class="more" data-vmenu="${ref}" aria-label="More">${icon('more')}</button></div>`;
 const vsmall = (v, ref) => `<button class="vsmall" data-video="${ref}" data-vid="${esc(v.id)}"><div class="vthumb">${img(v.art)}${badge(v)}${bar(v)}</div><span class="ct">${esc(v.title)}</span><span class="cs">${esc(v.channel)}</span></button>`;
 // Draws a list and warms the first streams, so the likeliest taps start at once.
+const warmedPages = new Set();
 function vlist(videos, kind = vcard) {
   if (!videos || !videos.length) return '';
-  call('vPrefetch', videos.slice(0, 2).map(v => v.id)).catch(() => {});
+  call('vPrefetch', videos.slice(0, 4).map(v => v.id)).catch(() => {});
+  for (const v of videos.slice(0, 2)) if (!warmedPages.has(v.id)) { warmedPages.add(v.id); call('vWatch', v.id).catch(() => {}); }
   const k = reg(videos);
   return videos.map((v, i) => kind(v, `${k}:${i}`)).join('');
 }
@@ -191,20 +193,21 @@ async function showVideoComments(v) {
     const text = input.value.trim(); if (!text) return;
     if (!signedIn) return signInPrompt('Sign in to comment');
     const mine = { id: `mine-${Date.now()}`, author: 'You', art: null, body: text, ago: 'just now', likes: '', replies: 0, act: {}, liked: false, disliked: false };
+    const target = replyTo;
+    if (!target && !createParams) return toast("YouTube didn't offer a comment box for this video.");
+    // at once: it's on screen and the box is clear; YouTube confirms behind it
+    let row = null;
+    if (target) {
+      const thread = $(`[data-cid="${CSS.escape(target.id)}"] .vc-thread`, list);
+      if (thread) { thread.hidden = false; thread.insertAdjacentHTML('afterbegin', commentHtml(mine, true)); row = thread.firstElementChild; }
+    } else {
+      list.insertAdjacentHTML('afterbegin', commentHtml(mine)); row = list.firstElementChild; body.scrollTop = 0;
+    }
+    input.value = ''; setReply(null); input.blur(); buzz('medium');
     try {
-      if (replyTo) {
-        await call('vReply', replyTo.replyParams, text);
-        const thread = $(`[data-cid="${CSS.escape(replyTo.id)}"] .vc-thread`, list);
-        if (thread) { thread.hidden = false; thread.insertAdjacentHTML('afterbegin', commentHtml(mine, true)); }
-      } else {
-        if (!createParams) return toast("YouTube didn't offer a comment box for this video.");
-        await call('vComment', createParams, text);
-        list.insertAdjacentHTML('afterbegin', commentHtml(mine));
-        body.scrollTop = 0;
-      }
-      input.value = ''; setReply(null); input.blur();
-      toast(replyTo ? 'Reply posted' : 'Comment posted');
-    } catch (err) { toast(err.message); }
+      await call(target ? 'vReply' : 'vComment', target ? target.replyParams : createParams, text);
+      toast(target ? 'Reply posted' : 'Comment posted');
+    } catch (err) { if (row) row.remove(); input.value = text; toast(err.message); }
   };
   page();
 }
@@ -413,7 +416,7 @@ function VideoScreen(body) {
     typing = setTimeout(async () => {
       const list = await call('vSuggest', q).catch(() => []);
       if (input.value.trim() === q) sugg.innerHTML = list.map(x => `<button class="chip sg" data-q="${esc(x)}">${icon('search')}${esc(x)}</button>`).join('');
-    }, 200);
+    }, 110);
   };
   body.addEventListener('click', e => {
     if (e.target.closest('[data-vsearch]')) { $('form', body).hidden = false; input.focus(); return; }
@@ -508,6 +511,8 @@ function VShortsScreen(body) {
     el.classList.add('live');
     const r = fromRef(el.dataset.sref);
     if (r && r.track) playShort(r.track, el);
+    const ahead = []; for (let n = el.nextElementSibling, i = 0; n && i < 2; n = n.nextElementSibling, i++) ahead.push(n.dataset.vid);
+    if (ahead.length) call('vPrefetch', ahead).catch(() => {});
     if (more && !busy && [...view.children].indexOf(el) >= all.length - 4) {   // near the end: the next page of Shorts
       busy = true;
       call('vShorts', more).then(x => { more = x.more; add(x.shorts); }).catch(() => { more = null; }).finally(() => { busy = false; });
@@ -648,6 +653,7 @@ function WatchScreen(v) {
       try { w = await call('vWatch', v.id); } catch (e) { body.innerHTML = `<div class="watch" data-vid="${esc(v.id)}">${poster}${head(v.title, '')}${errBox(e.message)}</div>`; $('[data-retry]', body).onclick = fill; return; }
       if (VS && VS.v.id === v.id) VS.related = w.related;
       WSTATE.set(v.id, w);
+      call('vComments', v.id).catch(() => {});   // warm: the first page is ready when you open the comments
       if (NATIVE && (w.chapters || []).length) send('videoChapters', { id: v.id, chapters: w.chapters.map(c => ({ title: c.title, start: c.start })) });
       const subbed = w.subscribed != null ? w.subscribed : (await call('subs').catch(() => [])).some(s => s.id === w.channelId);
       const me = { ...v, ...w, art: v.art }, watchRef = `${reg([me])}:0`;
@@ -679,8 +685,9 @@ function WatchScreen(v) {
         if (e.target.closest('[data-vreplay]')) return playVideo(me, { replace: true });
         if (e.target.closest('[data-wdesc]')) return showDescription(v, w);
         if (e.target.closest('[data-vauto]')) {
-          vAutoOn = await call('setVAutoplay', !vAutoOn);
+          vAutoOn = !vAutoOn;
           const b = e.target.closest('[data-vauto]'); b.classList.toggle('on', vAutoOn); $('span', b).textContent = `Autoplay ${vAutoOn ? 'on' : 'off'}`;
+          call('setVAutoplay', vAutoOn).catch(() => {});
           return toast(vAutoOn ? 'Autoplay is on' : 'Autoplay is off');
         }
         const s = e.target.closest('[data-vsub]');
@@ -791,7 +798,7 @@ function videoMenu(ref) {
   sheet(`<div class="sheet-head">${img(v.art)}<span><b>${esc(v.title)}</b><small>${esc(v.channel)}</small></span></div>`, items, async act => {
     if (act === 'channel') go('vchannel', v.channelId);
     if (act === 'yt') send('open', { url: `https://www.youtube.com/watch?v=${v.id}` });
-    if (act === 'forget') { await call('vRemoveHistory', v.id); const el = document.querySelector(`[data-video="${ref}"]`); if (el) el.remove(); call('vHomeRefresh', true).catch(() => {}); }
+    if (act === 'forget') { const el = document.querySelector(`[data-video="${ref}"]`); if (el) el.remove(); call('vRemoveHistory', v.id).catch(() => {}); call('vHomeRefresh', true).catch(() => {}); }
   });
 }
 
@@ -804,6 +811,9 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-video]'); if (!el) return;
   const r = fromRef(el.dataset.video); if (r && r.track) playVideo(r.track);
 });
+document.addEventListener('click', e => {
+  if (e.target.closest && e.target.closest('button, .vcard, .vrow, .vsmall, .vshort-tile, .vchan-hit, .chit, .sug, .chip, .card')) buzz('light');
+}, true);
 // A finger on a video: start fetching its stream now (it's probably about to be tapped).
 document.addEventListener('touchstart', e => {
   const el = e.target.closest && e.target.closest('[data-vid]');
