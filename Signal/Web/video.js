@@ -105,7 +105,7 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false } 
   if (!NATIVE) return toast('Videos play in the iPhone app.');
   try {
     const r = await call('vPlay', v);
-    if (VS && VS.v.id === v.id) send('playVideo', { video: { id: v.id, title: v.title, channel: v.channel, art: (v.art || '').split('#')[0] }, url: r.url, start: r.start, live: r.live });
+    if (VS && VS.v.id === v.id) send('playVideo', { video: { id: v.id, title: v.title, channel: v.channel, art: (v.art || '').split('#')[0] }, url: r.url, start: r.start, live: r.live, autoplay: vAutoOn });
   } catch (e) { toast(e.message); }
 }
 // Next: the playlist's next video, else the first Up next suggestion you haven't finished.
@@ -127,6 +127,19 @@ window.orbitVideo = e => {
   if (e.event === 'expand' && VS) { const top = stacks[tab][stacks[tab].length - 1]; if (!(top && $(`.watch[data-vid="${VS.v.id}"]`, top.el))) go('watch', VS.v); }
   if (e.event === 'closed' && (!VS || VS.v.id === e.id)) { document.documentElement.classList.remove('shorts-live'); VS = null; closePanel(); videoLayout(); refreshBars(); if (videoHomeRedraw) videoHomeRedraw(); }
   if (e.event === 'error') toast(e.message || "This video couldn't play.");
+  // The player's own Autoplay switch, and the full-screen buttons the page carries out.
+  if (e.event === 'autoplay') {
+    vAutoOn = !!e.on;
+    call('setVAutoplay', vAutoOn).catch(() => {});
+    document.querySelectorAll('[data-vauto]').forEach(b => { b.classList.toggle('on', vAutoOn); const t = $('span', b); if (t) t.textContent = `Autoplay ${vAutoOn ? 'on' : 'off'}`; });
+  }
+  if (e.event === 'action' && VS) {
+    const v = VS.v;
+    if (e.action === 'comments') showVideoComments(v);
+    if (e.action === 'save') call('vToggleSaved', v).then(on => toast(on ? 'Saved on this phone' : 'Removed from saved videos')).catch(err => toast(err.message));
+    if (e.action === 'rate') send('open', { url: `https://www.youtube.com/watch?v=${v.id}` });
+    if (e.action === 'upNext') { const n = $('.screen:not([hidden]) .wnext'); if (n) n.scrollIntoView({ behavior: 'smooth' }); }
+  }
 };
 
 // Where the native player goes: on its own watch page, at the top; anywhere else, as the mini bar above the tabs.

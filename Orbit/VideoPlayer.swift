@@ -174,10 +174,12 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         if !pageKnowsLayout || (landscape && mode == .watch) {
             style = .full; frame = b
         } else if mode == .mini {
-            style = .mini; frame = rect
+            style = .mini; frame = CGRect(x: max(0, rect.minX), y: rect.minY, width: min(rect.width, b.width), height: rect.height)
         } else {
+            // Always the screen's width at 16:9 under the status bar: a size the page measured while the phone was
+            // sideways (just before leaving full screen) must never stick.
             style = .inline
-            frame = rect != .zero ? rect : CGRect(x: 0, y: web.safeAreaInsets.top, width: b.width, height: (b.width * 9 / 16).rounded())
+            frame = CGRect(x: 0, y: web.safeAreaInsets.top, width: b.width, height: (b.width * 9 / 16).rounded())
         }
         view.isHidden = false
         web.bringSubviewToFront(view)
@@ -231,9 +233,28 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         case .expand: report("expand")
         case .close: close()
         case .settings: settings()
+        case .autoplay:
+            autoplay.toggle()
+            report("autoplay", extra: ["on": autoplay])
+        case .share: share()
+        case .comments, .save, .rate, .upNext:
+            // the page does these (comments panel, Save, rating on YouTube, Up next): out of full screen first
+            let name: String = { switch action { case .comments: return "comments"; case .save: return "save"; case .rate: return "rate"; default: return "upNext" } }()
+            if view.isFull, pageKnowsLayout { setFullScreen(false) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + (view.isFull ? 0.5 : 0)) { self.report("action", extra: ["action": name]) }
         }
         view.update(position: position, duration: duration, playing: playing, buffering: false)
         updateNowPlaying()
+    }
+
+    // Autoplay (the page's setting; it tells us with each video and when it changes).
+    var autoplay = true { didSet { view.setAutoplay(autoplay) } }
+
+    private func share() {
+        guard let info, let url = URL(string: "https://www.youtube.com/watch?v=\(info.id)") else { return }
+        let a = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        a.popoverPresentationController?.sourceView = view
+        presentOnTop(a)
     }
 
     private func settings() {
@@ -293,11 +314,12 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
 
     // MARK: - Reporting to the page, lock screen
 
-    private func report(_ event: String, message: String? = nil) {
+    private func report(_ event: String, message: String? = nil, extra: [String: Any] = [:]) {
         guard let info else { return }
         lastReport = Date()
         var e: [String: Any] = ["event": event, "id": info.id, "position": position, "duration": duration]
         if let message { e["message"] = message }
+        e.merge(extra) { _, new in new }
         guard let data = try? JSONSerialization.data(withJSONObject: e), let json = String(data: data, encoding: .utf8) else { return }
         web?.evaluateJavaScript("window.orbitVideo && window.orbitVideo(\(json))", completionHandler: nil)
     }
@@ -343,44 +365,62 @@ final class PlayerSurface: UIView {
     var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }   // swiftlint:disable:this force_cast
 }
 
-// The video and its controls, YouTube-style in Signal's colours:
-// tap shows/hides the controls (they hide after 3 s while playing); double-tap a side skips 10 s back or forward;
-// middle: previous, play/pause, next; bottom: time, red scrubber, full screen; top: minimise, AirPlay, settings.
-// As the mini bar: the picture on the left, title and channel, play/pause and ✕.
+// A button with Signal's cut corner (bottom right), on a dark see-through backing: the pills on the video.
+final class CutButton: UIButton {
+    var cut: CGFloat = 8
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let b = bounds, c = min(cut, b.height / 2), p = UIBezierPath()
+        p.move(to: .zero); p.addLine(to: CGPoint(x: b.maxX, y: 0)); p.addLine(to: CGPoint(x: b.maxX, y: b.maxY - c))
+        p.addLine(to: CGPoint(x: b.maxX - c, y: b.maxY)); p.addLine(to: CGPoint(x: 0, y: b.maxY)); p.close()
+        let m = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+        m.path = p.cgPath
+        layer.mask = m
+    }
+}
+
+// The video and its controls, laid out like YouTube's in Signal's look (ink, bone, signal red, cut corners):
+// - top: minimise (chevron); in full screen the title and channel; on the right Autoplay, AirPlay, settings
+// - middle: previous, play/pause, next
+// - bottom: the time in a pill, full screen; the red scrubber (on the very edge of the inline video)
+// - full screen only: Like, Dislike, Comments, Save, Share, More in one bar, and "More videos"
+// A tap shows/hides the controls (they hide after 3 s while playing); double-tap a side skips 10 s.
+// As the mini bar: the picture on the left, title and channel, play/pause and ✕. As a Short: just the picture.
 final class VideoView: UIView, UIGestureRecognizerDelegate {
     enum Style { case inline, full, mini, short }
-    enum Action { case toggle, seekBy(Double), seekTo(Double), previous, next, fullScreen, minimise, expand, close, settings }
+    enum Action { case toggle, seekBy(Double), seekTo(Double), previous, next, fullScreen, minimise, expand, close, settings, autoplay, share, comments, save, rate, upNext }
 
     var onAction: ((Action) -> Void)?
     var style: Style = .inline { didSet { if style != oldValue { styleChanged() } } }
     var isFull: Bool { style == .full }
 
+    static let red = UIColor(red: 1, green: 0.2, blue: 0.133, alpha: 1)        // Signal red (app.config.js theme accent)
+    static let bone = UIColor(red: 0.925, green: 0.902, blue: 0.839, alpha: 1)  // Signal bone (the text colour)
+    static func display(_ size: CGFloat) -> UIFont { UIFont(name: "AvenirNextCondensed-Bold", size: size) ?? .systemFont(ofSize: size, weight: .heavy) }
+
     let surface = PlayerSurface()
     private let poster = UIImageView()
     private let chrome = UIView()               // everything that hides with a tap
-    private let dim = UIView()
-    private let minimise = VideoView.button("chevron.down", 20)
+    private let shade = CAGradientLayer()       // darker at the top and bottom, like YouTube, so the controls read
+    private let minimise = VideoView.icon("chevron.down", 20)
+    private let titleLabel = UILabel(), channelLabel = UILabel()
+    private let autoplay = CutButton(type: .system)
     private let route = AVRoutePickerView()
-    private let gear = VideoView.button("gearshape", 19)
-    private let titleLabel = UILabel()
-    private let prev = VideoView.button("backward.end.fill", 22, round: true)
-    private let playPause = VideoView.button("pause.fill", 34, round: true)
-    private let nextButton = VideoView.button("forward.end.fill", 22, round: true)
-    private let timeLabel = UILabel()
-    private let fullButton = VideoView.button("arrow.up.left.and.arrow.down.right", 17)
+    private let gear = VideoView.icon("gearshape.fill", 18)
+    private let prev = VideoView.icon("backward.end.fill", 20), playPause = VideoView.icon("pause.fill", 30), nextButton = VideoView.icon("forward.end.fill", 20)
+    private let timePill = CutButton(type: .custom)
+    private let fullButton = VideoView.icon("arrow.up.left.and.arrow.down.right", 17)
     private let scrubber = Scrubber()
+    private let actions = UIView()              // full screen: Like … More
+    private let actionButtons: [(UIButton, Action)] = ([("hand.thumbsup", .rate), ("hand.thumbsdown", .rate), ("text.bubble", .comments), ("bookmark", .save), ("arrowshape.turn.up.right", .share), ("ellipsis", .settings)] as [(String, Action)]).map { (VideoView.icon($0.0, 19), $0.1) }
+    private let moreVideos = CutButton(type: .system)
     private let line = UIView(), lineFill = UIView()   // the thin red progress line when the controls are hidden
     private let spinner = UIActivityIndicatorView(style: .large)
     private let skipLabel = UILabel()
     private let miniTitle = UILabel(), miniChannel = UILabel()
-    private let miniPlay = VideoView.button("pause.fill", 20)
-    private let miniClose = VideoView.button("xmark", 18)
+    private let miniPlay = VideoView.icon("pause.fill", 20), miniClose = VideoView.icon("xmark", 18)
     private var hideTimer: Timer?
-    private var shown = true
-    private var playing = true
-    private var progress: Double = 0
-
-    static let red = UIColor(red: 1, green: 0.2, blue: 0.133, alpha: 1)   // Signal red (app.config.js theme accent)
+    private var shown = true, playing = true, progress: Double = 0, autoplayOn = true
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -389,57 +429,74 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         surface.playerLayer.videoGravity = .resizeAspect
         poster.contentMode = .scaleAspectFit
         addSubview(poster); addSubview(surface)
-        dim.backgroundColor = UIColor.black.withAlphaComponent(0.45)
-        chrome.addSubview(dim)
+        shade.colors = [UIColor.black.withAlphaComponent(0.6).cgColor, UIColor.black.withAlphaComponent(0.25).cgColor, UIColor.black.withAlphaComponent(0.25).cgColor, UIColor.black.withAlphaComponent(0.7).cgColor]
+        shade.locations = [0, 0.3, 0.6, 1]
+        chrome.layer.addSublayer(shade)
+
+        titleLabel.textColor = Self.bone; titleLabel.font = Self.display(21); titleLabel.lineBreakMode = .byTruncatingTail
+        channelLabel.textColor = Self.bone.withAlphaComponent(0.7); channelLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        autoplay.backgroundColor = UIColor.white.withAlphaComponent(0.2); autoplay.tintColor = .white; autoplay.cut = 6
+        autoplay.setImage(UIImage(systemName: "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .black)), for: .normal)
         route.tintColor = .white; route.activeTintColor = Self.red; route.prioritizesVideoDevices = true
-        titleLabel.textColor = .white; titleLabel.font = .systemFont(ofSize: 17, weight: .bold); titleLabel.lineBreakMode = .byTruncatingTail
-        timeLabel.textColor = .white; timeLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-        for v in [minimise, route, gear, titleLabel, prev, playPause, nextButton, timeLabel, fullButton, scrubber] as [UIView] { chrome.addSubview(v) }
+        for b in [prev, playPause, nextButton] { b.backgroundColor = UIColor.black.withAlphaComponent(0.45) }
+        timePill.backgroundColor = UIColor.black.withAlphaComponent(0.55); timePill.isUserInteractionEnabled = false
+        timePill.titleLabel?.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .bold); timePill.setTitleColor(.white, for: .normal)
+        timePill.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+        actions.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        for (b, _) in actionButtons { actions.addSubview(b) }
+        moreVideos.backgroundColor = UIColor.black.withAlphaComponent(0.55); moreVideos.tintColor = .white
+        moreVideos.setTitle("  More videos", for: .normal); moreVideos.titleLabel?.font = Self.display(16)
+        moreVideos.setImage(UIImage(systemName: "rectangle.stack.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .bold)), for: .normal)
+        for v in [minimise, titleLabel, channelLabel, autoplay, route, gear, prev, playPause, nextButton, timePill, fullButton, scrubber, actions, moreVideos] as [UIView] { chrome.addSubview(v) }
         addSubview(chrome)
         line.backgroundColor = UIColor.white.withAlphaComponent(0.3); lineFill.backgroundColor = Self.red
         line.addSubview(lineFill); addSubview(line)
         spinner.color = .white; spinner.hidesWhenStopped = true; addSubview(spinner)
-        skipLabel.textColor = .white; skipLabel.font = .systemFont(ofSize: 15, weight: .bold); skipLabel.textAlignment = .center
-        skipLabel.backgroundColor = UIColor.black.withAlphaComponent(0.55); skipLabel.layer.cornerRadius = 18; skipLabel.clipsToBounds = true; skipLabel.alpha = 0
+        skipLabel.textColor = .white; skipLabel.font = Self.display(16); skipLabel.textAlignment = .center
+        skipLabel.backgroundColor = UIColor.black.withAlphaComponent(0.55); skipLabel.alpha = 0
         addSubview(skipLabel)
-        miniTitle.textColor = .white; miniTitle.font = .systemFont(ofSize: 14, weight: .semibold)
-        miniChannel.textColor = UIColor.white.withAlphaComponent(0.65); miniChannel.font = .systemFont(ofSize: 12.5)
+        miniTitle.textColor = Self.bone; miniTitle.font = .systemFont(ofSize: 14, weight: .semibold)
+        miniChannel.textColor = Self.bone.withAlphaComponent(0.65); miniChannel.font = .systemFont(ofSize: 12.5)
         for v in [miniTitle, miniChannel, miniPlay, miniClose] as [UIView] { addSubview(v) }
 
-        minimise.addAction(UIAction { [weak self] _ in self?.onAction?(.minimise) }, for: .touchUpInside)
-        gear.addAction(UIAction { [weak self] _ in self?.onAction?(.settings); self?.keepShowing() }, for: .touchUpInside)
-        prev.addAction(UIAction { [weak self] _ in self?.onAction?(.previous); self?.keepShowing() }, for: .touchUpInside)
-        playPause.addAction(UIAction { [weak self] _ in self?.onAction?(.toggle); self?.keepShowing() }, for: .touchUpInside)
-        nextButton.addAction(UIAction { [weak self] _ in self?.onAction?(.next); self?.keepShowing() }, for: .touchUpInside)
-        fullButton.addAction(UIAction { [weak self] _ in self?.onAction?(.fullScreen); self?.keepShowing() }, for: .touchUpInside)
-        miniPlay.addAction(UIAction { [weak self] _ in self?.onAction?(.toggle) }, for: .touchUpInside)
-        miniClose.addAction(UIAction { [weak self] _ in self?.onAction?(.close) }, for: .touchUpInside)
+        let tap = { (b: UIButton, a: Action, keep: Bool) in b.addAction(UIAction { [weak self] _ in self?.onAction?(a); if keep { self?.keepShowing() } }, for: .touchUpInside) }
+        tap(minimise, .minimise, false); tap(gear, .settings, true); tap(prev, .previous, true); tap(playPause, .toggle, true); tap(nextButton, .next, true)
+        tap(fullButton, .fullScreen, true); tap(autoplay, .autoplay, true); tap(moreVideos, .upNext, false); tap(miniPlay, .toggle, false); tap(miniClose, .close, false)
+        for (b, a) in actionButtons { tap(b, a, true) }
         scrubber.onSeek = { [weak self] s in self?.onAction?(.seekTo(s)); self?.keepShowing() }
         scrubber.onDrag = { [weak self] in self?.keepShowing() }
-        minimise.accessibilityLabel = "Minimise"; gear.accessibilityLabel = "Settings"; prev.accessibilityLabel = "Previous"
-        playPause.accessibilityLabel = "Play or pause"; nextButton.accessibilityLabel = "Next video"; fullButton.accessibilityLabel = "Full screen"
-        miniPlay.accessibilityLabel = "Play or pause"; miniClose.accessibilityLabel = "Close video"
+        for (v, label) in [(minimise, "Minimise"), (gear, "Settings"), (prev, "Previous"), (playPause, "Play or pause"), (nextButton, "Next video"), (fullButton, "Full screen"),
+                           (autoplay, "Autoplay"), (moreVideos, "More videos"), (miniPlay, "Play or pause"), (miniClose, "Close video")] as [(UIView, String)] { v.accessibilityLabel = label }
+        for ((b, _), label) in zip(actionButtons, ["Like", "Dislike", "Comments", "Save", "Share", "More"]) { b.accessibilityLabel = label }
 
         let double = UITapGestureRecognizer(target: self, action: #selector(doubleTap(_:)))
         double.numberOfTapsRequired = 2; double.delegate = self
         let single = UITapGestureRecognizer(target: self, action: #selector(singleTap(_:)))
         single.require(toFail: double); single.delegate = self
         addGestureRecognizer(double); addGestureRecognizer(single)
+        setAutoplay(true)
         styleChanged()
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func setTitle(_ title: String, channel: String) { titleLabel.text = title; miniTitle.text = title; miniChannel.text = channel; poster.image = nil }
+    func setTitle(_ title: String, channel: String) { titleLabel.text = title; channelLabel.text = channel; miniTitle.text = title; miniChannel.text = channel; poster.image = nil }
     func setPoster(_ image: UIImage) { poster.image = image }
+
+    // Autoplay on: a red pill, like YouTube's switch.
+    func setAutoplay(_ on: Bool) {
+        autoplayOn = on
+        autoplay.backgroundColor = on ? Self.red : UIColor.white.withAlphaComponent(0.22)
+        autoplay.accessibilityValue = on ? "On" : "Off"
+    }
 
     func update(position: Double, duration: Double, playing: Bool, buffering: Bool) {
         self.playing = playing
         progress = duration > 0 ? min(1, position / duration) : 0
-        timeLabel.text = duration > 0 ? "\(Self.clock(position)) / \(Self.clock(duration))" : "LIVE"
+        timePill.setTitle(duration > 0 ? "\(Self.clock(position)) / \(Self.clock(duration))" : "LIVE", for: .normal)
         scrubber.set(position: position, duration: duration)
-        let symbol = playing ? "pause.fill" : (duration > 0 && position >= duration - 0.5 ? "arrow.counterclockwise" : "play.fill")
-        playPause.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 34, weight: .bold)), for: .normal)
+        let ended = duration > 0 && position >= duration - 0.5
+        playPause.setImage(UIImage(systemName: playing ? "pause.fill" : ended ? "arrow.counterclockwise" : "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: style == .full ? 34 : 28, weight: .bold)), for: .normal)
         miniPlay.setImage(UIImage(systemName: playing ? "pause.fill" : "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .bold)), for: .normal)
         if buffering, style != .mini { spinner.startAnimating() } else { spinner.stopAnimating() }
         playPause.isHidden = spinner.isAnimating
@@ -454,7 +511,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         hideTimer?.invalidate()
         UIView.animate(withDuration: 0.2) {
             self.chrome.alpha = self.shown ? 1 : 0
-            self.line.alpha = self.style == .mini || !self.shown ? 1 : 0
+            self.line.alpha = self.style == .mini || (self.style != .short && !self.shown) ? 1 : 0
         }
         chrome.isUserInteractionEnabled = shown
         if shown, playing { hideTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in self?.showControls(false) } }
@@ -467,39 +524,38 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func doubleTap(_ g: UITapGestureRecognizer) {
-        guard style != .mini else { return }
+        guard style == .inline || style == .full else { return }
         let x = g.location(in: self).x
         if x < bounds.width / 3 { skip(-10) } else if x > bounds.width * 2 / 3 { skip(10) } else { onAction?(.toggle) }
     }
 
     private func skip(_ s: Double) {
         onAction?(.seekBy(s))
-        skipLabel.text = s < 0 ? "‹‹  10 seconds" : "10 seconds  ››"
-        let w: CGFloat = 140
-        skipLabel.frame = CGRect(x: s < 0 ? bounds.width * 0.17 - w / 2 : bounds.width * 0.83 - w / 2, y: bounds.midY - 18, width: w, height: 36)
+        skipLabel.text = s < 0 ? "‹‹  10 SECONDS" : "10 SECONDS  ››"
+        let w: CGFloat = 150
+        skipLabel.frame = CGRect(x: s < 0 ? bounds.width * 0.18 - w / 2 : bounds.width * 0.82 - w / 2, y: bounds.midY - 17, width: w, height: 34)
         skipLabel.alpha = 1
         UIView.animate(withDuration: 0.3, delay: 0.6, options: []) { self.skipLabel.alpha = 0 }
     }
 
     // Taps on the buttons and the scrubber are theirs, not "show/hide".
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        !(touch.view is UIControl) && !(touch.view?.isDescendant(of: scrubber) ?? false) && !(touch.view?.isDescendant(of: route) ?? false)
+        !(touch.view is UIControl) && !(touch.view?.isDescendant(of: scrubber) ?? false) && !(touch.view?.isDescendant(of: route) ?? false) && !(touch.view?.isDescendant(of: actions) ?? false)
     }
 
     // MARK: layout
 
     private func styleChanged() {
-        let mini = style == .mini, short = style == .short
+        let mini = style == .mini, short = style == .short, full = style == .full
         for v in [miniTitle, miniChannel, miniPlay, miniClose] as [UIView] { v.isHidden = !mini }
         chrome.isHidden = mini || short
         line.isHidden = short
+        for v in [titleLabel, channelLabel, actions, moreVideos] as [UIView] { v.isHidden = !full }
         // A Short fills its screen (upright video, no bars) and leaves the touches to the page over it.
         surface.playerLayer.videoGravity = short ? .resizeAspectFill : .resizeAspect
         poster.contentMode = short ? .scaleAspectFill : .scaleAspectFit
         isUserInteractionEnabled = !short
-        titleLabel.isHidden = style != .full
-        fullButton.setImage(UIImage(systemName: style == .full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)), for: .normal)
-        minimise.setImage(UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)), for: .normal)
+        fullButton.setImage(UIImage(systemName: full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .bold)), for: .normal)
         showControls(!mini && !short)
         setNeedsLayout()
     }
@@ -507,48 +563,68 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         let b = bounds
+        CATransaction.begin(); CATransaction.setDisableActions(true); shade.frame = b; CATransaction.commit()
+        chrome.frame = b
+        spinner.center = CGPoint(x: b.midX, y: b.midY)
+        line.frame = CGRect(x: 0, y: b.height - 2, width: b.width, height: 2)
         if style == .mini {
-            let vw = (b.height * 16 / 9).rounded()
-            surface.frame = CGRect(x: 0, y: 0, width: vw, height: b.height - 2)
-            poster.frame = surface.frame
-            let bx = b.width - 96
+            let vw = (b.height * 16 / 9).rounded(), bx = b.width - 96
+            surface.frame = CGRect(x: 0, y: 0, width: vw, height: b.height - 2); poster.frame = surface.frame
             miniTitle.frame = CGRect(x: vw + 12, y: b.height / 2 - 19, width: bx - vw - 12, height: 20)
             miniChannel.frame = CGRect(x: vw + 12, y: b.height / 2 + 1, width: bx - vw - 12, height: 18)
             miniPlay.frame = CGRect(x: bx, y: 0, width: 48, height: b.height)
             miniClose.frame = CGRect(x: bx + 48, y: 0, width: 48, height: b.height)
-            line.frame = CGRect(x: 0, y: b.height - 2, width: b.width, height: 2)
         } else {
             surface.frame = b; poster.frame = b
-            line.frame = CGRect(x: 0, y: b.height - 2, width: b.width, height: 2)
         }
         lineFill.frame = CGRect(x: 0, y: 0, width: line.bounds.width * progress, height: line.bounds.height)
-        chrome.frame = b; dim.frame = b
-        spinner.center = CGPoint(x: b.midX, y: b.midY)
         guard style == .inline || style == .full else { return }
+        let full = style == .full
         // Full screen keeps clear of the notch and the home bar.
-        let inset = style == .full ? safeAreaInsets : .zero
-        let side: CGFloat = style == .full ? max(24, inset.left) : 8
-        let top = style == .full ? max(12, inset.top) : 4
-        minimise.frame = CGRect(x: side - 4, y: top, width: 44, height: 44)
-        titleLabel.frame = CGRect(x: side + 44, y: top, width: b.width - side * 2 - 44 - 100, height: 44)
-        gear.frame = CGRect(x: b.width - side - 44 + 4, y: top, width: 44, height: 44)
-        route.frame = CGRect(x: gear.frame.minX - 44, y: top, width: 44, height: 44)
-        let big: CGFloat = style == .full ? 72 : 60, small: CGFloat = style == .full ? 54 : 46, gap: CGFloat = style == .full ? 64 : 34
+        let inset = full ? safeAreaInsets : .zero
+        let side: CGFloat = full ? max(28, inset.left) : 10, top: CGFloat = full ? max(14, inset.top) : 6
+        let right = b.width - (full ? max(28, inset.right) : 10)
+        // top row
+        minimise.frame = CGRect(x: side - 8, y: top, width: 44, height: 44)
+        gear.frame = CGRect(x: right - 40, y: top, width: 44, height: 44)
+        route.frame = CGRect(x: gear.frame.minX - 42, y: top, width: 44, height: 44)
+        autoplay.frame = CGRect(x: route.frame.minX - 46, y: top + 10, width: 40, height: 24)
+        titleLabel.frame = CGRect(x: minimise.frame.maxX + 6, y: top + 2, width: autoplay.frame.minX - minimise.frame.maxX - 18, height: 24)
+        channelLabel.frame = CGRect(x: titleLabel.frame.minX, y: titleLabel.frame.maxY, width: titleLabel.frame.width, height: 18)
+        // middle
+        let big: CGFloat = full ? 68 : 54, small: CGFloat = full ? 50 : 42, gap: CGFloat = full ? 72 : 40
         playPause.frame = CGRect(x: b.midX - big / 2, y: b.midY - big / 2, width: big, height: big)
         prev.frame = CGRect(x: playPause.frame.minX - gap - small, y: b.midY - small / 2, width: small, height: small)
         nextButton.frame = CGRect(x: playPause.frame.maxX + gap, y: b.midY - small / 2, width: small, height: small)
         for v in [playPause, prev, nextButton] { v.layer.cornerRadius = v.bounds.width / 2 }
-        let bottom = style == .full ? b.height - max(20, inset.bottom) : b.height
-        scrubber.frame = CGRect(x: style == .full ? side : 0, y: bottom - 22, width: b.width - (style == .full ? side * 2 : 0), height: 30)
-        timeLabel.frame = CGRect(x: side + 4, y: scrubber.frame.minY - 30, width: 160, height: 24)
-        fullButton.frame = CGRect(x: b.width - side - 44 + 4, y: scrubber.frame.minY - 40, width: 44, height: 44)
+        // bottom
+        if full {
+            let barH: CGFloat = 46, bottom = b.height - max(16, inset.bottom)
+            actions.frame = CGRect(x: side, y: bottom - barH, width: CGFloat(actionButtons.count) * 50 + 12, height: barH)
+            for (i, (bt, _)) in actionButtons.enumerated() { bt.frame = CGRect(x: 6 + CGFloat(i) * 50, y: 0, width: 50, height: barH) }
+            maskCut(actions, 10)
+            moreVideos.frame = CGRect(x: right - 160, y: bottom - barH, width: 160, height: barH)
+            scrubber.frame = CGRect(x: side, y: actions.frame.minY - 38, width: right - side, height: 30)
+            timePill.frame = CGRect(x: side, y: scrubber.frame.minY - 34, width: timePill.intrinsicContentSize.width, height: 28)
+            fullButton.frame = CGRect(x: right - 40, y: scrubber.frame.minY - 42, width: 44, height: 44)
+        } else {
+            scrubber.frame = CGRect(x: 0, y: b.height - 26, width: b.width, height: 26)
+            timePill.frame = CGRect(x: side, y: b.height - 56, width: timePill.intrinsicContentSize.width, height: 26)
+            fullButton.frame = CGRect(x: right - 36, y: b.height - 64, width: 44, height: 44)
+        }
+        scrubber.edge = !full
     }
 
-    private static func button(_ symbol: String, _ size: CGFloat, round: Bool = false) -> UIButton {
+    private func maskCut(_ v: UIView, _ c: CGFloat) {
+        let b = v.bounds, p = UIBezierPath()
+        p.move(to: .zero); p.addLine(to: CGPoint(x: b.maxX, y: 0)); p.addLine(to: CGPoint(x: b.maxX, y: b.maxY - c)); p.addLine(to: CGPoint(x: b.maxX - c, y: b.maxY)); p.addLine(to: CGPoint(x: 0, y: b.maxY)); p.close()
+        let m = (v.layer.mask as? CAShapeLayer) ?? CAShapeLayer(); m.path = p.cgPath; v.layer.mask = m
+    }
+
+    private static func icon(_ symbol: String, _ size: CGFloat) -> UIButton {
         let b = UIButton(type: .system)
         b.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: .bold)), for: .normal)
         b.tintColor = .white
-        if round { b.backgroundColor = UIColor.black.withAlphaComponent(0.4) }
         return b
     }
 
@@ -558,10 +634,12 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     }
 }
 
-// The red scrubber: a thin track that grows a red dot while you drag, like YouTube's.
+// The red scrubber: a thin track that grows a red dot while you drag, like YouTube's. On the inline video it sits on the
+// very bottom edge (`edge`), in full screen above the action bar.
 final class Scrubber: UIView {
     var onSeek: ((Double) -> Void)?
     var onDrag: (() -> Void)?
+    var edge = true { didSet { setNeedsLayout() } }
     private let track = UIView(), fill = UIView(), dot = UIView()
     private var duration: Double = 0, position: Double = 0, dragging = false
 
@@ -585,12 +663,12 @@ final class Scrubber: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let h: CGFloat = dragging ? 5 : 3, y = bounds.height - 12
+        let h: CGFloat = dragging ? 5 : 3, y = edge ? bounds.height - h : bounds.midY - h / 2
         track.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
         let p = duration > 0 ? CGFloat(min(1, position / duration)) : 0
         fill.frame = CGRect(x: 0, y: y, width: bounds.width * p, height: h)
         let d: CGFloat = dragging ? 18 : 12
-        dot.frame = CGRect(x: bounds.width * p - d / 2, y: y + h / 2 - d / 2, width: d, height: d)
+        dot.frame = CGRect(x: max(0, bounds.width * p - d / 2), y: (edge ? bounds.height - h / 2 : bounds.midY) - d / 2, width: d, height: d)
         dot.layer.cornerRadius = d / 2
     }
 

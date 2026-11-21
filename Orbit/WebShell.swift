@@ -107,6 +107,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             guard let v = body["video"] as? [String: Any], let id = v["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil,
                   let s = body["url"] as? String, let url = URL(string: s), url.scheme == "https" else { break }
             let info = VideoPlayer.Info(id: id, title: v["title"] as? String ?? "", channel: v["channel"] as? String ?? "", art: (v["art"] as? String).flatMap { URL(string: $0) })
+            video.autoplay = body["autoplay"] as? Bool ?? true
             video.play(info, url: url, start: (body["start"] as? NSNumber)?.doubleValue ?? 0, live: body["live"] as? Bool ?? false)
         // Where the video goes (Web/video.js): "watch" (top of its page), "mini" (the bar above the tabs) or "hidden",
         // with the page's rectangle for it in points.
