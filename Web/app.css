@@ -861,3 +861,13 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .screen.rise { animation: vrise .28s cubic-bezier(.2, .8, .2, 1); }
 @keyframes vrise { from { opacity: 0; transform: translateY(5%); } }
 @media (min-width: 700px) { .video-only #vmini-slot { width: 360px; right: 16px; } .video-only.vmini-on .screen { padding-bottom: calc(var(--sab) + 300px); } }
+.wdis:empty { display: none; }
+/* Shorts comments: the panel starts a third down; the video plays small above it (the app shrinks it there) */
+.shorts-panel #vpanel { top: 34%; }
+.shorts-panel .vshort-page.live .vshort-overlay, .shorts-panel .vshort-page.live .vshort-paused { opacity: 0; transition: opacity .15s; }
+.shorts-panel .vshorts-view { overflow: hidden !important; }
+/* Home's header: sticks to the top, slides away scrolling down, back scrolling up */
+.vhome-screen .body { padding-top: 0 !important; }
+.vhead { position: sticky; top: 0; z-index: 4; padding-top: calc(var(--sat) + 4px); background: var(--bg); transition: transform .24s cubic-bezier(.2, .8, .2, 1); }
+.vhead.away { transform: translateY(calc(-100% + var(--sat))); }
+.vh-search { margin: 4px 16px 8px; } .vh-kinds { padding: 0 16px 6px; }

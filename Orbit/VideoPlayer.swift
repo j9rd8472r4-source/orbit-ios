@@ -118,6 +118,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         pendingStart = live ? 0 : start
         view.setTitle(info.title, channel: info.channel)
         view.setChapters(chaptersFor.id == info.id ? chaptersFor.list : [])
+        view.setHeat(heatFor.id == info.id ? heatFor.heat : [], heatFor.id == info.id ? heatFor.marks : [])
         let item = AVPlayerItem(url: url)
         loadCaptionOptions(item)
         if let old = endObserver { NotificationCenter.default.removeObserver(old) }
@@ -198,8 +199,12 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         if mode == .short, pageKnowsLayout {
             placeBehind(web, true)
             view.isHidden = false
-            view.frame = web.convert(rect, to: web.superview)
+            let target = web.convert(rect, to: web.superview)
             view.style = .short
+            // comments open: it glides up into the space above them (and back), like YouTube
+            if animated, !view.frame.isEmpty, view.frame != target {
+                UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0, options: [.beginFromCurrentState]) { self.view.frame = target; self.view.layoutIfNeeded() }
+            } else { view.frame = target }
             return
         }
         placeBehind(web, false)
@@ -324,6 +329,14 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         if info?.id == id { view.setChapters(list) }
     }
 
+    // "Most replayed": the heatmap and its labelled moments, kept by video the same way.
+    struct Replayed { let from: Double; let to: Double; let at: Double; let label: String }
+    private var heatFor: (id: String, heat: [Double], marks: [Replayed]) = ("", [], [])
+    func setHeat(_ id: String, _ heat: [Double], _ marks: [Replayed]) {
+        heatFor = (id, heat, marks)
+        if info?.id == id { view.setHeat(heat, marks) }
+    }
+
     // Holding a Short or a video: 2x while your finger is down, then back to your speed.
     func hold(_ on: Bool) {
         guard playing else { return }
@@ -423,6 +436,11 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             DispatchQueue.main.async {
                 guard let self, self.av.currentItem === item, let group else { return }
                 self.audioOptions = group.options
+                // Always the original language: YouTube names its tracks "English - original", "Deutsch - dubbed" … and
+                // marks none as default, so iOS would pick a dub matching the phone's language. (Audio track still switches.)
+                if let original = group.options.first(where: { $0.displayName.lowercased().contains("original") }) {
+                    item.select(original, in: group)
+                }
                 self.audioChoice = item.currentMediaSelection.selectedMediaOption(in: group)
             }
         }
@@ -737,6 +755,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
     // Chapters: the pill shows the one you're in; tapping it lists them all (on the page).
     func setChapters(_ list: [(String, Double)]) { chapters = list; chapterPill.isHidden = list.isEmpty; scrubber.chapterStarts = list.map { $0.1 }; setNeedsLayout() }
+    func setHeat(_ heat: [Double], _ marks: [VideoPlayer.Replayed]) { scrubber.heat = heat; scrubber.replayed = marks }
 
     // Picture in picture is on and this box stays on the page: black, with the PiP mark, no controls.
     private var inPip = false
@@ -995,6 +1014,12 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             surface.frame = b; poster.frame = b
             layer.cornerRadius = 0
         }
+        // a Short fills its screen; shrunk above its comments it shows whole (letterboxed), like YouTube
+        if style == .short {
+            let small = b.height < (window?.bounds.height ?? .infinity) * 0.6
+            surface.playerLayer.videoGravity = small ? .resizeAspect : .resizeAspectFill
+            poster.contentMode = small ? .scaleAspectFit : .scaleAspectFill
+        }
         lineFill.frame = CGRect(x: 0, y: 0, width: line.bounds.width * progress, height: line.bounds.height)
         guard style == .inline || style == .full else { return }
         let full = style == .full
@@ -1064,6 +1089,11 @@ final class Scrubber: UIView {
     var edge = true { didSet { setNeedsLayout() } }
     var showDot = true { didSet { if showDot != oldValue { setNeedsLayout() } } }   // hidden: just the thin line
     var chapterStarts: [Double] = [] { didSet { setNeedsLayout() } }
+    // "Most replayed": the heatmap rises over the bar while you drag; the label shows over its moment when you're near it
+    var heat: [Double] = [] { didSet { setNeedsLayout() } }
+    var replayed: [VideoPlayer.Replayed] = [] { didSet { setNeedsLayout() } }
+    private let heatLayer = CAShapeLayer()
+    private let replayLabel = UILabel()
     private let bar = UIView(), track = UIView(), fill = UIView(), dot = UIView()
     private let gaps = CAShapeLayer()
     private var duration: Double = 0, position: Double = 0, dragging = false
@@ -1075,7 +1105,13 @@ final class Scrubber: UIView {
         dot.backgroundColor = VideoView.red
         bar.addSubview(track); bar.addSubview(fill)
         for v in [bar, track, fill, dot] { v.isUserInteractionEnabled = false }
-        addSubview(bar); addSubview(dot)
+        heatLayer.fillColor = UIColor.white.withAlphaComponent(0.3).cgColor
+        heatLayer.opacity = 0
+        layer.addSublayer(heatLayer)
+        replayLabel.font = .systemFont(ofSize: 12, weight: .semibold); replayLabel.textColor = .white; replayLabel.textAlignment = .center
+        replayLabel.backgroundColor = UIColor.black.withAlphaComponent(0.6); replayLabel.layer.cornerRadius = 4; replayLabel.clipsToBounds = true
+        replayLabel.alpha = 0; replayLabel.isUserInteractionEnabled = false
+        addSubview(bar); addSubview(dot); addSubview(replayLabel)
         addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(pan(_:))))
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap(_:))))
         accessibilityTraits = .adjustable; isAccessibilityElement = true; accessibilityLabel = "Position"
@@ -1108,10 +1144,41 @@ final class Scrubber: UIView {
             gaps.path = path.cgPath
             bar.layer.mask = gaps
         } else { bar.layer.mask = nil }
+        layoutHeat(barTop: y, width: w)
         let d: CGFloat = dragging ? 18 : 12
         dot.isHidden = !(showDot || dragging)
         dot.frame = CGRect(x: max(0, w * p - d / 2), y: (edge ? bounds.height - h / 2 : bounds.midY) - d / 2, width: d, height: d)
         dot.layer.cornerRadius = d / 2
+    }
+
+    // The heatmap: a soft hill line over the bar (YouTube scales it between 4 and 40 dp), drawn only while dragging.
+    private func layoutHeat(barTop: CGFloat, width w: CGFloat) {
+        let on = dragging && heat.count > 1 && duration > 0
+        let maxH: CGFloat = edge ? 30 : 38, minH: CGFloat = 3, base = barTop - 2
+        if heat.count > 1 {
+            let p = UIBezierPath(), n = CGFloat(heat.count)
+            p.move(to: CGPoint(x: 0, y: base))
+            var last = CGPoint(x: 0, y: base - (minH + (maxH - minH) * CGFloat(heat[0])))
+            p.addLine(to: last)
+            for (i, v) in heat.enumerated() {
+                let pt = CGPoint(x: w * (CGFloat(i) + 0.5) / n, y: base - (minH + (maxH - minH) * CGFloat(v)))
+                p.addQuadCurve(to: CGPoint(x: (last.x + pt.x) / 2, y: (last.y + pt.y) / 2), controlPoint: last)   // smoothed
+                last = pt
+            }
+            p.addLine(to: CGPoint(x: w, y: last.y)); p.addLine(to: CGPoint(x: w, y: base)); p.close()
+            CATransaction.begin(); CATransaction.setDisableActions(true); heatLayer.path = p.cgPath; CATransaction.commit()
+        }
+        heatLayer.opacity = on ? 1 : 0
+        // "Most replayed" over its moment while the drag is inside the range YouTube gives for it
+        if on, let m = replayed.first(where: { position >= $0.from && position <= $0.to }) {
+            replayLabel.text = m.label
+            let lw = replayLabel.intrinsicContentSize.width + 14
+            let cx = max(lw / 2, min(w - lw / 2, w * CGFloat(m.at / duration)))
+            replayLabel.frame = CGRect(x: cx - lw / 2, y: base - maxH - 26, width: lw, height: 22)
+            UIView.animate(withDuration: 0.15) { self.replayLabel.alpha = 1 }
+        } else if replayLabel.alpha > 0 {
+            UIView.animate(withDuration: 0.15) { self.replayLabel.alpha = 0 }
+        }
     }
 
     private func value(at x: CGFloat) -> Double { duration * Double(max(0, min(1, x / max(1, bounds.width)))) }

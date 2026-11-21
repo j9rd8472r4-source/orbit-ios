@@ -130,6 +130,17 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 return (String((c["title"] as? String ?? "").prefix(120)), start)
             }
             video.setChapters(id, Array(list))
+        // "Most replayed" (Web/video.js, from YouTube's heatmap): intensities 0...1 spread evenly over the video, and the
+        // moments labelled while you scrub near them.
+        case "videoHeat":
+            guard let id = body["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { break }
+            let heat = (body["heat"] as? [NSNumber] ?? []).prefix(400).map { max(0, min(1, $0.doubleValue)) }
+            let marks = (body["replayed"] as? [[String: Any]] ?? []).prefix(10).compactMap { m -> VideoPlayer.Replayed? in
+                let n = { (k: String) in (m[k] as? NSNumber)?.doubleValue }
+                guard let from = n("from"), let to = n("to"), let at = n("at"), to > from else { return nil }
+                return VideoPlayer.Replayed(from: from, to: to, at: at, label: String((m["label"] as? String ?? "Most replayed").prefix(40)))
+            }
+            video.setHeat(id, heat, Array(marks))
         case "videoHold": video.hold(body["on"] as? Bool ?? false)
         case "haptic": UIImpactFeedbackGenerator(style: body["style"] as? String == "medium" ? .medium : .light).impactOccurred()
         // "More videos" in full screen (Web/video.js sendMoreVideos): checked here, then shown over the video.

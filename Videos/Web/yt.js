@@ -161,6 +161,19 @@
     }
     return out.length >= 3 && out[0].start === 0 ? out.slice(0, 100) : [];
   }
+  // "Most replayed": YouTube's heatmap (frameworkUpdates … macroMarkersListEntity, MARKER_TYPE_HEATMAP), evenly spaced
+  // intensities 0..1 across the video, and the moments it labels "Most replayed" ({ from, to, at } in seconds: the
+  // label shows while the scrub position is between from and to, pointing at `at`).
+  function heatmapOf(j) {
+    const list = all(j, 'macroMarkersListEntity').map(e => e && e.markersList).find(m => m && m.markerType === 'MARKER_TYPE_HEATMAP');
+    if (!list || !Array.isArray(list.markers)) return { heat: [], replayed: [] };
+    const heat = list.markers.slice(0, 400).map(m => Math.max(0, Math.min(1, +m.intensityScoreNormalized || 0)));
+    const replayed = ((list.markersDecoration || {}).timedMarkerDecorations || []).map(d => ({
+      from: (+d.visibleTimeRangeStartMillis || 0) / 1000, to: (+d.visibleTimeRangeEndMillis || 0) / 1000, at: (+d.decorationTimeMillis || 0) / 1000,
+      label: text(d.label) || 'Most replayed',
+    })).filter(d => d.to > d.from).slice(0, 10);
+    return { heat, replayed };
+  }
   // A watch page ("next" answer) -> the watch details. Signed in, it also says whether you like the video or follow the channel.
   function watchPage(id, j) {
     const p = all(j, 'videoPrimaryInfoRenderer')[0] || {}, sec = all(j, 'videoSecondaryInfoRenderer')[0] || {};
@@ -177,13 +190,14 @@
     }).filter(c => c.title && Number.isFinite(c.start) && !seen.has(c.start) && seen.add(c.start)).sort((a, b) => a.start - b.start).slice(0, 100);
     const description = ((sec.attributedDescription || {}).content || '').slice(0, 5000);
     if (!chapters.length) chapters.push(...descChapters(description));
+    const { heat, replayed } = heatmapOf(j);
     return {
       id, title: text(p.title), views: text(vc.viewCount) || text(vc.shortViewCount), shortViews: text(vc.shortViewCount), date: text(p.dateText), ago: text(p.relativeDateText),
       channel: text(o.title), channelId: CHANNEL_ID.test(chId || '') ? chId : null, channelArt: avatar(o.thumbnail), subs: text(o.subscriberCountText),
           description, art: frameBig(id), related: uniq(videosIn(side).filter(v => v.id !== id)), relatedMore: moreToken(side), likes,
       commentsCount: text((all(j, 'commentsEntryPointHeaderRenderer')[0] || {}).commentCount), commentsToken: commentsToken(j),
       likeStatus: all(j, 'likeStatusEntity').map(e => e && e.likeStatus).find(Boolean) || 'INDIFFERENT',
-      subscribed: sub !== null ? sub : flag('subscriptionStateEntity', x => x && x.subscribed), chapters,
+      subscribed: sub !== null ? sub : flag('subscriptionStateEntity', x => x && x.subscribed), chapters, heat, replayed,
     };
   }
   // A channel's playlist tile and community post.
@@ -444,6 +458,6 @@
     return yt;
   }
 
-  const out = { createYT, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { descChapters, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
+  const out = { createYT, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { descChapters, heatmapOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitYT = out;
 })(typeof window !== 'undefined' ? window : globalThis);

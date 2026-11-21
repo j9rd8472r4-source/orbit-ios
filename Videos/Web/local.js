@@ -389,6 +389,29 @@
     vSearches: () => D.vsearches.slice(0, 10),
     addVSearch(q) { q = String(q).trim().slice(0, 200); if (!q) return; D.vsearches = [q, ...D.vsearches.filter(x => x !== q)].slice(0, 30); save(); },
     removeVSearch(q) { D.vsearches = D.vsearches.filter(x => x !== q); save(); },
+    // Original titles: YouTube translates titles into the app's language; its oEmbed answer is always the creator's own
+    // title. Looked up once per video (kept on the phone, bounded), 6 at a time. Returns { id: title }.
+    async vTitles(ids) {
+      const keep = D.vTitles || (D.vTitles = {});
+      const want = [...new Set((ids || []).map(String))].filter(id => /^[\w-]{11}$/.test(id)).slice(0, 60);
+      await pool(want.filter(id => !(id in keep)), 6, async id => {
+        const r = await net(`https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`, { timeout: 8 });
+        keep[id] = r.ok ? String((await r.json()).title || '').slice(0, 300) : '';   // '' = no answer (private, removed): keep YouTube's
+      });
+      const ks = Object.keys(keep);
+      if (ks.length > 3000) ks.slice(0, ks.length - 3000).forEach(k => delete keep[k]);
+      save();
+      return Object.fromEntries(want.filter(id => keep[id]).map(id => [id, keep[id]]));
+    },
+    // Dislikes: YouTube hides them; Return YouTube Dislike (what the browser extensions use) estimates them from archived
+    // counts and its users' votes. Only the video id is sent.
+    vVotes: id => remember(`ryd:${id}`, 30 * 60e3, async () => {
+      if (!/^[\w-]{11}$/.test(String(id))) return null;
+      const r = await net(`https://returnyoutubedislikeapi.com/votes?videoId=${encodeURIComponent(id)}`, { timeout: 8 });
+      if (!r.ok) return null;
+      const j = await r.json(), num = x => (Number.isFinite(+x) && x !== null ? +x : null);
+      return { likes: num(j.likes), dislikes: num(j.dislikes) };
+    }),
     vSettings: () => ({ autoplay: D.vAutoplay !== false, icon: D.vIcon || 'AppIcon', hideShorts: !!D.vHideShorts }),
     setVHideShorts(on) { D.vHideShorts = !!on; save(); return D.vHideShorts; },
     setVIcon(name) { if (/^[A-Za-z]{2,20}$/.test(name || '')) { D.vIcon = name; save(); } return D.vIcon; },
