@@ -2,8 +2,9 @@ import AVFoundation
 import MediaPlayer
 import UIKit
 
-// The queue and AVPlayer. Songs stream from the PC (/stream/<id>, AAC); background audio, the lock screen and
-// headphone buttons come from the OS. Plays are logged to the PC's history like desktop plays, so stats include them.
+// The queue and AVPlayer. Songs stream straight from YouTube Music as AAC (the page's backend finds the address; via the
+// PC only as a fallback when one is linked); background audio, the lock screen and headphone buttons come from the OS.
+// Plays go to the phone's own history (synced to a linked PC), so stats include them.
 final class Player: ObservableObject {
     enum Repeat { case off, all, one }
 
@@ -17,7 +18,7 @@ final class Player: ObservableObject {
     @Published private(set) var repeatMode: Repeat = .off
     @Published private(set) var error: String?
 
-    private let server: Server
+    private let backend: Backend
     private let av = AVPlayer()
     private var endObserver: NSObjectProtocol?
     private var statusObserver: NSKeyValueObservation?
@@ -38,8 +39,8 @@ final class Player: ObservableObject {
         return Array(queue[(i + 1)...])
     }
 
-    init(server: Server) {
-        self.server = server
+    init(backend: Backend) {
+        self.backend = backend
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
         av.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] time in
@@ -96,7 +97,6 @@ final class Player: ObservableObject {
         queue.remove(at: i)
     }
 
-    // Disconnecting from the PC: nothing can play any more.
     func stop() {
         finishHistory()
         av.pause()
@@ -110,7 +110,8 @@ final class Player: ObservableObject {
     func startRadio(_ seed: Track) {
         Task { [weak self] in
             guard let self else { return }
-            let more = (try? await self.server.call("radio", [.string(seed.id)], as: [Track].self)) ?? []
+            let raw = try? await self.backend.call("radio", [seed.id])
+            let more = self.backend.decode(raw, as: [Track].self) ?? []
             await MainActor.run { self.play([seed] + more.filter { $0.id != seed.id }) }
         }
     }
@@ -176,7 +177,8 @@ final class Player: ObservableObject {
         radioSeeds.insert(seed.id)
         Task { [weak self] in
             guard let self else { return }
-            let more = (try? await self.server.call("radio", [.string(seed.id)], as: [Track].self)) ?? []
+            let raw = try? await self.backend.call("radio", [seed.id])
+            let more = self.backend.decode(raw, as: [Track].self) ?? []
             await MainActor.run {
                 let known = Set(self.queue.map { $0.id })
                 let fresh = more.filter { !known.contains($0.id) }
@@ -210,8 +212,8 @@ final class Player: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             do {
-                let path = try await self.server.call("prepare", [.track(track)], as: String.self)
-                guard let url = self.server.streamURL(path) else { throw ServerError.message("Bad stream address.") }
+                let address = try await self.backend.call("prepare", [Backend.json(track)]) as? String
+                guard let address, let url = URL(string: address) else { throw BackendError.message("Bad stream address.") }
                 await MainActor.run { if self.current?.id == wanted { self.start(url, track) } }
             } catch {
                 await MainActor.run { if self.current?.id == wanted { self.failed(error.localizedDescription) } }
@@ -245,7 +247,7 @@ final class Player: ObservableObject {
     private var retried = Set<String>()
 
     private func failed(_ message: String) {
-        // First failure of a song: try once more after a moment (the PC may just have been slow or restarted).
+        // First failure of a song: try once more after a moment (the network may just have dropped for a moment).
         if let t = current, !retried.contains(t.id) {
             retried.insert(t.id)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
@@ -266,10 +268,10 @@ final class Player: ObservableObject {
         }
     }
 
-    // The PC resolves the next songs while this one plays, so they start quickly.
+    // The next songs' addresses are found while this one plays, so they start at once.
     private func prefetchUpcoming() {
-        let next = Array(upNext.prefix(2))
-        if !next.isEmpty { server.fire("prefetch", [.tracks(next)]) }
+        let next = Array(upNext.prefix(3))
+        if !next.isEmpty { backend.fire("prefetch", [next.map(Backend.json)]) }
     }
 
     private func tick(_ time: CMTime) {
@@ -280,7 +282,7 @@ final class Player: ObservableObject {
         if let d = av.currentItem?.duration.seconds, d.isFinite, d > 0 { duration = d }
     }
 
-    // MARK: - History (shared with the desktop's stats)
+    // MARK: - History (the phone's own; synced to a linked PC)
 
     private func startHistory(_ track: Track) {
         let ms = Int(Date().timeIntervalSince(loadStarted) * 1000)
@@ -288,14 +290,15 @@ final class Player: ObservableObject {
         lastTick = nil
         Task { [weak self] in
             guard let self else { return }
-            let id = try? await self.server.call("addHistory", [.track(track), .int(ms)], as: Int.self)
-            await MainActor.run { self.historyId = id }
+            let raw = try? await self.backend.call("addHistory", [Backend.json(track), ms])
+            let id = raw as? NSNumber
+            await MainActor.run { self.historyId = id?.intValue }
         }
     }
 
     private func finishHistory() {
         guard let id = historyId else { return }
-        server.fire("setListened", [.int(id), .int(Int(listened * 1000))])
+        backend.fire("setListened", [id, Int(listened * 1000)])
         historyId = nil
     }
 

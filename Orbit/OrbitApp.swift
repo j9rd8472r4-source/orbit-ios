@@ -1,39 +1,24 @@
 import SwiftUI
 
+// Orbit for iPhone: works on its own (no PC needed). The screens are bundled web pages (WebShell), audio is native (Player).
 @main
 struct OrbitApp: App {
-    @StateObject private var server: Server
+    private let backend: Backend
     @StateObject private var player: Player
 
     init() {
-        let server = Server()
-        _server = StateObject(wrappedValue: server)
-        _player = StateObject(wrappedValue: Player(server: server))
+        let backend = Backend()
+        self.backend = backend
+        _player = StateObject(wrappedValue: Player(backend: backend))
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environmentObject(server)
-                .environmentObject(player)
-                .preferredColorScheme(.dark)
-                .tint(Color.orbitAccent)
-        }
-    }
-}
-
-// Not paired yet: the native pairing screen. Paired: the PC's phone screens (WebShell) with native audio.
-struct RootView: View {
-    @EnvironmentObject var server: Server
-    @EnvironmentObject var player: Player
-
-    var body: some View {
-        if server.isPaired {
-            WebShell(server: server, player: player)
+            WebShell(player: player, backend: backend)
                 .ignoresSafeArea()
                 .background(Color.orbitBg.ignoresSafeArea())
-        } else {
-            PairView()
+                .preferredColorScheme(.dark)
+                .tint(Color.orbitAccent)
         }
     }
 }

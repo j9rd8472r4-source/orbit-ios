@@ -2,31 +2,34 @@ import SwiftUI
 import WebKit
 import Combine
 
-// The app's screens are web pages served by Orbit on the PC (orbit-app/phone/, at /app/), shown full screen here.
-// The same pages run in the desktop's iPhone preview, so what you try on the laptop is what the phone shows, and a
-// screen change reaches the phone the next time the app opens, without reinstalling.
-// Audio stays native (Player.swift: background audio, lock screen): the page sends commands to `orbit` and gets the
-// player state back through window.orbitState().
+// The app's screens are web pages bundled inside the app (Web/, copied from orbit-app/phone by ios/sync-web.js) and shown
+// full screen here, so Orbit works anywhere, with no PC. The same pages run in the desktop's iPhone preview.
+// - orbit://app/<file>  the bundled screens
+// - orbit://app/net     the page's HTTP requests (YouTube Music, lyrics, news, a linked PC), made here so the browser's
+//                       cross-site rules don't apply; the page's backend (Web/local.js) builds them
+// - the `orbit` bridge  player commands from the page, and `save` (the library, kept in a file: Library.json)
+// Audio stays native (Player.swift: background audio, lock screen): the page gets the player state through window.orbitState().
 struct WebShell: UIViewRepresentable {
-    let server: Server
     let player: Player
+    let backend: Backend
 
-    func makeCoordinator() -> Bridge { Bridge(server: server, player: player) }
+    func makeCoordinator() -> Bridge { Bridge(player: player) }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.userContentController.add(context.coordinator, name: "orbit")
+        config.userContentController.addUserScript(WKUserScript(source: "window.orbitSaved = \(Library.load());", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        config.setURLSchemeHandler(context.coordinator.scheme, forURLScheme: "orbit")
         config.allowsInlineMediaPlayback = true
-        config.websiteDataStore = .nonPersistent()   // always the PC's current screens, never a stale copy
         let web = WKWebView(frame: .zero, configuration: config)
         web.isOpaque = false
         web.backgroundColor = UIColor(Color.orbitBg)
         web.scrollView.backgroundColor = UIColor(Color.orbitBg)
         web.scrollView.contentInsetAdjustmentBehavior = .never   // the page handles the notch and home bar itself
         web.scrollView.bounces = false
-        web.navigationDelegate = context.coordinator
         context.coordinator.web = web
-        context.coordinator.load()
+        backend.web = web
+        web.load(URLRequest(url: URL(string: "orbit://app/index.html")!))
         return web
     }
 
@@ -37,15 +40,36 @@ struct WebShell: UIViewRepresentable {
     }
 }
 
-final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+// The library file: one JSON document written by the page (local.js) whenever it changes.
+enum Library {
+    private static var file: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("Library.json")
+    }
+
+    // The saved library as a JS literal ("null" if there is none). A damaged file is set aside, never thrown away.
+    static func load() -> String {
+        guard let data = try? Data(contentsOf: file) else { return "null" }
+        if (try? JSONSerialization.jsonObject(with: data)) != nil, let s = String(data: data, encoding: .utf8) { return s }
+        try? FileManager.default.moveItem(at: file, to: file.deletingLastPathComponent().appendingPathComponent("Library-damaged-\(Int(Date().timeIntervalSince1970)).json"))
+        return "null"
+    }
+
+    private static let queue = DispatchQueue(label: "orbit.library")
+    static func save(_ json: String) {
+        queue.async { try? Data(json.utf8).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+    }
+}
+
+final class Bridge: NSObject, WKScriptMessageHandler {
     weak var web: WKWebView?
-    private let server: Server
+    let scheme = AppScheme()
     private let player: Player
     private var watch: AnyCancellable?
     private var sentQueue = "\u{0}"
 
-    init(server: Server, player: Player) {
-        self.server = server
+    init(player: Player) {
         self.player = player
         super.init()
         // Player state to the page whenever it changes (position updates twice a second while playing).
@@ -54,19 +78,14 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             .sink { [weak self] _ in self?.pushState() }
     }
 
-    func load() {
-        guard let url = server.appURL else { return }
-        sentQueue = "\u{0}"
-        web?.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10))
-    }
-
-    // MARK: page -> player
+    // MARK: page -> app
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let cmd = body["cmd"] as? String else { return }
         let int = { (key: String) -> Int? in (body[key] as? NSNumber)?.intValue }
         switch cmd {
         case "ready": sentQueue = "\u{0}"; pushState()
+        case "save": if let data = body["data"] as? String { Library.save(data) }
         case "play": if let tracks = decode([Track].self, body["tracks"]) { player.play(tracks, at: int("index") ?? 0) }
         case "toggle": player.toggle()
         case "next": player.next()
@@ -81,10 +100,6 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         case "repeat": player.cycleRepeat()
         case "open":
             if let s = body["url"] as? String, let u = URL(string: s), u.scheme == "https" { UIApplication.shared.open(u) }
-        case "retry": load()
-        case "unpair":
-            player.stop()
-            Task { @MainActor in self.server.unpair() }
         default: break
         }
     }
@@ -125,37 +140,60 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         sentQueue = ids
         web.evaluateJavaScript("window.orbitState && window.orbitState(\(json))", completionHandler: nil)
     }
+}
 
-    // MARK: loading
+// orbit://app/... : the bundled screens, and /net (see the top of this file).
+final class AppScheme: NSObject, WKURLSchemeHandler {
+    private var live = Set<ObjectIdentifier>()   // tasks still waiting: answering one WebKit cancelled would crash
+    private let session = URLSession(configuration: .default)
+    private static let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "json": "application/json", "svg": "image/svg+xml", "png": "image/png"]
+    // https anywhere; plain http only to the home network or Tailscale (a linked PC).
+    private static let privateHttp = try! NSRegularExpression(pattern: #"^http://(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.|[\w-]+\.ts\.net)"#, options: [.caseInsensitive])
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        // A PC with an older Orbit has no phone screens to serve.
-        webView.evaluateJavaScript("typeof window.orbitState === 'function' || document.body.dataset.orbitError === '1'") { [weak self] result, _ in
-            if (result as? Bool) != true { self?.showError("Orbit on your PC needs updating: it has no phone screens yet.") }
-        }
+    func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+        guard let url = task.request.url else { return }
+        live.insert(ObjectIdentifier(task))
+        if url.path == "/net" { return relay(task, url) }
+        let name = url.path == "/" || url.path.isEmpty ? "index.html" : String(url.path.dropFirst())
+        guard name.range(of: #"^[A-Za-z0-9_-]+\.[a-z]+$"#, options: .regularExpression) != nil,
+              let file = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "Web"),
+              let data = try? Data(contentsOf: file) else { return reply(task, 404, "text/plain", Data("Not found".utf8)) }
+        reply(task, 200, Self.types[file.pathExtension] ?? "application/octet-stream", data)
     }
 
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        showError(error.localizedDescription)
+    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
+        live.remove(ObjectIdentifier(task))
     }
 
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        showError(error.localizedDescription)
+    private func relay(_ task: WKURLSchemeTask, _ url: URL) {
+        struct Req: Decodable { let url: String; let method: String?; let headers: [String: String]?; let body: String?; let timeout: Double? }
+        guard let raw = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "r" })?.value,
+              let r = try? JSONDecoder().decode(Req.self, from: Data(raw.utf8)),
+              let target = URL(string: r.url),
+              r.url.lowercased().hasPrefix("https://") || Self.privateHttp.firstMatch(in: r.url, range: NSRange(r.url.startIndex..., in: r.url)) != nil
+        else { return reply(task, 400, "text/plain", Data("bad request".utf8)) }
+        var req = URLRequest(url: target, timeoutInterval: min(60, r.timeout ?? 20))
+        req.httpMethod = r.method == "POST" ? "POST" : "GET"
+        r.headers?.forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) }
+        if r.method == "POST" { req.httpBody = Data((r.body ?? "").utf8) }
+        session.dataTask(with: req) { [weak self] data, response, error in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let http = response as? HTTPURLResponse, let data {
+                    self.reply(task, http.statusCode, http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream", data)
+                } else {
+                    let timedOut = (error as? URLError)?.code == .timedOut
+                    self.reply(task, 599, "text/plain", Data((timedOut ? "Timed out." : "No connection.").utf8))
+                }
+            }
+        }.resume()
     }
 
-    private func showError(_ message: String) {
-        let safe = message.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
-        let button = "display:block;width:100%;margin:12px 0 0;padding:15px;border:0;font:800 14px -apple-system;letter-spacing:.06em;text-transform:uppercase"
-        let html = """
-        <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-        <body data-orbit-error="1" style="margin:0;min-height:100vh;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;padding:0 28px;background:#070707;color:#ece6d6;font:17px/1.4 -apple-system">
-        <h1 style="margin:0 0 12px;font:900 30px/1.05 -apple-system;text-transform:uppercase">Can't reach your PC</h1>
-        <p style="color:#a29c8c;margin:0 0 6px">\(safe)</p>
-        <p style="color:#a29c8c;margin:0 0 18px">Make sure the PC is on, Orbit is open, and Settings › iPhone access is turned on. Away from home, use Tailscale.</p>
-        <button style="\(button);background:#ff3322;color:#0a0a0a" onclick="webkit.messageHandlers.orbit.postMessage({cmd:'retry'})">Try again</button>
-        <button style="\(button);background:#151514;color:#ece6d6" onclick="webkit.messageHandlers.orbit.postMessage({cmd:'unpair'})">Connect to a different PC</button>
-        </body>
-        """
-        web?.loadHTMLString(html, baseURL: nil)
+    private func reply(_ task: WKURLSchemeTask, _ status: Int, _ type: String, _ data: Data) {
+        guard live.remove(ObjectIdentifier(task)) != nil, let url = task.request.url,
+              let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": type, "Cache-Control": "no-store"]) else { return }
+        task.didReceive(response)
+        task.didReceive(data)
+        task.didFinish()
     }
 }

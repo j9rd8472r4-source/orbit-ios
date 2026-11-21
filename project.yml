@@ -7,14 +7,17 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.2.0"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "0.3.0"
+    CURRENT_PROJECT_VERSION: "3"
 targets:
   Orbit:
     type: application
     platform: iOS
     sources:
       - Orbit
+      - path: Web                             # the screens (made by sync-web.js), bundled as a folder
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.orbit.test
@@ -28,7 +31,7 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIUserInterfaceStyle: Dark
-        # The PC serves plain http on your Wi-Fi or Tailscale (Tailscale encrypts the link itself).
+        # An optional linked PC answers plain http on your Wi-Fi or Tailscale (Tailscale encrypts the link itself).
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        NSLocalNetworkUsageDescription: Orbit connects to the Orbit app on your PC to search and play your music.
+        NSLocalNetworkUsageDescription: Orbit can sync your likes, playlists and plays with Orbit on your PC.

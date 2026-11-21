@@ -1,28 +1,22 @@
 # Orbit for iPhone
 
-A thin native app around **Orbit on your PC**. The PC does the work (search, streams as AAC, Home feed, likes, playlists, history, lyrics, stats) over your Wi-Fi, or from anywhere through Tailscale. iPhones can't run yt-dlp.
+A standalone music app: it works anywhere, with no PC. It searches and streams YouTube Music itself (AAC, played natively), and keeps your likes, playlists, plays and stats on the phone. **Linking Orbit on your PC is optional**: it syncs likes, playlists and plays both ways, and a song YouTube won't give the phone directly streams through the PC instead.
 
 ## How it's built
 
-- **Native (this repo):** pairing with the PC (address + code, code in the Keychain), a full-screen web view, and audio through AVPlayer (background audio, lock screen and headphone controls, now-playing artwork).
-- **Screens (on the PC):** every screen is `orbit-app/phone/` in the desktop project, served by the PC at `/app/`. The app loads them each time it opens, so **screen changes reach the phone without reinstalling**.
-- **Laptop preview:** desktop Orbit › Settings › iPhone › **Open iPhone preview** runs the same screens at the phone's exact size (iPhone 16 Pro by default; 16 Pro Max and 16 too) and plays audio in the window. Try changes there before they reach the phone.
+- **Native (this repo):** a full-screen web view, audio through AVPlayer (background audio, lock screen and headphone controls, now-playing artwork), the library file (`Library.json` in the app's storage), and the network relay the page uses (`orbit://app/net`: requests made natively, so the browser's cross-site rules don't apply).
+- **Screens and backend (bundled in `Web/`):** copied from `orbit-app/phone/` in the desktop project by `node ios/sync-web.js`. `local.js` is the phone's backend (library, history, Home feed, search, sync); `yt.js` talks to YouTube Music; `core-*.js` are the desktop's own search ranking, stats, news and lyrics code.
+- **Laptop preview:** desktop Orbit › Settings › iPhone › **Open iPhone preview** runs the same screens and backend at the phone's exact size, so changes can be tried without sideloading.
 
-Only changes to the Swift code here need a new `.ipa` and a sideload.
+Screen changes now need a rebuild: `node ios/sync-web.js`, commit, push, then sideload the new `.ipa`. Try them in the laptop preview first.
 
-## What it does
+## Link a PC (optional)
 
-Home (mixes, new releases from your artists, trending, charts, news), search, artist and album pages, Liked songs, playlists (create, rename, delete, add, remove), Recently played, Stats, a full player (scrubbing, shuffle, repeat, queue, karaoke lyrics), song menus, autoplay of similar songs, background audio and the lock screen. Plays are logged to the PC as iPhone plays.
+1. PC: Orbit › **Settings › iPhone** › tick **Let the Orbit iPhone app use this PC**.
+2. Phone: **Library › Link a PC**, enter an address shown there (e.g. `192.168.1.20:47800`) and the code, allow **Local Network**.
+3. Away from home: Tailscale on both and the `100.x.x.x` address, or just let it sync next time you're home.
 
-Needs the PC on, with Orbit open and iPhone access turned on. No offline mode yet.
-
-## Connect the phone
-
-1. PC: Orbit › **Settings › iPhone** › tick **Let the Orbit iPhone app use this PC** (allow Orbit on private networks if Windows asks).
-2. Phone: open Orbit, enter one of the addresses shown (e.g. `192.168.1.20:47800`) and the code, tap **Connect**, allow **Local Network**.
-3. Away from home: Tailscale on both, then use the `100.x.x.x` address.
-
-The code is the only key; ten wrong codes lock a device out for ten minutes; **New code** disconnects every phone. Wi-Fi traffic isn't encrypted; Tailscale's is.
+Sync runs on launch, every 5 minutes and after changes, whenever the PC is reachable. Likes, playlists and their songs merge both ways (adds and removals); phone plays are copied to the PC as iPhone plays. Playlists are matched by name, so renaming one on one side makes a new one on the other.
 
 ## Build and install
 
@@ -32,10 +26,14 @@ Every push to `main` builds an unsigned `Orbit.ipa` on a cloud Mac (`.github/wor
 
 | File | Role |
 |---|---|
-| `project.yml` | XcodeGen spec (bundle id `app.orbit.test`, iOS 16+, background audio, local network) |
-| `Orbit/OrbitApp.swift` | App entry: pairing screen or the web shell |
-| `Orbit/PairView.swift` | First-run connection screen |
-| `Orbit/WebShell.swift` | Web view + bridge: page commands to the player, player state back to the page, error screen |
+| `project.yml` | XcodeGen spec (bundle id `app.orbit.test`, iOS 16+, background audio, bundles `Web/`) |
+| `sync-web.js` | Copies the screens and shared code from `orbit-app` into `Web/` |
+| `Orbit/OrbitApp.swift` | App entry |
+| `Orbit/WebShell.swift` | Web view, `orbit://` scheme (bundled files + network relay), library file, bridge to the player |
+| `Orbit/Backend.swift` | The player's calls into the page's backend (stream address, radio, history) |
 | `Orbit/Player.swift` | Queue, AVPlayer, shuffle/repeat, autoplay, history, lock screen |
-| `Orbit/Server.swift` | Pairing, Keychain, API calls, stream and screen URLs |
 | `Orbit/Models.swift`, `Theme.swift` | Track shape, colours |
+
+## Limits
+
+Streaming uses YouTube's own APIs, which change from time to time. If songs stop playing on the phone, linking the PC keeps them playing (through the PC's engine, which updates itself) until the app is updated.
