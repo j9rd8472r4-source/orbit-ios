@@ -27,6 +27,12 @@ struct WebShell: UIViewRepresentable {
         web.scrollView.backgroundColor = UIColor(Color.appBg)
         web.scrollView.contentInsetAdjustmentBehavior = .never   // the page handles the notch and home bar itself
         web.scrollView.bounces = false
+        // The page never moves as a whole (each screen scrolls inside itself), so the web view's own scrolling is off from
+        // the start: no sideways wobble while the first screen is still loading.
+        web.scrollView.isScrollEnabled = false
+        web.scrollView.alwaysBounceHorizontal = false
+        web.scrollView.showsHorizontalScrollIndicator = false
+        web.scrollView.showsVerticalScrollIndicator = false
         context.coordinator.web = web
         backend.web = web
         web.load(URLRequest(url: URL(string: "orbit://app/index.html")!))

@@ -730,3 +730,7 @@ html.shorts-live, .shorts-live body, .shorts-live #app, .shorts-live #screens, .
 .vrow { content-visibility: auto; contain-intrinsic-size: auto 110px; }
 .vc { content-visibility: auto; contain-intrinsic-size: auto 120px; }
 .screen { will-change: scroll-position; }
+
+/* the page as a whole never scrolls or wobbles sideways (screens scroll inside themselves) */
+html, body { overflow: hidden; overscroll-behavior: none; touch-action: pan-y; }
+#app, #screens, .screen { overflow-x: hidden; }
