@@ -626,11 +626,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         web?.evaluateJavaScript("window.orbitVideo && window.orbitVideo(\(json))", completionHandler: nil)
     }
 
+    // The page shows the problem with what to do about it (Web/video.js showProblem): Try again, or Open on YouTube.
     private func failed(_ message: String) {
         report("error", message: message)
-        let a = UIAlertController(title: "Can't play this video", message: message, preferredStyle: .alert)
-        a.addAction(UIAlertAction(title: "OK", style: .cancel))
-        presentOnTop(a)
     }
 
     private func updateNowPlaying() {

@@ -232,32 +232,49 @@
   // a remembered refusal no longer applies.
   let netKind = '';
   window.orbitNet = e => {
-    netKind = String((e && e.kind) || '');
+    const kind = String((e && e.kind) || '');
+    // a stream address from the last network may not play on this one: the next video asks again
+    if (netKind && kind !== netKind) for (const k of [...streams.keys()]) if (k.startsWith('v:')) streams.delete(k);
+    netKind = kind;
     if (D.vRefused && D.vRefused.net && netKind && D.vRefused.net !== netKind) { D.vRefused = null; save(); }
   };
   // Playback counts, on this phone only (no titles or ids): what played where, and how often YouTube refused. You > Player.
-  const COUNTS = ['signal', 'refused', 'refusedWifi', 'youtube', 'youtubeFailed', 'opened'];
+  const COUNTS = ['signal', 'refused', 'refusedWifi', 'youtube', 'youtubeFailed', 'opened', 'started', 'startMs', 'signalFailed', 'slowStart', 'age', 'unavailable', 'network'];
   const dayKey = (t = Date.now()) => new Date(t).toISOString().slice(0, 10);
-  function bump(name) {
+  function bump(name, by = 1) {
     if (!COUNTS.includes(name)) return;
     const s = D.vStats = D.vStats && typeof D.vStats === 'object' ? D.vStats : {}, k = dayKey();
-    s[k] = s[k] || {}; s[k][name] = (s[k][name] || 0) + 1;
+    s[k] = s[k] || {}; s[k][name] = (s[k][name] || 0) + by;
     for (const old of Object.keys(s).sort().slice(0, -14)) delete s[old];   // two weeks
     save();
   }
   const refused = () => { bump('refused'); if (netKind === 'wifi') bump('refusedWifi'); D.vRefused = { at: Date.now(), net: netKind }; save(); };
-  const videoStream = id => cachedStream(`v:${id}`, () => yt.vstream(id).catch(e => { if (e.signin) { refused(); throw new Error(BLOCKED); } throw e; }));
+  // What a failed stream request means, and what the page offers for it (video.js showProblem). Only a refusal (the bot
+  // check) holds Signal's player; an age gate, YouTube's "unavailable" and a failed connection don't say anything about the
+  // connection, so they never hold it.
+  //   refused      the bot check: YouTube's player instead (the hold above)
+  //   age          an age gate: Open on YouTube
+  //   unavailable  YouTube's own answer (removed, private, no stream): Open on YouTube
+  //   network      the request itself failed: Try again
+  const problem = (message, kind) => Object.assign(new Error(message), { kind });
+  const explainStream = e => {
+    if (e.bot) return problem(BLOCKED, 'refused');
+    if (e.age) return problem('This video is age-restricted. Open it in YouTube.', 'age');
+    if (e.network) return problem("Couldn't reach YouTube. Check your connection.", 'network');
+    return problem(e.message || "This video can't play.", 'unavailable');
+  };
+  const failStream = e => { const p = explainStream(e); if (p.kind === 'refused') refused(); throw p; };
+  const videoStream = id => cachedStream(`v:${id}`, () => yt.vstream(id).catch(failStream));
   // Previews and warm-ups ("quiet" fetches) are capped at 20 per 10 minutes: YouTube's bot check watches how many stream
   // requests one connection makes, and a few real plays are all a viewer needs. Pressing play is never capped. None at all
   // while videos open in YouTube's player.
-  const quietSpent = [];
+  // The count is kept in the library (D.vQuiet), so reopening the app doesn't start it again: the budget is per phone.
   const quietStream = id => cachedStream(`v:${id}`, () => {
-    if (useEmbed()) return Promise.reject(new Error('not now'));
-    const now = Date.now();
-    while (quietSpent.length && now - quietSpent[0] > 10 * 60e3) quietSpent.shift();
-    if (quietSpent.length >= 20) return Promise.reject(new Error('quiet budget spent'));
-    quietSpent.push(now);
-    return yt.vstream(id).catch(e => { throw e.signin ? new Error(BLOCKED) : e; });
+    if (useEmbed()) return Promise.reject(problem('not now', 'quiet'));
+    const now = Date.now(), spent = (Array.isArray(D.vQuiet) ? D.vQuiet : []).filter(t => now - t < 10 * 60e3);
+    if (spent.length >= 20) { D.vQuiet = spent; return Promise.reject(problem('quiet budget spent', 'quiet')); }
+    D.vQuiet = [...spent, now]; save();
+    return yt.vstream(id).catch(failStream);
   });
 
   // ---- videos (the Video tab): subscriptions, watch history with resume points, and a feed made from them on the phone
@@ -536,7 +553,7 @@
     // The next songs' audio addresses, fetched ahead so a tap starts at once (a few at a time, the first at once).
     prefetch(tracks) { speculate((tracks || []).slice(0, 8)); return null; },
     // The player couldn't play this address (expired, or tied to another network): the next try fetches a new one.
-    forgetStream(id) { streams.delete(String(id)); keepStreams(); return null; },
+    forgetStream(id) { streams.delete(String(id)); streams.delete(`v:${id}`); keepStreams(); return null; },   // a video's address that failed
 
     // ---- videos (the Video tab)
     vSuggest: q => remember(`vsug:${String(q).toLowerCase()}`, 10 * 60e3, () => yt.vsuggest(String(q).slice(0, 100))),
@@ -660,7 +677,10 @@
       }
       // YouTube's player (chosen, or held after a refusal): no stream request at all. A fresh refusal also lands here.
       let s = null, why = playerMode() === 'youtube' ? 'chosen' : holding() ? 'held' : '';
-      if (!why) try { s = await videoStream(v.id); } catch (e) { if (e.message !== BLOCKED) throw e; why = 'refused'; }
+      if (!why) try { s = await videoStream(v.id); } catch (e) {
+        if (e.kind === 'refused') why = 'refused';
+        else { bump(e.kind); throw e; }   // an age gate, unavailable or a failed connection: the page says what to do
+      }
       const old = watchedOf(v.id);
       const w = { v: { ...(old ? old.v : {}), ...v }, at: Date.now(), pos: old ? old.pos : 0, dur: (s && s.duration) || (old && old.dur) || v.duration || 0 };
       D.watched = [w, ...D.watched.filter(x => x.v.id !== v.id)].slice(0, 500);
@@ -740,6 +760,8 @@
     vSettings: () => ({ learn: D.vLearn !== false, autoplay: D.vAutoplay !== false, icon: D.vIcon || 'AppIcon', hideShorts: !!D.vHideShorts, player: playerMode() }),
     setVPlayer(mode) { if (PLAYERS.includes(mode)) { D.vPlayer = mode; D.vRefused = null; save(); } return playerMode(); },   // choosing again = try afresh
     vCount(name) { bump(String(name)); return null; },
+    // a deliberate video's time from the tap to its first picture (video.js): kept as a sum, so the panel shows an average
+    vTiming(ms) { if (+ms >= 0 && +ms < 120e3) { bump('started'); bump('startMs', Math.round(+ms)); } return null; },
     // The last 7 days' counts, the network kind, and whether videos are being held in YouTube's player (and until when).
     vPlaybackStats() {
       const since = dayKey(Date.now() - 6 * 864e5), out = Object.fromEntries(COUNTS.map(c => [c, 0]));

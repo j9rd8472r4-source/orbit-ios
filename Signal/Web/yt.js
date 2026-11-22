@@ -336,13 +336,15 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'User-Agent': VISION.userAgent, 'X-YouTube-Client-Name': '101', 'X-YouTube-Client-Version': VISION.clientVersion, ...(visitor ? { 'X-Goog-Visitor-Id': visitor } : {}) },
         body: JSON.stringify({ context: { client: { ...VISION, gl, visitorData: visitor } }, videoId: id, contentCheckOk: true, racyCheckOk: true }),
-      });
+      }).catch(err => { err.network = true; throw err; });   // the request itself failed: offline, timeout
       const j = await r.json().catch(() => ({}));
       const st = j.playabilityStatus || {};
       if (st.status !== 'OK') {
-        // LOGIN_REQUIRED: YouTube wants an account ("confirm you're not a bot", age checks). The caller can ask again signed in.
-        const e = new Error(st.reason || `${cant} (${st.status || r.status}).`);
-        e.signin = st.status === 'LOGIN_REQUIRED' || /\bbot\b/i.test(st.reason || '');
+        // What the answer means (local.js explainStream): e.bot = YouTube's bot check on this connection, the only refusal
+        // that holds Signal's player; e.age = an age gate (Open on YouTube). Anything else is YouTube's own answer.
+        const reason = st.reason || '', e = new Error(reason || `${cant} (${st.status || r.status}).`);
+        e.bot = st.status === 'LOGIN_REQUIRED' && /\bbot\b/i.test(reason);
+        e.age = st.status === 'LOGIN_REQUIRED' && !e.bot && /\bage\b/i.test(reason);
         throw e;
       }
       return j;
