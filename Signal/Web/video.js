@@ -355,6 +355,7 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
     const r = await call('vPlay', v, { auto });
     if (VS !== playback) return;
     refreshHomeSubDots();
+    if (r.embed) return openEmbed(playback, r);
     send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel, art: (v.art || '').split('#')[0] }, generation: playback.generation, url: r.url, start: r.start, live: r.live, autoplay: vAutoOn });
       // the app's player owns the video box now (it shows its own poster): the page's thumbnail behind it goes, so
       // nothing peeks out when the video moves (pulling it up, turning full screen)
@@ -362,13 +363,40 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
       // scrub previews (YouTube's storyboard frames): the app fetches the sheets now, so dragging shows frames at once
       if (VS && VS.v.id === v.id && r.storyboard) send('videoStoryboard', { id: v.id, ...r.storyboard });
   } catch (e) {
-    if (VS !== playback) return;
-    // YouTube refused the stream on this connection (its bot check): YouTube's own embedded player plays it instead
-    if (NATIVE && window.VIDEO_ONLY && /won't play this video right now/.test(e.message)) {
-      send('videoEmbed', { id: v.id }); videoLayout();
-      return toast("Playing in YouTube's player: no picture in picture, background audio or Signal controls for this one", 'Open on YouTube', () => send('open', { url: `https://www.youtube.com/watch?v=${v.id}` }));
-    }
-    toast(e.message);
+    if (VS === playback) toast(e.message);
+  }
+}
+// YouTube's own embedded player (WebShell.swift videoEmbed) in the watch page's video box: when you chose it (You > Player),
+// or YouTube refused Signal's player on this network. Nothing is said until it really plays (its IFrame API reports back
+// through window.orbitVideo: event 'embed', state ready | playing | paused | ended | blocked | error).
+const openOnYouTube = id => { call('vCount', 'opened').catch(() => {}); send('open', { url: `https://www.youtube.com/watch?v=${id}` }); };
+function openEmbed(playback, r) {
+  playback.embed = { why: r.why, said: false };
+  document.documentElement.classList.remove('vnative-on');
+  send('videoEmbed', { id: playback.v.id, start: r.start || 0, generation: playback.generation });
+  videoLayout();
+}
+// YouTube's error codes (IFrame API onError); 2 and 5 stay generic
+const EMBED_ERRORS = {
+  100: 'This video is private or was removed.',
+  101: "The video's owner doesn't allow it to play outside YouTube.",
+  150: "The video's owner doesn't allow it to play outside YouTube.",
+  153: "YouTube's player couldn't confirm it's in Signal.",
+};
+function embedEvent(e) {
+  const p = VS;
+  if (!p || !p.embed || p.v.id !== e.id) return;
+  if (e.state === 'playing' && !p.embed.said) {
+    p.embed.said = true;
+    call('vCount', 'youtube').catch(() => {});
+    if (p.embed.why === 'refused') toast("YouTube refused Signal's player on this network, so this plays in YouTube's player", 'Open on YouTube', () => openOnYouTube(p.v.id));
+    else if (p.embed.why === 'held') toast("In YouTube's player for now: YouTube refused Signal's player on this network", 'Open on YouTube', () => openOnYouTube(p.v.id));
+  }
+  if (e.state === 'ended' && vAutoOn) playNextVideo(true);   // the same autoplay rules as Signal's player (taste.js guard)
+  if (e.state === 'blocked') toast('Tap the video to start it');
+  if (e.state === 'error') {
+    call('vCount', 'youtubeFailed').catch(() => {});
+    toast(EMBED_ERRORS[e.code] || "YouTube's player couldn't play this video.", 'Open on YouTube', () => openOnYouTube(p.v.id));
   }
 }
 // Next: the playlist's next video, else the first Up next suggestion you haven't finished.
@@ -415,6 +443,7 @@ window.orbitVideo = e => {
   // (Home isn't redrawn here any more: the feed reshuffled under you every time a video closed)
   if (e.event === 'closed' && (!VS || VS.v.id === e.id)) { document.documentElement.classList.remove('shorts-live'); VS = null; closePanel(); videoLayout(); refreshBars(); }
   if (e.event === 'error') toast(e.message || "This video couldn't play.");
+  if (e.event === 'embed') embedEvent(e);
   // The player's own Autoplay switch, and the full-screen buttons the page carries out.
   if (e.event === 'autoplay') {
     vAutoOn = !!e.on;
@@ -1042,6 +1071,8 @@ async function playShort(v, el) {
   try {
     const r = await call('vPlay', v, { short: true });
     refreshHomeSubDots();
+    // Shorts swipe in Signal's player only; in YouTube's player a Short opens on its own watch page
+    if (r.embed) return toast(r.why === 'chosen' ? "Shorts swipe in Signal's player. Watch this one in YouTube's player?" : "YouTube refused Signal's player on this network for now", 'Watch', () => playVideo(v));
     if (VS && VS.v.id === v.id) send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel || 'Shorts', art: `https://i.ytimg.com/vi/${v.id}/oar2.jpg` }, url: r.url, start: 0, live: false });
     // the poster goes once the video is really playing (the app says so); 3 s at most if that word never comes
     setTimeout(() => { if (el.isConnected) el.classList.add('started'); }, 3000);
@@ -1071,7 +1102,7 @@ function VSavedScreen(body, setTitle) {
 }
 
 // The home-screen icons Signal can switch to (ios/Signal/make-icons.js; previews are icon-<Name>.png).
-const SIGNAL_ICONS = [['AppIcon', 'Beacon 05'], ['Beacon', 'Beacon'], ['Bars', 'Bars'], ['Wave', 'Wave'], ['CutPlay', 'Cut play'], ['Tower', 'Tower'], ['Eye', 'Eye'], ['Pulse', 'Pulse'], ['Blocks', 'Blocks'], ['Static', 'Static']];
+const SIGNAL_ICONS = [['AppIcon', 'Signal 2'], ['Classic', 'Beacon 05'], ['Beacon', 'Beacon'], ['Bars', 'Bars'], ['Wave', 'Wave'], ['CutPlay', 'Cut play'], ['Tower', 'Tower'], ['Eye', 'Eye'], ['Pulse', 'Pulse'], ['Blocks', 'Blocks'], ['Static', 'Static']];
 // iOS answers after it asks you to confirm the change.
 window.signalIconSet = async (name, ok) => {
   if (!ok) return toast("Couldn't change the icon.");
@@ -1079,6 +1110,33 @@ window.signalIconSet = async (name, ok) => {
   document.querySelectorAll('[data-vicon]').forEach(b => b.classList.toggle('on', b.dataset.vicon === name));
   document.querySelectorAll('.vicon-now').forEach(i => { i.src = `icon-${name}.png`; });
 };
+// The build on this phone, from the app itself (WebShell.swift sets window.APP_INFO): the same numbers as the
+// SIGNALbuilds/Signal-<version>.ipa file name, so you can tell whether you're up to date.
+const installedVersion = () => {
+  const a = window.APP_INFO;
+  return a && a.version ? `Signal ${a.version} (build ${a.build}) installed` : 'Signal preview (not the installed app)';
+};
+const PLAYER_NAMES = { signal: 'Signal', signalOnly: 'Signal only', youtube: "YouTube's player" };
+const PLAYER_ABOUT = {
+  signal: "Signal's player, with picture in picture, background audio and scrub previews. If YouTube refuses it, videos open in YouTube's player on that network for 2 hours, so YouTube isn't asked again and again.",
+  signalOnly: "Signal's player every time. Only a video YouTube refuses opens in YouTube's player.",
+  youtube: "YouTube's own player: never refused by YouTube's bot check. Its controls and ads; no picture in picture, background audio or scrub previews. Shorts open on a watch page.",
+};
+async function playerPanel(redraw) {
+  const [S, st] = await Promise.all([call('vSettings').catch(() => ({})), call('vPlaybackStats').catch(() => null)]);
+  const time = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const counts = st ? `Last 7 days on this phone: ${st.signal} in Signal's player, ${st.youtube} in YouTube's player, ${st.refused} refused by YouTube${st.refused ? ` (${st.refusedWifi} on Wi-Fi)` : ''}${st.youtubeFailed ? `, ${st.youtubeFailed} YouTube's player couldn't play` : ''}.` : '';
+  const held = st && st.heldUntil ? `<p class="hint vplayer-held">YouTube refused Signal's player on this network: videos open in YouTube's player until ${time(st.heldUntil)} or until you change network. <button data-vretry>Try Signal's player now</button></p>` : '';
+  const panel = openPanel('Player', `<div class="vplayer-choices" role="radiogroup">${Object.keys(PLAYER_NAMES).map(k => `<button role="radio" aria-checked="${k === S.player}" class="${k === S.player ? 'on' : ''}" data-vpmode="${k}"><b>${PLAYER_NAMES[k]}${k === 'signal' ? ' <em>default</em>' : ''}</b><small>${PLAYER_ABOUT[k]}</small></button>`).join('')}</div>${held}<p class="hint">${counts}</p>`);
+  panel.querySelectorAll('[data-vpmode]').forEach(b => { b.onclick = async () => {
+    const mode = await call('setVPlayer', b.dataset.vpmode).catch(() => S.player);
+    panel.querySelectorAll('[data-vpmode]').forEach(x => { const on = x.dataset.vpmode === mode; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
+    const h = $('.vplayer-held', panel); if (h) h.remove();
+    buzz(); redraw();
+  }; });
+  const retry = $('[data-vretry]', panel);
+  if (retry) retry.onclick = async () => { await call('setVPlayer', 'signal').catch(() => {}); retry.parentElement.remove(); toast("Signal's player will be tried on the next video"); };
+}
 let refreshVideoProfile = () => {};
 function VYouScreen(body) {
   const screen = body.closest('.screen');
@@ -1100,9 +1158,11 @@ function VYouScreen(body) {
           <button class="vlink" data-go="vplaylist" data-arg="VLWL">${icon('clock')}<span>Watch later</span>${icon('back')}</button>
           <button class="vlink" data-vplaylists>${icon('queue')}<span>Your playlists</span><small class="vcount"></small>${icon('back')}</button>` : '<p class="hint">Sign in for your YouTube playlists.</p>'}</section>
       <section class="signal-settings"><h2>Settings</h2>
+        <button class="vlink" data-vplayer>${icon('video')}<span>Player</span><small class="vcount">${esc(PLAYER_NAMES[S.player] || 'Signal')}</small>${icon('back')}</button>
         <button class="vlink vswitch ${S.hideShorts ? 'on' : ''}" data-vhideshorts role="switch" aria-checked="${!!S.hideShorts}">${icon('shorts')}<span>Hide Shorts<small>Only in search, one at a time</small></span><i class="vtoggle"></i></button>
         ${NATIVE || PREVIEW ? `<button class="vlink" data-vicons>${icon('grid')}<span>App icon</span><img class="vicon-now" src="icon-${esc(S.icon || 'AppIcon')}.png" alt="">${icon('back')}</button>` : ''}</section>
-      <p class="hint vattr">Videos and their data come from YouTube. Signal isn't made by or connected to YouTube or Google. <button data-ext="https://www.youtube.com/t/terms">YouTube Terms</button> · <button data-ext="https://policies.google.com/privacy">Google Privacy</button></p>`;
+      <p class="hint vattr">Videos and their data come from YouTube. Signal isn't made by or connected to YouTube or Google. <button data-ext="https://www.youtube.com/t/terms">YouTube Terms</button> · <button data-ext="https://policies.google.com/privacy">Google Privacy</button></p>
+      <p class="hint vversion">${esc(installedVersion())}</p>`;
     body.querySelectorAll('[data-vaccount]').forEach(b => { b.onclick = () => send('googleSignIn'); });
     body.querySelectorAll('[data-ext]').forEach(b => { b.onclick = () => send('open', { url: b.dataset.ext }); });   // both sign-in buttons ($() only found the first)
     // Your playlists and the icon choices live behind one row each, so the whole screen fits without scrolling.
@@ -1125,6 +1185,7 @@ function VYouScreen(body) {
     };
     refreshVideoProfile = () => updateHistory(call('vHistory').catch(() => []));
     updateHistory(historyRequest);
+    $('[data-vplayer]', body).onclick = () => playerPanel(draw);
     const icons = $('[data-vicons]', body);
     if (icons) icons.onclick = async () => {
       const cur = (await call('vSettings').catch(() => ({}))).icon || 'AppIcon';

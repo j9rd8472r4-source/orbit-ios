@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import Combine
+import Network
 
 // The app's screens are web pages bundled inside the app (Web/, copied from orbit-app/phone by ios/sync-web.js) and shown
 // full screen here, so Orbit works anywhere, with no PC. The same pages run in the desktop's iPhone preview.
@@ -19,6 +20,10 @@ struct WebShell: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.userContentController.add(context.coordinator, name: "orbit")
         config.userContentController.addUserScript(WKUserScript(source: "window.orbitSaved = \(Library.load());", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        // The installed version and build (You > Settings shows them, so you can tell whether the phone is up to date)
+        let info = Bundle.main.infoDictionary ?? [:]
+        let digits = { (key: String) in String((info[key] as? String ?? "").filter { $0.isNumber || $0 == "." }) }
+        config.userContentController.addUserScript(WKUserScript(source: "window.APP_INFO = { version: '\(digits("CFBundleShortVersionString"))', build: '\(digits("CFBundleVersion"))' };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.setURLSchemeHandler(context.coordinator.scheme, forURLScheme: "orbit")
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []   // Home's muted previews start by themselves, like YouTube's
@@ -86,9 +91,18 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     private var watch: AnyCancellable?
     private var sentQueue = "\u{0}"
 
-    private(set) var embed: WKWebView?   // YouTube's embedded player (videoEmbed), when the stream was refused
+    private(set) var embed: WKWebView?   // YouTube's embedded player (videoEmbed)
+    private var embedVideo: (id: String, generation: Int?) = ("", nil)
     private var watchRect: CGRect = .zero
-    private func closeEmbed() { embed?.removeFromSuperview(); embed = nil }
+    private func closeEmbed() {
+        embed?.configuration.userContentController.removeScriptMessageHandler(forName: "signalEmbed")
+        embed?.removeFromSuperview(); embed = nil
+    }
+    // The kind of network (wifi | cell | other) for the page: a refusal of Signal's player is remembered per network
+    // (Web/local.js), and a change of network means YouTube can be asked again.
+    private let path = NWPathMonitor()
+    private var netKind = ""
+    private func sendNet() { if !netKind.isEmpty { web?.evaluateJavaScript("window.orbitNet && window.orbitNet({ kind: '\(netKind)' })", completionHandler: nil) } }
     static let embedBase = URL(string: "https://\(Bundle.main.bundleIdentifier ?? "app.signal.videos")/")!
 
     init(player: Player) {
@@ -98,15 +112,22 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         watch = player.objectWillChange
             .debounce(for: .milliseconds(60), scheduler: RunLoop.main)
             .sink { [weak self] _ in self?.pushState() }
+        path.pathUpdateHandler = { [weak self] p in
+            guard p.status == .satisfied else { return }   // a moment offline isn't a new network
+            let kind = p.usesInterfaceType(.wifi) ? "wifi" : p.usesInterfaceType(.cellular) ? "cell" : "other"
+            DispatchQueue.main.async { guard let self, kind != self.netKind else { return }; self.netKind = kind; self.sendNet() }
+        }
+        path.start(queue: .global(qos: .utility))
     }
 
     // MARK: page -> app
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "signalEmbed" { return embedSaid(message.body) }
         guard let body = message.body as? [String: Any], let cmd = body["cmd"] as? String else { return }
         let int = { (key: String) -> Int? in (body[key] as? NSNumber)?.intValue }
         switch cmd {
-        case "ready": sentQueue = "\u{0}"; pushState()
+        case "ready": sentQueue = "\u{0}"; pushState(); sendNet()
         case "save": if let data = body["data"] as? String { Library.save(data) }
         case "play": if let tracks = decode([Track].self, body["tracks"]) { video.close(); player.play(tracks, at: int("index") ?? 0) }
         case "toggle": if !player.isPlaying { video.close() }; player.toggle()   // music starting ends a video
@@ -139,25 +160,43 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             video.setLayout(mode, rect: rect)
             if mode == .watch, rect.width > 10 { watchRect = rect }
             if let embed { if mode == .watch, rect.width > 10 { embed.frame = rect } else { closeEmbed() } }   // left the watch page: it stops
-        // YouTube's own embedded player, for a video whose stream YouTube refused on this connection (its bot check): the
-        // permitted way to play it. It sits in the watch page's video box; leaving the page, or playing another, closes it.
-        // YouTube's player and its rules: no picture in picture, no background audio, no Signal controls, maybe ads.
+        // YouTube's own embedded player in the watch page's video box (Web/video.js openEmbed): when you chose it (You >
+        // Player), or YouTube refused Signal's player on this network. YouTube's player and its rules: its controls, ads and
+        // links stay as they are, nothing covers it, and leaving the watch page or playing another video stops it (no
+        // hidden player). Its official IFrame API reports ready / playing / ended / errors back to the page.
         case "videoEmbed":
             guard let id = body["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil, let web else { break }
             video.close(); closeEmbed()
+            let start = max(0, int("start") ?? 0)
+            embedVideo = (id, int("generation"))
             let config = WKWebViewConfiguration()
             config.allowsInlineMediaPlayback = true
             config.mediaTypesRequiringUserActionForPlayback = []
+            config.userContentController.add(self, name: "signalEmbed")
             let view = WKWebView(frame: watchRect, configuration: config)
             view.isOpaque = false
             view.backgroundColor = .black
             view.scrollView.isScrollEnabled = false
             view.navigationDelegate = self
-            // The usual app embed: a tiny page holding YouTube's iframe, given an https address named after the app (its
-            // bundle id), so the player sees who is embedding it (it refuses to play for a page with no origin).
+            // The usual app embed: a tiny page given an https address named after the app (its bundle id), so the player
+            // knows who is embedding it (error 153 otherwise). Progress goes back every 5 s for resume points.
             let html = """
-            <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;height:100%;background:#000}iframe{border:0;width:100%;height:100%}</style>
-            <iframe src="https://www.youtube.com/embed/\(id)?playsinline=1&autoplay=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+            <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;height:100%;background:#000}#p{width:100%;height:100%}</style>
+            <div id="p"></div><script>
+            const post = m => window.webkit.messageHandlers.signalEmbed.postMessage(m);
+            const states = { '-1': 'unstarted', 0: 'ended', 1: 'playing', 2: 'paused', 3: 'buffering', 5: 'cued' };
+            let player, timer;
+            const where = state => post({ state, position: player.getCurrentTime(), duration: player.getDuration() });
+            function onYouTubeIframeAPIReady() {
+              player = new YT.Player('p', { videoId: '\(id)', playerVars: { playsinline: 1, rel: 0, autoplay: 1, start: \(start), origin: location.origin },
+                events: {
+                  onReady: () => post({ state: 'ready' }),
+                  onStateChange: e => { clearInterval(timer); if (e.data === 1) timer = setInterval(() => where('progress'), 5000); if (e.data === 0 || e.data === 2) where(states[e.data]); else if (states[e.data]) post({ state: states[e.data] }); },
+                  onError: e => post({ state: 'error', code: e.data }),
+                  onAutoplayBlocked: () => post({ state: 'blocked' }),
+                } });
+            }
+            </script><script src="https://www.youtube.com/iframe_api"></script>
             """
             view.loadHTMLString(html, baseURL: Bridge.embedBase)
             web.addSubview(view)
@@ -277,12 +316,32 @@ final class Bridge: NSObject, WKScriptMessageHandler {
 }
 
 // orbit://app/... : the bundled screens, and /net (see the top of this file).
-// The embed stays on the video: a tap on YouTube's title or logo doesn't replace it with youtube.com.
+// YouTube's links in its player (title, logo, channel, "Watch on YouTube") work, as YouTube's rules require: they open in
+// the YouTube app (or Safari), and the little player stays on the video.
 extension Bridge: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        // the embed's own page and YouTube's player inside it load; anything replacing the page (a tapped link) doesn't
-        guard webView === embed, action.targetFrame?.isMainFrame != false else { return decisionHandler(.allow) }
-        decisionHandler(action.request.url?.host == Bridge.embedBase.host ? .allow : .cancel)
+        guard webView === embed else { return decisionHandler(.allow) }
+        let url = action.request.url
+        // the wrapper page, and YouTube's player inside its frame
+        if action.targetFrame?.isMainFrame == false || url?.host == Bridge.embedBase.host || url?.scheme == "about" { return decisionHandler(.allow) }
+        decisionHandler(.cancel)
+        if let url, ["https", "http"].contains(url.scheme ?? ""), action.navigationType == .linkActivated || action.targetFrame == nil {
+            UIApplication.shared.open(url)
+        }
+    }
+}
+
+extension Bridge {
+    // The embed's IFrame API events, to the page (Web/video.js embedEvent): window.orbitVideo({ event: 'embed', ... })
+    fileprivate func embedSaid(_ body: Any) {
+        guard let m = body as? [String: Any], let state = m["state"] as? String, state.range(of: #"^[a-z]{1,12}$"#, options: .regularExpression) != nil else { return }
+        var e: [String: Any] = ["event": "embed", "id": embedVideo.id, "state": state]
+        if let g = embedVideo.generation { e["generation"] = g }
+        if let c = (m["code"] as? NSNumber)?.intValue { e["code"] = c }
+        if let p = (m["position"] as? NSNumber)?.doubleValue, p.isFinite { e["position"] = p }
+        if let d = (m["duration"] as? NSNumber)?.doubleValue, d.isFinite { e["duration"] = d }
+        guard let data = try? JSONSerialization.data(withJSONObject: e), let json = String(data: data, encoding: .utf8) else { return }
+        web?.evaluateJavaScript("window.orbitVideo && window.orbitVideo(\(json))", completionHandler: nil)
     }
 }
 

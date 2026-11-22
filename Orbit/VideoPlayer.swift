@@ -702,10 +702,9 @@ private final class CounterOrbitView: UIView {
         isHidden = true
         let unit = diameter / 64
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
-        let red = UIColor(red: 1, green: 48.0 / 255, blue: 38.0 / 255, alpha: 1)
         let cream = UIColor(red: 238.0 / 255, green: 232.0 / 255, blue: 220.0 / 255, alpha: 1)
         for (ring, radius, width, length, color) in [
-            (outer, CGFloat(25), CGFloat(4.2), CGFloat(90), red),
+            (outer, CGFloat(25), CGFloat(4.2), CGFloat(90), VideoView.red),
             (inner, CGFloat(16), CGFloat(4.3), CGFloat(48), cream),
         ] {
             ring.frame = bounds
@@ -755,7 +754,12 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     var style: Style = .inline { didSet { if style != oldValue { styleChanged() } } }
     var isFull: Bool { style == .full }
 
-    static let red = UIColor(red: 1, green: 0.2, blue: 0.133, alpha: 1)        // Signal red (app.config.js theme accent)
+    // the accent (app.config.js): Signal 2.0's yellow, Orbit's red
+    #if SIGNAL
+    static let red = UIColor(red: 1, green: 194.0 / 255, blue: 26.0 / 255, alpha: 1)
+    #else
+    static let red = UIColor(red: 1, green: 0.2, blue: 0.133, alpha: 1)
+    #endif
     static let bone = UIColor(red: 0.925, green: 0.902, blue: 0.839, alpha: 1)  // Signal bone (the text colour)
     static func display(_ size: CGFloat) -> UIFont { UIFont(name: "AvenirNextCondensed-Bold", size: size) ?? .systemFont(ofSize: size, weight: .heavy) }
 

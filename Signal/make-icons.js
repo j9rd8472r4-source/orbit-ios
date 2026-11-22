@@ -5,6 +5,7 @@
 const zlib = require('zlib'), fs = require('fs'), path = require('path');
 
 const INK = [7, 7, 7], INK2 = [24, 23, 21], BONE = [236, 230, 214], RED = [255, 51, 34], DIM = [70, 67, 60];
+const YELLOW = [255, 194, 26], AMBER = [122, 90, 0];   // Signal 2.0's signal yellow (app.config.js signal.accent) and its shadow
 
 // ---- shapes in unit coordinates (0..1, y down); each is (x, y) => inside?
 const poly = pts => (x, y) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
@@ -22,6 +23,15 @@ const cut = (x0, y0, x1, y1, c) => poly([[x0, y0], [x1, y0], [x1, y1 - c], [x1 -
 // ---- the icons: layers painted in order over a gradient ink background
 const D = Math.PI / 180;
 const ICONS = {
+  // Signal 2.0's default: the slanted beacon in ink on signal yellow, its outer waves cast an amber shadow
+  // (the 1.x default, "Beacon 05", stays as the Classic choice: Assets.xcassets/Classic.appiconset)
+  AppIcon: [
+    [YELLOW, rect(0, 0, 1, 1)],
+    ...[[0.13, 0.175], [0.23, 0.275], [0.33, 0.375]].flatMap(([a, b]) => [[-50, 50], [130, 180], [-180, -130]].map(([x, y]) => [AMBER, skew(-0.2, 0.5, (u, v) => ring(0.5, 0.5, a, b, x * D, y * D)(u - 0.018, v - 0.018))])),
+    [AMBER, skew(-0.2, 0.5, circle(0.518, 0.518, 0.07))],
+    ...[[0.13, 0.175], [0.23, 0.275], [0.33, 0.375]].flatMap(([a, b]) => [[-50, 50], [130, 180], [-180, -130]].map(([x, y]) => [INK, skew(-0.2, 0.5, ring(0.5, 0.5, a, b, x * D, y * D))])),
+    [INK, skew(-0.2, 0.5, circle(0.5, 0.5, 0.07))],
+  ],
   // ((•)): a red source sending both ways, slanted
   Beacon: [
     [RED, skew(-0.2, 0.5, circle(0.5, 0.5, 0.08))],

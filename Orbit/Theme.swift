@@ -11,7 +11,11 @@ extension Color {
     static let orbitLine = Color(hex: 0x2b2a27)
     static let orbitText = Color(hex: 0xece6d6)
     static let orbitSub = Color(hex: 0xa29c8c)
+    #if SIGNAL
+    static let orbitAccent = Color(hex: 0xffc21a)   // Signal 2.0: signal yellow (app.config.js signal.accent)
+    #else
     static let orbitAccent = Color(hex: 0xff3322)
+    #endif
     // Behind the screens while they load: Orbit is dark; the Videos app follows the device (light or dark).
     #if VIDEOS
     static let appBg = Color(UIColor.systemBackground)

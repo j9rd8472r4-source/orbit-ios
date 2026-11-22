@@ -219,11 +219,40 @@
   // YouTube sometimes asks Signal to confirm it's not a bot (on that network). Signed in or not, the phone player is refused
   // then: the video says so and can be tried again later. (Signed in, YouTube refuses the phone player's request outright.)
   const BLOCKED = "YouTube won't play this video right now. Try again in a few minutes.";
-  const videoStream = id => cachedStream(`v:${id}`, () => yt.vstream(id).catch(e => { throw e.signin ? new Error(BLOCKED) : e; }));
+  // Which player plays a video (You > Player, Signal 2.0):
+  //   signal      Signal's own player. Once YouTube refuses it, videos open in YouTube's player until the network
+  //               changes or 2 hours pass: a refused connection isn't asked again and again (each ask is another refusal).
+  //   signalOnly  Signal's player every time; only the refused video opens in YouTube's player.
+  //   youtube     YouTube's own player always: Signal never asks for a stream.
+  const PLAYERS = ['signal', 'signalOnly', 'youtube'], REFUSAL_HOLD = 2 * 3600e3;
+  const playerMode = () => (PLAYERS.includes(D.vPlayer) ? D.vPlayer : 'signal');
+  const holding = () => playerMode() === 'signal' && !!D.vRefused && Date.now() - D.vRefused.at < REFUSAL_HOLD;
+  const useEmbed = () => playerMode() === 'youtube' || holding();
+  // The network kind from the app (WebShell.swift: wifi | cell | other). A different kind = a different connection, so
+  // a remembered refusal no longer applies.
+  let netKind = '';
+  window.orbitNet = e => {
+    netKind = String((e && e.kind) || '');
+    if (D.vRefused && D.vRefused.net && netKind && D.vRefused.net !== netKind) { D.vRefused = null; save(); }
+  };
+  // Playback counts, on this phone only (no titles or ids): what played where, and how often YouTube refused. You > Player.
+  const COUNTS = ['signal', 'refused', 'refusedWifi', 'youtube', 'youtubeFailed', 'opened'];
+  const dayKey = (t = Date.now()) => new Date(t).toISOString().slice(0, 10);
+  function bump(name) {
+    if (!COUNTS.includes(name)) return;
+    const s = D.vStats = D.vStats && typeof D.vStats === 'object' ? D.vStats : {}, k = dayKey();
+    s[k] = s[k] || {}; s[k][name] = (s[k][name] || 0) + 1;
+    for (const old of Object.keys(s).sort().slice(0, -14)) delete s[old];   // two weeks
+    save();
+  }
+  const refused = () => { bump('refused'); if (netKind === 'wifi') bump('refusedWifi'); D.vRefused = { at: Date.now(), net: netKind }; save(); };
+  const videoStream = id => cachedStream(`v:${id}`, () => yt.vstream(id).catch(e => { if (e.signin) { refused(); throw new Error(BLOCKED); } throw e; }));
   // Previews and warm-ups ("quiet" fetches) are capped at 20 per 10 minutes: YouTube's bot check watches how many stream
-  // requests one connection makes, and a few real plays are all a viewer needs. Pressing play is never capped.
+  // requests one connection makes, and a few real plays are all a viewer needs. Pressing play is never capped. None at all
+  // while videos open in YouTube's player.
   const quietSpent = [];
   const quietStream = id => cachedStream(`v:${id}`, () => {
+    if (useEmbed()) return Promise.reject(new Error('not now'));
     const now = Date.now();
     while (quietSpent.length && now - quietSpent[0] > 10 * 60e3) quietSpent.shift();
     if (quietSpent.length >= 20) return Promise.reject(new Error('quiet budget spent'));
@@ -629,11 +658,16 @@
         playing.delete(v.id); playing.set(v.id, { video: v, kind: how.auto ? 'auto' : how.short ? 'short' : 'play', last: null, sec: 0, done: false });
         if (playing.size > 40) playing.delete(playing.keys().next().value);
       }
-      const s = await videoStream(v.id), old = watchedOf(v.id);
-      const w = { v: { ...(old ? old.v : {}), ...v }, at: Date.now(), pos: old ? old.pos : 0, dur: s.duration || (old && old.dur) || v.duration || 0 };
+      // YouTube's player (chosen, or held after a refusal): no stream request at all. A fresh refusal also lands here.
+      let s = null, why = playerMode() === 'youtube' ? 'chosen' : holding() ? 'held' : '';
+      if (!why) try { s = await videoStream(v.id); } catch (e) { if (e.message !== BLOCKED) throw e; why = 'refused'; }
+      const old = watchedOf(v.id);
+      const w = { v: { ...(old ? old.v : {}), ...v }, at: Date.now(), pos: old ? old.pos : 0, dur: (s && s.duration) || (old && old.dur) || v.duration || 0 };
       D.watched = [w, ...D.watched.filter(x => x.v.id !== v.id)].slice(0, 500);
       if (v.channelId && D.vChanSeen && D.vChanSeen[v.channelId]) D.vChanSeen[v.channelId] = [...new Set([v.id, ...D.vChanSeen[v.channelId]])].slice(0, 40);
       save();
+      if (!s) return { embed: true, why, start: v.live ? 0 : resumeAt(old), duration: w.dur };
+      bump('signal');
       return { url: s.url, start: s.live ? 0 : resumeAt(old), live: s.live, duration: w.dur, storyboard: s.storyboard || null };
     },
     // The likeliest next taps' streams, fetched ahead so they start at once (a few at a time).
@@ -703,7 +737,15 @@
       const j = await r.json(), num = x => (Number.isFinite(+x) && x !== null ? +x : null);
       return { likes: num(j.likes), dislikes: num(j.dislikes) };
     }),
-    vSettings: () => ({ learn: D.vLearn !== false, autoplay: D.vAutoplay !== false, icon: D.vIcon || 'AppIcon', hideShorts: !!D.vHideShorts }),
+    vSettings: () => ({ learn: D.vLearn !== false, autoplay: D.vAutoplay !== false, icon: D.vIcon || 'AppIcon', hideShorts: !!D.vHideShorts, player: playerMode() }),
+    setVPlayer(mode) { if (PLAYERS.includes(mode)) { D.vPlayer = mode; D.vRefused = null; save(); } return playerMode(); },   // choosing again = try afresh
+    vCount(name) { bump(String(name)); return null; },
+    // The last 7 days' counts, the network kind, and whether videos are being held in YouTube's player (and until when).
+    vPlaybackStats() {
+      const since = dayKey(Date.now() - 6 * 864e5), out = Object.fromEntries(COUNTS.map(c => [c, 0]));
+      for (const [k, day] of Object.entries(D.vStats || {})) if (k >= since) for (const c of COUNTS) out[c] += +day[c] || 0;
+      return { ...out, net: netKind, mode: playerMode(), heldUntil: holding() ? D.vRefused.at + REFUSAL_HOLD : 0 };
+    },
     setVHideShorts(on) { D.vHideShorts = !!on; save(); return D.vHideShorts; },
     setVIcon(name) { if (/^[A-Za-z]{2,20}$/.test(name || '')) { D.vIcon = name; save(); } return D.vIcon; },
     setVLearn(on) { D.vLearn = !!on; save(); return D.vLearn; },
@@ -869,7 +911,7 @@
   // addresses, now instead of on the first tap.
   setTimeout(() => {
     if (typeof yt.warmup === 'function') yt.warmup().catch(() => {});   // (test stand-ins may not have it)
-    speculate(D.history.slice(-4).reverse().map(h => h.t).filter(Boolean));
+    if (!window.VIDEO_ONLY) speculate(D.history.slice(-4).reverse().map(h => h.t).filter(Boolean));   // Signal: no song lookups at launch
   }, 0);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 
