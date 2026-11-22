@@ -374,10 +374,8 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false } 
       if (VS && VS.v.id === v.id) document.documentElement.classList.add('vnative-on');
       // scrub previews (YouTube's storyboard frames): the app fetches the sheets now, so dragging shows frames at once
       if (VS && VS.v.id === v.id && r.storyboard) send('videoStoryboard', { id: v.id, ...r.storyboard });
-  } catch (e) { if (VS === playback) playFailed(e); }
+  } catch (e) { if (VS === playback) toast(e.message); }
 }
-// YouTube wanting an account (bot check, age check, expired sign-in): offer the sign-in, not just a toast.
-const playFailed = e => (/sign in to YouTube/i.test(e.message) ? signInPrompt(e.message) : toast(e.message));
 // Next: the playlist's next video, else the first Up next suggestion you haven't finished.
 async function playNextVideo(automatic = false) {
   const current = VS;
@@ -1052,7 +1050,7 @@ async function playShort(v, el) {
     if (VS && VS.v.id === v.id) send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel || 'Shorts', art: `https://i.ytimg.com/vi/${v.id}/oar2.jpg` }, url: r.url, start: 0, live: false });
     // the poster goes once the video is really playing (the app says so); 3 s at most if that word never comes
     setTimeout(() => { if (el.isConnected) el.classList.add('started'); }, 3000);
-  } catch (e) { playFailed(e); }
+  } catch (e) { toast(e.message); }
 }
 
 function VSignedListScreen(id) {

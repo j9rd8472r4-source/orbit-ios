@@ -149,13 +149,6 @@ enum GoogleSignIn {
         return try await request("player", ["context": ["client": client], "videoId": id, "contentCheckOk": true, "racyCheckOk": true], headers: headers)
     }
 
-    // A video's stream asked for with your account: used when YouTube stops answering anonymous plays ("Sign in to confirm
-    // you're not a bot", age checks). Returns YouTube's player answer; Web/yt.js streamOf reads it.
-    static func player(_ id: String, visitor: String) async throws -> Data {
-        guard isVideo(id) else { throw BackendError.message("Invalid video.") }
-        return try await playerRequest(id, visitor)
-    }
-
     // The next page of a feed (Home, subscriptions …): its continuation token from the page before.
     static func pageMore(_ token: String) async throws -> Data {
         guard isToken(token) else { throw BackendError.message("Invalid request.") }
