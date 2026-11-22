@@ -361,7 +361,15 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
       if (VS && VS.v.id === v.id) document.documentElement.classList.add('vnative-on');
       // scrub previews (YouTube's storyboard frames): the app fetches the sheets now, so dragging shows frames at once
       if (VS && VS.v.id === v.id && r.storyboard) send('videoStoryboard', { id: v.id, ...r.storyboard });
-  } catch (e) { if (VS === playback) toast(e.message); }
+  } catch (e) {
+    if (VS !== playback) return;
+    // YouTube refused the stream on this connection (its bot check): YouTube's own embedded player plays it instead
+    if (NATIVE && window.VIDEO_ONLY && /won't play this video right now/.test(e.message)) {
+      send('videoEmbed', { id: v.id }); videoLayout();
+      return toast("Playing in YouTube's player (no picture in picture for this one)");
+    }
+    toast(e.message);
+  }
 }
 // Next: the playlist's next video, else the first Up next suggestion you haven't finished.
 async function playNextVideo(automatic = false) {

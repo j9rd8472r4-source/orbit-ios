@@ -86,6 +86,11 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     private var watch: AnyCancellable?
     private var sentQueue = "\u{0}"
 
+    private(set) var embed: WKWebView?   // YouTube's embedded player (videoEmbed), when the stream was refused
+    private var watchRect: CGRect = .zero
+    private func closeEmbed() { embed?.removeFromSuperview(); embed = nil }
+    static let embedBase = URL(string: "https://\(Bundle.main.bundleIdentifier ?? "app.signal.videos")/")!
+
     init(player: Player) {
         self.player = player
         super.init()
@@ -120,6 +125,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                   let s = body["url"] as? String, let url = URL(string: s), url.scheme == "https" else { break }
             let info = VideoPlayer.Info(id: id, title: v["title"] as? String ?? "", channel: v["channel"] as? String ?? "", art: (v["art"] as? String).flatMap { URL(string: $0) }, generation: int("generation"))
             video.autoplay = body["autoplay"] as? Bool ?? true
+            closeEmbed()
             video.play(info, url: url, start: (body["start"] as? NSNumber)?.doubleValue ?? 0, live: body["live"] as? Bool ?? false)
         // A likely next tap's stream (Web/video.js): its stream list loads now so playing it starts sooner.
         case "videoWarm":
@@ -129,8 +135,34 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "videoLayout":
             let mode = VideoPlayer.Mode(rawValue: body["mode"] as? String ?? "") ?? .hidden
             let n = { (k: String) -> CGFloat in CGFloat((body[k] as? NSNumber)?.doubleValue ?? 0) }
-            video.setLayout(mode, rect: CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h")))
-        case "videoClose": video.close()
+            let rect = CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h"))
+            video.setLayout(mode, rect: rect)
+            if mode == .watch, rect.width > 10 { watchRect = rect }
+            if let embed { if mode == .watch, rect.width > 10 { embed.frame = rect } else { closeEmbed() } }   // left the watch page: it stops
+        // YouTube's own embedded player, for a video whose stream YouTube refused on this connection (its bot check): the
+        // permitted way to play it. It sits in the watch page's video box; leaving the page, or playing another, closes it.
+        // YouTube's player and its rules: no picture in picture, no background audio, no Signal controls, maybe ads.
+        case "videoEmbed":
+            guard let id = body["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil, let web else { break }
+            video.close(); closeEmbed()
+            let config = WKWebViewConfiguration()
+            config.allowsInlineMediaPlayback = true
+            config.mediaTypesRequiringUserActionForPlayback = []
+            let view = WKWebView(frame: watchRect, configuration: config)
+            view.isOpaque = false
+            view.backgroundColor = .black
+            view.scrollView.isScrollEnabled = false
+            view.navigationDelegate = self
+            // The usual app embed: a tiny page holding YouTube's iframe, given an https address named after the app (its
+            // bundle id), so the player sees who is embedding it (it refuses to play for a page with no origin).
+            let html = """
+            <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;height:100%;background:#000}iframe{border:0;width:100%;height:100%}</style>
+            <iframe src="https://www.youtube.com/embed/\(id)?playsinline=1&autoplay=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+            """
+            view.loadHTMLString(html, baseURL: Bridge.embedBase)
+            web.addSubview(view)
+            embed = view
+        case "videoClose": video.close(); closeEmbed()
         case "videoChapters":
             guard let id = body["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { break }
             let list = (body["chapters"] as? [[String: Any]] ?? []).prefix(100).compactMap { c -> (String, Double)? in
@@ -245,6 +277,15 @@ final class Bridge: NSObject, WKScriptMessageHandler {
 }
 
 // orbit://app/... : the bundled screens, and /net (see the top of this file).
+// The embed stays on the video: a tap on YouTube's title or logo doesn't replace it with youtube.com.
+extension Bridge: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        // the embed's own page and YouTube's player inside it load; anything replacing the page (a tapped link) doesn't
+        guard webView === embed, action.targetFrame?.isMainFrame != false else { return decisionHandler(.allow) }
+        decisionHandler(action.request.url?.host == Bridge.embedBase.host ? .allow : .cancel)
+    }
+}
+
 final class AppScheme: NSObject, WKURLSchemeHandler {
     private var live = Set<ObjectIdentifier>()   // tasks still waiting: answering one WebKit cancelled would crash
     private var inFlight = [ObjectIdentifier: URLSessionDataTask]()   // their network requests, cancelled when WebKit gives up
