@@ -144,7 +144,33 @@
     }, 1500);
   }
   const streamFor = async t => (await cachedStream(t.id, () => yt.resolve(t.id))).url;
-  const videoStream = id => cachedStream(`v:${id}`, () => yt.vstream(id));
+  // YouTube sometimes stops answering anonymous plays ("Sign in to confirm you're not a bot", age checks). Then the video is
+  // asked for with your account (what YouTube's message asks for), and for the next 30 min plays go straight there.
+  // Quiet callers (feed previews) never use the account: a preview isn't worth account requests.
+  let accountPlaysUntil = 0;
+  const SIGN_IN = "YouTube wants you signed in to keep watching. Sign in to YouTube under You.";
+  async function accountStream(id) {
+    try { return window.OrbitYT.streamOf(await signed('player', id)); }
+    catch (e) {
+      if (/sign in|answered 40[13]/i.test(e.message)) { acct = null; throw new Error('Your YouTube sign-in has expired. Sign in to YouTube again under You.'); }
+      throw e;
+    }
+  }
+  async function videoSource(id, useAccount) {
+    if (Date.now() < accountPlaysUntil) {
+      if (!useAccount) throw new Error(SIGN_IN);
+      if (await account()) return accountStream(id);
+    }
+    try { return await yt.vstream(id); }
+    catch (e) {
+      if (!e.signin) throw e;
+      if (!signal() || !await account()) throw new Error(/\bbot\b/i.test(e.message) ? SIGN_IN : `${e.message} Sign in to YouTube under You to watch it.`);
+      accountPlaysUntil = Date.now() + 30 * 60e3;
+      if (!useAccount) throw e;
+      return accountStream(id);
+    }
+  }
+  const videoStream = (id, useAccount = true) => cachedStream(`v:${id}`, () => videoSource(id, useAccount));
 
   // ---- videos (the Video tab): subscriptions, watch history with resume points, and a feed made from them on the phone
   // (signed out, YouTube's own Home is empty). Shapes: yt.js "A video".
@@ -408,7 +434,7 @@
     vChannelPosts: id => remember(`vchanpo:${id}`, 15 * 60e3, () => yt.vchannelPosts(String(id))),
     vPostComments: (detail, token) => remember(`vpostc:${detail}:${token || ''}`, 60e3, () => yt.vpostComments(String(detail || ''), token || null)),
     // Home's muted preview of the card you stop on: just the stream (not added to your history, unlike vPlay)
-    async vPreview(id) { const s = await videoStream(String(id)); return s.live ? null : { url: s.url, duration: s.duration || null }; },
+    async vPreview(id) { const s = await videoStream(String(id), false); return s.live ? null : { url: s.url, duration: s.duration || null }; },
     // Blue dots on Subscriptions: channels with a video you haven't seen (per channel: the video ids seen; see yt.js newUploads).
     async vSubDots(videos) {
       const watched = new Set((D.watched || []).map(w => w.v.id));

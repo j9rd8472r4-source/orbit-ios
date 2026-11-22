@@ -291,6 +291,7 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
                     try await GoogleSignIn.markWatched(id, seconds: (fields["seconds"] as? NSNumber)?.doubleValue ?? 30)
                     data = Data("{}".utf8)
                 case "pageMore": data = try await GoogleSignIn.pageMore(fields["continuation"] as? String ?? "")
+                case "player": data = try await GoogleSignIn.player(id)
                 default: throw BackendError.message("Unknown account request.")
                 }
                 self.reply(task, 200, "application/json", data)

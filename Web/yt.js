@@ -335,7 +335,12 @@
       });
       const j = await r.json().catch(() => ({}));
       const st = j.playabilityStatus || {};
-      if (st.status !== 'OK') throw new Error(st.reason || `${cant} (${st.status || r.status}).`);
+      if (st.status !== 'OK') {
+        // LOGIN_REQUIRED: YouTube wants an account ("confirm you're not a bot", age checks). The caller can ask again signed in.
+        const e = new Error(st.reason || `${cant} (${st.status || r.status}).`);
+        e.signin = st.status === 'LOGIN_REQUIRED' || /\bbot\b/i.test(st.reason || '');
+        throw e;
+      }
       return j;
     }
     // YouTube itself (www.youtube.com, the WEB client): the Video tab's search, watch pages and channels.
@@ -553,16 +558,20 @@
         return parseFeed(await r.text(), id);
       },
       // The video's HLS address: sound and picture together in every quality. AVPlayer plays it natively (PiP, background).
-      async vstream(id) {
-        const j = await player(id, "This video can't play"), sd = j.streamingData || {}, d = j.videoDetails || {};
-        if (!/^https:\/\//.test(sd.hlsManifestUrl || '')) throw new Error('No playable stream for this video.');
-        const expire = +(/\/expire\/(\d+)/.exec(sd.hlsManifestUrl) || [])[1] || Math.floor(Date.now() / 1000) + 3600;
-        return { url: sd.hlsManifestUrl, expire, duration: +d.lengthSeconds || null, live: !!d.isLive, storyboard: storyboardOf(j) };
-      },
+      async vstream(id) { return streamOf(await player(id, "This video can't play")); },
     };
     return yt;
   }
 
-  const out = { createYT, newUploads, diversify, moreToken, upgradeVideoThumbnail, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
+  // A player answer (anonymous or from your account) -> what Signal plays.
+  function streamOf(j) {
+    const st = (j && j.playabilityStatus) || {};
+    if (st.status && st.status !== 'OK') throw new Error(st.reason || "This video can't play.");
+    const sd = (j && j.streamingData) || {}, d = (j && j.videoDetails) || {};
+    if (!/^https:\/\//.test(sd.hlsManifestUrl || '')) throw new Error('No playable stream for this video.');
+    const expire = +(/\/expire\/(\d+)/.exec(sd.hlsManifestUrl) || [])[1] || Math.floor(Date.now() / 1000) + 3600;
+    return { url: sd.hlsManifestUrl, expire, duration: +d.lengthSeconds || null, live: !!d.isLive, storyboard: storyboardOf(j) };
+  }
+  const out = { createYT, newUploads, diversify, moreToken, streamOf, upgradeVideoThumbnail, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitYT = out;
 })(typeof window !== 'undefined' ? window : globalThis);

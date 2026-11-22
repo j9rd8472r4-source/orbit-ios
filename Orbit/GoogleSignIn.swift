@@ -108,8 +108,6 @@ enum GoogleSignIn {
         guard isVideo(id) else { throw BackendError.message("Invalid video.") }
         // YouTube's WEB player now answers "page needs to be reloaded" without tracking; the visionOS client (the one Signal plays
         // through) still returns it, and the cookies + SAPISIDHASH tie it to your account.
-        let vision: [String: Any] = ["client": ["clientName": "VISIONOS", "clientVersion": "1.02", "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
-                                                "osName": "visionOS", "osVersion": "26.5.23O471", "hl": "en"]]
         let data = try await request("player", ["context": vision, "videoId": id, "contentCheckOk": true, "racyCheckOk": true])
         guard let j = try JSONSerialization.jsonObject(with: data) as? [String: Any], let tracking = j["playbackTracking"] as? [String: Any] else {
             throw BackendError.message("YouTube sent no watch tracking.")
@@ -133,6 +131,17 @@ enum GoogleSignIn {
             req.setValue(origin, forHTTPHeaderField: "Origin")
             _ = try? await URLSession.shared.data(for: req)
         }
+    }
+
+    // The same client Signal plays through (Web/yt.js VISION), keep the two in step.
+    private static let vision: [String: Any] = ["client": ["clientName": "VISIONOS", "clientVersion": "1.02", "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
+                                                           "osName": "visionOS", "osVersion": "26.5.23O471", "hl": "en"]]
+
+    // A video's stream asked for with your account: used when YouTube stops answering anonymous plays ("Sign in to confirm
+    // you're not a bot", age checks). Returns YouTube's player answer; Web/yt.js streamOf reads it.
+    static func player(_ id: String) async throws -> Data {
+        guard isVideo(id) else { throw BackendError.message("Invalid video.") }
+        return try await request("player", ["context": vision, "videoId": id, "contentCheckOk": true, "racyCheckOk": true])
     }
 
     // The next page of a feed (Home, subscriptions …): its continuation token from the page before.
