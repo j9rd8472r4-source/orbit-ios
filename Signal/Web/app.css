@@ -305,7 +305,7 @@ html[data-audio="playing"] .np-signal i { animation: sig var(--s) ease-in-out va
 #home-ind { position: fixed; left: 50%; bottom: 8px; z-index: 100; width: 136px; height: 5px; margin-left: -68px; border-radius: 3px; background: var(--text); opacity: .85; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
-/* recent searches with x, and artist/album results as a grid when that kind was chosen */
+/* recent searches with ×, and artist/album results as a grid when that kind was chosen */
 .chip.rc { gap: 0; padding: 0; }
 .chip.rc button { display: inline-flex; align-items: center; gap: 6px; padding: 9px 4px 9px 18px; font: inherit; letter-spacing: inherit; text-transform: inherit; }
 .chip.rc .rx { padding: 9px 16px 9px 8px; color: var(--sub); font-size: 18px; }
@@ -758,7 +758,7 @@ img { -webkit-touch-callout: none; -webkit-user-drag: none; -webkit-user-select:
 html, body { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 input, textarea { -webkit-user-select: text; user-select: text; }
 /* Shorts: holding plays at 2x */
-.vshort-page.fast::after { content: "2x  >>"; position: absolute; top: calc(var(--sat) + 56px); left: 50%; transform: translateX(-50%); padding: 7px 14px; background: rgba(0, 0, 0, .6); color: #fff; font: 800 14px var(--sys); clip-path: var(--cut-s); pointer-events: none; }
+.vshort-page.fast::after { content: "2×  ››"; position: absolute; top: calc(var(--sat) + 56px); left: 50%; transform: translateX(-50%); padding: 7px 14px; background: rgba(0, 0, 0, .6); color: #fff; font: 800 14px var(--sys); clip-path: var(--cut-s); pointer-events: none; }
 /* chapters ("In this video") */
 .vchap { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 0; border-bottom: 1px solid var(--line); text-align: left; }
 .vchap-art { flex: none; width: 112px; aspect-ratio: 16 / 9; overflow: hidden; background: var(--panel-2); clip-path: var(--cut-s); }
@@ -792,7 +792,7 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 }
 .vshort-back svg { width: 26px; height: 26px; filter: drop-shadow(0 1px 2px #000); }
 .shorts-locked, .shorts-locked .vshorts-view, .vshorts-view.holding { overflow: hidden !important; touch-action: none; }
-.vshort-page.fast::after { content: '2x  ??'; position: absolute; left: 50%; top: calc(var(--sat) + 14px); transform: translateX(-50%); padding: 6px 14px; background: rgba(0, 0, 0, .55); color: #fff; font: 800 15px var(--disp); letter-spacing: .06em; clip-path: var(--cut-s); pointer-events: none; }
+.vshort-page.fast::after { content: '2×  ▸▸'; position: absolute; left: 50%; top: calc(var(--sat) + 14px); transform: translateX(-50%); padding: 6px 14px; background: rgba(0, 0, 0, .55); color: #fff; font: 800 15px var(--disp); letter-spacing: .06em; clip-path: var(--cut-s); pointer-events: none; }
 .vshort-side button.on svg { color: var(--accent); fill: currentColor; }
 /* smoother swiping: pages off screen skip layout and paint until they come near */
 .vshort-page:not(.live) { content-visibility: auto; contain-intrinsic-size: auto 100vw auto 100dvh; }
@@ -848,7 +848,7 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .vpull i svg { width: 24px; height: 24px; stroke-width: 2.4; }
 
 /* ---- Signal 1.24: YouTube-style minimise. The mini player is a floating half-width video card at the bottom right,
-   above the tab bar (the app draws the video, pause and ? in it; this box is its place and the preview's stand-in). */
+   above the tab bar (the app draws the video, pause and ✕ in it; this box is its place and the preview's stand-in). */
 .video-only #vmini-slot { left: auto; right: 8px; width: 50%; height: auto; aspect-ratio: 16 / 9; padding: 8px; align-items: flex-end; background: #000; font-size: 11px; box-shadow: 0 6px 18px rgba(0, 0, 0, .5); }
 .video-only.vmini-on .screen { padding-bottom: calc(var(--sab) + 82px + 50vw * .5625 + 16px); }
 /* dragging the video down: the watch page fades out fast and Home shows through under a dim that lifts as it shrinks */
@@ -891,7 +891,7 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .ch-shorts .vshort-tile span { -webkit-line-clamp: 2; padding-bottom: 24px; }
 .ch-shorts .vshort-tile em { position: absolute; left: 7px; bottom: 6px; color: #fff; font: 700 11.5px var(--sys); font-style: normal; text-shadow: 0 1px 2px #000; }
 #vpanel .vlink { padding: 10px 0; }
-/* Channel posts, like YouTube's: ?, picture row, poll, action row */
+/* Channel posts, like YouTube's: ⋮, picture row, poll, action row */
 .ch-post-head span { flex: 1; min-width: 0; }
 .ch-post-more { width: 40px; height: 40px; display: grid; place-items: center; color: var(--sub); }
 .ch-post-more svg { width: 20px; }
@@ -955,13 +955,13 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 @keyframes vfadein { from { opacity: 0; } }
 .vthumb:has(> .noimg), .vshort-tile:has(> .noimg) { animation: none; }
 
-/* The hold menu (? on a video, or a held picture): a compact list, never more than half the screen */
+/* The hold menu (⋯ on a video, or a held picture): a compact list, never more than half the screen */
 .sheet-card.vmenu { max-height: 50%; padding: 6px 0 calc(var(--sab) + 4px); }
 .sheet-card.vmenu .sheet-title { padding: 2px 16px 6px; }
 .sheet-card.vmenu .sheet-title small { font-size: 12px; margin-top: 0; }
 .sheet-card.vmenu .sheet-item { padding: 9px 16px; font-size: 15px; }
 
-/* Home > Subs (YouTube's layout): channel row with dots and All, Most relevant row, then the feed */
+/* Home › Subs (YouTube's layout): channel row with dots and All, Most relevant row, then the feed */
 .vsubs-row { display: flex; gap: 14px; align-items: flex-start; overflow-x: auto; scrollbar-width: none; padding: 8px 16px 14px; border-bottom: 1px solid var(--line); }
 .vsub-av { position: relative; flex: none; width: 64px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .vsub-av .vav { width: 60px; height: 60px; font-size: 24px; }
@@ -989,7 +989,7 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .vpv-seek.dragging .vpv-bar, .vpv-seek:active .vpv-bar { height: 6px; }
 .vpv-seek .vpv-bar::after { content: ''; position: absolute; right: -6px; top: -4px; width: 11px; height: 11px; border-radius: 50%; background: var(--accent); opacity: 0; transition: opacity .12s; }
 .vpv-seek:active .vpv-bar::after { opacity: 1; }
-/* Home > More (YouTube's list): topic pages, a line, YouTube's other apps */
+/* Home › More (YouTube's list): topic pages, a line, YouTube's other apps */
 .vmore { padding: 4px 0 20px; }
 .vmore .vlink { gap: 18px; padding: 13px 18px; font-size: 16px; }
 .vmore .vlink svg { width: 24px; height: 24px; }

@@ -3,7 +3,7 @@
 //  - the iPhone app (../ios), bundled inside it and shown in a web view. Songs play natively there (AVPlayer: background
 //    audio, lock screen); this page sends commands to window.webkit.messageHandlers.orbit and the app pushes its player
 //    state to window.orbitState().
-//  - the laptop preview (desktop Settings > iPhone > Open iPhone preview), served by the PC at the phone's exact screen size; songs play here.
+//  - the laptop preview (desktop Settings › iPhone › Open iPhone preview), served by the PC at the phone's exact screen size; songs play here.
 // Everything it shows comes from the phone's own backend (local.js: YouTube Music, library, history, stats), so the app
 // works anywhere. A PC is optional: linked in Library, it syncs likes, playlists and plays.
 // After changing these files, run `node ios/sync-web.js` and rebuild the app (the iPhone app carries its own copy).
@@ -349,7 +349,7 @@ function HomeScreen(body) {
       ${feed ? feed.shelves.map(homeShelf).join('') : skeleton()}`;
     if (spin) tintEl($('.spin-card', body), spin.art);
     applyHomeFilter();
-    $('[data-refresh]', body).onclick = () => { toast('Refreshing.'); call('homeFeedRefresh', true).then(f => draw(f, recent)).catch(e => toast(e.message)); };
+    $('[data-refresh]', body).onclick = () => { toast('Refreshing…'); call('homeFeedRefresh', true).then(f => draw(f, recent)).catch(e => toast(e.message)); };
     $('#home-chips', body).onclick = e => {
       const c = e.target.closest('[data-filter]'); if (!c) return;
       homeFilter = c.dataset.filter;
@@ -405,7 +405,7 @@ function SearchScreen(body) {
   const showRecent = async () => {
     const [list, tiles] = await Promise.all([call('searches').catch(() => []), fetch('tiles.json').then(r => r.json()).catch(() => [])]);
     if (input.value.trim()) return;
-    out.innerHTML = `${list.length ? `<h2 class="sh">Recent</h2><div class="chips wrap">${list.map(q => `<span class="chip rc"><button data-q="${esc(q)}">${icon('clock')}${esc(q)}</button><button class="rx" data-xq="${esc(q)}" aria-label="Remove ${esc(q)}">x</button></span>`).join('')}</div>` : ''}
+    out.innerHTML = `${list.length ? `<h2 class="sh">Recent</h2><div class="chips wrap">${list.map(q => `<span class="chip rc"><button data-q="${esc(q)}">${icon('clock')}${esc(q)}</button><button class="rx" data-xq="${esc(q)}" aria-label="Remove ${esc(q)}">×</button></span>`).join('')}</div>` : ''}
       ${tiles.length ? `<h2 class="sh">Browse</h2><div class="tiles">${tiles.map((t, i) => `<button class="btile" data-q="${esc(t.query)}" style="--c:${esc(t.color)}"><span>${esc(t.label)}</span>${t.icon ? `<img src="browse-${esc(t.icon)}.svg" alt="" style="--rot:${+t.rotate || 0}deg">` : ''}</button>`).join('')}</div>` : '<p class="hint">Find songs, artists and albums.</p>'}`;
   };
   // live: while typing (results update in place, not saved as a recent search). Enter or a tap: a real search.
@@ -419,10 +419,10 @@ function SearchScreen(body) {
       if (my !== seq || input.value.trim() !== q) return;   // a newer search has started
       if (!live) call('addSearch', q).catch(() => {});
       const artists = (r.artists || []).filter(a => a.id && (!r.artist || a.id !== r.artist.id));
-      out.innerHTML = `${r.artist && r.artist.id ? `<button class="top-artist ambient" ${ambient(r.artist.art)} data-go="artist" data-arg="${esc(r.artist.id)}">${img(r.artist.art, 'round')}<span><small>Top result � artist</small><b>${esc(r.artist.name)}</b><em>Open profile ></em></span></button>` : ''}
+      out.innerHTML = `${r.artist && r.artist.id ? `<button class="top-artist ambient" ${ambient(r.artist.art)} data-go="artist" data-arg="${esc(r.artist.id)}">${img(r.artist.art, 'round')}<span><small>Top result · artist</small><b>${esc(r.artist.name)}</b><em>Open profile ›</em></span></button>` : ''}
         ${(r.songs || []).length ? `<h2 class="sh">Songs</h2>${tlist(r.songs)}` : (cat === 'all' || cat === 'songs') ? '<p class="hint">No songs found.</p>' : ''}
         ${cat === 'artists' ? (artists.length ? `<h2 class="sh">Artists</h2><div class="grid-cards">${artists.map(a => card(a.name, 'Artist', a.art, `data-go="artist" data-arg="${esc(a.id)}"`, true)).join('')}</div>` : '<p class="hint">No artists found.</p>') : shelf('Artists', artists.map(a => card(a.name, 'Artist', a.art, `data-go="artist" data-arg="${esc(a.id)}"`, true)).join(''))}
-        ${cat === 'albums' ? ((r.albums || []).length ? `<h2 class="sh">Albums</h2><div class="grid-cards">${r.albums.map(a => card(a.title, [a.year, (a.artists || []).join(', ')].filter(Boolean).join(' � '), a.art, `data-go="album" data-arg="${esc(a.id)}"`)).join('')}</div>` : '<p class="hint">No albums found.</p>') : shelf('Albums', (r.albums || []).map(a => card(a.title, [a.year, (a.artists || []).join(', ')].filter(Boolean).join(' � '), a.art, `data-go="album" data-arg="${esc(a.id)}"`)).join(''))}`;
+        ${cat === 'albums' ? ((r.albums || []).length ? `<h2 class="sh">Albums</h2><div class="grid-cards">${r.albums.map(a => card(a.title, [a.year, (a.artists || []).join(', ')].filter(Boolean).join(' · '), a.art, `data-go="album" data-arg="${esc(a.id)}"`)).join('')}</div>` : '<p class="hint">No albums found.</p>') : shelf('Albums', (r.albums || []).map(a => card(a.title, [a.year, (a.artists || []).join(', ')].filter(Boolean).join(' · '), a.art, `data-go="album" data-arg="${esc(a.id)}"`)).join(''))}`;
       markPlaying();
       warm((r.songs || []).slice(0, 6));   // the likeliest taps start sooner
     } catch (e) { if (my === seq) { out.innerHTML = errBox(e.message); $('[data-retry]', out).onclick = () => run(q); } }
@@ -442,7 +442,7 @@ function SearchScreen(body) {
   };
   out.addEventListener('click', e => {
     const x = e.target.closest('[data-xq]');
-    if (x) { call('removeSearch', x.dataset.xq).catch(() => {}); x.closest('.rc').remove(); return; }   // the x removes just this one
+    if (x) { call('removeSearch', x.dataset.xq).catch(() => {}); x.closest('.rc').remove(); return; }   // the × removes just this one
     const b = e.target.closest('[data-q]'); if (b) { input.value = b.dataset.q; run(b.dataset.q); }
   });
   sugg.addEventListener('click', e => { const b = e.target.closest('[data-q]'); if (b) { clearTimeout(typing); input.value = b.dataset.q; input.blur(); run(b.dataset.q); } });
@@ -456,11 +456,11 @@ function LibraryScreen(body) {
     const [artists, albums] = await Promise.all([call('libraryArtists').catch(() => []), call('libraryAlbums').catch(() => [])]);
     // Every kind of thing in the library as one list: { kind, title, sub, art, attrs, round }
     const items = [
-      { kind: 'playlists', title: 'Liked songs', sub: `Playlist � ${plural(liked.size, 'song')}`, icon: 'heartOn', attrs: 'data-go="liked"', pin: 1 },
-      { kind: 'playlists', title: 'Recently played', sub: 'Playlist � automatic', icon: 'clock', attrs: 'data-go="recent"', pin: 1 },
-      ...playlists.map(p => ({ kind: 'playlists', title: p.name, sub: `Playlist � ${plural(p.count, 'song')}`, icon: 'queue', attrs: `data-go="playlist" data-arg="${p.id}"` })),
+      { kind: 'playlists', title: 'Liked songs', sub: `Playlist · ${plural(liked.size, 'song')}`, icon: 'heartOn', attrs: 'data-go="liked"', pin: 1 },
+      { kind: 'playlists', title: 'Recently played', sub: 'Playlist · automatic', icon: 'clock', attrs: 'data-go="recent"', pin: 1 },
+      ...playlists.map(p => ({ kind: 'playlists', title: p.name, sub: `Playlist · ${plural(p.count, 'song')}`, icon: 'queue', attrs: `data-go="playlist" data-arg="${p.id}"` })),
       ...artists.map(a => ({ kind: 'artists', title: a.name, sub: 'Artist', art: a.art, round: true, attrs: `data-go="artist" data-arg="${esc(a.id)}"` })),
-      ...albums.map(a => ({ kind: 'albums', title: a.title, sub: `Album � ${a.artist || ''}`, art: a.art, attrs: `data-go="album" data-arg="${esc(a.id)}"` })),
+      ...albums.map(a => ({ kind: 'albums', title: a.title, sub: `Album · ${a.artist || ''}`, art: a.art, attrs: `data-go="album" data-arg="${esc(a.id)}"` })),
     ];
     let shown = items.filter(x => libFilter === 'all' || x.kind === libFilter);
     if (libSort === 'az') shown = [...shown].sort((a, b) => (b.pin || 0) - (a.pin || 0) || a.title.localeCompare(b.title));
@@ -468,7 +468,7 @@ function LibraryScreen(body) {
     body.innerHTML = `<div class="head"><h1 class="big">Your library</h1>
         <span class="head-btns"><button class="icon-btn" data-stats aria-label="Stats">${icon('stats')}</button><button class="icon-btn" data-new aria-label="Create">${icon('plus')}</button></span></div>
       <div class="chips" id="lib-chips">${[['all', 'All'], ['playlists', 'Playlists'], ['artists', 'Artists'], ['albums', 'Albums']].map(([k, l]) => `<button class="chip ${libFilter === k ? 'on' : ''}" data-lf="${k}">${l}</button>`).join('')}</div>
-      <div class="lib-bar"><button data-sort>${icon('sort')}<span>${libSort === 'az' ? 'A-Z' : 'Recent'}</span></button><button data-grid aria-label="Switch layout">${icon(libGrid ? 'list' : 'grid')}</button></div>
+      <div class="lib-bar"><button data-sort>${icon('sort')}<span>${libSort === 'az' ? 'A–Z' : 'Recent'}</span></button><button data-grid aria-label="Switch layout">${icon(libGrid ? 'list' : 'grid')}</button></div>
       <div class="lib-list ${libGrid ? 'grid' : ''}">${shown.map(x => `<button class="lib" ${x.attrs}>${tile(x)}<span class="lib-t"><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></span></button>`).join('') || '<p class="hint">Nothing here yet.</p>'}</div>
       ${pcPanel(await call('pcStatus'))}`;
     $('#lib-chips', body).onclick = e => { const c = e.target.closest('[data-lf]'); if (c) { libFilter = c.dataset.lf; draw(); } };
@@ -477,8 +477,8 @@ function LibraryScreen(body) {
     $('[data-stats]', body).onclick = () => go('stats');
     // The + sheet, like the desktop's New menu.
     $('[data-new]', body).onclick = () => sheet('<div class="sheet-title">Create</div>', [
-      ['Playlist � build your own list of songs', 'playlist'],
-      ...(current() ? [['Radio � similar songs to what\'s playing', 'radio']] : [])], async act => {
+      ['Playlist · build your own list of songs', 'playlist'],
+      ...(current() ? [['Radio · similar songs to what\'s playing', 'radio']] : [])], async act => {
       if (act === 'playlist') { const name = await ask('New playlist', ''); if (name) { await call('createPlaylist', name).catch(e => toast(e.message)); draw(); } }
       if (act === 'radio' && current()) send('radio', { track: current() });
     });
@@ -489,7 +489,7 @@ function LibraryScreen(body) {
 }
 let libraryRedraw = null;
 window.addEventListener('orbit-synced', () => { refreshLibrary(); if (libraryRedraw && $('#tabs [data-tab="library"].on')) libraryRedraw(); });
-// The optional PC link (Library, at the bottom): Orbit on the PC (Settings > iPhone) shows its address and code.
+// The optional PC link (Library, at the bottom): Orbit on the PC (Settings › iPhone) shows its address and code.
 const ago = ms => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
 const pcPanel = st => (st.linked
   ? `<div class="pc"><span>Synced with your PC</span><code>${esc(st.host)}</code></div>
@@ -500,12 +500,12 @@ const pcPanel = st => (st.linked
      <button class="btn wide" data-link>Link a PC</button>`);
 function pcActions(body, redraw) {
   const on = (sel, fn) => { const b = $(sel, body); if (b) b.onclick = fn; };
-  on('[data-sync]', async () => { toast('Syncing.'); const st = await call('syncNow').catch(e => ({ error: e.message })); toast(st.error ? st.error : 'Synced'); refreshLibrary(); redraw(); });
+  on('[data-sync]', async () => { toast('Syncing…'); const st = await call('syncNow').catch(e => ({ error: e.message })); toast(st.error ? st.error : 'Synced'); refreshLibrary(); redraw(); });
   on('[data-unlink]', async () => { if (await confirmBox('Unlink this PC?', 'Everything stays on this phone and on the PC. They just stop syncing.', 'Unlink')) { await call('unlinkPc'); redraw(); } });
   on('[data-link]', async () => {
-    const host = await ask('PC address (Orbit on the PC: Settings > iPhone)', ''); if (!host) return;
+    const host = await ask('PC address (Orbit on the PC: Settings › iPhone)', ''); if (!host) return;
     const code = await ask('Pairing code', ''); if (!code) return;
-    toast('Linking.');
+    toast('Linking…');
     try { await call('linkPc', host, code); toast('Linked'); refreshLibrary(); } catch (e) { toast(e.message); }
     redraw();
   });
@@ -517,7 +517,7 @@ function ArtistScreen(id) {
     setTitle(a.name || '');
     const k = reg(a.songs);
     body.innerHTML = `<div class="hero ambient" ${ambient(a.art)}><span class="kicker">Artist</span>${img(a.art, 'round big-art')}<h1 class="title">${esc(a.name)}</h1>
-      <p class="hint">${plural((a.songs || []).length, 'popular song')}${a.albums && a.albums.length ? ` � ${plural(a.albums.length, 'release')}` : ''}</p>
+      <p class="hint">${plural((a.songs || []).length, 'popular song')}${a.albums && a.albums.length ? ` · ${plural(a.albums.length, 'release')}` : ''}</p>
       <div class="actions"><button class="btn primary" data-play="${k}:0">${icon('play')} Play</button><button class="btn" data-shuffle="${k}">${icon('shuffle')} Shuffle</button><button class="btn" data-radio="${reg(a.songs.slice(0, 1))}:0">${icon('mic')} Radio</button></div></div>
       <h2 class="sh">Popular</h2>${tlist(a.songs, {}, { number: true })}
       ${shelf('Discography', (a.albums || []).map(x => card(x.title, x.year || '', x.art, `data-go="album" data-arg="${esc(x.id)}"`)).join(''))}`;
@@ -531,7 +531,7 @@ function AlbumScreen(id) {
     setTitle(a.title || '');
     const total = (a.tracks || []).reduce((s, t) => s + (t.duration || 0), 0);
     body.innerHTML = `<div class="hero ambient" ${ambient(a.art)}><span class="kicker">Album</span>${img(a.art, 'big-art')}<h1 class="title">${esc(a.title)}</h1>
-      <p class="hint">${esc([(a.artists || []).join(', '), a.year, plural(a.tracks.length, 'song'), total ? duration(total * 1000) : ''].filter(Boolean).join(' � '))}</p>${playButtons(a.tracks)}</div>
+      <p class="hint">${esc([(a.artists || []).join(', '), a.year, plural(a.tracks.length, 'song'), total ? duration(total * 1000) : ''].filter(Boolean).join(' · '))}</p>${playButtons(a.tracks)}</div>
       ${tlist(a.tracks, {}, { number: true })}`;
     tintEl($('.hero', body), a.art);
   }, 'hero');
@@ -558,8 +558,8 @@ function PlaylistScreen(id) {
       setTitle(p.name);
       const art = (p.tracks.find(t => safeImg(t.art)) || {}).art;
       body.innerHTML = `<div class="hero flat ambient" ${ambient(art)}><button class="icon-btn hero-more" data-pl-menu aria-label="Playlist options">${icon('more')}</button>
-          <span class="kicker">Playlist � ${plural(p.tracks.length, 'song')}</span><h1 class="title left">${esc(p.name)}</h1>${p.tracks.length ? playButtons(p.tracks) : ''}</div>
-        ${p.tracks.length ? tlist(p.tracks, { playlistId: id, refresh: () => load(body, draw) }) : '<p class="hint">No songs yet. Use ? > Add to playlist on any song.</p>'}`;
+          <span class="kicker">Playlist · ${plural(p.tracks.length, 'song')}</span><h1 class="title left">${esc(p.name)}</h1>${p.tracks.length ? playButtons(p.tracks) : ''}</div>
+        ${p.tracks.length ? tlist(p.tracks, { playlistId: id, refresh: () => load(body, draw) }) : '<p class="hint">No songs yet. Use ⋯ › Add to playlist on any song.</p>'}`;
       tintEl($('.hero', body), art);
       $('[data-pl-menu]', body).onclick = () => sheet(`<div class="sheet-title">${esc(p.name)}</div>`, [['Rename', 'rename'], ['Delete playlist', 'delete', 'danger']], async act => {
         if (act === 'rename') { const name = await ask('Rename playlist', p.name); if (name) { await call('renamePlaylist', id, name).catch(e => toast(e.message)); load(body, draw); } }
@@ -595,7 +595,7 @@ function StatsScreen(body, setTitle) {
       const maxW = Math.max(...st.byWeekday, 1), days = ['M', 'T', 'W', 'T', 'F', 'S', 'S'], peakD = st.byWeekday.indexOf(maxW);
       body.innerHTML = `<div class="hero flat ambient" ${topA ? ambient(topA.art) : ''}><span class="kicker">Your listening</span><h1 class="title left">Stats</h1></div>
         <div class="chips">${chips}</div>
-        ${topA ? `<button class="top-artist ambient" ${ambient(topA.art)} ${topA.id ? `data-go="artist" data-arg="${esc(topA.id)}"` : ''}>${img(topA.art, 'round')}<span><small>Your #1 artist</small><b>${esc(topA.name)}</b><em>${plural(topA.plays, 'play')} � ${duration(topA.ms)}</em></span></button>` : ''}
+        ${topA ? `<button class="top-artist ambient" ${ambient(topA.art)} ${topA.id ? `data-go="artist" data-arg="${esc(topA.id)}"` : ''}>${img(topA.art, 'round')}<span><small>Your #1 artist</small><b>${esc(topA.name)}</b><em>${plural(topA.plays, 'play')} · ${duration(topA.ms)}</em></span></button>` : ''}
         <div class="stats">${cardS(st.plays.toLocaleString(), 'plays')}${cardS(duration(st.ms), 'listened')}${cardS(st.uniqueSongs, 'different songs')}${cardS(st.uniqueArtists, 'artists')}${cardS(st.streak, 'day streak')}${cardS(st.longestStreak ?? st.streak, 'longest streak')}${st.devices ? cardS(`${Math.round(st.devices.iphone / st.plays * 100)}%`, 'on iPhone') : ''}${st.completion != null ? cardS(`${Math.round(st.completion * 100)}%`, 'of each song heard') : ''}</div>
         <h2 class="sh">Around the clock</h2><div class="stat-box">${dial(st.byHour)}</div>
         <h2 class="sh">By weekday</h2><div class="stat-box"><div class="wk">${st.byWeekday.map((n, i) => `<span class="${i === peakD ? 'peak' : ''}"><i style="height:${n ? Math.max(5, n / maxW * 100) : 2}%"></i><b>${days[i]}</b></span>`).join('')}</div></div>
@@ -615,7 +615,7 @@ function songMenu(ref) {
   const r = fromRef(ref); if (!r || !r.track) return;
   const t = r.track, artist = (t.artists || []).find(a => a && a.id);
   const items = [['Play next', 'next'], ['Add to queue', 'queue'], [liked.has(t.id) ? 'Remove from Liked songs' : 'Like', 'like'],
-    ...(playlists.length ? [['Add to playlist.', 'addto']] : []), ['Song radio', 'radio'],
+    ...(playlists.length ? [['Add to playlist…', 'addto']] : []), ['Song radio', 'radio'],
     ...(artist ? [['Go to artist', 'artist']] : []), ...(t.albumId ? [['Go to album', 'album']] : []),
     ...(r.ctx.playlistId ? [['Remove from this playlist', 'remove', 'danger']] : [])];
   sheet(`<div class="sheet-head">${img(t.art)}<span><b>${esc(t.title)}</b><small>${esc(artistLine(t))}</small></span></div>`, items, async act => {
@@ -681,7 +681,7 @@ function drawMini() {
     tintOf(t.art).then(c => { if (current() && current().id === t.id) el.style.setProperty('--tint', c || ''); });
   }
   $('.t', el).textContent = t.title;
-  $('.s', el).textContent = P.error || (P.loading ? 'Loading.' : artistLine(t));
+  $('.s', el).textContent = P.error || (P.loading ? 'Loading…' : artistLine(t));
   $('.s', el).classList.toggle('bad', !!P.error);
   $('.mini-play', el).innerHTML = icon(P.playing ? 'pause' : 'play');
   $('.mini-bar b', el).style.width = `${pct}%`;
@@ -722,7 +722,7 @@ function drawPlayer(force) {
       const up = P.queue.map((x, i) => [x, i]).slice(P.index + 1);
       const k = reg(P.queue);
       stage.innerHTML = `<div class="np-list"><h3>Now playing</h3>${trow(t, k, P.index)}${up.length ? `<h3>Up next</h3>${up.map(([x, i]) => trow(x, k, i).replace('class="more"', 'class="more" data-remove="' + i + '"').replace(`data-menu="${k}:${i}"`, '')).join('')}` : '<p class="hint">Nothing queued. Songs like this one play next.</p>'}</div>`;
-      stage.querySelectorAll('[data-remove]').forEach(b => { b.innerHTML = 'x'; b.setAttribute('aria-label', 'Remove'); });
+      stage.querySelectorAll('[data-remove]').forEach(b => { b.innerHTML = '×'; b.setAttribute('aria-label', 'Remove'); });
     } else if (npView === 'lyrics') {
       stage.innerHTML = `<div class="np-lyrics">${spinner}</div>`;
       loadLyrics(t);
@@ -743,7 +743,7 @@ function drawPlayer(force) {
     $('.np-pos', el).textContent = clock(P.position);
   }
   $('.np-dur', el).textContent = clock(P.duration);
-  $('.np-msg', el).textContent = P.error || (P.loading ? 'Loading.' : '');
+  $('.np-msg', el).textContent = P.error || (P.loading ? 'Loading…' : '');
   if (npView === 'lyrics') lightLyric();
   markPlaying();
 }
@@ -761,7 +761,7 @@ async function loadLyrics(t) {
   lyricsLines = ly && ly.synced.length ? ly.synced : [];
   if (failed) box.innerHTML = '<p class="hint">Couldn\'t reach the lyrics service.</p>';
   else if (!ly) box.innerHTML = '<p class="hint">No lyrics found for this song.</p>';
-  else if (ly.synced.length) box.innerHTML = ly.synced.map((l, k) => `<p class="ly" data-k="${k}">${l.text ? esc(l.text) : ''}</p>`).join('');
+  else if (ly.synced.length) box.innerHTML = ly.synced.map((l, k) => `<p class="ly" data-k="${k}">${l.text ? esc(l.text) : '♪'}</p>`).join('');
   else box.innerHTML = ly.plain.map(l => `<p class="ly plain">${esc(l) || '&nbsp;'}</p>`).join('') + '<p class="hint">Not synced to the song.</p>';
   box.onclick = e => { const p = e.target.closest('.ly[data-k]'); if (p) send('seek', { seconds: lyricsLines[+p.dataset.k].t }); };
   lightLyric();
@@ -820,7 +820,7 @@ function start() {
     document.documentElement.classList.add('preview');
     document.documentElement.style.setProperty('--sat', `${+params.get('sat') || 59}px`);
     document.documentElement.style.setProperty('--sab', `${+params.get('sab') || 34}px`);
-    document.body.insertAdjacentHTML('beforeend', '<div id="device"><span class="sb-time"></span><span class="island"></span><span class="sb-icons">???? 5G ?</span></div><div id="home-ind"></div>');
+    document.body.insertAdjacentHTML('beforeend', '<div id="device"><span class="sb-time"></span><span class="island"></span><span class="sb-icons">●●●● 5G ▮</span></div><div id="home-ind"></div>');
     const tick = () => { $('.sb-time').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M/i, ''); };
     tick(); setInterval(tick, 15000);
   }

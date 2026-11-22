@@ -43,7 +43,7 @@
   const explicit = r => JSON.stringify(r.badges || r.subtitleBadges || []).includes('EXPLICIT');
   const watchOf = r => all(r, 'watchEndpoint').find(w => w && VIDEO_ID.test(w.videoId || '')) || null;
   const kindOf = w => (((w || {}).watchEndpointMusicSupportedConfigs || {}).watchEndpointMusicConfig || {}).musicVideoType === 'MUSIC_VIDEO_TYPE_ATV' || !w ? 'official' : 'video';
-  // "Artist  Album  3:45" (or "Song  Artist  ...") -> artists, album, duration
+  // "Artist • Album • 3:45" (or "Song • Artist • ...") -> artists, album, duration
   function byline(runs, album) {
     const out = { artists: [], album: album ? album.name : null, albumId: album ? album.id : null, duration: null, year: null };
     for (const r of runs || []) {
@@ -54,7 +54,7 @@
       else if (/^\d{4}$/.test(t)) out.year = +t;
     }
     if (!out.artists.length) {   // unlinked artist names: the first plain part that isn't the row type, a count or a separator
-      const plain = (runs || []).map(r => (r.text || '').trim()).filter(t => t && t !== '' && !/^(Song|Video|Single|EP|Album|Episode)$/.test(t) && !/views|plays|monthly|subscribers|^\d/.test(t) && secs(t) == null);
+      const plain = (runs || []).map(r => (r.text || '').trim()).filter(t => t && t !== '•' && !/^(Song|Video|Single|EP|Album|Episode)$/.test(t) && !/views|plays|monthly|subscribers|^\d/.test(t) && secs(t) == null);
       if (plain[0]) out.artists = [{ name: plain[0], id: null }];
     }
     return out;
@@ -160,7 +160,7 @@
   function descChapters(d) {
     const out = [];
     for (const line of String(d || '').split('\n')) {
-      const m = /^\s*[[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*[---:|.]?\s*(.+)$/.exec(line) || /^(.+?)\s*[---:|]?\s*[[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*$/.exec(line);
+      const m = /^\s*[[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*[-–—:|.]?\s*(.+)$/.exec(line) || /^(.+?)\s*[-–—:|]?\s*[[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*$/.exec(line);
       if (!m) continue;
       const [t, title] = /\d:\d\d/.test(m[1]) && /^[\d:]+$/.test(m[1]) ? [m[1], m[2]] : [m[2], m[1]];
       const start = t.split(':').reduce((n, p) => n * 60 + +p, 0);
@@ -170,7 +170,7 @@
     return out.length >= 3 && out[0].start === 0 ? out.slice(0, 100) : [];
   }
   // Scrub previews, as YouTube shows them: the video's storyboard, sprite sheets of small frames (player answer
-  // storyboards.playerStoryboardSpecRenderer.spec = "base|level0|level1|.", each level "w#h#count#cols#rows#ms#name#sigh").
+  // storyboards.playerStoryboardSpecRenderer.spec = "base|level0|level1|…", each level "w#h#count#cols#rows#ms#name#sigh").
   // The sharpest level is kept: { urls (one per sheet), w, h, count, cols, rows, interval (ms per frame; 0 = spread evenly) }.
   function storyboardOf(j) {
     const spec = (((j || {}).storyboards || {}).playerStoryboardSpecRenderer || {}).spec;
@@ -202,7 +202,7 @@
     }
     return { dots: [...dots] };
   }
-  // "Most replayed": YouTube's heatmap (frameworkUpdates . macroMarkersListEntity, MARKER_TYPE_HEATMAP), evenly spaced
+  // "Most replayed": YouTube's heatmap (frameworkUpdates … macroMarkersListEntity, MARKER_TYPE_HEATMAP), evenly spaced
   // intensities 0..1 across the video, and the moments it labels "Most replayed" ({ from, to, at } in seconds: the
   // label shows while the scrub position is between from and to, pointing at `at`).
   function heatmapOf(j) {
@@ -468,7 +468,7 @@
         // Latest / Popular / Oldest: each chip carries the token for its order
         const sorts = Object.fromEntries(all(j, 'chipViewModel').map(c => [c.text, (all(c, 'continuationCommand')[0] || {}).token]).filter(([t, tok]) => /^(Latest|Popular|Oldest)$/.test(t) && tok));
         const about = ((all(h, 'descriptionPreviewViewModel')[0] || {}).description || {}).content || '';
-        // every tab the channel has (Home, Videos, Shorts, Live, Playlists, Posts .), each with its own browse params
+        // every tab the channel has (Home, Videos, Shorts, Live, Playlists, Posts …), each with its own browse params
         const tabs = all(j, 'tabRenderer').map(t => ({ title: t.title, params: decodeURIComponent(((t.endpoint || {}).browseEndpoint || {}).params || '') })).filter(t => t.title && t.params);
         // the links line ("Twitch and 3 more links"): its text, and the real addresses behind YouTube's redirects (https only)
         const attr = all(h, 'attributionViewModel')[0];
@@ -478,7 +478,7 @@
           linksText: attr ? `${((attr.text || {}).content || '').trim()} ${((attr.suffix || {}).content || '').trim()}`.trim() : '', links };
       },
       // Any other channel tab by its params (vchannel's tabs): Home's shelves (videos, Shorts, recommended channels),
-      // Shorts, Live (with Latest / Popular / Oldest), . Videos and Shorts come back in the usual shapes.
+      // Shorts, Live (with Latest / Popular / Oldest), … Videos and Shorts come back in the usual shapes.
       async vchannelTab(id, params) {
         if (!CHANNEL_ID.test(id) || !/^[\w%=-]{4,200}$/.test(String(params))) throw new Error('bad channel tab');
         const j = await vapi('browse', { browseId: id, params: String(params) });
@@ -505,7 +505,7 @@
         return all(await vapi('browse', { browseId: id, params: 'Egljb21tdW5pdHnyBgQKAkoA' }), 'backstagePostRenderer').map(postOf).filter(p => p.body || p.image || p.video || p.poll).slice(0, 30);
       },
       // YouTube's own topic pages (Music, Live, News, Sports, Learning, Fashion: the Home tabs and More), signed out:
-      // their shelves ("Live Now", "Today's Biggest Hits" .) with the videos in each.
+      // their shelves ("Live Now", "Today's Biggest Hits" …) with the videos in each.
       async vdestination(id) {
         if (!/^UC[\w-]{22}$/.test(String(id))) throw new Error('bad page');
         const j = await vapi('browse', { browseId: String(id) });

@@ -4,7 +4,7 @@
 // off, lock-screen controls). This page sends `playVideo` and hears back through window.orbitVideo(event).
 // Data: phone/local.js (v* calls, subscribe) over phone/yt.js. Uses app.js's helpers (loaded before this file).
 
-const vmeta = v => [v.channel, v.views, v.ago].filter(Boolean).join(' � ');
+const vmeta = v => [v.channel, v.views, v.ago].filter(Boolean).join(' · ');
 // Original titles, always: YouTube translates titles into the app's language, so every title is drawn marked with its
 // video (data-vt) and swapped for the creator's own wording (local.js vTitles: looked up once per video, kept).
 const ORIG = new Map();   // id -> original title
@@ -41,7 +41,7 @@ if (window.VIDEO_ONLY) {
     if ($('#vsplash')) return;
     document.body.insertAdjacentHTML('beforeend', `<div id="vsplash" class="${still ? 'still' : 'scan'}" aria-hidden="true"><div class="flash"></div>
       <div class="brand"><div class="logo"><img src="signal-wordmark.svg" alt="" draggable="false"></div></div>
-      <div class="phase-dots">� � � � �</div><div class="loader"><div class="loader-progress"></div></div><div class="scanline"></div></div>`);
+      <div class="phase-dots">⋅ ⋅ ⋅ ⋅ ⋅</div><div class="loader"><div class="loader-progress"></div></div><div class="scanline"></div></div>`);
     setTimeout(splashDone, still ? 500 : 1800);
   };
   if (document.body) addSplash(); else document.addEventListener('DOMContentLoaded', addSplash, { once: true });
@@ -61,7 +61,7 @@ const vcard = (v, ref, index) => window.VIDEO_ONLY ? `<article class="vcard vsig
   <span class="vtext"><b>${vtitle(v)}</b><small>${esc(vmeta(v))}</small></span><button class="more" data-vmenu="${ref}" aria-label="More">${icon('more')}</button></div></div>`;
 let vrowOwn = false;   // on a channel's own page the rows leave out its name, like YouTube
 const vrow = (v, ref) => `<div class="vrow" role="button" data-video="${ref}" data-vid="${esc(v.id)}"><div class="vthumb">${img(videoArt(v))}${badge(v)}${bar(v)}</div>
-  <span class="vtext"><b>${vtitle(v)}</b>${v.channel && !vrowOwn ? `<small>${esc(v.channel)}</small>` : ''}<small>${esc([v.views, v.ago].filter(Boolean).join(' � '))}</small></span><button class="more" data-vmenu="${ref}" aria-label="More">${icon('more')}</button></div>`;
+  <span class="vtext"><b>${vtitle(v)}</b>${v.channel && !vrowOwn ? `<small>${esc(v.channel)}</small>` : ''}<small>${esc([v.views, v.ago].filter(Boolean).join(' · '))}</small></span><button class="more" data-vmenu="${ref}" aria-label="More">${icon('more')}</button></div>`;
 const vsmall = (v, ref) => `<button class="vsmall" data-video="${ref}" data-vid="${esc(v.id)}"><div class="vthumb">${img(videoArt(v))}${badge(v)}${bar(v)}</div><span class="ct">${vtitle(v)}</span><span class="cs">${esc(v.channel)}</span></button>`;
 // Draws a list and warms the first streams, so the likeliest taps start at once.
 const warmedPages = new Set();
@@ -84,14 +84,14 @@ const vActions = (ref, compact = false) => (compact ? [['thumbup', 'Like on YouT
 // Links open outside; times like 4:20 jump the video there.
 const linkify = (s, stamps = true) => !stamps ? esc(s).replace(/https:\/\/[^\s<]+/g, u => `<button class="vlinkout" data-vopen="${u}">${u}</button>`) : esc(s).replace(/https:\/\/[^\s<]+/g, u => `<button class="vlinkout" data-vopen="${u}">${u}</button>`)
   .replace(/(^|[\s(])((?:\d{1,2}:)?\d{1,2}:\d{2})(?=[\s).,]|$)/gm, (m, pre, t) => `${pre}<button class="vstamp" data-vseek="${t.split(':').reduce((n, p) => n * 60 + +p, 0)}">${t}</button>`);
-// ---- comments, laid out like YouTube's: avatar, @name � when, the text, then Like (count), Dislike, Reply; "N replies"
+// ---- comments, laid out like YouTube's: avatar, @name · when, the text, then Like (count), Dislike, Reply; "N replies"
 // opens the thread (a line down from the avatar, the replies indented). Liking, replying and commenting go through your
 // account (Signal, signed in); signed out, YouTube sends no buttons for them, so tapping one asks you to sign in.
 const commentStore = new Map();
 const commentHtml = (c, reply = false) => {
   commentStore.set(c.id, c);
   return `<div class="vc ${reply ? 'reply' : ''}" data-cid="${esc(c.id)}">${avatarImg(c.art, c.author)}<div class="vc-main">
-    <small class="vc-meta">${esc(c.author)}${c.creator ? ' <b class="vcreator">Creator</b>' : ''} � ${esc(c.ago)}</small><p>${linkify(c.body)}</p>
+    <small class="vc-meta">${esc(c.author)}${c.creator ? ' <b class="vcreator">Creator</b>' : ''} · ${esc(c.ago)}</small><p>${linkify(c.body)}</p>
     <div class="vc-acts"><button class="${c.liked ? 'on' : ''}" data-cact="like" aria-label="Like">${icon('thumbup')}<span>${esc(c.likes)}</span></button><button class="${c.disliked ? 'on' : ''}" data-cact="dislike" aria-label="Dislike">${icon('thumbdown')}</button><button data-cact="reply" aria-label="Reply">${icon('comment')}</button></div>
     ${c.replies && c.repliesToken ? `<button class="vc-more" data-creplies>${icon('down')}<span>${c.replies} ${c.replies === 1 ? 'reply' : 'replies'}</span></button>` : ''}<div class="vc-thread"></div></div></div>`;
 };
@@ -126,7 +126,7 @@ dragToClose($('#sheet'), () => $('#sheet').dispatchEvent(new MouseEvent('click',
 function openPanel(title, html, foot = '') {
   let el = $('#vpanel');
   if (!el) { el = document.createElement('section'); el.id = 'vpanel'; document.body.append(el); dragToClose(el, closePanel, null, '.vpanel-body'); }
-  el.innerHTML = `<i class="vpanel-grab"></i><div class="vpanel-head"><b>${title}</b><button data-vpanel-close aria-label="Close">x</button></div><div class="vpanel-body">${html}</div>${foot ? `<div class="vpanel-foot">${foot}</div>` : ''}`;
+  el.innerHTML = `<i class="vpanel-grab"></i><div class="vpanel-head"><b>${title}</b><button data-vpanel-close aria-label="Close">×</button></div><div class="vpanel-body">${html}</div>${foot ? `<div class="vpanel-foot">${foot}</div>` : ''}`;
   el.hidden = false;
   requestAnimationFrame(() => el.classList.add('open'));
   // on a Short, like YouTube: the video shrinks into the space above the panel instead of hiding behind it
@@ -144,13 +144,13 @@ function closePanel() {
   if (document.documentElement.classList.contains('shorts-panel')) { document.documentElement.classList.remove('shorts-panel'); videoLayout(); }
   const el = $('#vpanel'); if (el) { el.classList.remove('open'); setTimeout(() => { if (!el.classList.contains('open')) el.hidden = true; }, 250); } }
 
-// opts (a channel post's comments): { fetch: token => page, title } - the same panel, threads and sorts as a video's
+// opts (a channel post's comments): { fetch: token => page, title } — the same panel, threads and sorts as a video's
 async function showVideoComments(v, opts = {}) {
   const fetchC = opts.fetch || (tok => call('vComments', v.id, tok));
   const signedIn = !!(await call('vAccount').catch(() => null));
   const body = openPanel(esc(opts.title || 'Comments'), `<div class="vc-sorts"><button class="on" data-csort="Top">Top</button>${opts.fetch ? '' : '<button data-csort="Timed">Timed</button>'}<button data-csort="Newest">Newest</button></div><div class="vc-list">${skeleton()}</div>`,
-    `<div class="vc-replying" hidden><span></span><button data-cnoreply aria-label="Cancel reply">x</button></div>
-     <form class="vc-compose" autocomplete="off"><input placeholder="${signedIn ? 'Add a comment.' : 'Sign in to comment'}" maxlength="10000" enterkeyhint="send"><button>Post</button></form>`);
+    `<div class="vc-replying" hidden><span></span><button data-cnoreply aria-label="Cancel reply">×</button></div>
+     <form class="vc-compose" autocomplete="off"><input placeholder="${signedIn ? 'Add a comment…' : 'Sign in to comment'}" maxlength="10000" enterkeyhint="send"><button>Post</button></form>`);
   const panel = $('#vpanel'), list = $('.vc-list', body), input = $('.vc-compose input', panel), replying = $('.vc-replying', panel);
   let more = null, start = null, busy = false, sorts = {}, createParams = null, replyTo = null, timed = false;
   const seenComments = [];   // everything loaded so far, for Timed
@@ -182,8 +182,8 @@ async function showVideoComments(v, opts = {}) {
   const setReply = c => {
     replyTo = c;
     replying.hidden = !c;
-    if (c) { $('span', replying).textContent = `Replying to ${c.author}`; input.placeholder = 'Add a reply.'; input.focus(); }
-    else input.placeholder = signedIn ? 'Add a comment.' : 'Sign in to comment';
+    if (c) { $('span', replying).textContent = `Replying to ${c.author}`; input.placeholder = 'Add a reply…'; input.focus(); }
+    else input.placeholder = signedIn ? 'Add a comment…' : 'Sign in to comment';
   };
   // One tap handler at a time: the panel is reused, and stacked handlers made a single tap like and then unlike.
   if (panel._comments) panel.removeEventListener('click', panel._comments);
@@ -428,7 +428,7 @@ async function sendMoreVideos() {
   const pack = x => {
     moreSeen.set(x.id, x);
     const art = safeImg(x.channelArt) || (chan && x.channelId === chan.id ? safeImg(chan.art) : '');
-    return { id: x.id, title: x.title, channel: x.channel || (chan && x.channelId === chan.id ? chan.name : ''), meta: [x.views, x.ago].filter(Boolean).join(' � '),
+    return { id: x.id, title: x.title, channel: x.channel || (chan && x.channelId === chan.id ? chan.name : ''), meta: [x.views, x.ago].filter(Boolean).join(' · '),
       duration: x.live ? 'LIVE' : x.duration ? vtime(x.duration) : '', art: `https://i.ytimg.com/vi/${x.id}/hqdefault.jpg`, avatar: art || '' };
   };
   send('videoMore', { sections: [
@@ -530,7 +530,7 @@ async function refreshBars() {
 function VideoScreen(body) {
   const header = window.VIDEO_ONLY
     ? `<div class="vtop"><img class="signal-home-wordmark"><span class="head-btns"><button data-go="vnotifications" aria-label="Notifications">${icon('bell')}</button><button data-vsearch aria-label="Search">${icon('search')}</button></span></div>`
-    : `<div class="head"><div><small class="kicker">No ads � PiP � background</small><h1 class="big">Video</h1></div>
+    : `<div class="head"><div><small class="kicker">No ads · PiP · background</small><h1 class="big">Video</h1></div>
       <div class="head-btns"><button class="icon-btn" data-go="vhistory" aria-label="History">${icon('clock')}</button><button class="icon-btn" data-vrefresh aria-label="Refresh">${icon('refresh')}</button></div></div>`;
   body.innerHTML = `${window.VIDEO_ONLY ? '<div class="vhead">' : ''}${header}
     <form class="searchbox" autocomplete="off" ${window.VIDEO_ONLY ? 'hidden' : ''}>${icon('search')}<input type="search" placeholder="Search YouTube" enterkeyhint="search" autocorrect="off" autocapitalize="off" spellcheck="false"></form>
@@ -583,7 +583,7 @@ function VideoScreen(body) {
       return;
     }
     const empty = !h || (!h.resume.length && !h.latest.length && !h.forYou.length);
-    out.innerHTML = `${searches.length ? `<div class="chips">${searches.map(q => `<span class="chip rc"><button data-q="${esc(q)}">${icon('clock')}${esc(q)}</button><button class="rx" data-xq="${esc(q)}" aria-label="Remove ${esc(q)}">x</button></span>`).join('')}</div>` : ''}
+    out.innerHTML = `${searches.length ? `<div class="chips">${searches.map(q => `<span class="chip rc"><button data-q="${esc(q)}">${icon('clock')}${esc(q)}</button><button class="rx" data-xq="${esc(q)}" aria-label="Remove ${esc(q)}">×</button></span>`).join('')}</div>` : ''}
       ${empty ? `<div class="vempty"><b>Your feed builds itself</b><p class="hint">Search for something, subscribe to channels you like, and watch a few videos. New uploads and suggestions show up here.</p>
         <div class="chips wrap">${['Music videos', 'Live music', 'Podcasts', 'Gaming', 'Science', 'Tech reviews', 'Comedy', 'News'].map(q => `<button class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>` : ''}
       ${h && h.resume.length ? shelf('Continue watching', vlist(h.resume, vsmall)) : ''}
@@ -661,7 +661,7 @@ function pullToRefresh(screen, area, onRefresh) {
   screen.addEventListener('touchcancel', end, { passive: true });
 }
 
-// Home > Subs, laid out like YouTube's: your channels in a row (a dot on those with uploads you haven't seen) and All,
+// Home › Subs, laid out like YouTube's: your channels in a row (a dot on those with uploads you haven't seen) and All,
 // then "Most relevant" (the newest from channels with something new first) as a row of big cards, then the feed.
 let vLastHome = null;   // the Home feed last drawn (All subscriptions reuses its latest uploads)
 const uploadDot = '<i class="chdot" role="img" aria-label="New videos"></i>';
@@ -735,7 +735,7 @@ function VTopicScreen(name) {
   return (body, setTitle) => { setTitle(name); body.innerHTML = `<h1 class="big">${esc(name)}</h1><div class="vfeed"></div>`; topicInto($('.vfeed', body), name); };
 }
 
-// All subscriptions (Home > Subs > All): every channel, its handle, a dot if it has something new; sorted like YouTube's
+// All subscriptions (Home › Subs › All): every channel, its handle, a dot if it has something new; sorted like YouTube's
 // (Most relevant = your account's order, New activity = channels with something new first, A-Z).
 function VSubAllScreen(body, setTitle) {
   setTitle('All subscriptions');
@@ -753,7 +753,7 @@ function VSubAllScreen(body, setTitle) {
     const draw = () => {
       body.innerHTML = `<h1 class="big">All subscriptions</h1><button class="vsort" data-vsort>${esc(order)} ${icon('down')}</button>
         ${orders[order](chans).map(c => `<button class="vsub-line" data-go="vchannel" data-arg="${esc(c.id)}" data-chdot="${esc(c.id)}">${avatarImg(c.art, c.name)}${dots.has(c.id) ? '<i class="chdot" aria-label="New videos"></i>' : ''}<span><b>${esc(c.name)}</b>${c.handle || c.subs ? `<small>${esc(c.handle || c.subs)}</small>` : ''}</span></button>`).join('') || '<p class="hint">No subscriptions yet.</p>'}`;
-      $('[data-vsort]', body).onclick = () => sheet('<div class="sheet-title">Sort</div>', Object.keys(orders).map(k => [k === order ? `�  ${k}` : k, k]), k => { if (k) { order = k; draw(); } }, 'vmenu');
+      $('[data-vsort]', body).onclick = () => sheet('<div class="sheet-title">Sort</div>', Object.keys(orders).map(k => [k === order ? `✓  ${k}` : k, k]), k => { if (k) { order = k; draw(); } }, 'vmenu');
     };
     draw();
   });
@@ -762,7 +762,7 @@ function VSubAllScreen(body, setTitle) {
 // The Shorts shelf (Home, search results). Tapping one opens the Shorts feed there (or just that Short: Hide Shorts).
 const shortsRail = (list, cls = '') => (list && list.length ? `<section class="vshorts-rail ${cls}"><div class="vshorts-head"><b>${icon('shorts')} Shorts</b>${cls === 'vhome-rail' ? `<button data-tab="vshorts">See all ${icon('back')}</button>` : ''}</div><div class="vshorts-scroll">${vlist(list.slice(0, 12), (v, ref) => `<button class="vshort-tile" data-vshort="${ref}" data-vid="${esc(v.id)}">${img(v.art)}<span>${vtitle(v)}</span></button>`)}</div></section>` : '');
 
-// Hide Shorts (You > Settings): no Shorts tab, no Shorts on Home. Shorts still show in search, but one opened from
+// Hide Shorts (You › Settings): no Shorts tab, no Shorts on Home. Shorts still show in search, but one opened from
 // there plays alone: no swiping on to the next.
 let vNoShorts = false;
 function setNoShorts(on) {
@@ -1103,7 +1103,7 @@ async function toggleSub(ch, btn) {
   call('vHomeRefresh', true).then(() => videoHomeRedraw && videoHomeRedraw()).catch(() => {});
 }
 
-// A channel, laid out like YouTube's: banner, avatar and name (� when verified), handle, subscribers � videos, the about
+// A channel, laid out like YouTube's: banner, avatar and name (✓ when verified), handle, subscribers · videos, the about
 // line and the links line (both open About with the links), Subscribe, then the tabs the channel really has (Home,
 // Videos, Shorts, Live, Playlists, Posts; Shorts hidden with Hide Shorts). It opens on Home: the channel's own shelves.
 function VChannelScreen(id) {
@@ -1121,7 +1121,7 @@ function VChannelScreen(id) {
     const paramsOf = t => ((c.tabs || []).find(x => x.title === t) || {}).params;
     const first = tabs.includes('Home') ? 'Home' : 'Videos';
     body.innerHTML = `<div class="ch">${safeImg(c.banner) ? `<div class="ch-banner" style="background-image:url('${esc(safeImg(c.banner))}')"></div>` : ''}
-      <div class="ch-head">${avatarImg(c.art, c.name)}<div><h1>${esc(c.name)}${c.verified ? `<span class="ch-ok" aria-label="Verified">${icon('check')}</span>` : ''}</h1><p>${esc(c.handle)}</p><p>${esc([c.subs, c.count].filter(Boolean).join(' � '))}</p></div></div>
+      <div class="ch-head">${avatarImg(c.art, c.name)}<div><h1>${esc(c.name)}${c.verified ? `<span class="ch-ok" aria-label="Verified">${icon('check')}</span>` : ''}</h1><p>${esc(c.handle)}</p><p>${esc([c.subs, c.count].filter(Boolean).join(' · '))}</p></div></div>
       ${c.about ? `<button class="ch-about" data-chabout>${esc(c.about.split('\n')[0])} <b>...more</b></button>` : ''}
       ${c.linksText ? `<button class="ch-links" data-chabout>${icon('link')}<b>${esc(c.linksText)}</b></button>` : ''}
       <button class="ch-sub ${subbed ? 'on' : ''}" data-vsub>${subbed ? 'Subscribed' : 'Subscribe'}</button>
@@ -1145,7 +1145,7 @@ function VChannelScreen(id) {
         const r = await call('vChannelTab', id, paramsOf('Home'));
         const parts = r.shelves.map(s => (s.videos.length ? shelfRow(s.title, vlist(s.videos.slice(0, 12).map(v => ({ ...v, channel: v.channel || c.name })), vsmall)) : shelfRow(s.title, s.channels.map(chanCard).join(''))));
         if (!vNoShorts) r.shortShelves.forEach(s => parts.splice(Math.min(1, parts.length), 0, shortsRail(s.shorts, 'ch-rail')));
-        out.innerHTML = parts.join('') || '<p class="hint">Nothing on this channel's Home yet.</p>';
+        out.innerHTML = parts.join('') || '<p class="hint">Nothing on this channel’s Home yet.</p>';
       },
       Videos: () => listTab(c.videos, c.sorts || {}),
       Shorts: async () => {
@@ -1156,13 +1156,13 @@ function VChannelScreen(id) {
       Playlists: async () => {
         const list = await call('vChannelPlaylists', id);
         out.innerHTML = list.length ? list.map(p => `<button class="ch-playlist" data-go="vplist" data-arg="${esc(p.id)}"><span class="ch-pl-art">${img(p.art)}<em>${icon('queue')}${esc((p.count || '').replace(/\s*videos?$/i, ''))}</em></span>
-          <span class="vtext"><b>${esc(p.title)}</b><small>${esc(c.name)} � Playlist</small></span></button>`).join('') : '<p class="hint">No playlists.</p>';
+          <span class="vtext"><b>${esc(p.title)}</b><small>${esc(c.name)} · Playlist</small></span></button>`).join('') : '<p class="hint">No playlists.</p>';
       },
       Posts: async () => {
         const list = await call('vChannelPosts', id);
         posts = list;
         const vids = list.filter(p => p.video).map(p => p.video), k = reg(vids);
-        // like YouTube's posts: ? (Share, Report), the text (times of day stay text), every picture in a swipeable row,
+        // like YouTube's posts: ⋮ (Share, Report), the text (times of day stay text), every picture in a swipeable row,
         // polls, a video; then likes, Share and the comment count, which opens the post's comments
         out.innerHTML = list.length ? list.map((p, i) => `<article class="ch-post" data-post="${i}"><div class="ch-post-head">${avatarImg(p.art || c.art, p.author || c.name)}<span><b>${esc(p.author || c.name)}</b><small>${esc(p.ago)}</small></span><button class="ch-post-more" data-postmore aria-label="More">${icon('more')}</button></div>
           ${p.body ? `<p>${linkify(p.body, false)}</p>` : ''}
@@ -1192,7 +1192,7 @@ function VChannelScreen(id) {
       if (e.target.closest('[data-chabout]')) {
         openPanel(esc(c.name), `${c.about ? `<p class="vdesc-text">${linkify(c.about)}</p>` : ''}
           ${(c.links || []).length ? `<h3 class="sh">Links</h3>${c.links.map(u => `<button class="vlink" data-vopen="${esc(u)}">${icon('link')}<span>${esc(u.replace(/^https:\/\/(www\.)?/, ''))}</span></button>`).join('')}` : ''}
-          <p class="hint">${esc([c.handle, c.subs, c.count].filter(Boolean).join(' � '))}</p>`);
+          <p class="hint">${esc([c.handle, c.subs, c.count].filter(Boolean).join(' · '))}</p>`);
         return null;
       }
       const sub = e.target.closest('[data-vsub]');
@@ -1247,7 +1247,7 @@ function VHistoryScreen(body, setTitle) {
   draw();
 }
 
-// A video's menu (?, or hold its picture), like YouTube's: queue it, save, share, tell Home what you don't want, report.
+// A video's menu (⋯, or hold its picture), like YouTube's: queue it, save, share, tell Home what you don't want, report.
 function videoMenu(ref) {
   const r = fromRef(ref); if (!r || !r.track) return;
   const v = r.track;
