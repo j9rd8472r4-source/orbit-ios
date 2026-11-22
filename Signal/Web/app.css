@@ -462,7 +462,9 @@ h1.vq { margin: 4px 16px 14px; }
 .vsignal-card { cursor: pointer; }
 .vsignal-card-info { padding: 11px 15px 16px; }
 .vsignal-card-info > b { display: block; font: 800 19px/1.18 var(--disp); }
-.vsignal-byline { display: flex; align-items: center; gap: 9px; margin-top: 11px; color: var(--sub); font-size: 12px; }
+/* views and age get their own full-width line: the action buttons beside the channel can never cut them off */
+.vsignal-stats { display: block; margin-top: 5px; color: var(--sub); font-size: 12px; }
+.vsignal-byline { display: flex; align-items: center; gap: 9px; margin-top: 8px; color: var(--sub); font-size: 12px; }
 .vsignal-byline > span:not(.vav) { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vsignal-byline .vav { width: 34px; height: 34px; }
 .vsignal-card-actions { display: flex; align-items: center; gap: 2px; }
