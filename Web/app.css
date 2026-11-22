@@ -870,7 +870,7 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .vhome-screen .body { padding-top: 0 !important; }
 .vhead { position: sticky; top: 0; z-index: 4; padding-top: calc(var(--sat) + 4px); background: var(--bg); transition: transform .24s cubic-bezier(.2, .8, .2, 1); }
 .video-only .vhead > .vtop:first-child { padding-block: 0; }
-.signal-home-wordmark { display: block; width: clamp(118px, 34vw, 150px); height: 42px; margin-left: -7px; object-fit: contain; object-position: left center; }
+.signal-home-wordmark { display: block; width: clamp(118px, 34vw, 150px); height: 42px; margin-left: -7px; background: transparent; object-fit: contain; object-position: left center; }
 .vhead.away { transform: translateY(calc(-100% + var(--sat))); }
 .vh-search { margin: 4px 16px 8px; } .vh-kinds { padding: 0 16px 6px; }
 
