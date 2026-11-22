@@ -615,6 +615,21 @@ function VideoScreen(body) {
     const screen = body.closest('.screen');
     screen.classList.add('vhome-screen');
     pullToRefresh(screen, out, () => refresh(true, true));
+    // like YouTube's Home, it never runs out: near the end, the next page of your recommendations (signed in)
+    let loadingMore = false;
+    screen.addEventListener('scroll', async () => {
+      const h = lastHome;
+      if (loadingMore || homeFilter !== 'Home' || !h || !h.more || screen.scrollTop + screen.clientHeight < screen.scrollHeight - 1600) return;
+      loadingMore = true;
+      try {
+        const r = await call('vHomeMore', h.more);
+        const have = new Set([...out.querySelectorAll('[data-vid]')].map(el => el.dataset.vid));
+        const fresh = window.OrbitYT.diversify((r.videos || []).filter(v => !have.has(v.id)));
+        h.more = r.more;
+        if (fresh.length && homeFilter === 'Home') out.insertAdjacentHTML('beforeend', vlist(fresh));
+      } catch { h.more = null; }
+      loadingMore = false;
+    }, { passive: true });
     hideHeaderOnScroll(screen, $('.vhead', body));
     let awayAt = 0;
     document.addEventListener('visibilitychange', () => {

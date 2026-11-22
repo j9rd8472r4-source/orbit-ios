@@ -40,7 +40,7 @@
   };
   async function signedPage(id) {
     const j = await signed('page', id);
-    return { videos: window.OrbitYT.signedVideos(j), channels: window.OrbitYT.signedChannels(j), playlists: window.OrbitYT.signedPlaylists(j), shorts: window.OrbitYT.signedShorts(j) };
+    return { videos: window.OrbitYT.signedVideos(j), channels: window.OrbitYT.signedChannels(j), playlists: window.OrbitYT.signedPlaylists(j), shorts: window.OrbitYT.signedShorts(j), more: window.OrbitYT.moreToken(j) };
   }
 
   // ---- storage
@@ -175,6 +175,7 @@
   // Up next: what you've already finished goes to the end.
   const unwatchedFirst = l => [...(l || []).filter(v => !finished(watchedOf(v.id))), ...(l || []).filter(v => finished(watchedOf(v.id)))];
   let vHomeInflight = null;
+  const reportedWatch = new Set();   // videos already reported to YouTube this session
   async function buildVideoHome() {
     const keep = (D.watched || []).slice(0, 300);
     const { resume, subs } = liveParts();
@@ -184,12 +185,20 @@
     const latest = feeds.flat().filter(Boolean).sort((a, b) => b.at - a.at).slice(0, 50).map(v => ({ ...v, channelArt: art.get(v.channelId) || null, ago: agoText(v.at) }));
     // For you: what YouTube suggests next to the last few videos you watched, mixed together, minus what you've seen.
     // Seeds: the last two you watched plus three picked at random from the last 25, so each refresh draws on different ones.
-    const ids = [...new Set(keep.map(w => w.v.id))], older = ids.slice(2, 25).sort(() => Math.random() - 0.5);
-    const seeds = [...ids.slice(0, 2), ...older.slice(0, 3)];
-    const lists = await pool(seeds, 5, id => remember(`vwatch:${id}`, 30 * 60e3, () => yt.vwatch(id)).then(w => w.related));
+    // Seeds: your 3 latest, one video from each of your 3 most-watched channels, and 2 more from the last 40 at random (so each
+    // refresh draws on different ones); plus your 2 latest searches. Videos you watched most of count first.
+    const ids = [...new Set(keep.map(w => w.v.id))];
+    const byChannel = new Map(); keep.slice(0, 120).forEach(w => { const k = w.v.channelId || w.v.channel; if (k) byChannel.set(k, [...(byChannel.get(k) || []), w]); });
+    const topChannelSeeds = [...byChannel.values()].sort((a, b) => b.length - a.length).slice(0, 3).map(list => (list.find(finished) || list[0]).v.id);
+    const seeds = [...new Set([...ids.slice(0, 3), ...topChannelSeeds, ...ids.slice(3, 40).sort(() => Math.random() - 0.5).slice(0, 2)])].slice(0, 8);
+    const [lists, searched] = await Promise.all([
+      pool(seeds, 6, id => remember(`vwatch:${id}`, 30 * 60e3, () => yt.vwatch(id)).then(w => w.related)),
+      pool((D.vsearches || []).slice(0, 2), 2, q => remember(`vsearch:${String(q).toLowerCase()}`, 15 * 60e3, () => yt.vsearch(q)).then(r => r.videos.slice(0, 10))),
+    ]);
     const seen = new Set(keep.filter(finished).map(w => w.v.id).concat(latest.map(v => v.id))), mix = [];
-    for (let i = 0; i < 14; i++) for (const l of lists) { const v = l && l[i]; if (v && !v.short && !seen.has(v.id)) { seen.add(v.id); mix.push(v); } }
-    const home = { generatedAt: Date.now(), resume, latest, forYou: mix.slice(0, 40), subs };
+    const fromSubs = latest.filter(v => v.at && Date.now() - v.at < 7 * 864e5);
+    for (let i = 0; i < 16; i++) for (const l of [...lists, searched[0], fromSubs, searched[1]]) { const v = l && l[i]; if (v && !v.short && !v.live && !seen.has(v.id)) { seen.add(v.id); mix.push(v); } }
+    const home = { generatedAt: Date.now(), resume, latest, forYou: window.OrbitYT.diversify(mix).slice(0, 60), subs };
     cacheSet('vHome', home);
     return home;
   }
@@ -472,7 +481,17 @@
     },
     // The likeliest next taps' streams, fetched ahead so they start at once (a few at a time).
     vPrefetch(ids) { (ids || []).slice(0, 4).forEach((id, i) => setTimeout(() => videoStream(String(id)).catch(() => {}), i * 300)); return null; },
-    vProgress(id, pos, dur) { const w = watchedOf(String(id)); if (w) { w.pos = Math.max(0, +pos || 0); if (+dur > 0) w.dur = +dur; save(); } },
+    vProgress(id, pos, dur) {
+      const w = watchedOf(String(id)); if (w) { w.pos = Math.max(0, +pos || 0); if (+dur > 0) w.dur = +dur; save(); }
+      // Signal's streams are anonymous, so YouTube never learned from what you watch here: its Home stayed stuck on what you
+      // watched in YouTube itself. Past 30 s (or 40% of a short one) it's reported to your account, once, the way YouTube's
+      // player does (GoogleSignIn.markWatched); then your history refreshes (dots, You).
+      id = String(id); const p = +pos || 0, d = +dur || 0;
+      if (!reportedWatch.has(id) && p >= Math.min(30, d > 0 ? d * 0.4 : 30) && p >= 5) {
+        reportedWatch.add(id);
+        account().then(a => a && signed('watched', id, { seconds: p }).then(() => memo.delete('signal:history'))).catch(() => reportedWatch.delete(id));
+      }
+    },
     async vHistory(localOnly = false) {
       const local = D.watched.slice(0, 200).map(w => ({ ...w.v, pos: w.pos, dur: w.dur, at: w.at }));
       if (localOnly || !await account()) return local;
@@ -533,6 +552,12 @@
     setVHideShorts(on) { D.vHideShorts = !!on; save(); return D.vHideShorts; },
     setVIcon(name) { if (/^[A-Za-z]{2,20}$/.test(name || '')) { D.vIcon = name; save(); } return D.vIcon; },
     setVAutoplay(on) { D.vAutoplay = !!on; save(); return D.vAutoplay; },
+    async vHomeMore(token) {
+      if (!token || !await account()) return { videos: [], more: null };
+      const j = await signed('pageMore', '', { continuation: String(token) });
+      const done = new Set(D.watched.filter(finished).map(w => w.v.id));
+      return { videos: keepOut(window.OrbitYT.signedVideos(j).filter(v => !v.short && !done.has(v.id))), more: window.OrbitYT.moreToken(j) };
+    },
     vHomeCached: () => { if (signal()) return null; const h = (cacheGet('vHome') || {}).data; return h ? homeOut({ ...h, ...liveParts() }) : null; },
     vNotInterested(id, channelId) {
       const n = nope();
@@ -555,14 +580,16 @@
           const ids = new Set(forYou.map(v => v.id));
           forYou = [...forYou, ...((guest && guest.forYou) || []).filter(v => !ids.has(v.id))];
         }
-        if (home || forYou.length) return homeOut({ resume: liveParts().resume, subs: channels, latest: subscriptions?.videos || [], forYou: freshFirst(forYou.filter(v => !v.short)),
+        const done = new Set(D.watched.filter(finished).map(w => w.v.id));
+        if (home || forYou.length) return homeOut({ resume: liveParts().resume, subs: channels, latest: subscriptions?.videos || [],
+          forYou: window.OrbitYT.diversify(freshFirst(forYou.filter(v => !v.short && !done.has(v.id)))), more: (home && home.more) || null,
           shorts: home && home.shorts.length ? home.shorts : shorts?.shorts || [] });
       }
       const c = cacheGet('vHome');
       if (!force && c && Date.now() - c.at < 10 * 60e3) return homeOut({ ...c.data, ...liveParts() });
       if (!vHomeInflight) vHomeInflight = buildVideoHome().finally(() => { vHomeInflight = null; });
       const h = await vHomeInflight;
-      return homeOut({ ...h, forYou: freshFirst(h.forYou) });
+      return homeOut({ ...h, forYou: window.OrbitYT.diversify(freshFirst(h.forYou)) });
     },
 
     // ---- the optional PC link

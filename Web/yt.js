@@ -202,6 +202,17 @@
     }
     return { dots: [...dots] };
   }
+  // Variety in a feed: at most `per` videos from one channel in any run of `window`; the rest move further down, never out.
+  function diversify(videos, per = 2, window = 12) {
+    const out = [], waiting = [...(videos || [])];
+    const key = v => v.channelId || v.channel || v.id;
+    while (waiting.length) {
+      const recent = out.slice(-window);
+      const i = waiting.findIndex(v => recent.filter(x => key(x) === key(v)).length < per);
+      out.push(...waiting.splice(i < 0 ? 0 : i, 1));
+    }
+    return out;
+  }
   // "Most replayed": YouTube's heatmap (frameworkUpdates … macroMarkersListEntity, MARKER_TYPE_HEATMAP), evenly spaced
   // intensities 0..1 across the video, and the moments it labels "Most replayed" ({ from, to, at } in seconds: the
   // label shows while the scrub position is between from and to, pointing at `at`).
@@ -552,6 +563,6 @@
     return yt;
   }
 
-  const out = { createYT, newUploads, upgradeVideoThumbnail, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
+  const out = { createYT, newUploads, diversify, moreToken, upgradeVideoThumbnail, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitYT = out;
 })(typeof window !== 'undefined' ? window : globalThis);
