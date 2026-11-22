@@ -100,8 +100,8 @@ targets:
         CFBundleDisplayName: Signal
         UIRequiresFullScreen: true             # iPad: no split screen, so it may turn any way
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        CFBundleShortVersionString: "1.37"
-        CFBundleVersion: "42"
+        CFBundleShortVersionString: "1.38"
+        CFBundleVersion: "43"
         UIBackgroundModes: [audio]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
