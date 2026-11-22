@@ -43,7 +43,7 @@
   const explicit = r => JSON.stringify(r.badges || r.subtitleBadges || []).includes('EXPLICIT');
   const watchOf = r => all(r, 'watchEndpoint').find(w => w && VIDEO_ID.test(w.videoId || '')) || null;
   const kindOf = w => (((w || {}).watchEndpointMusicSupportedConfigs || {}).watchEndpointMusicConfig || {}).musicVideoType === 'MUSIC_VIDEO_TYPE_ATV' || !w ? 'official' : 'video';
-  // "Artist • Album • 3:45" (or "Song • Artist • ...") -> artists, album, duration
+  // "Artist  Album  3:45" (or "Song  Artist  ...") -> artists, album, duration
   function byline(runs, album) {
     const out = { artists: [], album: album ? album.name : null, albumId: album ? album.id : null, duration: null, year: null };
     for (const r of runs || []) {
@@ -54,7 +54,7 @@
       else if (/^\d{4}$/.test(t)) out.year = +t;
     }
     if (!out.artists.length) {   // unlinked artist names: the first plain part that isn't the row type, a count or a separator
-      const plain = (runs || []).map(r => (r.text || '').trim()).filter(t => t && t !== '•' && !/^(Song|Video|Single|EP|Album|Episode)$/.test(t) && !/views|plays|monthly|subscribers|^\d/.test(t) && secs(t) == null);
+      const plain = (runs || []).map(r => (r.text || '').trim()).filter(t => t && t !== '' && !/^(Song|Video|Single|EP|Album|Episode)$/.test(t) && !/views|plays|monthly|subscribers|^\d/.test(t) && secs(t) == null);
       if (plain[0]) out.artists = [{ name: plain[0], id: null }];
     }
     return out;
@@ -83,8 +83,16 @@
 
   // ---- videos: YouTube's two list shapes (the older "videoRenderer", the newer "lockupViewModel") -> one video shape
   const CHANNEL_ID = /^UC[A-Za-z0-9_-]{22}$/;
-  // The video's own frame: the sharp one, with the small 16:9 one as fallback (see thumb()).
-  const frame = id => `https://i.ytimg.com/vi/${id}/hqdefault.jpg#orig=${encodeURIComponent(`https://i.ytimg.com/vi/${id}/mqdefault.jpg`)}`;
+  const frame = (id, image) => {
+    const base = `https://i.ytimg.com/vi/${id}/`;
+    const listed = all(image || {}, 'thumbnails').concat(all(image || {}, 'sources')).flat()
+      .filter(t => t?.width >= 1280 && t.height >= 720 && /^https:\/\/i\d?\.ytimg\.com\//.test(t.url));
+    const hd = listed.sort((a, b) => a.width - b.width)[0]?.url || base + 'maxresdefault.jpg';
+    return [...new Set([hd, base + 'sddefault.jpg', base + 'hqdefault.jpg', base + 'mqdefault.jpg'])]
+      .reduceRight((fallback, url) => fallback ? `${url}#orig=${encodeURIComponent(fallback)}` : url);
+  };
+  const upgradeVideoThumbnail = (id, art) => VIDEO_ID.test(id) &&
+    art?.startsWith(`https://i.ytimg.com/vi/${id}/hqdefault.jpg#orig=`) ? frame(id) : art;
   // the watch page's poster is the only big one on screen
   const frameBig = id => `https://i.ytimg.com/vi/${id}/maxresdefault.jpg#orig=${encodeURIComponent(`https://i.ytimg.com/vi/${id}/hqdefault.jpg`)}`;
   const avatar = o => {
@@ -100,7 +108,7 @@
     const run = ((v.longBylineText || v.ownerText || v.shortBylineText || {}).runs || [])[0] || {}, ch = ((run.navigationEndpoint || {}).browseEndpoint || {}).browseId;
     const badges = JSON.stringify(v.badges || []) + JSON.stringify(v.thumbnailOverlays || []);
     return { id: v.videoId, title: text(v.title), channel: run.text || '', channelId: CHANNEL_ID.test(ch || '') ? ch : null, channelArt: avatar(v.channelThumbnailSupportedRenderers || v.channelThumbnail),
-      art: frame(v.videoId), duration: secs(text(v.lengthText)), views: text(v.shortViewCountText) || text(v.viewCountText), ago: text(v.publishedTimeText), live: /LIVE/.test(badges) && !v.lengthText };
+      art: frame(v.videoId, v.thumbnail), duration: secs(text(v.lengthText)), views: text(v.shortViewCountText) || text(v.viewCountText), ago: text(v.publishedTimeText), live: /LIVE/.test(badges) && !v.lengthText };
   }
   function fromLockup(l) {
     if (!l || l.contentType !== 'LOCKUP_CONTENT_TYPE_VIDEO' || !VIDEO_ID.test(l.contentId || '')) return null;
@@ -110,7 +118,7 @@
     const badge = all(l.contentImage || {}, 'thumbnailBadgeViewModel').map(b => b.text).filter(Boolean);
     const dur = badge.map(secs).find(x => x != null);
     return { id: l.contentId, title: (m.title || {}).content || '', channel: rows.length > 1 ? rows[0][0] || '' : '', channelId: ch || null, channelArt: avatar(m.image),
-      art: frame(l.contentId), duration: dur ?? null, views: flat.find(t => /views?$|watching|^[\d.,]+[KMB]?$/.test(t)) || '', ago: flat.find(t => /ago$|^Streamed|^Premiere/.test(t)) || '', live: badge.some(b => /LIVE/i.test(b)) };
+      art: frame(l.contentId, l.contentImage), duration: dur ?? null, views: flat.find(t => /views?$|watching|^[\d.,]+[KMB]?$/.test(t)) || '', ago: flat.find(t => /ago$|^Streamed|^Premiere/.test(t)) || '', live: badge.some(b => /LIVE/i.test(b)) };
   }
   const videosIn = j => all(j, 'videoRenderer').concat(all(j, 'playlistVideoRenderer')).map(fromRenderer).concat(all(j, 'lockupViewModel').map(fromLockup)).filter(Boolean);
   // The "load more" token at the end of a list (Up next, comments): YouTube's continuation.
@@ -152,7 +160,7 @@
   function descChapters(d) {
     const out = [];
     for (const line of String(d || '').split('\n')) {
-      const m = /^\s*[[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*[-–—:|.]?\s*(.+)$/.exec(line) || /^(.+?)\s*[-–—:|]?\s*[[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*$/.exec(line);
+      const m = /^\s*[[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*[---:|.]?\s*(.+)$/.exec(line) || /^(.+?)\s*[---:|]?\s*[[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*$/.exec(line);
       if (!m) continue;
       const [t, title] = /\d:\d\d/.test(m[1]) && /^[\d:]+$/.test(m[1]) ? [m[1], m[2]] : [m[2], m[1]];
       const start = t.split(':').reduce((n, p) => n * 60 + +p, 0);
@@ -162,7 +170,7 @@
     return out.length >= 3 && out[0].start === 0 ? out.slice(0, 100) : [];
   }
   // Scrub previews, as YouTube shows them: the video's storyboard, sprite sheets of small frames (player answer
-  // storyboards.playerStoryboardSpecRenderer.spec = "base|level0|level1|…", each level "w#h#count#cols#rows#ms#name#sigh").
+  // storyboards.playerStoryboardSpecRenderer.spec = "base|level0|level1|.", each level "w#h#count#cols#rows#ms#name#sigh").
   // The sharpest level is kept: { urls (one per sheet), w, h, count, cols, rows, interval (ms per frame; 0 = spread evenly) }.
   function storyboardOf(j) {
     const spec = (((j || {}).storyboards || {}).playerStoryboardSpecRenderer || {}).spec;
@@ -180,8 +188,8 @@
   // haven't watched (`watched`, a Set of ids) or looked at (`seen`: { channelId: [video ids], from opening the channel }).
   const ageDays = v => {
     if (v && v.at) return (Date.now() - v.at) / 864e5;
-    const m = /(\d+)\s*(second|minute|min|hour|h|day|week|wk|month|mo|year|yr)/i.exec((v && v.ago) || '');
-    if (!m) return /^(just now|yesterday)$/i.test((v && v.ago) || '') ? 1 : Infinity;
+    const m = /(\d+)\s*(sec|second|min|minute|hour|hr|h\b|day|week|wk|month|mo\b|year|yr)/i.exec((v && v.ago) || '');
+    if (!m) return /\b(just now|yesterday|today)\b/i.test((v && v.ago) || '') ? 1 : Infinity;
     const n = +m[1], u = m[2].toLowerCase();
     return u.startsWith('sec') || u.startsWith('min') ? 0 : u.startsWith('h') ? n / 24 : u.startsWith('d') ? n : u.startsWith('w') ? n * 7 : u.startsWith('mo') ? n * 30 : n * 365;
   };
@@ -194,7 +202,7 @@
     }
     return { dots: [...dots] };
   }
-  // "Most replayed": YouTube's heatmap (frameworkUpdates … macroMarkersListEntity, MARKER_TYPE_HEATMAP), evenly spaced
+  // "Most replayed": YouTube's heatmap (frameworkUpdates . macroMarkersListEntity, MARKER_TYPE_HEATMAP), evenly spaced
   // intensities 0..1 across the video, and the moments it labels "Most replayed" ({ from, to, at } in seconds: the
   // label shows while the scrub position is between from and to, pointing at `at`).
   function heatmapOf(j) {
@@ -263,7 +271,10 @@
     return /^VL[A-Za-z0-9_-]{5,80}$/.test(id || '') ? { id, title, art: thumb(p.thumbnail) || thumb(p.thumbnails) } : null;
   }));
   // Shorts: the older "reelItemRenderer" and the current "shortsLockupViewModel". The picture is the upright first frame.
-  const shortArt = (id, o) => { const u = (all(o || {}, 'thumbnails')[0] || [])[0]; return u && /^https:\/\/i\d?\.ytimg\.com\//.test(u.url) ? u.url : `https://i.ytimg.com/vi/${id}/oar2.jpg`; };
+  const shortArt = (id, o) => {
+    const listed = all(o || {}, 'thumbnails').flat().filter(t => t && /^https:\/\/i\d?\.ytimg\.com\//.test(t.url));
+    return listed.sort((a, b) => (b.width || 0) - (a.width || 0))[0]?.url || `https://i.ytimg.com/vi/${id}/oar2.jpg`;
+  };
   const fromShortLockup = x => {
     const w = all(x, 'reelWatchEndpoint')[0] || {}, id = w.videoId;
     if (!VIDEO_ID.test(id || '')) return null;
@@ -457,7 +468,7 @@
         // Latest / Popular / Oldest: each chip carries the token for its order
         const sorts = Object.fromEntries(all(j, 'chipViewModel').map(c => [c.text, (all(c, 'continuationCommand')[0] || {}).token]).filter(([t, tok]) => /^(Latest|Popular|Oldest)$/.test(t) && tok));
         const about = ((all(h, 'descriptionPreviewViewModel')[0] || {}).description || {}).content || '';
-        // every tab the channel has (Home, Videos, Shorts, Live, Playlists, Posts …), each with its own browse params
+        // every tab the channel has (Home, Videos, Shorts, Live, Playlists, Posts .), each with its own browse params
         const tabs = all(j, 'tabRenderer').map(t => ({ title: t.title, params: decodeURIComponent(((t.endpoint || {}).browseEndpoint || {}).params || '') })).filter(t => t.title && t.params);
         // the links line ("Twitch and 3 more links"): its text, and the real addresses behind YouTube's redirects (https only)
         const attr = all(h, 'attributionViewModel')[0];
@@ -467,7 +478,7 @@
           linksText: attr ? `${((attr.text || {}).content || '').trim()} ${((attr.suffix || {}).content || '').trim()}`.trim() : '', links };
       },
       // Any other channel tab by its params (vchannel's tabs): Home's shelves (videos, Shorts, recommended channels),
-      // Shorts, Live (with Latest / Popular / Oldest), … Videos and Shorts come back in the usual shapes.
+      // Shorts, Live (with Latest / Popular / Oldest), . Videos and Shorts come back in the usual shapes.
       async vchannelTab(id, params) {
         if (!CHANNEL_ID.test(id) || !/^[\w%=-]{4,200}$/.test(String(params))) throw new Error('bad channel tab');
         const j = await vapi('browse', { browseId: id, params: String(params) });
@@ -494,7 +505,7 @@
         return all(await vapi('browse', { browseId: id, params: 'Egljb21tdW5pdHnyBgQKAkoA' }), 'backstagePostRenderer').map(postOf).filter(p => p.body || p.image || p.video || p.poll).slice(0, 30);
       },
       // YouTube's own topic pages (Music, Live, News, Sports, Learning, Fashion: the Home tabs and More), signed out:
-      // their shelves ("Live Now", "Today's Biggest Hits" …) with the videos in each.
+      // their shelves ("Live Now", "Today's Biggest Hits" .) with the videos in each.
       async vdestination(id) {
         if (!/^UC[\w-]{22}$/.test(String(id))) throw new Error('bad page');
         const j = await vapi('browse', { browseId: String(id) });
@@ -540,6 +551,6 @@
     return yt;
   }
 
-  const out = { createYT, newUploads, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
+  const out = { createYT, newUploads, upgradeVideoThumbnail, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitYT = out;
 })(typeof window !== 'undefined' ? window : globalThis);

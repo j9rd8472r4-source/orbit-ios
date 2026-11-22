@@ -70,10 +70,11 @@
   const remember = (key, ms, fn) => {
     const hit = memo.get(key);
     if (hit && Date.now() - hit.at < ms) return hit.p;
-    const p = fn(); memo.set(key, { p, at: Date.now() }); p.catch(() => memo.delete(key));
+    const p = fn(); memo.set(key, { p, at: Date.now() }); p.catch(() => { if (memo.get(key)?.p === p) memo.delete(key); });
     if (memo.size > 120) memo.delete(memo.keys().next().value);
     return p;
   };
+  const signedHistory = () => remember('signal:history', 2 * 60e3, () => signedPage('FEhistory').then(page => page.videos));
 
   // ---- library (shapes as main/db.js)
   const slim = t => ({ id: String(t.id), title: String(t.title || ''), artists: (t.artists || []).map(a => ({ name: a.name, id: a.id || null })), album: t.album || null, albumId: t.albumId || null, duration: t.duration ?? null, explicit: !!t.explicit, art: t.art || null, kind: t.kind || 'official', source: t.source || 'ytmusic' });
@@ -211,7 +212,7 @@
     const shelves = [], add = (id, kind, items, extra = {}) => { if (items && items.length) shelves.push({ id, kind, title: titles[id] || id, items, ...extra }); };
     add('mixes', 'mixes', mixes.filter(Boolean).map(({ a, r }) => ({ id: `mix:${a.id || a.name}`, title: `${a.name} mix`, subtitle: 'Made for you', art: a.track.art,
       tracks: uniqueBy([a.track, ...r.filter(t => t.id !== a.track.id)], t => t.id).slice(0, 25) })).filter(m => m.tracks.length > 1));
-    const fresh = newFrom.filter(Boolean).flatMap(({ a, r }) => r.albums.filter(x => x.id && +x.year >= minYear).map(x => ({ id: x.id, title: x.title, subtitle: `${a.name} · ${x.year}`, art: x.art, weight: a.weight, year: +x.year })));
+    const fresh = newFrom.filter(Boolean).flatMap(({ a, r }) => r.albums.filter(x => x.id && +x.year >= minYear).map(x => ({ id: x.id, title: x.title, subtitle: `${a.name} � ${x.year}`, art: x.art, weight: a.weight, year: +x.year })));
     add('newFromArtists', 'albums', uniqueBy(fresh.sort((x, y) => y.year - x.year || y.weight - x.weight), x => x.id).slice(0, cfg.newFromArtistsMax));
     if (news) add('newsMine', 'news', news.mine.map(i => ({ ...i, subtitle: `About ${i.matched.slice(0, 2).join(', ')}` })));
     if (world) {
@@ -338,9 +339,10 @@
     // Home's muted preview of the card you stop on: just the stream (not added to your history, unlike vPlay)
     async vPreview(id) { const s = await videoStream(String(id)); return s.live ? null : { url: s.url, duration: s.duration || null }; },
     // Blue dots on Subscriptions: channels with a video you haven't seen (per channel: the video ids seen; see yt.js newUploads).
-    vSubDots(videos) {
+    async vSubDots(videos) {
       const watched = new Set((D.watched || []).map(w => w.v.id));
-      return window.OrbitYT.newUploads(videos, D.vChanSeen || {}, watched).dots;
+      if (await account()) for (const v of await signedHistory().catch(() => [])) watched.add(v.id);
+      return window.OrbitYT.newUploads(videos, window.VIDEO_ONLY ? {} : D.vChanSeen || {}, watched).dots;
     },
     // A channel's videos were looked at (its page opened, or one of its videos was watched): they're no longer new.
     vSeenChannel(channelId, ids) {
@@ -379,10 +381,10 @@
     // The likeliest next taps' streams, fetched ahead so they start at once (a few at a time).
     vPrefetch(ids) { (ids || []).slice(0, 4).forEach((id, i) => setTimeout(() => videoStream(String(id)).catch(() => {}), i * 300)); return null; },
     vProgress(id, pos, dur) { const w = watchedOf(String(id)); if (w) { w.pos = Math.max(0, +pos || 0); if (+dur > 0) w.dur = +dur; save(); } },
-    async vHistory() {
+    async vHistory(localOnly = false) {
       const local = D.watched.slice(0, 200).map(w => ({ ...w.v, pos: w.pos, dur: w.dur, at: w.at }));
-      if (!await account()) return local;
-      const remote = (await signedPage('FEhistory').catch(() => ({ videos: [] }))).videos;
+      if (localOnly || !await account()) return local;
+      const remote = await signedHistory().catch(() => []);
       return [...local, ...remote.filter(v => !local.some(w => w.id === v.id))].slice(0, 200);
     },
     vRemoveHistory(id) { D.watched = D.watched.filter(w => w.v.id !== id); save(); },
@@ -477,7 +479,7 @@
       host = String(host).trim().replace(/^https?:\/\//, '').replace(/\/+$/, ''); if (!/:\d+$/.test(host)) host += ':47800';
       code = String(code).toUpperCase().replace(/[^A-Z0-9]/g, '');
       const r = await net(`http://${host}/api/ping`, { headers: { Authorization: `Bearer ${code}` }, timeout: 8 });
-      if (r.status === 401) throw new Error("That code isn't right. It's in Orbit on the PC: Settings › iPhone.");
+      if (r.status === 401) throw new Error("That code isn't right. It's in Orbit on the PC: Settings > iPhone.");
       if (!r.ok) throw new Error(`The PC answered ${r.status}.`);
       const info = await r.json().catch(() => ({}));
       D.pc = { host, code, hosts: [...new Set([host, ...(info.addresses || [])])] }; D.base = null; D.pcCursor = 0; save();
@@ -583,6 +585,7 @@
       return fn(...(args || []));
     },
     _merge: merge,
-    forgetAccount: () => { acct = null; },
+    signalConfig: () => configP.then(config => config.signal),
+    forgetAccount: () => { acct = null; memo.delete('signal:history'); },
   };
 })();

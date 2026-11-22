@@ -67,13 +67,13 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         view.miniTarget = { [weak self] in self?.miniRect() ?? .zero }
         av.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] _ in
             guard let self, self.active else { return }
-            self.view.update(position: self.position, duration: self.duration, playing: self.playing, buffering: self.av.timeControlStatus == .waitingToPlayAtSpecifiedRate)
+            self.view.update(position: self.position, duration: self.duration, playing: self.playing, buffering: self.waitingForMedia)
             if Date().timeIntervalSince(self.lastReport) >= 5 { self.report("progress") }
         }
         rateObserver = av.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.view.update(position: self.position, duration: self.duration, playing: self.playing, buffering: self.av.timeControlStatus == .waitingToPlayAtSpecifiedRate)
+                self.view.update(position: self.position, duration: self.duration, playing: self.playing, buffering: self.waitingForMedia)
                 self.updateNowPlaying()
             }
         }
@@ -100,6 +100,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     private var position: Double { let s = av.currentTime().seconds; return s.isFinite ? s : 0 }
     private var duration: Double { let s = av.currentItem?.duration.seconds ?? 0; return s.isFinite ? s : 0 }
     private var playing: Bool { av.timeControlStatus != .paused }
+    private var waitingForMedia: Bool {
+        active && !scrubbing && !seeking && av.timeControlStatus == .waitingToPlayAtSpecifiedRate
+    }
 
     private func attach() {
         guard let web, view.superview !== web else { return }
@@ -113,6 +116,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         if active, self.info?.id != info.id { report("progress") }   // the one being replaced keeps its resume point
         music.pause()
         active = true
+        seekSequence += 1
+        seeking = false; scrubbing = false; chaseTarget = nil
+        view.setBuffering(false)
         self.info = info
         artwork = nil
         pendingStart = live ? 0 : start
@@ -164,6 +170,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         guard active else { return }
         report("closed")
         active = false
+        seekSequence += 1
+        seeking = false; scrubbing = false; chaseTarget = nil
+        view.setBuffering(false)
         pip?.stopPictureInPicture()
         av.pause()
         av.replaceCurrentItem(with: nil)
@@ -180,8 +189,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         case .pause: av.pause()
         case .toggle: if playing { av.pause() } else { av.play() }
         case .next: report("next")
-        case .previous: av.seek(to: .zero)
-        case .seek(let s): av.seek(to: CMTime(seconds: s, preferredTimescale: 600))
+        case .previous: seek(to: .zero)
+        case .seek(let s): seek(to: CMTime(seconds: s, preferredTimescale: 600))
         }
         updateNowPlaying()
     }
@@ -286,18 +295,16 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             let from = Date().timeIntervalSince(seekBase.at) < 1.5 ? seekBase.to : position
             let to = max(0, min(duration > 0 ? duration - 1 : .infinity, from + s))
             seekBase = (to, Date())
-            av.seek(to: CMTime(seconds: to, preferredTimescale: 600))
+            seek(to: CMTime(seconds: to, preferredTimescale: 600))
         case .scrub(let s): scrub(to: s)
         case .seekTo(let s):
             // End of a drag (or a tap on the bar): the exact frame, then carry on if it was playing.
-            let resume = scrubbing ? scrubWasPlaying : playing
+            let resume = scrubbing && scrubWasPlaying
             scrubbing = false; chaseTarget = nil
-            av.seek(to: CMTime(seconds: s, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-                DispatchQueue.main.async { self?.view.showPreview(nil); if resume { self?.av.play() } }   // the real frame replaces the preview
-            }
+            seek(to: CMTime(seconds: s, preferredTimescale: 600), exact: true, resume: resume)
         case .hold(let on): hold(on)
         case .dragProgress(let p): report("drag", extra: ["p": p])   // the page shows what's underneath as you pull
-        case .previous: if position > 3 { av.seek(to: .zero) } else { report("previous") }
+        case .previous: if position > 3 { seek(to: .zero) } else { report("previous") }
         case .next: report("next")
         case .fullScreen: setFullScreen(!view.isFull)
         case .minimise:
@@ -358,9 +365,27 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     // one at a time, each aimed at the latest spot, so the picture keeps up without piling up requests.
     private var seekBase: (to: Double, at: Date) = (0, .distantPast)
     private var scrubbing = false, scrubWasPlaying = false, chasing = false
+    private var seeking = false, seekSequence = 0
     private var chaseTarget: Double?
+    private func seek(to time: CMTime, exact: Bool = false, resume: Bool = false) {
+        seekSequence += 1
+        let sequence = seekSequence
+        seeking = true
+        view.setBuffering(false)
+        let tolerance: CMTime = exact ? .zero : .positiveInfinity
+        av.seek(to: time, toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] finished in
+            DispatchQueue.main.async {
+                guard let self, self.seekSequence == sequence else { return }
+                self.seeking = false
+                self.view.showPreview(nil)
+                if finished && resume { self.av.play() }
+                self.view.setBuffering(self.waitingForMedia)
+            }
+        }
+    }
+
     private func scrub(to s: Double) {
-        if !scrubbing { scrubbing = true; scrubWasPlaying = playing; av.pause() }
+        if !scrubbing { scrubbing = true; scrubWasPlaying = playing; view.setBuffering(false); av.pause() }
         // Like YouTube: the storyboard frame for that moment, over the whole video, at once (no seeking while you drag;
         // one exact seek when you let go). Without a storyboard (yet), the old way: seeks that chase the finger.
         if let frame = storyboardFrame(at: s) { view.showPreview(frame); return }
@@ -622,6 +647,65 @@ final class CutButton: UIButton {
 // - full screen only: Like, Dislike, Comments, Save, Share, More in one bar, and "More videos"
 // A tap shows/hides the controls (they hide after 3 s while playing); double-tap a side skips 10 s.
 // As the mini bar: the picture on the left, title and channel, play/pause and ✕. As a Short: just the picture.
+#if SIGNAL
+// Counter Orbit 04, drawn from the approved 64-unit vector.
+private final class CounterOrbitView: UIView {
+    private let outer = CAShapeLayer(), inner = CAShapeLayer()
+
+    init() {
+        let diameter: CGFloat = 44.28
+        super.init(frame: CGRect(x: 0, y: 0, width: diameter, height: diameter))
+        isUserInteractionEnabled = false
+        isAccessibilityElement = true
+        accessibilityLabel = "Buffering video"
+        isHidden = true
+        let unit = diameter / 64
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let red = UIColor(red: 1, green: 48.0 / 255, blue: 38.0 / 255, alpha: 1)
+        let cream = UIColor(red: 238.0 / 255, green: 232.0 / 255, blue: 220.0 / 255, alpha: 1)
+        for (ring, radius, width, length, color) in [
+            (outer, CGFloat(25), CGFloat(4.2), CGFloat(90), red),
+            (inner, CGFloat(16), CGFloat(4.3), CGFloat(48), cream),
+        ] {
+            ring.frame = bounds
+            ring.path = UIBezierPath(arcCenter: center, radius: radius * unit, startAngle: 0,
+                                     endAngle: length / radius, clockwise: true).cgPath
+            ring.fillColor = nil; ring.strokeColor = color.cgColor
+            ring.lineWidth = width * unit; ring.lineCap = .round
+            layer.addSublayer(ring)
+        }
+        let dot = CAShapeLayer(), radius = 4.7 * unit
+        dot.path = UIBezierPath(ovalIn: CGRect(x: center.x - radius, y: center.y - radius,
+                                             width: 2 * radius, height: 2 * radius)).cgPath
+        dot.fillColor = red.cgColor
+        layer.addSublayer(dot)
+        NotificationCenter.default.addObserver(self, selector: #selector(updateMotion),
+                                               name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func setVisible(_ visible: Bool) {
+        guard visible == isHidden else { return }
+        isHidden = !visible
+        updateMotion()
+    }
+
+    @objc private func updateMotion() {
+        for (ring, turns, duration) in [(outer, 1.0, 1.05), (inner, -1.0, 1.30)] {
+            ring.removeAnimation(forKey: "orbit")
+            if isHidden || UIAccessibility.isReduceMotionEnabled { continue }
+            let animation = CABasicAnimation(keyPath: "transform.rotation.z")
+            animation.fromValue = 0
+            animation.toValue = turns * 2 * Double.pi
+            animation.duration = duration
+            animation.repeatCount = .infinity
+            ring.add(animation, forKey: "orbit")
+        }
+    }
+}
+#endif
+
 final class VideoView: UIView, UIGestureRecognizerDelegate {
     enum Style { case inline, full, mini, short }
     enum Action { case toggle, seekBy(Double), seekTo(Double), scrub(Double), hold(Bool), dragProgress(Double), previous, next, fullScreen, minimise, expand, close, settings, autoplay, share, comments, save, rate, dislike, upNext, pick(String), chapters }
@@ -664,7 +748,13 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     private var lastDragP: Double = 0
     // Signal's mini player is a video card (about 16:9); Orbit's is a wide bar with the title.
     private var miniCard: Bool { style == .mini && bounds.height > 0 && bounds.width / bounds.height < 2.6 }
+    #if SIGNAL
+    private let spinner = CounterOrbitView()
+    private var pendingBuffer: DispatchWorkItem?
+    #else
     private let spinner = UIActivityIndicatorView(style: .large)
+    #endif
+    private var buffering = false
     private let skipLabel = UILabel()
     private let miniTitle = UILabel(), miniChannel = UILabel()
     private let miniPlay = VideoView.icon("pause.fill", 20), miniClose = VideoView.icon("xmark", 18)
@@ -725,7 +815,10 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         addSubview(speedBadge)
         line.backgroundColor = UIColor.white.withAlphaComponent(0.3); lineFill.backgroundColor = Self.red
         line.addSubview(lineFill); addSubview(line)
-        spinner.color = .white; spinner.hidesWhenStopped = true; addSubview(spinner)
+        #if !SIGNAL
+        spinner.color = .white; spinner.hidesWhenStopped = true
+        #endif
+        addSubview(spinner)
         skipLabel.textColor = .white; skipLabel.font = Self.display(16); skipLabel.textAlignment = .center
         skipLabel.backgroundColor = UIColor.black.withAlphaComponent(0.55); skipLabel.alpha = 0
         addSubview(skipLabel)
@@ -800,13 +893,42 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             if chapterPill.title(for: .normal) != title { chapterPill.setTitle(title, for: .normal); setNeedsLayout() }
         }
         let ended = duration > 0 && position >= duration - 0.5
-        playPause.setImage(UIImage(systemName: playing ? "pause.fill" : ended ? "arrow.counterclockwise" : "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: style == .full ? 34 : 28, weight: .bold)), for: .normal)
-        miniPlay.setImage(UIImage(systemName: playing ? "pause.fill" : "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .bold)), for: .normal)
-        if buffering, style != .mini { spinner.startAnimating() } else { spinner.stopAnimating() }
-        playPause.isHidden = spinner.isAnimating
+        playPause.setImage(UIImage(systemName: playing ? "pause.fill" : ended ? "arrow.counterclockwise" : "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: (style == .full ? 34 : 28) * controlScale, weight: .bold)), for: .normal)
+        miniPlay.setImage(UIImage(systemName: playing ? "pause.fill" : "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20 * controlScale, weight: .bold)), for: .normal)
+        setBuffering(buffering && playing)
         setNeedsLayout()
         if !playing, style == .inline || style == .full, !shown, more.isHidden { showControls(true) }   // paused: the controls stay up, like YouTube
     }
+
+    func setBuffering(_ waiting: Bool) {
+        buffering = waiting
+        let eligible = waiting && style != .mini && !inPip
+        #if SIGNAL
+        if !eligible {
+            pendingBuffer?.cancel(); pendingBuffer = nil
+            showBuffer(false)
+        } else if spinner.isHidden && pendingBuffer == nil {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.pendingBuffer = nil
+                self.showBuffer(true)
+            }
+            pendingBuffer = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+        }
+        #else
+        if eligible { spinner.startAnimating() } else { spinner.stopAnimating() }
+        playPause.isHidden = spinner.isAnimating
+        #endif
+    }
+
+    #if SIGNAL
+    private func showBuffer(_ visible: Bool) {
+        spinner.setVisible(visible)
+        playPause.tintColor = visible ? .clear : .white
+        playPause.backgroundColor = visible ? .clear : UIColor.black.withAlphaComponent(0.45)
+    }
+    #endif
 
     // Chapters: the pill shows the one you're in; tapping it lists them all (on the page).
     func setChapters(_ list: [(String, Double)]) { chapters = list; chapterPill.isHidden = list.isEmpty; scrubber.chapterStarts = list.map { $0.1 }; setNeedsLayout() }
@@ -817,6 +939,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     func setPip(_ on: Bool) {
         guard on != inPip else { return }
         inPip = on
+        setBuffering(buffering)
         pipNote.isHidden = !on
         surface.isHidden = on; poster.isHidden = on
         showControls(!on)
@@ -1018,6 +1141,27 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
     // MARK: layout
 
+    private var controlScale: CGFloat {
+        #if SIGNAL
+        let width = min(bounds.width, window?.bounds.width ?? bounds.width)
+        return width < 375 ? 0.86 : width < 700 ? 0.90 : 0.94
+        #else
+        return 1
+        #endif
+    }
+    #if SIGNAL
+    private var appliedControlScale: CGFloat = 0
+    private func updateControlGlyphs() {
+        guard controlScale != appliedControlScale else { return }
+        appliedControlScale = controlScale
+        let buttons: [(UIButton, CGFloat)] = [(minimise, 20), (autoplay, 11), (gear, 18), (prev, 20), (nextButton, 20),
+                                             (miniClose, 18), (fullButton, 17)] + actionButtons.map { ($0.0, 19) }
+        for (button, size) in buttons {
+            button.setPreferredSymbolConfiguration(.init(pointSize: size * controlScale, weight: .bold), forImageIn: .normal)
+        }
+    }
+    #endif
+
     private func styleChanged() {
         let mini = style == .mini, short = style == .short, full = style == .full
         if !full { more.isHidden = true }
@@ -1032,6 +1176,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         isUserInteractionEnabled = !short
         fullButton.setImage(UIImage(systemName: full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .bold)), for: .normal)
         showControls(!mini && !short)
+        setBuffering(buffering)
         setNeedsLayout()
     }
 
@@ -1039,6 +1184,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         super.layoutSubviews()
         let b = bounds
         CATransaction.begin(); CATransaction.setDisableActions(true); shade.frame = b; CATransaction.commit()
+        #if SIGNAL
+        updateControlGlyphs()
+        #endif
         chrome.frame = b
         more.frame = b
         let uw = unlock.intrinsicContentSize.width
@@ -1094,7 +1242,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         titleLabel.frame = CGRect(x: minimise.frame.maxX + 6, y: top + 2, width: autoplay.frame.minX - minimise.frame.maxX - 18, height: 24)
         channelLabel.frame = CGRect(x: titleLabel.frame.minX, y: titleLabel.frame.maxY, width: titleLabel.frame.width, height: 18)
         // middle
-        let big: CGFloat = full ? 68 : 54, small: CGFloat = full ? 50 : 42, gap: CGFloat = full ? 72 : 40
+        let big = max(44, (full ? 68 : 54) * controlScale)
+        let small = max(42, (full ? 50 : 42) * controlScale)
+        let gap = min(full ? 72.0 : 40.0, max(12, (right - side - big - 2 * small) / 2))
         playPause.frame = CGRect(x: b.midX - big / 2, y: b.midY - big / 2, width: big, height: big)
         prev.frame = CGRect(x: playPause.frame.minX - gap - small, y: b.midY - small / 2, width: small, height: small)
         nextButton.frame = CGRect(x: playPause.frame.maxX + gap, y: b.midY - small / 2, width: small, height: small)
@@ -1102,10 +1252,12 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         // bottom
         if full {
             let barH: CGFloat = 46, bottom = b.height - max(16, inset.bottom)
-            actions.frame = CGRect(x: side, y: bottom - barH, width: CGFloat(actionButtons.count) * 50 + 12, height: barH)
-            for (i, (bt, _)) in actionButtons.enumerated() { bt.frame = CGRect(x: 6 + CGFloat(i) * 50, y: 0, width: 50, height: barH) }
+            let moreWidth = min(160.0, (right - side) * 0.28)
+            let actionWidth = min(50.0, (right - side - moreWidth - 20) / CGFloat(actionButtons.count))
+            actions.frame = CGRect(x: side, y: bottom - barH, width: CGFloat(actionButtons.count) * actionWidth + 12, height: barH)
+            for (i, (bt, _)) in actionButtons.enumerated() { bt.frame = CGRect(x: 6 + CGFloat(i) * actionWidth, y: 0, width: actionWidth, height: barH) }
             maskCut(actions, 10)
-            moreVideos.frame = CGRect(x: right - 160, y: bottom - barH, width: 160, height: barH)
+            moreVideos.frame = CGRect(x: right - moreWidth, y: bottom - barH, width: moreWidth, height: barH)
             scrubber.frame = CGRect(x: side, y: actions.frame.minY - 44, width: right - side, height: 40)
             timePill.frame = CGRect(x: side, y: scrubber.frame.minY - 34, width: timePill.intrinsicContentSize.width, height: 28)
             chapterPill.frame = CGRect(x: timePill.frame.maxX + 8, y: timePill.frame.minY, width: min(chapterPill.intrinsicContentSize.width, right - timePill.frame.maxX - 70), height: 28)

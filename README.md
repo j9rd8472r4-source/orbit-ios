@@ -7,14 +7,14 @@ A standalone music app: it works anywhere, with no PC. It searches and streams Y
 - **Native (this repo):** a full-screen web view, audio through AVPlayer (background audio, lock screen and headphone controls, now-playing artwork), the library file (`Library.json` in the app's storage), and the network relay the page uses (`orbit://app/net`: requests made natively, so the browser's cross-site rules don't apply).
 - **Screens and backend (bundled in `Web/`):** copied from `orbit-app/phone/` in the desktop project by `node ios/sync-web.js`. `local.js` is the phone's backend (library, history, Home feed, search, sync); `yt.js` talks to YouTube Music; `core-*.js` are the desktop's own search ranking, stats, news and lyrics code.
 - **Video tab:** YouTube without ads (guest). Screens in `Web/video.js`; videos play natively (`Orbit/VideoPlayer.swift`) with picture in picture and screen-off playback. Only a full-screen video can turn sideways.
-- **Laptop preview:** desktop Orbit › Settings › iPhone › **Open iPhone preview** runs the same screens and backend at the phone's exact size, so changes can be tried without sideloading.
+- **Laptop preview:** desktop Orbit > Settings > iPhone > **Open iPhone preview** runs the same screens and backend at the phone's exact size, so changes can be tried without sideloading.
 
 Screen changes now need a rebuild: `node ios/sync-web.js`, commit, push, then sideload the new `.ipa`. Try them in the laptop preview first.
 
 ## Link a PC (optional)
 
-1. PC: Orbit › **Settings › iPhone** › tick **Let the Orbit iPhone app use this PC**.
-2. Phone: **Library › Link a PC**, enter an address shown there (e.g. `192.168.1.20:47800`) and the code, allow **Local Network**.
+1. PC: Orbit > **Settings > iPhone** > tick **Let the Orbit iPhone app use this PC**.
+2. Phone: **Library > Link a PC**, enter an address shown there (e.g. `192.168.1.20:47800`) and the code, allow **Local Network**.
 3. Away from home: Tailscale on both and the `100.x.x.x` address, or just let it sync next time you're home.
 
 After the first code it reconnects by itself: the phone remembers all the PC's addresses (home and Tailscale) and syncs on launch, whenever you come back to the app, every 2 minutes and after changes. The PC's plays come over too, so stats match on both. Likes, playlists and their songs merge both ways (adds and removals); phone plays are copied to the PC as iPhone plays. Playlists are matched by name, so renaming one on one side makes a new one on the other.
@@ -27,13 +27,13 @@ A simple, YouTube-style video app (videos only, iPhone and iPad), built from the
 
 Signal is now the shared app for the user and their mum. Its bottom navigation is Home, Shorts, Create and You, with a Home/Subs/Music/Live/More row in the styled design. Signed-in sections use native requests with WebKit's account cookies; YouTube's private response shape may change. The native player uses Signal controls, and watch progress is stored locally. Comments are read-only, Save keeps a local list, and rating opens YouTube. Create opens the YouTube website for uploading. Test these on the iPhone after building. The Videos target is legacy.
 
-Signal versions are numbered from `1.0`. The workflow names its IPA `Signal-1.0.ipa` and artifact `Signal-1.0-ipa`; increment both the app version in `project.yml` and the workflow filename for the next release. The bundle ID remains `app.signal.videos` so Sideloadly can replace the installed copy.
+The workflow reads the Signal version from the built app and names its file `Signal-<version>.ipa` and artifact `Signal-<version>-ipa`. Bump the version and build in `project.yml`. Keep the bundle ID `app.signal.videos` for Sideloadly updates.
 
-Current release: `Signal-1.2.ipa` (`Signal-1.2-ipa` artifact), with layout changes based on the supplied YouTube iOS screenshots. The bundle ID stays the same for a sideload update.
+Current source version is Signal 1.38 (build 43), with the O2A Home wordmark, blue subscription dots, HD-first thumbnails, quicker previews, a preloaded You tab and the native Counter Orbit buffering indicator.
 
 The shared video app in the styled look: Orbit's video screens (`Signal/Web`, made by `sync-web.js`, which adds `mode.js`), target **Signal**, bundle id `app.signal.videos`. The native account handler is built only with the `SIGNAL` switch. Cookies are used for signed-in browsing and subscriptions; streams remain anonymous. Icon: `node Videos/make-icon.js signal`. Artifact **Signal-ipa**.
 
-Signal's icon choices: `node Signal/make-icons.js` draws them (Signal/Assets.xcassets/<Name>.appiconset, previews in Signal/icons); the build includes them as alternate icons and You › App icon switches.
+Signal's icon choices: `node Signal/make-icons.js` draws them (Signal/Assets.xcassets/<Name>.appiconset, previews in Signal/icons); the build includes them as alternate icons and You > App icon switches.
 
 ## Build and install
 
@@ -48,7 +48,7 @@ Every push to `main` builds an unsigned `Orbit.ipa` on a cloud Mac (`.github/wor
 | `Orbit/OrbitApp.swift` | App entry |
 | `Orbit/WebShell.swift` | Web view, `orbit://` scheme (bundled files + network relay), library file, bridge to the player |
 | `Orbit/VideoPlayer.swift` | Videos (Video tab): full-screen AVPlayerViewController on YouTube's HLS stream, picture in picture, background/screen-off play, lock-screen controls, reports progress to the page |
-| `Orbit/GoogleSignIn.swift` | TEST: YouTube sign-in with your Google account (Library › YouTube sign-in) and a check of who YouTube sees |
+| `Orbit/GoogleSignIn.swift` | TEST: YouTube sign-in with your Google account (Library > YouTube sign-in) and a check of who YouTube sees |
 | `Orbit/Backend.swift` | The player's calls into the page's backend (stream address, radio, history) |
 | `Orbit/Player.swift` | Queue, AVPlayer, shuffle/repeat, autoplay, history, lock screen |
 | `Orbit/Models.swift`, `Theme.swift` | Track shape, colours |
