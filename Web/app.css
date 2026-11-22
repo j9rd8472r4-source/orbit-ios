@@ -866,12 +866,12 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .shorts-panel #vpanel { top: 34%; }
 .shorts-panel .vshort-page.live .vshort-overlay, .shorts-panel .vshort-page.live .vshort-paused { opacity: 0; transition: opacity .15s; }
 .shorts-panel .vshorts-view { overflow: hidden !important; }
-/* Home's header: sticks to the top, slides away scrolling down, back scrolling up */
-.vhome-screen .body { padding-top: 0 !important; }
-.vhead { position: sticky; top: 0; z-index: 4; padding-top: calc(var(--sat) + 4px); background: var(--bg); transition: transform .24s cubic-bezier(.2, .8, .2, 1); }
+/* Signal headers leave with the content at the top and return on an upward scroll. */
+.vhome-screen .body, .vyou-screen .body { padding-top: 0 !important; }
+.vhead { position: sticky; top: 0; z-index: 4; padding-top: calc(var(--sat) + 4px); background: var(--bg); }
+.vhead, .video-only .topbar { transform: translateY(max(-100%, var(--header-shift, 0px))); transition: transform .24s cubic-bezier(.2, .8, .2, 1), background .2s; }
 .video-only .vhead > .vtop:first-child { padding-block: 0; }
 .signal-home-wordmark { display: block; width: clamp(118px, 34vw, 150px); height: 42px; margin-left: -7px; background: transparent; object-fit: contain; object-position: left center; }
-.vhead.away { transform: translateY(calc(-100% + var(--sat))); }
 .vh-search { margin: 4px 16px 8px; } .vh-kinds { padding: 0 16px 6px; }
 
 /* ---- Channel revamp (Signal 1.27): YouTube's channel layout in Signal's look */

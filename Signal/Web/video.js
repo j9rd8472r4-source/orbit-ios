@@ -605,14 +605,7 @@ function VideoScreen(body) {
     const screen = body.closest('.screen');
     screen.classList.add('vhome-screen');
     pullToRefresh(screen, out, () => refresh(true, true));
-    // the title and categories slide away as you scroll down the feed and come back as soon as you scroll up (YouTube)
-    const head = $('.vhead', body);
-    let lastY = 0;
-    screen.addEventListener('scroll', () => {
-      const y = screen.scrollTop, dy = y - lastY;
-      if (y < 80 || dy < -6) head.classList.remove('away'); else if (dy > 6) head.classList.add('away');
-      lastY = y;
-    }, { passive: true });
+    hideHeaderOnScroll(screen, $('.vhead', body));
     let awayAt = 0;
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) { awayAt = Date.now(); return; }
@@ -944,12 +937,16 @@ window.signalIconSet = async (name, ok) => {
 };
 let refreshVideoProfile = () => {};
 function VYouScreen(body) {
+  const screen = body.closest('.screen');
+  screen.classList.add('vyou-screen');
+  // Account refreshes can replace the header, so bind scrolling once to the screen.
+  hideHeaderOnScroll(screen, screen);
   const draw = () => load(body, async () => {
     const historyRequest = call('vHistory').catch(() => []);
     const [S, acct, history] = await Promise.all([call('vSettings').catch(() => ({})), call('vAccount'), call('vHistory', true).catch(() => [])]);
     const playlists = acct ? call('vSignedPage', 'FEplaylist_aggregation').then(r => r.playlists).catch(() => []) : Promise.resolve([]);
     const historyContent = list => list.length ? `<div class="row-scroll">${vlist(list.slice(0, 12), vsmall, false)}</div>` : '<p class="hint">Videos you watch will appear here.</p>';
-    body.innerHTML = `<div class="vtop signal-you-top"><button data-vaccount>${acct ? 'Accounts' : 'Sign in'} ${icon('back')}</button><span class="head-btns"><button data-go="vnotifications" aria-label="Notifications">${icon('bell')}</button><button data-vsearch aria-label="Search">${icon('search')}</button></span></div>
+    body.innerHTML = `<div class="vhead"><div class="vtop signal-you-top"><button data-vaccount>${acct ? 'Accounts' : 'Sign in'} ${icon('back')}</button><span class="head-btns"><button data-go="vnotifications" aria-label="Notifications">${icon('bell')}</button><button data-vsearch aria-label="Search">${icon('search')}</button></span></div></div>
       <div class="signal-you-profile">${avatarImg(null, acct?.name || 'You')}<div><h1>${esc(acct?.name || 'You')}</h1><small>${acct ? 'YouTube account' : 'Watch as a guest'}</small></div></div>
       <div class="signal-you-links"><button class="btn" data-vaccount>${acct ? 'Manage account' : 'Sign in to YouTube'}</button><button class="btn" data-tab="vsubs">Subscriptions</button></div>
       <section class="signal-you-history"><div class="signal-section-title"><button data-go="vhistory">History ${icon('back')}</button></div><div data-profile-history>${historyContent(history)}</div></section>

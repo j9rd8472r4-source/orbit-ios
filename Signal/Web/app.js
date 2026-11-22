@@ -298,6 +298,16 @@ function show() {
   for (const [k, stack] of Object.entries(stacks)) stack.forEach((s, i) => { s.el.hidden = !(k === tab && i === stack.length - 1); });
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
 }
+function hideHeaderOnScroll(screen, header) {
+  let lastY = 0;
+  screen.addEventListener('scroll', () => {
+    const bottom = Math.max(0, screen.scrollHeight - screen.clientHeight);
+    const y = Math.max(0, Math.min(screen.scrollTop, bottom));
+    if (y === 0 || y < lastY) header.style.removeProperty('--header-shift');
+    else if (y > lastY) header.style.setProperty('--header-shift', `${-y}px`);
+    lastY = y;
+  }, { passive: true });
+}
 function push(screen, destination = tab) {
   const el = document.createElement('section');
   el.className = 'screen';
@@ -305,6 +315,7 @@ function push(screen, destination = tab) {
   el.hidden = destination !== tab;
   el.innerHTML = `${root ? '' : `<div class="topbar"><button class="back" data-back aria-label="Back">${icon('back')}</button><span class="topbar-title"></span></div>`}<div class="body"></div>`;
   if (!root) el.classList.add('enter');   // slides in from the right
+  if (!root && window.VIDEO_ONLY) hideHeaderOnScroll(el, $('.topbar', el));
   // The bar's title fades in as the big title scrolls away.
   el.addEventListener('scroll', () => el.classList.toggle('scrolled', el.scrollTop > 150), { passive: true });
   $('#screens').append(el);
