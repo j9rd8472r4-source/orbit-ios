@@ -54,9 +54,16 @@ const bar = v => (v.pos && v.dur ? `<i class="vbar" style="--p:${Math.min(100, M
 // The channel's initial under its picture: if the picture can't load (app.js removes it), the initial is still there.
 const avatarImg = (u, name) => `<span class="vav">${esc((typeof name === 'string' ? name : '?').trim().charAt(0).toUpperCase())}${safeImg(u) ? `<img src="${esc(safeImg(u))}" alt="" loading="lazy">` : ''}</span>`;
 const videoArt = v => window.VIDEO_ONLY ? window.OrbitYT.upgradeVideoThumbnail(v.id, v.art) : v.art;
+// Like YouTube's feed: "422K views" -> "422K", "7 years ago" -> "7 yr ago" (short enough to sit beside the avatar).
+const shortViews = s => String(s || '').replace(/^([\d.,]+\s*[KMB]?)\s*views?$/i, '$1');
+const shortAgo = s => String(s || '').replace(/\byears?\b/, 'yr').replace(/\bmonths?\b/, 'mo').replace(/\bweeks?\b/, 'wk').replace(/\bhours?\b/, 'hr').replace(/\bminutes?\b/, 'min').replace(/\bseconds?\b/, 's');
+const cardStats = v => {
+  const parts = [v.views && `▷ ${shortViews(v.views)}`, v.ago && shortAgo(v.ago)].filter(Boolean);
+  return parts.length ? `<small>${parts.map(p => `<i>${esc(p)}</i>`).join('')}</small>` : '';
+};
 // A big card (feeds, search), a compact row (up next, history) and a small card (continue watching shelf).
 const vcard = (v, ref, index) => window.VIDEO_ONLY ? `<article class="vcard vsignal-card" role="button" data-video="${ref}" data-vid="${esc(v.id)}"><div class="vthumb">${img(videoArt(v), '', index === 0)}${badge(v)}${bar(v)}</div>
-  <div class="vsignal-card-info"><b>${vtitle(v)}</b>${v.views || v.ago ? `<small class="vsignal-stats">${esc([v.views, v.ago].filter(Boolean).join(' · '))}</small>` : ''}<div class="vsignal-byline">${v.channelId ? `<button data-go="vchannel" data-arg="${esc(v.channelId)}" aria-label="Open ${esc(v.channel)}">${avatarImg(v.channelArt, v.channel)}</button>` : avatarImg(v.channelArt, v.channel)}<span>${esc(v.channel || '')}</span><div class="vsignal-card-actions">${vActions(ref, true)}</div></div></div></article>` : `<div class="vcard" role="button" data-video="${ref}" data-vid="${esc(v.id)}"><div class="vthumb">${img(v.art)}${badge(v)}${bar(v)}</div>
+  <div class="vsignal-card-info"><b>${vtitle(v)}</b><div class="vsignal-byline">${v.channelId ? `<button data-go="vchannel" data-arg="${esc(v.channelId)}" aria-label="Open ${esc(v.channel)}">${avatarImg(v.channelArt, v.channel)}</button>` : avatarImg(v.channelArt, v.channel)}<span class="vsignal-by"><span>${esc(v.channel || '')}</span>${cardStats(v)}</span><div class="vsignal-card-actions">${vActions(ref, true)}</div></div></div></article>` : `<div class="vcard" role="button" data-video="${ref}" data-vid="${esc(v.id)}"><div class="vthumb">${img(v.art)}${badge(v)}${bar(v)}</div>
   <div class="vinfo">${v.channelId ? `<button class="vav-btn" data-go="vchannel" data-arg="${esc(v.channelId)}" aria-label="${esc(v.channel)}">${avatarImg(v.channelArt, v.channel)}</button>` : ''}
   <span class="vtext"><b>${vtitle(v)}</b><small>${esc(vmeta(v))}</small></span><button class="more" data-vmenu="${ref}" aria-label="More">${icon('more')}</button></div></div>`;
 let vrowOwn = false;   // on a channel's own page the rows leave out its name, like YouTube
@@ -607,6 +614,61 @@ async function refreshBars() {
   els.forEach(el => { const p = r[el.dataset.vid], th = $('.vthumb', el); if (p == null || !th) return; let b = $('.vbar', th); if (!b) { b = document.createElement('i'); b.className = 'vbar'; th.append(b); } b.style.setProperty('--p', `${Math.round(p * 100)}%`); });
 }
 
+// ---------------------------------------------------------------- the search page (Signal), like YouTube's
+// A full screen over the app: the field at the top (the keyboard comes up at once), and under it your past searches (empty
+// field) or the past searches that match plus YouTube's suggestions as you type. A row searches; ↖ puts its words in the
+// field to keep typing; holding a past search offers to remove it. Pictures: the first result Signal saw for that search.
+const FILL_ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 17 7 7M7 15V7h8"/></svg>';
+function openSearch(initial = '') {
+  stopPreview();
+  let el = $('#vsearchpage');
+  if (!el) { el = document.createElement('section'); el.id = 'vsearchpage'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Search'); document.body.append(el); }
+  el.innerHTML = `<form class="vsp-top" autocomplete="off"><button type="button" class="vsp-back" aria-label="Back">${icon('back')}</button><input type="search" placeholder="Search YouTube" enterkeyhint="search" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Search YouTube"></form><div class="vsp-list" role="listbox"></div>`;
+  el.hidden = false;
+  const input = $('input', el), list = $('.vsp-list', el);
+  input.value = initial;
+  input.focus();   // in the tap itself, so iOS brings the keyboard up
+  requestAnimationFrame(() => el.classList.add('open'));
+  const close = () => { input.blur(); el.classList.remove('open'); setTimeout(() => { if (!el.classList.contains('open')) el.hidden = true; }, 200); };
+  const run = q => {
+    q = q.trim(); if (!q) return;
+    close(); call('addVSearch', q).catch(() => {});
+    if (tab !== 'video') switchTab('video');
+    go('vresults', q);
+  };
+  const row = (r, past) => `<div class="vsp-row" role="option" data-spq="${esc(r.q)}" ${past ? 'data-past' : ''}><span class="vsp-ic">${icon(past ? 'clock' : 'search')}</span><span class="vsp-q">${esc(r.q)}</span>${r.art ? `<img class="vsp-art" src="${esc(r.art)}" alt="" loading="lazy">` : ''}<button type="button" class="vsp-fill" data-fill="${esc(r.q)}" aria-label="Edit “${esc(r.q)}”">${FILL_ARROW}</button></div>`;
+  let asked = 0;
+  const show = async () => {
+    const q = input.value, mine = ++asked;
+    const r = await call('vSearchPanel', q).catch(() => ({ past: [], suggestions: [] }));
+    if (mine !== asked || !el.classList.contains('open') && el.hidden) return;
+    list.innerHTML = [...r.past.map(x => row(x, true)), ...r.suggestions.map(x => row(x, false))].join('')
+      || (q.trim() ? '' : '<p class="hint vsp-empty">Your searches will appear here.</p>');
+  };
+  let typing = 0;
+  input.oninput = () => { clearTimeout(typing); typing = setTimeout(show, input.value.trim() ? 110 : 0); };
+  $('form', el).onsubmit = e => { e.preventDefault(); run(input.value); };
+  $('.vsp-back', el).onclick = close;
+  let pressTimer = 0, pressed = false;
+  list.onpointerdown = e => {
+    const r = e.target.closest('[data-past]'); pressed = false; clearTimeout(pressTimer);
+    if (!r || e.target.closest('[data-fill]')) return;
+    pressTimer = setTimeout(async () => {
+      pressed = true; buzz();
+      if (await confirmBox('Remove from search history?', r.dataset.spq, 'Remove')) { await call('removeVSearch', r.dataset.spq).catch(() => {}); show(); }
+    }, 550);
+  };
+  list.onpointerup = list.onpointercancel = list.onpointerleave = () => clearTimeout(pressTimer);
+  list.onscroll = () => clearTimeout(pressTimer);
+  list.onclick = e => {
+    if (pressed) { pressed = false; return; }
+    const f = e.target.closest('[data-fill]');
+    if (f) { input.value = `${f.dataset.fill} `; input.focus(); show(); return; }
+    const r = e.target.closest('[data-spq]'); if (r) run(r.dataset.spq);
+  };
+  show();
+}
+
 // ---------------------------------------------------------------- screens
 function VideoScreen(body) {
   const header = window.VIDEO_ONLY
@@ -637,7 +699,7 @@ function VideoScreen(body) {
     }, 110);
   };
   body.addEventListener('click', e => {
-    if (e.target.closest('[data-vsearch]')) { $('form', body).hidden = false; input.focus(); return; }
+    if (e.target.closest('[data-vsearch]')) { if (window.VIDEO_ONLY) return openSearch(); $('form', body).hidden = false; input.focus(); return; }
     const x = e.target.closest('[data-xq]'); if (x) { call('removeVSearch', x.dataset.xq).catch(() => {}); x.closest('.rc').remove(); return; }
     const q = e.target.closest('[data-q]'); if (q) search(q.dataset.q);
     const filter = e.target.closest('[data-vfilter]');
@@ -1074,6 +1136,7 @@ function VShortsScreen(body) {
     if (e.target.closest('[data-vshort-back]')) { switchTab(shortsFrom); return; }
     const sub = e.target.closest('[data-vshortsub]');
     if (sub) { const row = sub.closest('.vshort-chan'); toggleSub({ id: sub.dataset.vshortsub, name: row.dataset.name, art: row.dataset.art || null }, sub).then(() => sub.classList.toggle('on', sub.textContent === 'Subscribed')); return; }
+    if (e.target.closest('[data-vshort-search]') && window.VIDEO_ONLY) return openSearch();
     if (e.target.closest('[data-vshort-search]')) { switchTab('video'); const form = $('.searchbox', stacks.video[0].el); if (form) { form.hidden = false; $('input', form).focus(); } return; }
     if (e.target.closest('button')) return;
     const p = e.target.closest('.vshort-page.live');
@@ -1223,7 +1286,7 @@ function VYouScreen(body) {
       if (videoHomeRedraw) videoHomeRedraw();
       toast(on ? 'Shorts hidden' : 'Shorts are back');
     };
-    $('[data-vsearch]', body).onclick = () => { switchTab('video'); const form = $('.searchbox', stacks.video[0].el); if (form) { form.hidden = false; $('input', form).focus(); } };
+    $('[data-vsearch]', body).onclick = () => { if (window.VIDEO_ONLY) return openSearch(); switchTab('video'); const form = $('.searchbox', stacks.video[0].el); if (form) { form.hidden = false; $('input', form).focus(); } };
   });
   draw();
 }
@@ -1252,6 +1315,9 @@ function VResultsScreen(q) {
     body.innerHTML = `<h1 class="title left vq">${esc(q)}</h1>
       ${r.channels.length ? `<div class="vchan-hits">${r.channels.map(c => `<button class="vchan-hit" data-go="vchannel" data-arg="${esc(c.id)}">${avatarImg(c.art, c.name)}<span><b>${esc(c.name)}</b><small>${esc(c.subs)}</small></span>${icon('back')}</button>`).join('')}</div>` : ''}
       <div class="vfeed">${vlist(r.videos.slice(0, 3))}${shortsRail(r.shorts, 'vsearch-rail')}${vlist(r.videos.slice(3)) || (r.videos.length ? '' : '<p class="hint">No videos found.</p>')}</div>`;
+    // Signal: the query is the field, like YouTube's: tapping it opens the search page with it filled in
+    const vq = $('.vq', body);
+    if (window.VIDEO_ONLY && vq) { vq.setAttribute('role', 'button'); vq.onclick = () => openSearch(q); }
   });
 }
 

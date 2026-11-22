@@ -43,6 +43,7 @@ struct WebShell: UIViewRepresentable {
         web.scrollView.alwaysBounceHorizontal = false
         web.scrollView.showsHorizontalScrollIndicator = false
         web.scrollView.showsVerticalScrollIndicator = false
+        web.hideKeyboardBar()
         context.coordinator.web = web
         backend.web = web
         web.load(URLRequest(url: URL(string: "orbit://app/index.html")!))
@@ -342,6 +343,27 @@ extension Bridge {
         if let d = (m["duration"] as? NSNumber)?.doubleValue, d.isFinite { e["duration"] = d }
         guard let data = try? JSONSerialization.data(withJSONObject: e), let json = String(data: data, encoding: .utf8) else { return }
         web?.evaluateJavaScript("window.orbitVideo && window.orbitVideo(\(json))", completionHandler: nil)
+    }
+}
+
+// Typing in the app shows iOS's own keyboard as an app does: without the web page's floating "previous / next / done"
+// bar above it (and, on iPad, without the shortcut bar). Language switching is the keyboard's own and stays.
+// How: the web view's content view gets a subclass whose inputAccessoryView is nil (no private API names are called).
+extension WKWebView {
+    func hideKeyboardBar() {
+        guard let content = scrollView.subviews.first(where: { String(describing: type(of: $0)).hasPrefix("WKContent") }),
+              let base = object_getClass(content) else { return }
+        let name = "\(NSStringFromClass(base))_SignalNoBar"
+        var cls: AnyClass? = NSClassFromString(name)
+        if cls == nil, let made = objc_allocateClassPair(base, name, 0) {
+            let none: @convention(block) (AnyObject) -> AnyObject? = { _ in nil }
+            class_addMethod(made, #selector(getter: UIResponder.inputAccessoryView), imp_implementationWithBlock(none), "@@:")
+            objc_registerClassPair(made)
+            cls = made
+        }
+        if let cls { object_setClass(content, cls) }
+        content.inputAssistantItem.leadingBarButtonGroups = []
+        content.inputAssistantItem.trailingBarButtonGroups = []
     }
 }
 

@@ -752,6 +752,16 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     var style: Style = .inline { didSet { if style != oldValue { styleChanged() } } }
     var isFull: Bool { style == .full }
 
+    // The bar sits on the inline video's very bottom edge and the page's title starts right under it, so a finger a little
+    // low used to open the description. The bar also takes touches this far below the video (more on iPad).
+    private var barReach: CGFloat { traitCollection.horizontalSizeClass == .regular ? 22 : 14 }
+    private func belowBar(_ p: CGPoint) -> Bool {
+        style == .inline && !scrubber.isHidden && scrubber.isUserInteractionEnabled && scrubber.alpha > 0.01
+            && p.x >= 0 && p.x <= bounds.width && p.y >= bounds.height && p.y < bounds.height + barReach
+    }
+    override func point(inside p: CGPoint, with e: UIEvent?) -> Bool { super.point(inside: p, with: e) || belowBar(p) }
+    override func hitTest(_ p: CGPoint, with e: UIEvent?) -> UIView? { belowBar(p) ? scrubber : super.hitTest(p, with: e) }
+
     // the accent (app.config.js): Signal 2.0's yellow, Orbit's red
     #if SIGNAL
     static let red = UIColor(red: 1, green: 194.0 / 255, blue: 26.0 / 255, alpha: 1)
@@ -1340,8 +1350,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
 // The red scrubber: a thin track that grows a red dot while you drag, like YouTube's. On the inline video it sits on the
 // very bottom edge (`edge`), in full screen above the action bar.
-// Drag from anywhere along it (not just the dot): the video shows each frame you pass (onScrub), and letting go seeks
-// there exactly (onSeek). Chapters split it into segments with small gaps, like YouTube's.
+// Drag only (Signal 2.2): grab the dot or anywhere along the bar and the position moves by how far you drag; a tap never
+// jumps it to your finger. The video shows each frame you pass (onScrub), and letting go seeks there (onSeek). Chapters
+// split it into segments with small gaps, like YouTube's.
 final class Scrubber: UIView {
     var onSeek: ((Double) -> Void)?
     var onScrub: ((Double) -> Void)?
@@ -1372,7 +1383,6 @@ final class Scrubber: UIView {
         replayLabel.alpha = 0; replayLabel.isUserInteractionEnabled = false
         addSubview(bar); addSubview(dot); addSubview(replayLabel)
         addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(pan(_:))))
-        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap(_:))))
         accessibilityTraits = .adjustable; isAccessibilityElement = true; accessibilityLabel = "Position"
     }
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -1445,8 +1455,6 @@ final class Scrubber: UIView {
         }
     }
 
-    private func value(at x: CGFloat) -> Double { duration * Double(max(0, min(1, x / max(1, bounds.width)))) }
-
     // Sideways only: a finger going down near the bottom edge is not a scrub.
     override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         if let p = g as? UIPanGestureRecognizer { let v = p.velocity(in: self); return abs(v.x) >= abs(v.y) }
@@ -1454,7 +1462,7 @@ final class Scrubber: UIView {
     }
 
     // Dragging, like YouTube: from wherever you grab the bar, the position moves by how far you drag (it never jumps
-    // to your finger), so a drag anywhere along it nudges from where you are now. A tap still jumps (tap(_:)).
+    // to your finger), so a drag anywhere along it nudges from where you are now.
     private var panFrom: Double = 0
     @objc private func pan(_ g: UIPanGestureRecognizer) {
         guard duration > 0 else { return }
@@ -1464,13 +1472,6 @@ final class Scrubber: UIView {
         case .began, .changed: dragging = true; onScrub?(position)
         default: dragging = false; hold(at: position); onSeek?(position)
         }
-        setNeedsLayout()
-    }
-
-    @objc private func tap(_ g: UITapGestureRecognizer) {
-        guard duration > 0, showDot else { return }   // controls hidden: a tap there just shows them
-        position = value(at: g.location(in: self).x)
-        hold(at: position); onSeek?(position)
         setNeedsLayout()
     }
 

@@ -557,7 +557,26 @@
 
     // ---- videos (the Video tab)
     vSuggest: q => remember(`vsug:${String(q).toLowerCase()}`, 10 * 60e3, () => yt.vsuggest(String(q).slice(0, 100))),
-    vSearch: q => remember(`vsearch:${String(q).toLowerCase()}`, 5 * 60e3, () => yt.vsearch(String(q).slice(0, 200))),
+    vSearch: q => remember(`vsearch:${String(q).toLowerCase()}`, 5 * 60e3, () => yt.vsearch(String(q).slice(0, 200))).then(r => {
+      // the first result's picture, for the search page's rows (the last 40 searches)
+      const art = r && r.videos && r.videos[0] && r.videos[0].art, k = String(q).trim().toLowerCase();
+      if (art && k && (D.vsearchArt || {})[k] !== art) {
+        const m = { ...(D.vsearchArt || {}) }; delete m[k]; m[k] = art;
+        D.vsearchArt = Object.fromEntries(Object.entries(m).slice(-40)); save();
+      }
+      return r;
+    }),
+    // The search page (video.js openSearch): your past searches for an empty field; as you type, the past ones that match
+    // and YouTube's suggestions (one suggestion request per pause in typing, cached), each with the picture Signal knows.
+    async vSearchPanel(q) {
+      q = String(q || '').trim().toLowerCase().slice(0, 100);
+      const art = D.vsearchArt || {}, row = s => ({ q: String(s), art: art[String(s).toLowerCase()] || null });
+      const past = D.vsearches.filter(s => !q || s.toLowerCase().includes(q)).slice(0, q ? 3 : 15).map(row);
+      if (!q) return { past, suggestions: [] };
+      const seen = new Set(past.map(p => p.q.toLowerCase()));
+      const sug = await calls.vSuggest(q).catch(() => []);
+      return { past, suggestions: (sug || []).filter(s => s && !seen.has(String(s).toLowerCase())).slice(0, 10).map(row) };
+    },
     // Signed in, the watch page and comments come as you see them on YouTube: your like, your subscription, your
     // comment / reply / like buttons (and your own Up next). Signed out, YouTube's public ones.
     vWatch: id => remember(`vwatch:${id}`, 30 * 60e3, async () => {
@@ -733,7 +752,7 @@
     vSignedPage: async id => { if (!await account()) throw new Error('Sign in to YouTube first.'); return signedPage(String(id)); },
     vSearches: () => D.vsearches.slice(0, 10),
     addVSearch(q) { q = String(q).trim().slice(0, 200); if (!q) return; D.vsearches = [q, ...D.vsearches.filter(x => x !== q)].slice(0, 30); if (learning()) T.observe(taste(), { kind: 'search', q, at: Date.now() }); save(); },
-    removeVSearch(q) { D.vsearches = D.vsearches.filter(x => x !== q); save(); },
+    removeVSearch(q) { D.vsearches = D.vsearches.filter(x => x !== q); if (D.vsearchArt) delete D.vsearchArt[String(q).toLowerCase()]; save(); },
     // Original titles: YouTube translates titles into the app's language; its oEmbed answer is always the creator's own
     // title. Looked up once per video (kept on the phone, bounded), 6 at a time. Returns { id: title }.
     async vTitles(ids) {
