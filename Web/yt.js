@@ -427,8 +427,9 @@
         return Array.isArray(j) && Array.isArray(j[1]) ? j[1].filter(x => typeof x === 'string').slice(0, 6) : [];
       },
       // Videos, channels and the Shorts shelf for a search.
-      async vsearch(q) {
-        const j = await vapi('search', { query: String(q).slice(0, 200) });
+      // params: one of YouTube's search filters (e.g. live now: 'EgJAAQ==')
+      async vsearch(q, params) {
+        const j = await vapi('search', /^[\w%=-]{2,40}$/.test(params || '') ? { query: String(q).slice(0, 200), params } : { query: String(q).slice(0, 200) });
         const channels = all(j, 'channelRenderer').map(c => ({ id: c.channelId, name: text(c.title), art: avatar(c.thumbnail), subs: text(c.videoCountText) || text(c.subscriberCountText) })).filter(c => CHANNEL_ID.test(c.id || ''));
         return { channels: uniq(channels).slice(0, 4), videos: uniq(videosIn(j)), shorts: shortsIn(j).slice(0, 12) };
       },

@@ -148,7 +148,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
                     let start = self.pendingStart
                     self.pendingStart = 0
                     self.av.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600)) { [weak self] _ in
-                        DispatchQueue.main.async { if let self, self.av.currentItem === item, self.startWhenReady { self.startWhenReady = false; self.av.play() } }
+                        DispatchQueue.main.async { if let self, self.av.currentItem === item, self.startWhenReady { self.startWhenReady = false; self.av.playImmediately(atRate: self.speed) } }
                     }
                 } else if item.status == .failed {
                     if self.usedHDFirst, let url = self.currentURL, let info = self.info {
@@ -167,7 +167,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         av.defaultRate = speed
         lastStart = pendingStart
         // resuming part-way: wait for the seek instead of downloading the opening seconds first
-        if pendingStart > 0 { startWhenReady = true } else { startWhenReady = false; av.play() }
+        if pendingStart > 0 { startWhenReady = true } else { startWhenReady = false; av.playImmediately(atRate: speed) }   // now, not after iOS's "enough buffered" wait
         if mode == .hidden { mode = .watch }
         view.showControls(true)
         loadArtwork(info.art, for: info.id)
@@ -406,13 +406,15 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         let sequence = seekSequence
         seeking = true
         view.setBuffering(false)
-        let tolerance: CMTime = exact ? .zero : .positiveInfinity
+        // Near enough is instant: landing within half a second (the bar) or 2 s (skips) means no download-and-decode up to an exact
+        // frame after a far jump. (Exact frames made far skips buffer; "anywhere" could land 5 s off.)
+        let tolerance = CMTime(seconds: exact ? 0.5 : 2, preferredTimescale: 600)
         av.seek(to: time, toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] finished in
             DispatchQueue.main.async {
                 guard let self, self.seekSequence == sequence else { return }
                 self.seeking = false
                 self.view.showPreview(nil)
-                if finished && resume { self.av.play() }
+                if finished && resume { self.av.playImmediately(atRate: self.speed) }
                 self.view.setBuffering(self.waitingForMedia)
             }
         }
@@ -1812,7 +1814,7 @@ func presentOnTop(_ vc: UIViewController, done: (() -> Void)? = nil) {
 
 
 // YouTube's HLS stream list starts with 240p, and iOS starts playing on the first entry, then climbs: videos opened
-// blurry. This hands AVPlayer the same list with its best H.264 entry up to 1080p moved first (every iPhone decodes H.264
+// blurry. This hands AVPlayer the same list with its best H.264 entry up to 720p moved first (every iPhone decodes H.264
 // in hardware), so the first seconds are already HD; iOS still steps down by itself on a slow network. Only the top-level
 // list comes through here (once per video): its entries are full https addresses, which AVPlayer loads directly.
 final class HDFirstLoader: NSObject, AVAssetResourceLoaderDelegate {
@@ -1846,7 +1848,7 @@ final class HDFirstLoader: NSObject, AVAssetResourceLoaderDelegate {
     }
 
     // The list with its best H.264 entry (height up to maxHeight, then bandwidth) moved to be the first entry; nothing else changes.
-    static func hdFirst(_ text: String, maxHeight: Int = 1080) -> String {
+    static func hdFirst(_ text: String, maxHeight: Int = 720) -> String {   // 720p: HD, about half 1080p's first download; it climbs from there
         var lines = text.components(separatedBy: "\n")
         let entries = lines.indices.filter { lines[$0].hasPrefix("#EXT-X-STREAM-INF") && $0 + 1 < lines.count && !lines[$0 + 1].hasPrefix("#") }
         guard let first = entries.first else { return text }

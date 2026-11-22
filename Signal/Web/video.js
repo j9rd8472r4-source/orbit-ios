@@ -714,6 +714,13 @@ const TOPICS = {
 };
 async function topicShelves(name) {
   const t = TOPICS[name];
+  // Music and Live: yours first (from what you watch), then YouTube's own page as a little discovery at the end
+  const mine = name === 'Music' || name === 'Live' ? await call('vTasteTopic', name).catch(() => null) : null;
+  if (mine && mine.length) {
+    const page = t.id ? await call('vDestination', t.id).catch(() => null) : null;
+    const ids = new Set(mine.flatMap(s => s.videos.map(v => v.id)));
+    return [...mine, ...((page && page.shelves) || []).slice(0, 2).map(s => ({ ...s, videos: s.videos.filter(v => !ids.has(v.id)) }))].filter(s => s.videos.length);
+  }
   const [page, extra] = await Promise.all([t.id ? call('vDestination', t.id) : null, t.query || t.extra ? call('vSearch', t.query || t.extra).then(r => r.videos).catch(() => []) : []]);
   const shelves = (page && page.shelves) || [];
   if (extra.length) shelves.push({ title: t.query ? name : 'More music videos', videos: extra });

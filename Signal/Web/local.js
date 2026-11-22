@@ -352,6 +352,45 @@
       save(); return true;
     },
     vDestination: id => remember(`vdest:${id}`, 15 * 60e3, () => yt.vdestination(String(id))),
+    // Home › Music and Live made from what you watch (YouTube's own topic pages are the same for everyone). null = nothing
+    // to go on yet (the page then shows YouTube's page).
+    // Music: YouTube's "up next" for your recent music videos (signed in, those are your account's), music only, minus what
+    // you've seen; then more from the artists you watch most. Live: live now from your subscriptions, then live streams about
+    // the channels you watch most (YouTube's live-only search, kept only when the stream is about that channel).
+    async vTasteTopic(name) {
+      const isMusic = v => /\b(official (music )?video|official audio|lyrics?|lyric video|visuali[sz]er|mv|ft\.|feat\.|remix|acoustic|live session|cover|music video)\b/i.test(v.title || '') || /vevo|- topic$|records|\bmusic\b/i.test(v.channel || '');
+      const signedIn = !!(await account());
+      const seen = [...(D.watched || []).slice(0, 150).map(w => w.v), ...(signedIn ? await signedHistory().catch(() => []) : [])];
+      const watched = new Set(seen.map(v => v.id));
+      const lead = ch => String(ch || '').split(/\s+(?:and|&|x|feat\.?|ft\.?)\s+|,\s*/i)[0].trim();
+      const topChannels = (list, n) => { const c = new Map(); list.forEach(v => { const ch = lead(v.channel); if (ch) c.set(ch, (c.get(ch) || 0) + 1); }); return [...c].sort((a, b) => b[1] - a[1]).slice(0, n).map(([ch]) => ch); };
+      const mix = (lists, keep, max) => { const out = [], ids = new Set(); for (let i = 0; i < 40 && out.length < max; i++) for (const l of lists) { const v = l && l[i]; if (v && !ids.has(v.id) && keep(v)) { ids.add(v.id); out.push(v); } } return out; };
+      if (name === 'Music') {
+        const seeds = seen.filter(isMusic);
+        if (!seeds.length) return null;
+        const related = await pool([...new Map(seeds.map(v => [v.id, v])).values()].slice(0, 5), 5, v => calls.vWatch(v.id).then(w => w.related).catch(() => []));
+        const picks = mix(related, v => isMusic(v) && !watched.has(v.id) && !v.short && !v.live, 30);
+        const used = new Set(picks.map(v => v.id));
+        const artists = (await pool(topChannels(seeds, 3), 3, a => calls.vSearch(a).then(r => ({ title: `More from ${a}`, videos: r.videos.filter(v => !watched.has(v.id) && !v.live) })).catch(() => null)))
+          .map(s => s && { ...s, videos: s.videos.filter(v => !used.has(v.id) && used.add(v.id)).slice(0, 12) });
+        return [{ title: 'Picked from your music', videos: picks }, ...artists.filter(s => s && s.videos.length)].filter(s => s.videos.length);
+      }
+      if (name === 'Live') {
+        const subsLive = signedIn ? ((await signedPage('FEsubscriptions').catch(() => ({ videos: [] }))).videos || []).filter(v => v.live) : [];
+        const stop = new Set('this that with from your what when have just they them their about into than then were will would there video videos official full part episode live stream streams highlights review reaction best most first last ever every like more only over some time year years 2024 2025 2026 really players player fight fights game games play playing world against without people thing things make made watch why how'.split(' '));
+        // topics: words in the titles of 2+ of your non-music videos from 2+ different channels (e.g. "hoi4"), most shared first
+        const words = new Map();
+        seen.slice(0, 120).filter(v => !isMusic(v)).forEach(v => new Set(String(v.title || '').toLowerCase().match(/[a-z0-9]{4,}/g) || []).forEach(w => { if (!stop.has(w)) { const e = words.get(w) || new Set(); e.add(lead(v.channel) || v.id); words.set(w, e); } }));
+        const topics = [...words].filter(([, chans]) => chans.size >= 2).sort((a, b) => b[1].size - a[1].size).slice(0, 3).map(([w]) => w);
+        const queries = [...new Set([...topics, ...topChannels(seen.filter(v => !isMusic(v)), 4)])].slice(0, 6);
+        // a stream counts only if its title or channel holds the whole name / topic it was found for ("tame impala", not "tame")
+        const about = (v, q) => `${v.title} ${v.channel}`.toLowerCase().includes(q.toLowerCase());
+        const found = await pool(queries, 6, q => remember(`vlive:${q}`, 5 * 60e3, () => yt.vsearch(q, 'EgJAAQ==')).then(r => r.videos.filter(v => v.live && about(v, q))).catch(() => []));
+        const shelves = [{ title: 'Live from your subscriptions', videos: subsLive }, { title: 'Live for you', videos: mix(found, v => !subsLive.some(x => x.id === v.id), 30) }].filter(s => s.videos.length);
+        return shelves.length ? shelves : null;
+      }
+      return null;
+    },
     vChannelTab: (id, params) => remember(`vchantab:${id}:${params}`, 15 * 60e3, () => yt.vchannelTab(String(id), String(params))),
     vPlaylist: id => remember(`vpl:${id}`, 15 * 60e3, () => yt.vplaylist(String(id))),
     // The Shorts feed: your account's Shorts (signed in), Shorts from channels you watch, and YouTube's own Shorts results,
