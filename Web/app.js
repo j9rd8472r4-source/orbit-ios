@@ -434,6 +434,8 @@ function SearchScreen(body) {
     <div class="sugg chips wrap"></div><div class="results"></div>`;
   const form = $('form', body), input = $('input', body), out = $('.results', body), sugg = $('.sugg', body);
   let seq = 0, typing = 0;   // only the newest search may draw; typing: the as-you-type timer
+  let local = { q: '', list: [] };   // instant matches from your own library for the text in the box
+  const localBlock = q => (local.q === q && local.list.length ? `<div class="local-hits"><h2 class="sh">From your library</h2>${tlist(local.list, { query: q })}</div>` : '');
   let cat = 'all';   // a kind chosen before searching: only that kind of result
   $('#cat-chips', body).onclick = e => {
     const c = e.target.closest('[data-cat]'); if (!c) return;
@@ -449,22 +451,27 @@ function SearchScreen(body) {
       ${tiles.length ? `<h2 class="sh">Browse</h2><div class="tiles">${tiles.map((t, i) => `<button class="btile" data-q="${esc(t.query)}" style="--c:${esc(t.color)}"><span>${esc(t.label)}</span>${t.icon ? `<img src="browse-${esc(t.icon)}.svg" alt="" style="--rot:${+t.rotate || 0}deg">` : ''}</button>`).join('')}</div>` : '<p class="hint">Find songs, artists and albums.</p>'}`;
   };
   // live: while typing (results update in place, not saved as a recent search). Enter or a tap: a real search.
-  const run = async (q, live = false) => {
+  // exact: "search for what I typed" (no correction)
+  const run = async (q, live = false, exact = false) => {
     q = q.trim(); if (!q) return;
     const my = ++seq;
-    if (!live || !out.querySelector('.trow, .top-artist')) out.innerHTML = spinner;
+    if (!live || !out.querySelector('.trow, .top-artist')) out.innerHTML = localBlock(q) + spinner;
     if (!live) sugg.innerHTML = '';
     try {
-      const r = await call('searchSmart', q, cat);
+      const r = await call('searchSmart', q, cat, live, exact);
       if (my !== seq || input.value.trim() !== q) return;   // a newer search has started
       if (!live) call('addSearch', q).catch(() => {});
       const artists = (r.artists || []).filter(a => a.id && (!r.artist || a.id !== r.artist.id));
       const ql = q.toLowerCase(), mine = (cat === 'all' ? playlists : []).filter(p => p.name.toLowerCase().includes(ql)).slice(0, 4);
       out.innerHTML = `${mine.length ? `<h2 class="sh">Your playlists</h2><div class="lib-list">${mine.map(p => { const h = plArt(p); return `<button class="lib" data-go="playlist" data-arg="${p.id}"><span class="lib-art ${h ? 'pl' : 'glyph'}">${h || icon('queue')}</span><span class="lib-t"><b>${esc(p.name)}</b><small>Playlist · ${plural(p.count, 'song')}</small></span></button>`; }).join('')}</div>` : ''}
         ${r.artist && r.artist.id ? `<button class="top-artist ambient" ${ambient(r.artist.art)} data-go="artist" data-arg="${esc(r.artist.id)}">${img(r.artist.art, 'round')}<span><small>Top result · artist</small><b>${esc(r.artist.name)}</b><em>Open profile ›</em></span></button>` : ''}
-        ${(r.songs || []).length ? `<h2 class="sh">Songs</h2>${tlist(r.songs)}` : (cat === 'all' || cat === 'songs') ? '<p class="hint">No songs found.</p>' : ''}
+        ${r.showing ? `<p class="hint fixq">Showing results for <b>${esc(r.showing)}</b>. <button data-exact>Search for “${esc(q)}” instead</button></p>` : ''}
+        ${cat === 'all' ? localBlock(q) : ''}
+        ${(() => { const mineIds = new Set(cat === 'all' && local.q === q ? local.list.map(t => t.id) : []), songs = (r.songs || []).filter(t => !mineIds.has(t.id));
+          return songs.length ? `<h2 class="sh">Songs</h2>${tlist(songs, { query: r.showing || q })}` : (cat === 'all' || cat === 'songs') && !mineIds.size ? '<p class="hint">No songs found.</p>' : ''; })()}
         ${cat === 'artists' ? (artists.length ? `<h2 class="sh">Artists</h2><div class="grid-cards">${artists.map(a => card(a.name, 'Artist', a.art, `data-go="artist" data-arg="${esc(a.id)}"`, true)).join('')}</div>` : '<p class="hint">No artists found.</p>') : shelf('Artists', artists.map(a => card(a.name, 'Artist', a.art, `data-go="artist" data-arg="${esc(a.id)}"`, true)).join(''))}
         ${cat === 'albums' ? ((r.albums || []).length ? `<h2 class="sh">Albums</h2><div class="grid-cards">${r.albums.map(a => card(a.title, [a.year, (a.artists || []).join(', ')].filter(Boolean).join(' · '), a.art, `data-go="album" data-arg="${esc(a.id)}"`)).join('')}</div>` : '<p class="hint">No albums found.</p>') : shelf('Albums', (r.albums || []).map(a => card(a.title, [a.year, (a.artists || []).join(', ')].filter(Boolean).join(' · '), a.art, `data-go="album" data-arg="${esc(a.id)}"`)).join(''))}`;
+      const ex = $('[data-exact]', out); if (ex) ex.onclick = () => run(q, false, true);
       markPlaying();
       warm((r.songs || []).slice(0, 6));   // the likeliest taps start sooner
     } catch (e) { if (my === seq) { out.innerHTML = errBox(e.message); $('[data-retry]', out).onclick = () => run(q); } }
@@ -479,7 +486,17 @@ function SearchScreen(body) {
   input.oninput = () => {
     clearTimeout(typing);
     const q = input.value.trim();
-    if (!q) { seq++; sugg.innerHTML = ''; return showRecent(); }
+    if (!q) { seq++; sugg.innerHTML = ''; local = { q: '', list: [] }; return showRecent(); }
+    // your own songs show at once (no network); the service's answer follows after a short pause in typing
+    call('searchLocal', q).then(list => {
+      if (input.value.trim() !== q) return;
+      local = { q, list };
+      const old = $('.local-hits', out), html = localBlock(q);
+      if (old) old.outerHTML = html;
+      else if (html && !out.querySelector('.trow, .top-artist')) out.innerHTML = html;
+      else if (html) out.insertAdjacentHTML('afterbegin', html);
+      markPlaying();
+    }).catch(() => {});
     typing = setTimeout(() => { suggest(q); if (q.length >= 2) run(q, true); }, 220);
   };
   out.addEventListener('click', e => {
@@ -712,6 +729,7 @@ function songMenu(ref) {
   const items = [['Play next', 'next'], ['Add to queue', 'queue'], [liked.has(t.id) ? 'Remove from Liked songs' : 'Like', 'like'],
     ...(playlists.length ? [['Add to playlist…', 'addto']] : []), ['Song radio', 'radio'],
     ...(artist ? [['Go to artist', 'artist']] : []), ...(t.albumId ? [['Go to album', 'album']] : []),
+    ...(r.ctx.query ? [['Not this version', 'wrong']] : []),
     ...(r.ctx.playlistId ? [...(r.i > 0 ? [['Move up', 'up']] : []), ...(r.i < r.tracks.length - 1 ? [['Move down', 'down']] : []), ['Remove from this playlist', 'remove', 'danger']] : [])];
   sheet(`<div class="sheet-head">${img(t.art)}<span><b>${esc(t.title)}</b><small>${esc(artistLine(t))}</small></span></div>`, items, async act => {
     if (act === 'next') { send('playNext', { track: t }); toast('Playing next'); }
@@ -724,6 +742,10 @@ function songMenu(ref) {
       if (!pid) return;
       try { await call('addToPlaylist', +pid, t); toast(`Added to ${playlists.find(p => String(p.id) === pid).name}`); refreshLibrary(); } catch (e) { toast(e.message); }
     });
+    if (act === 'wrong') {
+      call('searchWrong', r.ctx.query, t.id, true).catch(() => {});
+      toast(`Shown lower for “${r.ctx.query}”`, 'Undo', () => call('searchWrong', r.ctx.query, t.id, false).catch(() => {}));
+    }
     if (act === 'up' || act === 'down') { try { await call('movePlaylistTrack', r.ctx.playlistId, r.i, r.i + (act === 'up' ? -1 : 1)); (r.ctx.redraw || r.ctx.refresh)(); } catch (e) { toast(e.message); } }
     if (act === 'remove') { try { await call('removeFromPlaylist', r.ctx.playlistId, t.id); r.ctx.refresh && r.ctx.refresh(); refreshLibrary(); } catch (e) { toast(e.message); } }
   });
@@ -885,7 +907,14 @@ document.addEventListener('click', e => {
   if (d.back !== undefined) return back();
   if (d.tab) return switchTab(d.tab);
   if (d.remove !== undefined) return send('remove', { index: +d.remove });
-  if (d.play) { const r = fromRef(d.play); if (r) { if (el.closest('.np-list')) send('jump', { index: r.i }); else play(r.tracks, r.i); } return null; }
+  if (d.play) {
+    const r = fromRef(d.play);
+    if (r) {
+      if (el.closest('.np-list')) send('jump', { index: r.i }); else play(r.tracks, r.i);
+      if (r.ctx.query && r.track) call('searchPicked', r.ctx.query, r.track.id).catch(() => {});
+    }
+    return null;
+  }
   if (d.shuffle) { const l = lists.get(d.shuffle); if (l) { if (!P.shuffle) send('shuffle'); play(l.tracks, Math.floor(Math.random() * l.tracks.length)); } return null; }
   if (d.radio) { const r = fromRef(d.radio); if (r && r.track) send('radio', { track: r.track }); return null; }
   if (d.menu) return songMenu(d.menu);

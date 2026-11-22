@@ -12,7 +12,9 @@
 //   quality (Q): where YouTube itself placed it (its order carries what we can't see), unknown = 0.5
 //   fresh   (F): halves every 21 days of age, unknown = 0.25
 //   seen    (E): cards you actually saw (half on screen for 0.75 s), 0.3 each up to 0.75, for 72 h; finished = 0.85 (14 days)
-//   no      (N): videos you disliked
+//   no      (N): videos you disliked (1); a channel you quit within 10 s twice in 14 days (0.25)
+// Switching topic: when 2 of your last 3 picks are about something new (and the same new thing), this sitting's older
+// topics are halved, so Up next and Home follow you at once.
 (function (root) {
   const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
   const SESSION_GAP = 30 * MIN, DURABLE_HALF = 28 * DAY, LOOKBACK = 14, SEEN_TTL = 72 * HOUR, FINISHED_TTL = 14 * DAY;
@@ -43,7 +45,7 @@
   }
   const creatorOf = v => (v && (v.channelId || v.channel)) || null;
 
-  const newProfile = () => ({ v: 1, lastAt: 0, sessionAt: 0, durable: {}, session: {}, days: {}, creators: {}, seen: {}, disliked: [], counted: [] });
+  const newProfile = () => ({ v: 1, lastAt: 0, sessionAt: 0, durable: {}, session: {}, days: {}, creators: {}, seen: {}, disliked: [], counted: [], recent: [], exits: {} });
 
   // Weights as they stand at `at` (decay is applied when read, so the stored profile never needs a timer).
   function standing(p, at) {
@@ -64,6 +66,16 @@
     p.durable = now.durable; p.session = now.session;
     p.lastAt = Math.max(p.lastAt, at); p.sessionAt = at;
     const words = kind === 'search' ? topics({ title: q }) : topics(video);
+    if (kind === 'play' || kind === 'like') {
+      // the sitting's established topics: at least half as strong as its strongest (a single new pick isn't one yet)
+      const max = Math.max(0, ...Object.values(p.session));
+      const top = Object.entries(p.session).filter(x => x[1] >= max / 2).sort((a, b) => b[1] - a[1]).slice(0, 5).map(x => x[0]);
+      const off = ws => !ws.some(w => top.includes(w));
+      if (top.length && off(words) && (p.recent || []).slice(-2).some(ws => off(ws) && ws.some(w => words.includes(w)))) {
+        for (const k of Object.keys(p.session)) p.session[k] /= 2;   // a pivot: the new topic leads from now on
+      }
+      p.recent = [...(p.recent || []), words].slice(-3);
+    }
     const add = kind === 'search' || kind === 'short' || kind === 'auto' ? .5 : 1;
     for (const w of words) p.session[w] = Math.min(4, (p.session[w] || 0) + add);
     p.session = trim(p.session, 60);
@@ -95,6 +107,18 @@
     if (keys.length > 1500) keys.sort((a, b) => p.seen[a][1] - p.seen[b][1]).slice(0, keys.length - 1500).forEach(k => delete p.seen[k]);
     return p;
   }
+  // You left a video within 10 s of real playing (not a failed load, not a stall: local.js checks it played). Twice from
+  // one channel in 14 days is a weak "not for me" for that channel; it fades out after 14 days.
+  function quit(p, video, at) {
+    const c = creatorOf(video);
+    if (!c) return p;
+    p.exits = p.exits || {};
+    p.exits[c] = [...(p.exits[c] || []).filter(t => at - t < FINISHED_TTL), at].slice(-5);
+    const keys = Object.keys(p.exits);
+    if (keys.length > 300) keys.sort((a, b) => p.exits[a][p.exits[a].length - 1] - p.exits[b][p.exits[b].length - 1]).slice(0, keys.length - 300).forEach(k => delete p.exits[k]);
+    return p;
+  }
+  const quitTwice = (p, c, now) => !!c && ((p.exits || {})[c] || []).filter(t => now - t < FINISHED_TTL).length >= 2;
   function dislike(p, id, on) { p.disliked = [...p.disliked.filter(x => x !== id), ...(on ? [id] : [])].slice(-1000); return p; }
 
   // Cosine between a weight map and a video's words (each word weight 1).
@@ -127,7 +151,7 @@
       D: cosine(aff.durable, words), S: cosine(aff.session, words),
       C: c && ctx.subs && (ctx.subs.has(v.channelId) || ctx.subs.has(v.channel)) ? 1 : cr ? Math.min(1, half(cr.w, ctx.now - cr.at, DURABLE_HALF) / 4) : 0,
       Q: surface === 'home' ? .3 + .5 / (1 + rank / 5) : .5,
-      F: age == null ? .25 : 2 ** (-age / 21), E, N: p.disliked.includes(v.id) ? 1 : 0,
+      F: age == null ? .25 : 2 ** (-age / 21), E, N: p.disliked.includes(v.id) ? 1 : quitTwice(p, c, ctx.now) ? .25 : 0,
     };
     if (surface === 'watch') f.A = Math.max(ctx.anchor ? overlap(topics(ctx.anchor), words) : 0, .75 / (1 + rank / 4));
     return { f, words, c };
@@ -176,11 +200,11 @@
   // more than 3 in a row without you touching anything.
   function mayAutoplay(v, ctx, inARow) {
     if (!v || !v.id || v.live || v.short || inARow >= 3) return false;
-    if (ctx.profile.disliked.includes(v.id)) return false;
+    if (ctx.profile.disliked.includes(v.id) || quitTwice(ctx.profile, creatorOf(v), ctx.now)) return false;
     const done = ctx.finished && ctx.finished.get(v.id);
     return !(done && ctx.now - done < FINISHED_TTL);
   }
 
-  const out = { newProfile, observe, sawCard, dislike, rank, mayAutoplay, topics, interests: standing, _test: { score, features, standing, WEIGHTS, ageDays, localDay } };
+  const out = { newProfile, observe, sawCard, dislike, quit, rank, mayAutoplay, topics, interests: standing, _test: { score, features, standing, WEIGHTS, ageDays, localDay } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitTaste = out;
 })(typeof window !== 'undefined' ? window : globalThis);
