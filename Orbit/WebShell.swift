@@ -287,9 +287,6 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
                 case "subscribe", "unsubscribe":
                     try await GoogleSignIn.changeSubscription(id, subscribe: kind == "subscribe")
                     data = Data("{}".utf8)
-                case "watched":
-                    try await GoogleSignIn.markWatched(id, seconds: (fields["seconds"] as? NSNumber)?.doubleValue ?? 30, visitor: fields["visitorData"] as? String ?? "")
-                    data = Data("{}".utf8)
                 case "pageMore": data = try await GoogleSignIn.pageMore(fields["continuation"] as? String ?? "")
                 default: throw BackendError.message("Unknown account request.")
                 }

@@ -185,7 +185,6 @@
   // Up next: what you've already finished goes to the end.
   const unwatchedFirst = l => [...(l || []).filter(v => !finished(watchedOf(v.id))), ...(l || []).filter(v => finished(watchedOf(v.id)))];
   let vHomeInflight = null;
-  const reportedWatch = new Set();   // videos already reported to YouTube this session
   async function buildVideoHome() {
     const epoch = recommendationEpoch;
     const keep = (D.watched || []).slice(0, 300);
@@ -493,17 +492,7 @@
     },
     // The likeliest next taps' streams, fetched ahead so they start at once (a few at a time).
     vPrefetch(ids) { (ids || []).slice(0, 4).forEach((id, i) => setTimeout(() => videoStream(String(id)).catch(() => {}), i * 300)); return null; },
-    vProgress(id, pos, dur) {
-      const w = watchedOf(String(id)); if (w) { w.pos = Math.max(0, +pos || 0); if (+dur > 0) w.dur = +dur; save(); }
-      // Signal's streams are anonymous, so YouTube never learned from what you watch here: its Home stayed stuck on what you
-      // watched in YouTube itself. Past 30 s (or 40% of a short one) it's reported to your account, once, the way YouTube's
-      // player does (GoogleSignIn.markWatched); then your history refreshes (dots, You).
-      id = String(id); const p = +pos || 0, d = +dur || 0;
-      if (!reportedWatch.has(id) && p >= Math.min(30, d > 0 ? d * 0.4 : 30) && p >= 5) {
-        reportedWatch.add(id);
-        account().then(a => a && signed('watched', id, { seconds: p, visitorData: yt.visitorId() }).then(() => memo.delete('signal:history'))).catch(() => reportedWatch.delete(id));
-      }
-    },
+    vProgress(id, pos, dur) { const w = watchedOf(String(id)); if (w) { w.pos = Math.max(0, +pos || 0); if (+dur > 0) w.dur = +dur; save(); } },
     async vHistory(localOnly = false) {
       const local = D.watched.slice(0, 200).map(w => ({ ...w.v, pos: w.pos, dur: w.dur, at: w.at }));
       if (localOnly || !await account()) return local;
@@ -734,6 +723,6 @@
     },
     _merge: merge,
     signalConfig: () => configP.then(config => config.signal),
-    forgetAccount: () => { acct = null; memo.clear(); reportedWatch.clear(); clearRecommendations(); },
+    forgetAccount: () => { acct = null; memo.clear(); clearRecommendations(); },
   };
 })();

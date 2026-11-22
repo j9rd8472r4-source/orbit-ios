@@ -101,53 +101,6 @@ enum GoogleSignIn {
         return try await request("comment/perform_comment_action", ["actions": [token]])
     }
 
-    // Signal plays streams without your account, so YouTube never heard what you watched here: its history and its
-    // recommendations ignored Signal. This tells YouTube you watched `id` (up to `seconds`) the way its own player does: the
-    // account's player answer carries the "videostats" addresses, which are then called with your cookies.
-    static func markWatched(_ id: String, seconds: Double, visitor: String) async throws {
-        guard isVideo(id) else { throw BackendError.message("Invalid video.") }
-        // YouTube's WEB player now answers "page needs to be reloaded" without tracking; the visionOS client (the one Signal plays
-        // through) still returns it, and the cookies + SAPISIDHASH tie it to your account.
-        let data = try await playerRequest(id, visitor)
-        guard let j = try JSONSerialization.jsonObject(with: data) as? [String: Any], let tracking = j["playbackTracking"] as? [String: Any] else {
-            throw BackendError.message("YouTube sent no watch tracking.")
-        }
-        let cookies = await store.allCookies().filter { $0.domain == "youtube.com" || $0.domain.hasSuffix(".youtube.com") }
-        let alphabet = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
-        let cpn = String((0..<16).map { _ in alphabet[Int.random(in: 0..<64)] })   // a playback session id, as YouTube's player makes
-        for key in ["videostatsPlaybackUrl", "videostatsWatchtimeUrl"] {
-            guard let base = (tracking[key] as? [String: Any])?["baseUrl"] as? String, var c = URLComponents(string: base),
-                  c.scheme == "https", c.host == "s.youtube.com" || c.host == "www.youtube.com" else { continue }
-            let length = Double(c.queryItems?.first(where: { $0.name == "len" })?.value ?? "") ?? seconds
-            let at = String(format: "%.3f", max(1, min(seconds, length - 1)))
-            var items = (c.queryItems ?? []).filter { !["ver", "cpn", "cmt", "el", "st", "et"].contains($0.name) }
-            items += [URLQueryItem(name: "ver", value: "2"), URLQueryItem(name: "cpn", value: cpn), URLQueryItem(name: "cmt", value: at),
-                      URLQueryItem(name: "el", value: "detailpage"), URLQueryItem(name: "st", value: "0"), URLQueryItem(name: "et", value: at)]
-            c.queryItems = items
-            guard let url = c.url else { continue }
-            var req = URLRequest(url: url, timeoutInterval: 20)
-            req.httpShouldHandleCookies = false
-            req.setValue(cookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
-            req.setValue(origin, forHTTPHeaderField: "Origin")
-            _ = try? await URLSession.shared.data(for: req)
-        }
-    }
-
-    // The same client Signal plays through (Web/yt.js VISION), keep the two in step.
-    private static let visionAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
-
-    // The visionOS player request exactly as Web/yt.js sends it anonymously: its client context, the visitor id YouTube
-    // handed out (the visionOS client answers 400 without it), its client-name header and its user agent.
-    private static func playerRequest(_ id: String, _ visitor: String) async throws -> Data {
-        var client: [String: Any] = ["clientName": "VISIONOS", "clientVersion": "1.02", "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
-                                     "osName": "visionOS", "osVersion": "26.5.23O471", "hl": "en"]
-        var headers = ["X-Youtube-Client-Name": "101", "X-Youtube-Client-Version": "1.02", "User-Agent": visionAgent]
-        if visitor.range(of: #"^[A-Za-z0-9_%-]{4,200}$"#, options: .regularExpression) != nil {
-            client["visitorData"] = visitor
-            headers["X-Goog-Visitor-Id"] = visitor
-        }
-        return try await request("player", ["context": ["client": client], "videoId": id, "contentCheckOk": true, "racyCheckOk": true], headers: headers)
-    }
 
     // The next page of a feed (Home, subscriptions …): its continuation token from the page before.
     static func pageMore(_ token: String) async throws -> Data {
