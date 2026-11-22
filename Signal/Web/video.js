@@ -366,7 +366,7 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
     // YouTube refused the stream on this connection (its bot check): YouTube's own embedded player plays it instead
     if (NATIVE && window.VIDEO_ONLY && /won't play this video right now/.test(e.message)) {
       send('videoEmbed', { id: v.id }); videoLayout();
-      return toast("Playing in YouTube's player (no picture in picture for this one)");
+      return toast("Playing in YouTube's player: no picture in picture, background audio or Signal controls for this one", 'Open on YouTube', () => send('open', { url: `https://www.youtube.com/watch?v=${v.id}` }));
     }
     toast(e.message);
   }
@@ -561,7 +561,7 @@ async function refreshBars() {
 function VideoScreen(body) {
   const header = window.VIDEO_ONLY
     ? `<div class="vtop"><img class="signal-home-wordmark"><span class="head-btns"><button data-go="vnotifications" aria-label="Notifications">${icon('bell')}</button><button data-vsearch aria-label="Search">${icon('search')}</button></span></div>`
-    : `<div class="head"><div><small class="kicker">No ads · PiP · background</small><h1 class="big">Video</h1></div>
+    : `<div class="head"><div><small class="kicker">From YouTube</small><h1 class="big">Video</h1></div>
       <div class="head-btns"><button class="icon-btn" data-go="vhistory" aria-label="History">${icon('clock')}</button><button class="icon-btn" data-vrefresh aria-label="Refresh">${icon('refresh')}</button></div></div>`;
   body.innerHTML = `${window.VIDEO_ONLY ? '<div class="vhead">' : ''}${header}
     <form class="searchbox" autocomplete="off" ${window.VIDEO_ONLY ? 'hidden' : ''}>${icon('search')}<input type="search" placeholder="Search YouTube" enterkeyhint="search" autocorrect="off" autocapitalize="off" spellcheck="false"></form>
@@ -1101,8 +1101,10 @@ function VYouScreen(body) {
           <button class="vlink" data-vplaylists>${icon('queue')}<span>Your playlists</span><small class="vcount"></small>${icon('back')}</button>` : '<p class="hint">Sign in for your YouTube playlists.</p>'}</section>
       <section class="signal-settings"><h2>Settings</h2>
         <button class="vlink vswitch ${S.hideShorts ? 'on' : ''}" data-vhideshorts role="switch" aria-checked="${!!S.hideShorts}">${icon('shorts')}<span>Hide Shorts<small>Only in search, one at a time</small></span><i class="vtoggle"></i></button>
-        ${NATIVE || PREVIEW ? `<button class="vlink" data-vicons>${icon('grid')}<span>App icon</span><img class="vicon-now" src="icon-${esc(S.icon || 'AppIcon')}.png" alt="">${icon('back')}</button>` : ''}</section>`;
-    body.querySelectorAll('[data-vaccount]').forEach(b => { b.onclick = () => send('googleSignIn'); });   // both sign-in buttons ($() only found the first)
+        ${NATIVE || PREVIEW ? `<button class="vlink" data-vicons>${icon('grid')}<span>App icon</span><img class="vicon-now" src="icon-${esc(S.icon || 'AppIcon')}.png" alt="">${icon('back')}</button>` : ''}</section>
+      <p class="hint vattr">Videos and their data come from YouTube. Signal isn't made by or connected to YouTube or Google. <button data-ext="https://www.youtube.com/t/terms">YouTube Terms</button> · <button data-ext="https://policies.google.com/privacy">Google Privacy</button></p>`;
+    body.querySelectorAll('[data-vaccount]').forEach(b => { b.onclick = () => send('googleSignIn'); });
+    body.querySelectorAll('[data-ext]').forEach(b => { b.onclick = () => send('open', { url: b.dataset.ext }); });   // both sign-in buttons ($() only found the first)
     // Your playlists and the icon choices live behind one row each, so the whole screen fits without scrolling.
     const pls = $('[data-vplaylists]', body);
     if (pls) {

@@ -35,6 +35,8 @@ h2.sh { position: relative; margin: 26px 16px 10px; padding-left: 12px; font: 80
 h2.sh::before { content: ''; position: absolute; left: 0; top: 1px; width: 5px; height: 18px; background: var(--accent); transform: skewX(-12deg); }
 .sh-row { display: flex; align-items: center; justify-content: space-between; padding-right: 12px; }
 .hint { margin: 10px 16px; color: var(--sub); font-size: 15px; }
+.vattr { font-size: 12px; line-height: 1.5; margin: 18px 16px 8px; }
+.vattr button { display: inline; color: var(--text); text-decoration: underline; font: inherit; }
 .head { display: flex; align-items: flex-end; justify-content: space-between; padding: 0 12px 0 16px; }
 .head h1.big { margin-left: 0; }
 .head .kicker { margin-bottom: 8px; }
