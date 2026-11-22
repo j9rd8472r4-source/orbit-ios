@@ -11,7 +11,7 @@
   const NATIVE = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.orbit);
   const CODE = decodeURIComponent((location.hash.match(/code=([^&]+)/) || [])[1] || '');
   const KEY = 'orbitLibrary';
-  const { arrangeSearch } = window.OrbitCore.matcher, { computeStats } = window.OrbitCore.stats;
+  const { computeStats } = window.OrbitCore.stats, Search = window.OrbitCore.search, Discover = window.OrbitCore.discover;
   const { parseFeed, matchArtists, newest, originalOf, pagePictures } = window.OrbitCore.news, { createLyrics } = window.OrbitCore.lyrics;
 
   // ---- HTTP (see the header). r: { url, method, headers, body, timeout }
@@ -47,7 +47,7 @@
   }
 
   // ---- storage
-  const blank = { v: 1, likes: [], playlists: [], history: [], searches: [], cache: {}, nextId: 1, pc: null, base: null, subs: [], watched: [], savedVideos: [], vsearches: [], vAutoplay: true };
+  const blank = { v: 1, likes: [], playlists: [], history: [], searches: [], searchFx: { picks: {}, wrong: {} }, cache: {}, nextId: 1, pc: null, base: null, subs: [], watched: [], savedVideos: [], vsearches: [], vAutoplay: true };
   let D;
   try { D = NATIVE ? window.orbitSaved : JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { D = null; }
   D = { ...blank, ...(D && D.v === 1 ? D : {}) };
@@ -101,12 +101,48 @@
   const okCover = c => typeof c === 'string' && ((c.length < 2000 && /^https:\/\/[^\s"'<>]+$/.test(c)) || (c.length < 400000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(c)));
   const slim = t => ({ id: String(t.id), title: String(t.title || ''), artists: (t.artists || []).map(a => ({ name: a.name, id: a.id || null })), album: t.album || null, albumId: t.albumId || null, duration: t.duration ?? null, explicit: !!t.explicit, art: t.art || null, kind: t.kind || 'official', source: t.source || 'ytmusic' });
   const playlistById = id => D.playlists.find(p => p.id === +id);
+  // Your music taste (core/discover.js): plays you listened to (30 s, or half a short song), likes and playlists, fading
+  // with time (60-day half-life; this sitting's plays 45 min); quick skips count against an artist, loops count once a day.
+  // Rebuilt when the library changes, at most once a minute otherwise.
+  let tasteMemo = null;
+  function musicTaste() {
+    const k = `${D.history.length}|${D.likes.length}|${D.playlists.reduce((n, p) => n + p.tracks.length, 0)}|${Math.floor(Date.now() / 60e3)}`;
+    if (!tasteMemo || tasteMemo.k !== k) {
+      const p = Discover.profile({ history: D.history, likes: D.likes, playlists: D.playlists });
+      const names = [...p.names.values()], titles = [...D.likes.map(l => l.t.title), ...D.history.slice(-600).map(h => h.t.title), ...D.playlists.flatMap(x => x.tracks.map(t => t.title))];
+      const artistTaste = new Map([...p.long].map(([key, v]) => [Search.fold(p.names.get(key) || ''), v]));
+      tasteMemo = { k, p, artistTaste, vocabulary: Search.vocabularyOf([...names, ...titles]) };
+    }
+    return tasteMemo;
+  }
   function tasteArtists(n = 8) {
-    const by = new Map();
-    const add = (t, w) => { const a = (t.artists || [])[0]; if (!a || !a.name) return; const k = a.id || a.name, e = by.get(k) || { id: a.id || null, name: a.name, weight: 0, track: t }; e.weight += w; by.set(k, e); };
-    D.history.slice(-800).reverse().forEach(h => add(h.t, 1));
-    D.likes.forEach(l => add(l.t, 3));
-    return [...by.values()].sort((x, y) => y.weight - x.weight).slice(0, n);
+    const rep = new Map();   // each artist's most recent song of yours (its cover and radio seed)
+    for (const t of [...D.history.slice(-3000).reverse().map(h => h.t), ...D.likes.map(l => l.t)]) { const k = Discover.artistKey(t); if (k && !rep.has(k)) rep.set(k, t); }
+    return Discover.topArtists(musicTaste().p, n * 2).filter(a => rep.has(a.key)).slice(0, n)
+      .map(a => { const t = rep.get(a.key), ar = t.artists[0]; return { id: ar.id || null, name: ar.name, weight: a.weight, track: t }; });
+  }
+  // What search ranking knows about you: likes, plays, playlists, artists you like, and your picks/"not this version"s.
+  function searchCtx() {
+    const m = musicTaste();
+    return { liked: new Set(D.likes.map(l => l.t.id)), plays: m.p.plays, inPlaylists: new Set(D.playlists.flatMap(x => x.tracks.map(t => t.id))),
+      artistTaste: m.artistTaste, picks: D.searchFx.picks, wrong: D.searchFx.wrong };
+  }
+  // Search answers are reused for 5 minutes (typing back and forth, going back to results); your ranking is applied fresh.
+  const provider = {
+    songs: q => remember(`ss:${Search.fold(q)}`, 5 * 60e3, () => yt.songs(q)),
+    all: q => remember(`sa:${Search.fold(q)}`, 5 * 60e3, () => yt.searchAll(q)),
+    suggest: q => remember(`sug:${String(q).toLowerCase()}`, 10 * 60e3, () => yt.suggest(String(q).slice(0, 100))),
+  };
+  // A pick or a "not this version" for a query (bounded to the last 300 queries).
+  function searchFeedback(kind, q, id, on = true) {
+    const key = Search.plan(q).key, box = D.searchFx[kind];
+    if (!key || !id) return;
+    const entry = { ...(box[key] || {}) };
+    if (on) entry[String(id)] = Date.now(); else delete entry[String(id)];
+    if (Object.keys(entry).length) box[key] = entry; else delete box[key];
+    const keys = Object.keys(box);
+    if (keys.length > 300) keys.sort((a, b) => Math.max(...Object.values(box[a])) - Math.max(...Object.values(box[b]))).slice(0, keys.length - 300).forEach(k => delete box[k]);
+    save();
   }
   function recent(n = 20) {
     const seen = new Set(), out = [];
@@ -188,8 +224,12 @@
   // Videos app) the old order stays.
   const T = window.OrbitTaste;
   const taste = () => D.taste || (D.taste = T.newProfile());
+  // You › Learn from watching (off = the research's "temporary mode"): nothing you do changes the profile; dislikes and
+  // "not interested" still apply. Each refresh (pull, coming back, clearing) changes the "something new" pick once.
+  const learning = () => !!T && D.vLearn !== false;
+  let reshuffle = 0;
   const tasteCtx = (anchor, subs = []) => ({
-    now: Date.now(), profile: taste(), anchor, seed: Math.floor(Date.now() / (20 * 60e3)),   // "something new" pick: same for 20 min
+    now: Date.now(), profile: taste(), anchor, seed: Math.floor(Date.now() / (20 * 60e3)) + reshuffle,   // "something new" pick: same for 20 min
     subs: new Set([...D.subs, ...(signedHome?.value?.subs || []), ...subs].map(s => s && s.id).filter(Boolean)),
     finished: new Map(D.watched.filter(finished).map(w => [w.v.id, w.at])),
   });
@@ -269,7 +309,9 @@
     const { home: cfg, shelfTitles: titles = {} } = await configP;
     const taste = tasteArtists(cfg.tasteArtists), names = taste.map(t => t.name), now = new Date();
     const minYear = now.getMonth() < 2 ? now.getFullYear() - 1 : now.getFullYear();
-    const seed = recent(1)[0];
+    // "Because you played": the last song you actually listened to (not one you skipped past)
+    const lastHeard = [...D.history].reverse().find(h => h.listened == null || h.listened >= 30e3);
+    const seed = lastHeard ? lastHeard.t : recent(1)[0];
     const quiet = p => p.catch(() => null);
     const [world, news, newFrom, mixes, because] = await Promise.all([
       quiet(yt.world(cfg.chartCountry, cfg.trendingChart)),
@@ -284,8 +326,12 @@
     ]);
     if (!world && !(news && news.ok) && !mixes.some(Boolean) && !newFrom.some(Boolean) && !because) throw new Error("You're offline, so there's nothing new to show yet.");
     const shelves = [], add = (id, kind, items, extra = {}) => { if (items && items.length) shelves.push({ id, kind, title: titles[id] || id, items, ...extra }); };
+    const prof = musicTaste().p, justHeard = new Set(D.history.filter(h => Date.now() - h.at < 3 * 3600e3).map(h => h.t.id));
     add('mixes', 'mixes', mixes.filter(Boolean).map(({ a, r }) => ({ id: `mix:${a.id || a.name}`, title: `${a.name} mix`, subtitle: 'Made for you', art: a.track.art,
-      tracks: uniqueBy([a.track, ...r.filter(t => t.id !== a.track.id)], t => t.id).slice(0, 25) })).filter(m => m.tracks.length > 1));
+      tracks: [a.track, ...Discover.rank(r, prof, { seed: a.track, perArtist: 6, n: 24 })] })).filter(m => m.tracks.length > 1));
+    // New to you: artists you've never played, from the mixes' and "because" candidates, one song each
+    const pool = [...mixes.filter(Boolean).flatMap(({ r }) => r), ...(because ? because.r : [])];
+    add('discover', 'tracks', Discover.rank(pool, prof, { discovery: true, perArtist: 1, n: 14, exclude: justHeard }), { title: titles.discover || 'New to you' });
     const fresh = newFrom.filter(Boolean).flatMap(({ a, r }) => r.albums.filter(x => x.id && +x.year >= minYear).map(x => ({ id: x.id, title: x.title, subtitle: `${a.name} · ${x.year}`, art: x.art, weight: a.weight, year: +x.year })));
     add('newFromArtists', 'albums', uniqueBy(fresh.sort((x, y) => y.year - x.year || y.weight - x.weight), x => x.id).slice(0, cfg.newFromArtistsMax));
     if (news) add('newsMine', 'news', news.mine.map(i => ({ ...i, subtitle: `About ${i.matched.slice(0, 2).join(', ')}` })));
@@ -293,12 +339,12 @@
       add('trending', 'tracks', world.trending.slice(0, cfg.trendingMax), { title: (titles.trending || 'Trending in {country}').replace('{country}', cfg.chartCountryName || cfg.chartCountry) });
       add('charts', 'playlists', world.charts);
     }
-    if (because) add('because', 'tracks', uniqueBy(because.r.filter(t => t.id !== because.seed.id), t => t.id).slice(0, 14), { title: `Because you played ${because.seed.title}` });
+    if (because) add('because', 'tracks', Discover.rank(because.r, prof, { seed: because.seed, exclude: justHeard, perArtist: 2, n: 14 }), { title: `Because you played ${because.seed.title}` });
     if (news) add('news', 'news', news.all);
     // A source that failed this time keeps its shelf from the last good feed instead of vanishing.
     const prev = (cacheGet('homeFeed') || {}).data;
     if (prev) for (const old of prev.shelves) if (!shelves.some(s => s.id === old.id)) shelves.push({ ...old, stale: true });
-    const order = ['mixes', 'newFromArtists', 'newsMine', 'trending', 'charts', 'because', 'news'];
+    const order = ['mixes', 'discover', 'newFromArtists', 'newsMine', 'trending', 'charts', 'because', 'news'];
     shelves.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
     const feed = { generatedAt: Date.now(), taste: names, shelves };
     cacheSet('homeFeed', feed);
@@ -306,25 +352,43 @@
   }
 
   // ---- the calls (main/api.js names)
-  const SHORT = /^[^\s]{2,8}$/;
   const calls = {
-    async searchSmart(s, kind) {
+    // Search (core/search.js): the typed query, a short word's top completion, or ONE correction when the results are
+    // weak (your own artist/song words first, then YouTube's suggestion), ranked with exact matches protected and your
+    // likes, plays and picks breaking ties. typing: the last word is still being written (no correction lane).
+    async searchSmart(s, kind, typing, exact) {
       s = String(s).slice(0, 200);
-      if (kind === 'songs') return { top: null, artists: [], albums: [], ...arrangeSearch(s, await yt.songs(s), null) };
-      if (kind === 'artists' || kind === 'albums') return { songs: [], artist: null, ...(await yt.searchAll(s, kind)) };
-      // A short, half-typed word ("kan") means what most people mean by it ("kanye west"): the most popular completion.
-      let text = s;
-      if (SHORT.test(s.trim())) {
-        const sug = await yt.suggest(s.trim()).catch(() => []), low = s.trim().toLowerCase();
-        text = sug.find(x => x.toLowerCase().startsWith(low) && x.toLowerCase() !== low) || s;
-      }
-      const [songs, all] = await Promise.all([yt.songs(text), yt.searchAll(text).catch(() => ({ top: null, artists: [], albums: [] }))]);
-      return { ...all, ...arrangeSearch(text, songs, all.top), showing: text === s ? null : text };
+      const ctx = searchCtx();
+      if (kind === 'songs') return { top: null, artists: [], albums: [], artist: null, songs: Search.arrange(s, await provider.songs(s), null, { ...ctx, typing: !!typing }).songs };
+      if (kind === 'artists' || kind === 'albums') return { songs: [], artist: null, ...(await remember(`sk:${kind}:${Search.fold(s)}`, 5 * 60e3, () => yt.searchAll(s, kind))) };
+      const r = await Search.smartSearch(s, provider, { ctx, vocabulary: musicTaste().vocabulary, typing: !!typing, exact: !!exact });
+      return { songs: r.songs, artist: r.artist, artists: r.artists, albums: r.albums, showing: r.showing };
     },
-    suggest: q => remember(`sug:${String(q).toLowerCase()}`, 10 * 60e3, () => yt.suggest(String(q).slice(0, 100))),   // as-you-type
+    // Instant results from your own library (likes, playlists, plays) while the network answer is on its way.
+    searchLocal(q) {
+      const pl = Search.plan(String(q).slice(0, 200), true);
+      if (!pl.words.length) return [];
+      const heads = pl.words.map(w => w.slice(0, 3));
+      const pool = uniqueBy([...D.likes.map(l => l.t), ...D.playlists.flatMap(x => x.tracks), ...D.history.slice(-2000).reverse().map(h => h.t)], t => t.id)
+        .filter(t => { const f = Search.fold(`${t.title} ${(t.artists || []).map(a => a.name).join(' ')}`); return heads.some(h => f.includes(h)); });
+      return Search.rankSongs(pl, pool, { ...searchCtx(), typing: true }).filter(t => t._rank.grade >= 2).slice(0, 4);
+    },
+    // You played this from the results for that query: it ranks first among equals next time (fades over 30 days).
+    searchPicked(q, id) { searchFeedback('picks', q, id); searchFeedback('wrong', q, id, false); return null; },
+    // "Not this version" (Undo: on = false): ranks lower for this query only.
+    searchWrong(q, id, on = true) { searchFeedback('wrong', q, id, on !== false); if (on !== false) searchFeedback('picks', q, id, false); return null; },
+    suggest: q => provider.suggest(q),   // as-you-type
     artist: id => remember(`artist:${id}`, 30 * 60e3, () => yt.artist(String(id))),
     album: id => remember(`album:${id}`, 60 * 60e3, () => yt.album(String(id))),
-    radio: id => remember(`radio:${id}`, 10 * 60e3, () => yt.radio(String(id))),
+    radio: id => remember(`radio:${id}`, 10 * 60e3, () => yt.radio(String(id))).then(list => {
+      const seed = list.find(t => t.id === id) || null, now = Date.now();
+      const exclude = new Set(D.history.filter(h => now - h.at < 3 * 3600e3).map(h => h.t.id));
+      exclude.delete(id);
+      const opts = { seed, exclude, recentWorks: new Set(D.history.slice(-25).map(h => Discover.workKey(h.t))), perArtist: 3 };
+      let ranked = Discover.rank(list, musicTaste().p, opts);
+      if (ranked.length < 8) ranked = Discover.rank(list, musicTaste().p, { ...opts, perArtist: 50 });   // too few: relax variety, never eligibility
+      return seed ? [seed, ...ranked] : ranked;
+    }),
     playlistTracks: id => remember(`pl:${id}`, 30 * 60e3, () => yt.playlist(String(id))),
     lyrics: t => lyrics.forTrack(slim(t)),
 
@@ -420,7 +484,7 @@
     async vRate(id, rating) { if (!await account()) throw new Error('Sign in to YouTube to like videos.'); await signed('rate', String(id), { rating }); memo.delete(`vwatch:${id}`);
       if (T) {
         const v = (watchedOf(String(id)) || {}).v || { id: String(id) };
-        if (rating === 'like') T.observe(taste(), { kind: 'like', video: v, at: Date.now() });
+        if (rating === 'like' && learning()) T.observe(taste(), { kind: 'like', video: v, at: Date.now() });
         T.dislike(taste(), String(id), rating === 'dislike'); save();
       }
       return rating;
@@ -511,6 +575,11 @@
     async vPlay(v, how = {}) {
       v = vslim(v);
       if (T) {
+        // the video before it, left within 10 s of real playing (it did play: a failed load or a stall has no progress)
+        const before = [...playing.values()].pop();
+        if (learning() && before && before.video.id !== v.id && before.kind === 'play' && !before.done && before.last != null && before.sec >= 1 && before.sec < 10) {
+          T.quit(taste(), before.video, Date.now()); save();
+        }
         playing.delete(v.id); playing.set(v.id, { video: v, kind: how.auto ? 'auto' : how.short ? 'short' : 'play', last: null, sec: 0, done: false });
         if (playing.size > 40) playing.delete(playing.keys().next().value);
       }
@@ -525,7 +594,7 @@
     vPrefetch(ids) { (ids || []).slice(0, 4).forEach((id, i) => setTimeout(() => videoStream(String(id)).catch(() => {}), i * 300)); return null; },
     vProgress(id, pos, dur) {
       const w = watchedOf(String(id)); if (w) { w.pos = Math.max(0, +pos || 0); if (+dur > 0) w.dur = +dur; save(); }
-      const p = T && playing.get(String(id));
+      const p = learning() && playing.get(String(id));
       if (!p || p.done) return;
       const at = +pos || 0, step = p.last == null ? 0 : at - p.last, d = +dur || 0;
       if (step > 0 && step <= 12) p.sec += step;   // reports come every ~5 s: a bigger jump is a seek
@@ -563,7 +632,7 @@
     vAccount: account,
     vSignedPage: async id => { if (!await account()) throw new Error('Sign in to YouTube first.'); return signedPage(String(id)); },
     vSearches: () => D.vsearches.slice(0, 10),
-    addVSearch(q) { q = String(q).trim().slice(0, 200); if (!q) return; D.vsearches = [q, ...D.vsearches.filter(x => x !== q)].slice(0, 30); if (T) T.observe(taste(), { kind: 'search', q, at: Date.now() }); save(); },
+    addVSearch(q) { q = String(q).trim().slice(0, 200); if (!q) return; D.vsearches = [q, ...D.vsearches.filter(x => x !== q)].slice(0, 30); if (learning()) T.observe(taste(), { kind: 'search', q, at: Date.now() }); save(); },
     removeVSearch(q) { D.vsearches = D.vsearches.filter(x => x !== q); save(); },
     // Original titles: YouTube translates titles into the app's language; its oEmbed answer is always the creator's own
     // title. Looked up once per video (kept on the phone, bounded), 6 at a time. Returns { id: title }.
@@ -588,9 +657,10 @@
       const j = await r.json(), num = x => (Number.isFinite(+x) && x !== null ? +x : null);
       return { likes: num(j.likes), dislikes: num(j.dislikes) };
     }),
-    vSettings: () => ({ autoplay: D.vAutoplay !== false, icon: D.vIcon || 'AppIcon', hideShorts: !!D.vHideShorts }),
+    vSettings: () => ({ learn: D.vLearn !== false, autoplay: D.vAutoplay !== false, icon: D.vIcon || 'AppIcon', hideShorts: !!D.vHideShorts }),
     setVHideShorts(on) { D.vHideShorts = !!on; save(); return D.vHideShorts; },
     setVIcon(name) { if (/^[A-Za-z]{2,20}$/.test(name || '')) { D.vIcon = name; save(); } return D.vIcon; },
+    setVLearn(on) { D.vLearn = !!on; save(); return D.vLearn; },
     setVAutoplay(on) { D.vAutoplay = !!on; save(); return D.vAutoplay; },
     async vHomeMore(token) {
       const epoch = recommendationEpoch;
@@ -604,7 +674,7 @@
       if (epoch !== recommendationEpoch || !/^[\w-]{11}$/.test(id)) return;
       homeImpressions.delete(id);
       homeImpressions.set(id, Date.now());
-      if (T) { T.sawCard(taste(), id, Date.now()); save(); }
+      if (learning()) { T.sawCard(taste(), id, Date.now()); save(); }
       if (homeImpressions.size > 800) homeImpressions.delete(homeImpressions.keys().next().value);
     },
     vRecommendationEpoch: () => recommendationEpoch,
@@ -616,6 +686,7 @@
     },
     vUndoNotInterested(id, channelId) { const n = nope(); n.videos = n.videos.filter(x => x !== id); if (channelId) n.channels = n.channels.filter(x => x !== channelId); save(); return true; },
     async vHomeRefresh(force) {
+      if (force) reshuffle++;
       const epoch = recommendationEpoch;
       if (await account() && epoch === recommendationEpoch) {
         if (!force && signedHome && Date.now() - signedHome.at < 2 * 60e3) return homeOut(signedHome.value);

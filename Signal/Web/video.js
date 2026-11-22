@@ -1383,8 +1383,10 @@ function VPlaylistScreen(id) {
 function VHistoryScreen(body, setTitle) {
   setTitle('History');
   const draw = () => load(body, async () => {
-    const [list, acct] = await Promise.all([call('vHistory'), call('vAccount')]);
-    body.innerHTML = `<div class="head"><h1 class="big">History</h1>${list.length && !acct ? `<button class="btn" data-vclear>Clear</button>` : ''}</div>
+    const [list, acct, S] = await Promise.all([call('vHistory'), call('vAccount'), call('vSettings').catch(() => ({}))]);
+    // Pause: what you watch from now on doesn't change your suggestions (history and resume points still kept)
+    const learnLabel = on => (on ? 'Pause learning' : 'Resume learning');
+    body.innerHTML = `<div class="head"><h1 class="big">History</h1><span class="head-btns"><button class="btn" data-vlearn aria-pressed="${S.learn === false}">${learnLabel(S.learn !== false)}</button>${list.length && !acct ? `<button class="btn" data-vclear>Clear</button>` : ''}</span></div>
       ${list.length ? `<form class="searchbox vh-search" autocomplete="off">${icon('search')}<input type="search" placeholder="Search watch history" autocorrect="off" spellcheck="false"></form>
       <div class="chips vh-kinds">${['All', 'Videos', 'Shorts'].map((k, i) => `<button class="chip ${i ? '' : 'on'}" data-vhkind="${k}">${k}</button>`).join('')}</div>` : ''}
       <div class="vh-list">${list.length ? '' : '<p class="hint">Videos you watch show up here, and pick up where you left off.</p>'}</div>`;
@@ -1403,6 +1405,13 @@ function VHistoryScreen(body, setTitle) {
       $('.vh-search', body).onsubmit = e => { e.preventDefault(); $('input', e.target).blur(); };
       body.querySelectorAll('[data-vhkind]').forEach(b => { b.onclick = () => { kind = b.dataset.vhkind; body.querySelectorAll('[data-vhkind]').forEach(x => x.classList.toggle('on', x === b)); drawList(); }; });
     }
+    $('[data-vlearn]', body).onclick = async e => {
+      const btn = e.currentTarget, on = btn.getAttribute('aria-pressed') === 'true';   // pressed = paused; clicking resumes
+      buzz();
+      try { await call('setVLearn', on); } catch (err) { return toast(err.message); }
+      btn.setAttribute('aria-pressed', String(!on)); btn.textContent = learnLabel(on);
+      toast(on ? 'Signal learns from what you watch again' : "Paused: what you watch now won't change your suggestions");
+    };
     const b = $('[data-vclear]', body);
     if (b) b.onclick = async () => { if (await confirmBox('Clear watch history?', 'Resume points and For you suggestions start over.', 'Clear')) { await call('vClearHistory'); draw(); call('vHomeRefresh', true).catch(() => {}); } };
   });

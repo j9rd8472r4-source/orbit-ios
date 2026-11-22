@@ -1056,3 +1056,8 @@ img.pl-art { object-fit: cover; }
 .cover-pick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 12px 18px; }
 .cover-pick button { aspect-ratio: 1; overflow: hidden; clip-path: var(--cut-s); background: var(--panel-2); }
 .cover-pick img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+/* search: "Showing results for …" and the way back to what was typed */
+.fixq { margin: 4px 16px 10px; }
+.fixq b { color: var(--text); }
+.fixq button { color: var(--accent); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
