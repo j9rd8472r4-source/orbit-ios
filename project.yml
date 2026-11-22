@@ -21,6 +21,8 @@ targets:
         buildPhase: resources
     settings:
       base:
+        MARKETING_VERSION: "0.6.0"
+        CURRENT_PROJECT_VERSION: "6"
         PRODUCT_BUNDLE_IDENTIFIER: app.orbit.test
         TARGETED_DEVICE_FAMILY: "1"          # iPhone only
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -31,6 +33,8 @@ targets:
       path: Config/Info.plist                 # generated; kept outside Orbit/ so it isn't bundled twice
       properties:
         CFBundleDisplayName: Orbit
+        CFBundleShortVersionString: "0.6.0"
+        CFBundleVersion: "6"
         UIBackgroundModes: [audio]            # keep playing with the screen locked
         NSSupportsLiveActivities: true        # the Lock Screen / Dynamic Island activity (Orbit/LiveActivity.swift); Orbit only
         UILaunchScreen: {}
@@ -122,6 +126,8 @@ targets:
       - Shared
     settings:
       base:
+        MARKETING_VERSION: "0.6.0"
+        CURRENT_PROJECT_VERSION: "6"
         PRODUCT_BUNDLE_IDENTIFIER: app.orbit.test.widget
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_ENTITLEMENTS: Entitlements/OrbitWidget.entitlements
@@ -129,5 +135,7 @@ targets:
       path: Config/Widget-Info.plist
       properties:
         CFBundleDisplayName: Orbit
+        CFBundleShortVersionString: "0.6.0"
+        CFBundleVersion: "6"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension

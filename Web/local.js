@@ -240,7 +240,9 @@
     const { home: cfg, shelfTitles: titles = {} } = await configP;
     const taste = tasteArtists(cfg.tasteArtists), names = taste.map(t => t.name), now = new Date();
     const minYear = now.getMonth() < 2 ? now.getFullYear() - 1 : now.getFullYear();
-    const seed = recent(1)[0];
+    const seed = D.history.slice(-30).reverse().find(play => play.listened == null || play.listened >= 20000)?.t
+      || recent(1)[0];
+    const heard = new Set(recent(60).map(track => track.id));
     const quiet = p => p.catch(() => null);
     const [world, news, newFrom, mixes, because] = await Promise.all([
       quiet(yt.world(cfg.chartCountry, cfg.trendingChart)),
@@ -250,8 +252,8 @@
           return { all: items, mine: matchArtists(items, names).slice(0, 8), ok: lists.some(l => l.length) };
         })),
       Promise.all(taste.filter(a => a.id && /^UC/.test(a.id)).slice(0, 6).map(a => quiet(yt.artist(a.id).then(r => ({ a, r }))))),
-      Promise.all(taste.slice(0, cfg.mixes).map(a => quiet(yt.radio(a.track.id).then(r => ({ a, r }))))),
-      seed ? quiet(yt.radio(seed.id).then(r => ({ seed, r }))) : null,
+      Promise.all(taste.slice(0, cfg.mixes).map(a => quiet(calls.radio(a.track.id).then(r => ({ a, r }))))),
+      seed ? quiet(calls.radio(seed.id).then(r => ({ seed, r }))) : null,
     ]);
     if (!world && !(news && news.ok) && !mixes.some(Boolean) && !newFrom.some(Boolean) && !because) throw new Error("You're offline, so there's nothing new to show yet.");
     const shelves = [], add = (id, kind, items, extra = {}) => { if (items && items.length) shelves.push({ id, kind, title: titles[id] || id, items, ...extra }); };
@@ -264,7 +266,9 @@
       add('trending', 'tracks', world.trending.slice(0, cfg.trendingMax), { title: (titles.trending || 'Trending in {country}').replace('{country}', cfg.chartCountryName || cfg.chartCountry) });
       add('charts', 'playlists', world.charts);
     }
-    if (because) add('because', 'tracks', uniqueBy(because.r.filter(t => t.id !== because.seed.id), t => t.id).slice(0, 14), { title: `Because you played ${because.seed.title}` });
+    if (because) add('because', 'tracks', (discovery
+      ? discovery.discover(because.r.filter(t => t.id !== because.seed.id), heard, 14)
+      : uniqueBy(because.r.filter(t => t.id !== because.seed.id), t => t.id).slice(0, 14)), { title: `Because you played ${because.seed.title}` });
     if (news) add('news', 'news', news.all);
     // A source that failed this time keeps its shelf from the last good feed instead of vanishing.
     const prev = (cacheGet('homeFeed') || {}).data;
@@ -277,22 +281,88 @@
   }
 
   // ---- the calls (main/api.js names)
-  const SHORT = /^[^\s]{2,8}$/;
+  const discovery = window.OrbitDiscovery;
+  const localSearchTracks = () => discovery.distinct([
+    ...D.likes.slice(0, 80).map(row => row.t),
+    ...recent(100),
+    ...D.playlists.slice(0, 12).flatMap(list => list.tracks.slice(0, 12)),
+  ]).slice(0, 220);
+  const providerSuggestions = q => remember('sug:' + q, 10 * 60e3, () => yt.suggest(q.slice(0, 100)));
+  const trackFeedback = () => (Array.isArray(D.recordingFeedback) ? D.recordingFeedback : [])
+    .filter(row => row && Date.now() - row.at < 90 * 86400e3);
+  const bounded = async (promise, ms, fallback) => {
+    let timer;
+    try {
+      return await Promise.race([promise.catch(() => fallback), new Promise(resolve => { timer = setTimeout(() => resolve(fallback), ms); })]);
+    } finally { clearTimeout(timer); }
+  };
+  const empty = () => ({ top: null, artists: [], albums: [], songs: [] });
+  function searchCatalogue(s, kind) {
+    return remember('music-search:' + kind + ':' + s, 2 * 60e3, async () => {
+      if (kind === 'artists' || kind === 'albums') return { songs: [], ...(await yt.searchAll(s, kind)) };
+      const [songs, all] = await Promise.allSettled([yt.songs(s), kind === 'songs' ? empty() : yt.searchAll(s)]);
+      if (songs.status === 'rejected' && (kind === 'songs' || all.status === 'rejected')) throw songs.reason;
+      return { ...(all.value || empty()), songs: songs.value || [] };
+    });
+  }
   const calls = {
-    async searchSmart(s, kind) {
-      s = String(s).slice(0, 200);
-      if (kind === 'songs') return { top: null, artists: [], albums: [], ...arrangeSearch(s, await yt.songs(s), null) };
-      if (kind === 'artists' || kind === 'albums') return { songs: [], artist: null, ...(await yt.searchAll(s, kind)) };
-      // A short, half-typed word ("kan") means what most people mean by it ("kanye west"): the most popular completion.
-      let text = s;
-      if (SHORT.test(s.trim())) {
-        const sug = await yt.suggest(s.trim()).catch(() => []), low = s.trim().toLowerCase();
-        text = sug.find(x => x.toLowerCase().startsWith(low) && x.toLowerCase() !== low) || s;
+    async searchSmart(s, kind = 'all', live = false) {
+      s = String(s).trim().slice(0, 200);
+      if (!discovery) {
+        const [songs, all] = await Promise.all([kind === 'all' || kind === 'songs' ? yt.songs(s) : [], kind === 'songs' ? empty() : yt.searchAll(s, kind)]);
+        return { ...all, ...arrangeSearch(s, songs, all.top) };
       }
-      const [songs, all] = await Promise.all([yt.songs(text), yt.searchAll(text).catch(() => ({ top: null, artists: [], albums: [] }))]);
-      return { ...all, ...arrangeSearch(text, songs, all.top), showing: text === s ? null : text };
+      const q = discovery.key(s);
+      if (!q) return empty();
+      const local = kind === 'all' || kind === 'songs' ? localSearchTracks() : [];
+      const saved = new Set(D.likes.map(row => row.t.id));
+      const rejected = new Set(trackFeedback().filter(row => row.q === q).map(row => row.id));
+      const matchedLocal = local.filter(track => discovery.match(q, track) >= 2);
+      let original;
+      try { original = await searchCatalogue(s, kind); }
+      catch (error) { if (!matchedLocal.length) throw error; original = empty(); }
+      const exactArtist = original.top?.type === 'artist' && discovery.key(original.top.name) === q;
+      const exactEntity = [...original.artists, ...original.albums].some(item => discovery.key(item.name || item.title) === q);
+      const originalSongs = discovery.distinct([
+        ...original.songs,
+        ...(original.top?.song ? [original.top.song] : []),
+        ...matchedLocal,
+      ]);
+      let correction = null, extra = empty();
+      if (!live && !exactArtist && !exactEntity && !originalSongs.some(track => discovery.match(q, track) >= 3)) {
+        const suggested = discovery.correction(s, await bounded(providerSuggestions(s), 500, []));
+        if (suggested) {
+          extra = await bounded(searchCatalogue(suggested, kind), 1300, empty());
+          if (extra.songs.length || extra.artists.length || extra.albums.length || extra.top) correction = suggested;
+        }
+      }
+      const songs = discovery.rank(q, [
+        ...originalSongs,
+        ...extra.songs,
+        ...(extra.top?.song ? [extra.top.song] : []),
+      ], saved, rejected).map(track => ({ ...track, recordingFeedback: rejected.has(track.id) }));
+      const artist = exactArtist ? original.top : null;
+      return {
+        songs, artist, correction,
+        artists: discovery.distinct([...original.artists, ...extra.artists]),
+        albums: discovery.distinct([...original.albums, ...extra.albums]),
+      };
     },
-    suggest: q => remember(`sug:${String(q).toLowerCase()}`, 10 * 60e3, () => yt.suggest(String(q).slice(0, 100))),   // as-you-type
+    async suggest(q) {
+      const text = String(q).trim().slice(0, 100);
+      const provider = await bounded(providerSuggestions(text), 700, []);
+      return discovery ? discovery.suggestions(text, localSearchTracks(), provider) : provider;
+    },
+    toggleRecordingFeedback(q, id) {
+      const query = discovery?.key(String(q).slice(0, 200));
+      if (!query || !/^[A-Za-z0-9_-]{11}$/.test(id)) return false;
+      const previous = trackFeedback();
+      const had = previous.some(row => row.q === query && row.id === id);
+      D.recordingFeedback = previous.filter(row => row.q !== query || row.id !== id).slice(-199);
+      if (!had) D.recordingFeedback.push({ q: query, id, at: Date.now() });
+      save();
+      return !had;
+    },
     artist: id => remember(`artist:${id}`, 30 * 60e3, () => yt.artist(String(id))),
     album: id => remember(`album:${id}`, 60 * 60e3, () => yt.album(String(id))),
     radio: id => remember(`radio:${id}`, 10 * 60e3, () => yt.radio(String(id))),

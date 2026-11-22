@@ -2,6 +2,13 @@
 
 A standalone music app: it works anywhere, with no PC. It searches and streams YouTube Music itself (AAC, played natively), and keeps your likes, playlists, plays and stats on the phone. **Linking Orbit on your PC is optional**: it syncs likes, playlists and plays both ways, and a song YouTube won't give the phone directly streams through the PC instead.
 
+## Orbit 0.6.0
+
+- Music search preserves exact title and artist matches, tolerates common typing errors, and can retry a close catalogue suggestion after you submit.
+- Search can use saved and recently played tracks. The song menu lets you move a wrong recording down for that search and undo the feedback. Feedback is stored on this phone and expires after 90 days.
+- The Because you played shelf favors unheard tracks and spreads early picks across artists.
+- Lyric fragments can be entered in the main search. Coverage depends on the existing catalogue. A dedicated lyrics-search provider is not configured.
+
 ## How it's built
 
 - **Native (this repo):** a full-screen web view, audio through AVPlayer (background audio, lock screen and headphone controls, now-playing artwork), the library file (`Library.json` in the app's storage), and the network relay the page uses (`orbit://app/net`: requests made natively, so the browser's cross-site rules don't apply).

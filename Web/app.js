@@ -450,37 +450,43 @@ function SearchScreen(body) {
   };
   // live: while typing (results update in place, not saved as a recent search). Enter or a tap: a real search.
   const run = async (q, live = false) => {
+    if (!live) clearTimeout(typing);
     q = q.trim(); if (!q) return;
     const my = ++seq;
     if (!live || !out.querySelector('.trow, .top-artist')) out.innerHTML = spinner;
     if (!live) sugg.innerHTML = '';
     try {
-      const r = await call('searchSmart', q, cat);
+      const r = await call('searchSmart', q, cat, live);
       if (my !== seq || input.value.trim() !== q) return;   // a newer search has started
       if (!live) call('addSearch', q).catch(() => {});
       const artists = (r.artists || []).filter(a => a.id && (!r.artist || a.id !== r.artist.id));
       const ql = q.toLowerCase(), mine = (cat === 'all' ? playlists : []).filter(p => p.name.toLowerCase().includes(ql)).slice(0, 4);
       out.innerHTML = `${mine.length ? `<h2 class="sh">Your playlists</h2><div class="lib-list">${mine.map(p => { const h = plArt(p); return `<button class="lib" data-go="playlist" data-arg="${p.id}"><span class="lib-art ${h ? 'pl' : 'glyph'}">${h || icon('queue')}</span><span class="lib-t"><b>${esc(p.name)}</b><small>Playlist · ${plural(p.count, 'song')}</small></span></button>`; }).join('')}</div>` : ''}
         ${r.artist && r.artist.id ? `<button class="top-artist ambient" ${ambient(r.artist.art)} data-go="artist" data-arg="${esc(r.artist.id)}">${img(r.artist.art, 'round')}<span><small>Top result · artist</small><b>${esc(r.artist.name)}</b><em>Open profile ›</em></span></button>` : ''}
-        ${(r.songs || []).length ? `<h2 class="sh">Songs</h2>${tlist(r.songs)}` : (cat === 'all' || cat === 'songs') ? '<p class="hint">No songs found.</p>' : ''}
+        ${r.correction ? `<p class="hint">Includes results for ${esc(r.correction)}</p>` : ''}
+        ${(r.songs || []).length ? `<h2 class="sh">Songs</h2>${tlist(r.songs, { searchQuery: q, redraw: () => { if (input.value.trim() === q) run(q); } })}` : (cat === 'all' || cat === 'songs') ? '<p class="hint">No songs found.</p>' : ''}
         ${cat === 'artists' ? (artists.length ? `<h2 class="sh">Artists</h2><div class="grid-cards">${artists.map(a => card(a.name, 'Artist', a.art, `data-go="artist" data-arg="${esc(a.id)}"`, true)).join('')}</div>` : '<p class="hint">No artists found.</p>') : shelf('Artists', artists.map(a => card(a.name, 'Artist', a.art, `data-go="artist" data-arg="${esc(a.id)}"`, true)).join(''))}
         ${cat === 'albums' ? ((r.albums || []).length ? `<h2 class="sh">Albums</h2><div class="grid-cards">${r.albums.map(a => card(a.title, [a.year, (a.artists || []).join(', ')].filter(Boolean).join(' · '), a.art, `data-go="album" data-arg="${esc(a.id)}"`)).join('')}</div>` : '<p class="hint">No albums found.</p>') : shelf('Albums', (r.albums || []).map(a => card(a.title, [a.year, (a.artists || []).join(', ')].filter(Boolean).join(' · '), a.art, `data-go="album" data-arg="${esc(a.id)}"`)).join(''))}`;
       markPlaying();
       warm((r.songs || []).slice(0, 6));   // the likeliest taps start sooner
-    } catch (e) { if (my === seq) { out.innerHTML = errBox(e.message); $('[data-retry]', out).onclick = () => run(q); } }
+    } catch (e) { if (my === seq && input.value.trim() === q) { out.innerHTML = errBox(e.message); $('[data-retry]', out).onclick = () => run(q); } }
   };
   // As you type: what people usually search for (YouTube Music's suggestions) and the results themselves, updating live.
   const suggest = async q => {
+    const pending = seq;
     const list = await call('suggest', q).catch(() => []);
-    if (input.value.trim() !== q) return;
+    if (pending !== seq || input.value.trim() !== q) return;
     sugg.innerHTML = list.filter(x => x.toLowerCase() !== q.toLowerCase()).slice(0, 5).map(x => `<button class="chip sg" data-q="${esc(x)}">${icon('search')}${esc(x)}</button>`).join('');
   };
   form.onsubmit = e => { e.preventDefault(); input.blur(); run(input.value); };
   input.oninput = () => {
     clearTimeout(typing);
     const q = input.value.trim();
-    if (!q) { seq++; sugg.innerHTML = ''; return showRecent(); }
-    typing = setTimeout(() => { suggest(q); if (q.length >= 2) run(q, true); }, 220);
+    seq++;
+    sugg.innerHTML = '';
+    if (!q) return showRecent();
+    if (q.length < 2) { out.innerHTML = ''; return; }
+    typing = setTimeout(() => { run(q, true); suggest(q); }, 220);
   };
   out.addEventListener('click', e => {
     const x = e.target.closest('[data-xq]');
@@ -711,12 +717,20 @@ function songMenu(ref) {
   const t = r.track, artist = (t.artists || []).find(a => a && a.id);
   const items = [['Play next', 'next'], ['Add to queue', 'queue'], [liked.has(t.id) ? 'Remove from Liked songs' : 'Like', 'like'],
     ...(playlists.length ? [['Add to playlist…', 'addto']] : []), ['Song radio', 'radio'],
+    ...(r.ctx.searchQuery ? [[t.recordingFeedback ? 'Undo recording feedback' : 'Wrong recording for this search', 'recordingFeedback']] : []),
     ...(artist ? [['Go to artist', 'artist']] : []), ...(t.albumId ? [['Go to album', 'album']] : []),
     ...(r.ctx.playlistId ? [...(r.i > 0 ? [['Move up', 'up']] : []), ...(r.i < r.tracks.length - 1 ? [['Move down', 'down']] : []), ['Remove from this playlist', 'remove', 'danger']] : [])];
   sheet(`<div class="sheet-head">${img(t.art)}<span><b>${esc(t.title)}</b><small>${esc(artistLine(t))}</small></span></div>`, items, async act => {
     if (act === 'next') { send('playNext', { track: t }); toast('Playing next'); }
     if (act === 'queue') { send('addToQueue', { track: t }); toast('Added to queue'); }
     if (act === 'like') toggleLike(t);
+    if (act === 'recordingFeedback') {
+      try {
+        const marked = await call('toggleRecordingFeedback', r.ctx.searchQuery, t.id);
+        toast(marked ? 'Recording moved down for this search' : 'Recording feedback removed');
+        r.ctx.redraw();
+      } catch (e) { toast(e.message); }
+    }
     if (act === 'radio') send('radio', { track: t });
     if (act === 'artist') go('artist', artist.id);
     if (act === 'album') go('album', t.albumId);
