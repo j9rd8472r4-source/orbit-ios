@@ -38,8 +38,18 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/Orbit.app Payload/
           zip -qry Orbit-0.6.0.ipa Payload
 
-      - uses: actions/upload-artifact@v4
+      - name: Verify packaged build
+        run: |
+          unzip -tq Orbit-0.6.0.ipa
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Payload/Orbit.app/Info.plist)" = "0.6.0"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' Payload/Orbit.app/Info.plist)" = "app.orbit.test"
+          for file in discovery local app; do
+            cmp "Web/$file.js" "Payload/Orbit.app/Web/$file.js"
+            node --check "Payload/Orbit.app/Web/$file.js"
+          done
+
+      - uses: actions/upload-artifact@v7
         with:
-          name: Orbit-0.6.0-ipa
           path: Orbit-0.6.0.ipa
+          archive: false
 
