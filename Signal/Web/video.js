@@ -65,10 +65,19 @@ const vrow = (v, ref) => `<div class="vrow" role="button" data-video="${ref}" da
 const vsmall = (v, ref) => `<button class="vsmall" data-video="${ref}" data-vid="${esc(v.id)}"><div class="vthumb">${img(videoArt(v))}${badge(v)}${bar(v)}</div><span class="ct">${vtitle(v)}</span><span class="cs">${esc(v.channel)}</span></button>`;
 // Draws a list and warms the first streams, so the likeliest taps start at once.
 const warmedPages = new Set();
+// The app's player loads a likely tap's stream list ahead (VideoPlayer.warmUp), so tapping it starts sooner. The stream
+// address comes from the page's cache (vPreview: not added to history); each video once.
+const warmedNative = new Set();
+function warmNative(id) {
+  if (!NATIVE || !window.VIDEO_ONLY || !id || warmedNative.has(id)) return;
+  warmedNative.add(id);
+  call('vPreview', id).then(r => { if (r && r.url) send('videoWarm', { url: r.url }); }).catch(() => warmedNative.delete(id));
+}
 function vlist(videos, kind = vcard, warmStreams = true) {
   if (!videos || !videos.length) return '';
   if (warmStreams) {
     call('vPrefetch', videos.slice(0, 4).map(v => v.id)).catch(() => {});
+    if (kind === vcard && videos[0]) setTimeout(() => warmNative(videos[0].id), 400);
     for (const v of videos.slice(0, 2)) if (!warmedPages.has(v.id)) { warmedPages.add(v.id); call('vWatch', v.id).catch(() => {}); }
   }
   const k = reg(videos);
@@ -1384,6 +1393,7 @@ async function startPreview(card) {
   // the taps and drags on the preview never reach the card (which would open the video), except a plain tap on the picture
   box.addEventListener('click', e => { if (e.target.closest('[data-vpvsound]')) return; if (e.target.closest('.vpv-seek') || Date.now() - dragEnded < 400) { e.stopPropagation(); e.preventDefault(); } }, true);
   const r = await call('vPreview', id).catch(() => null);
+  if (r && r.url && NATIVE) { warmedNative.add(id); send('videoWarm', { url: r.url }); }
   if (pv !== preview) return;
   if (!r || !preview.card.isConnected) {
     if (!r) pvWarm.set(id, { retryAt: Date.now() + 5000 });
@@ -1433,5 +1443,5 @@ document.addEventListener('click', e => {
 // A finger on a video: start fetching its stream now (it's probably about to be tapped).
 document.addEventListener('touchstart', e => {
   const el = e.target.closest && e.target.closest('[data-vid]');
-  if (el && !el.closest('.vshorts-view')) { call('vPrefetch', [el.dataset.vid]).catch(() => {}); call('vWatch', el.dataset.vid).catch(() => {}); }
+  if (el && !el.closest('.vshorts-view')) { call('vPrefetch', [el.dataset.vid]).catch(() => {}); call('vWatch', el.dataset.vid).catch(() => {}); warmNative(el.dataset.vid); }
 }, { passive: true });

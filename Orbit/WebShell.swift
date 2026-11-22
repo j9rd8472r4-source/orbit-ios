@@ -120,6 +120,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             let info = VideoPlayer.Info(id: id, title: v["title"] as? String ?? "", channel: v["channel"] as? String ?? "", art: (v["art"] as? String).flatMap { URL(string: $0) })
             video.autoplay = body["autoplay"] as? Bool ?? true
             video.play(info, url: url, start: (body["start"] as? NSNumber)?.doubleValue ?? 0, live: body["live"] as? Bool ?? false)
+        // A likely next tap's stream (Web/video.js): its stream list loads now so playing it starts sooner.
+        case "videoWarm":
+            if let s = body["url"] as? String, let url = URL(string: s), url.scheme == "https", url.host?.hasSuffix(".googlevideo.com") == true { video.warmUp(url) }
         // Where the video goes (Web/video.js): "watch" (top of its page), "mini" (the bar above the tabs) or "hidden",
         // with the page's rectangle for it in points.
         case "videoLayout":

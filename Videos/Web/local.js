@@ -71,7 +71,7 @@
     const hit = memo.get(key);
     if (hit && Date.now() - hit.at < ms) return hit.p;
     const p = fn(); memo.set(key, { p, at: Date.now() }); p.catch(() => { if (memo.get(key)?.p === p) memo.delete(key); });
-    if (memo.size > 120) memo.delete(memo.keys().next().value);
+    if (memo.size > 400) memo.delete(memo.keys().next().value);   // going back to a screen reuses its answers
     return p;
   };
   const signedHistory = () => remember('signal:history', 2 * 60e3, () => signedPage('FEhistory').then(page => page.videos));

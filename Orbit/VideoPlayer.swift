@@ -126,7 +126,13 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         view.showPreview(nil)
         view.setChapters(chaptersFor.id == info.id ? chaptersFor.list : [])
         view.setHeat(heatFor.id == info.id ? heatFor.heat : [], heatFor.id == info.id ? heatFor.marks : [])
-        let item = AVPlayerItem(url: url)
+        // Faster, sharper starts: a pre-warmed asset for this address if there is one (its stream list is already loaded),
+        // and YouTube's list with an HD entry first (it lists 240p first, and iOS starts on the first one). AirPlay gets the
+        // plain address (the TV fetches it itself). If the reordered list ever fails, it plays again from the plain one.
+        let plain = airPlayActive
+        currentURL = url; usedHDFirst = !plain
+        let asset = plain ? AVURLAsset(url: url) : (warmAssets.removeValue(forKey: url.absoluteString) ?? HDFirstLoader.shared.asset(for: url))
+        let item = AVPlayerItem(asset: asset)
         loadCaptionOptions(item)
         if let old = endObserver { NotificationCenter.default.removeObserver(old) }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
@@ -138,22 +144,50 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             DispatchQueue.main.async {
                 guard let self, self.av.currentItem === item else { return }
-                if item.status == .readyToPlay, self.pendingStart > 0 {   // resume where you stopped
-                    self.av.seek(to: CMTime(seconds: self.pendingStart, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600))
+                if item.status == .readyToPlay, self.pendingStart > 0 {   // resume where you stopped, then play (not from 0 first)
+                    let start = self.pendingStart
                     self.pendingStart = 0
+                    self.av.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600)) { [weak self] _ in
+                        DispatchQueue.main.async { if let self, self.av.currentItem === item, self.startWhenReady { self.startWhenReady = false; self.av.play() } }
+                    }
                 } else if item.status == .failed {
+                    if self.usedHDFirst, let url = self.currentURL, let info = self.info {
+                        // the reordered stream list failed: once more from YouTube's own address, at the same spot
+                        let at = self.position
+                        self.airPlayOverride = true
+                        self.play(info, url: url, start: at > 1 ? at : self.lastStart, live: false)
+                        self.airPlayOverride = false
+                        return
+                    }
                     self.failed(item.error?.localizedDescription ?? "This video couldn't play.")
                 }
             }
         }
         av.replaceCurrentItem(with: item)
         av.defaultRate = speed
-        av.play()
+        lastStart = pendingStart
+        // resuming part-way: wait for the seek instead of downloading the opening seconds first
+        if pendingStart > 0 { startWhenReady = true } else { startWhenReady = false; av.play() }
         if mode == .hidden { mode = .watch }
         view.showControls(true)
         loadArtwork(info.art, for: info.id)
         updateNowPlaying()
         layout(animated: false)
+    }
+
+    // ---- speed: pre-warming and the HD-first stream list
+    private var currentURL: URL?, usedHDFirst = false, startWhenReady = false, lastStart: Double = 0, airPlayOverride = false
+    private var airPlayActive: Bool { airPlayOverride || AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay } }
+    private var warmAssets: [String: AVURLAsset] = [:], warmOrder: [String] = []
+    // The page's likeliest next taps (Web/video.js: a finger on a card, the first cards, the previewing one): their stream
+    // lists load now, so tapping one skips those round trips. A few at a time; the oldest go.
+    func warmUp(_ url: URL) {
+        let key = url.absoluteString
+        guard warmAssets[key] == nil, currentURL != url, !airPlayActive else { return }
+        let asset = HDFirstLoader.shared.asset(for: url)
+        asset.loadValuesAsynchronously(forKeys: ["playable", "duration"]) {}
+        warmAssets[key] = asset; warmOrder.append(key)
+        while warmOrder.count > 4 { warmAssets.removeValue(forKey: warmOrder.removeFirst()) }
     }
 
     // Where the page wants the video: at the top of the watch page, as the mini bar, or out of sight.
@@ -1774,4 +1808,59 @@ func presentOnTop(_ vc: UIViewController, done: (() -> Void)? = nil) {
     var top = root
     while let next = top?.presentedViewController { top = next }
     top?.present(vc, animated: true, completion: done)
+}
+
+
+// YouTube's HLS stream list starts with 240p, and iOS starts playing on the first entry, then climbs: videos opened
+// blurry. This hands AVPlayer the same list with its best H.264 entry up to 1080p moved first (every iPhone decodes H.264
+// in hardware), so the first seconds are already HD; iOS still steps down by itself on a slow network. Only the top-level
+// list comes through here (once per video): its entries are full https addresses, which AVPlayer loads directly.
+final class HDFirstLoader: NSObject, AVAssetResourceLoaderDelegate {
+    static let shared = HDFirstLoader()
+    static let scheme = "signalhls"
+    private let queue = DispatchQueue(label: "signal.hdfirst")
+
+    func asset(for url: URL) -> AVURLAsset {
+        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false), c.scheme == "https" else { return AVURLAsset(url: url) }
+        c.scheme = Self.scheme
+        guard let custom = c.url else { return AVURLAsset(url: url) }
+        let asset = AVURLAsset(url: custom)
+        asset.resourceLoader.setDelegate(self, queue: queue)
+        return asset
+    }
+
+    func resourceLoader(_ loader: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest) -> Bool {
+        guard let u = request.request.url, var c = URLComponents(url: u, resolvingAgainstBaseURL: false), c.scheme == Self.scheme else { return false }
+        c.scheme = "https"
+        guard let real = c.url else { return false }
+        var req = URLRequest(url: real, timeoutInterval: 15)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        URLSession.shared.dataTask(with: req) { data, response, error in
+            guard let data, ((response as? HTTPURLResponse)?.statusCode ?? 0) < 400, let text = String(data: data, encoding: .utf8) else {
+                request.finishLoading(with: error ?? URLError(.badServerResponse)); return
+            }
+            request.dataRequest?.respond(with: Data(Self.hdFirst(text).utf8))
+            request.finishLoading()
+        }.resume()
+        return true
+    }
+
+    // The list with its best H.264 entry (height up to maxHeight, then bandwidth) moved to be the first entry; nothing else changes.
+    static func hdFirst(_ text: String, maxHeight: Int = 1080) -> String {
+        var lines = text.components(separatedBy: "\n")
+        let entries = lines.indices.filter { lines[$0].hasPrefix("#EXT-X-STREAM-INF") && $0 + 1 < lines.count && !lines[$0 + 1].hasPrefix("#") }
+        guard let first = entries.first else { return text }
+        func number(_ line: String, _ pattern: String) -> Int {
+            guard let r = line.range(of: pattern, options: .regularExpression) else { return 0 }
+            return Int(line[r].split(whereSeparator: { $0 == "x" || $0 == "=" }).last ?? "") ?? 0
+        }
+        let height = { (i: Int) -> Int in number(lines[i], #"RESOLUTION=\d+x\d+"#) }
+        let bandwidth = { (i: Int) -> Int in number(lines[i], #"BANDWIDTH=\d+"#) }
+        guard let best = entries.filter({ lines[$0].contains("avc1") && height($0) > 0 && height($0) <= maxHeight })
+                .max(by: { (height($0), bandwidth($0)) < (height($1), bandwidth($1)) }), best != first else { return text }
+        let block = [lines[best], lines[best + 1]]
+        lines.removeSubrange(best...(best + 1))
+        lines.insert(contentsOf: block, at: first)
+        return lines.joined(separator: "\n")
+    }
 }
