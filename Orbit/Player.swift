@@ -66,9 +66,6 @@ final class Player: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isPlaying = player.timeControlStatus != .paused
-                // Songs start as soon as the first audio arrives (load()); once playing, AVPlayer goes back to waiting
-                // out a slow network instead of stuttering.
-                if player.timeControlStatus == .playing, !player.automaticallyWaitsToMinimizeStalling { player.automaticallyWaitsToMinimizeStalling = true }
                 self.updateNowPlaying()
             }
         }
@@ -207,7 +204,11 @@ final class Player: ObservableObject {
         else if auto { autoplay() }
     }
 
+    private var lastEnded = Date.distantPast
     private func trackEnded() {
+        // The end can be reported twice (the stream's own end event and the clock passing the song's length): once only.
+        guard Date().timeIntervalSince(lastEnded) > 2 else { return }
+        lastEnded = Date()
         if repeatMode == .one {
             finishHistory()
             if let t = current { startHistory(t) }
@@ -256,12 +257,14 @@ final class Player: ObservableObject {
         loadArtwork(track)
         updateNowPlaying()
         let wanted = track.id
-        av.automaticallyWaitsToMinimizeStalling = false   // start on the first audio, not after a safety buffer
         // Already opened and buffered on the second player (the song after the last one): no network wait at all.
         if let w = warm, w.id == track.id {
             warm = nil; warmStatus = nil
-            warmPlayer.replaceCurrentItem(with: nil)   // an item belongs to one player at a time
-            start(w.item, track)
+            warmPlayer.cancelPendingPrerolls()
+            warmPlayer.replaceCurrentItem(with: nil)
+            // A new item on the already-opened asset: an AVPlayerItem can't move between players (iOS aborts if the old
+            // player still holds it), but the asset keeps what it loaded, so it still starts quickly.
+            start(AVPlayerItem(asset: w.item.asset), track)
             prefetchUpcoming()
             return
         }

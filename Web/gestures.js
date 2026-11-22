@@ -161,7 +161,7 @@
   // ------------------------------------------------------------ full player and mini player
   const player = $('#player'), mini = $('#mini');
   const openNow = () => player.classList.contains('open');
-  const at = el => new DOMMatrix(getComputedStyle(el).transform).m42 || 0;   // where it is right now, mid-animation too
+  const at = el => { const m = getComputedStyle(el).transform; return m && m !== 'none' ? new DOMMatrix(m).m42 || 0 : 0; };   // where it is right now, mid-animation too
   let settleTimer = 0;
   function dragPlayer(y, opacity = '') {
     clearTimeout(settleTimer);
