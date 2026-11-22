@@ -346,7 +346,7 @@ let VS = null;
 let nextVideoGeneration = 0;
 let vAutoOn = true;
 call('vSettings').then(s => { vAutoOn = s.autoplay; }).catch(() => {});
-async function playVideo(v, { replace = false, queue = null, fromBack = false } = {}) {
+async function playVideo(v, { replace = false, queue = null, fromBack = false, auto = false } = {}) {
   if (!v || !v.id) return;
   stopPreview();
   closePanel();
@@ -354,7 +354,8 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false } 
   const previous = VS;
   const back = previous ? (fromBack ? previous.back.slice(0, -1) : [...previous.back, previous.v].slice(-30)) : [];
   const remaining = queue || (replace && previous?.queue[0]?.id === v.id ? previous.queue.slice(1) : []);
-  const playback = VS = { v, generation: ++nextVideoGeneration, related: [], queue: remaining, back };
+  // inARow: videos started by autoplay since you last chose one (it stops after 3, like YouTube asking if you're still there)
+  const playback = VS = { v, generation: ++nextVideoGeneration, related: [], queue: remaining, back, inARow: auto ? (previous?.inARow || 0) + 1 : 0 };
   if (!replace || !onWatch) {
     // one watch page at a time, like YouTube: an older one in the stack goes, so minimising lands where you came from
     const s = stacks[tab];
@@ -365,7 +366,7 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false } 
   videoLayout();
   if (!NATIVE) return toast('Videos play in the iPhone app.');
   try {
-    const r = await call('vPlay', v);
+    const r = await call('vPlay', v, { auto });
     if (VS !== playback) return;
     refreshHomeSubDots();
     send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel, art: (v.art || '').split('#')[0] }, generation: playback.generation, url: r.url, start: r.start, live: r.live, autoplay: vAutoOn });
@@ -381,7 +382,6 @@ async function playNextVideo(automatic = false) {
   const current = VS;
   if (!current || current.short) return;
   if (current.queue.length) return playVideo(current.queue[0], { replace: true });
-  if (automatic && window.VIDEO_ONLY) return; // Provider suggestions lack a verified automatic-play eligibility signal.
   const candidates = current.related.filter(v => v.id !== current.v.id);
   const [resume, allowed] = await Promise.all([
     call('vResume', candidates.map(v => v.id)).catch(() => ({})),
@@ -389,7 +389,10 @@ async function playNextVideo(automatic = false) {
   ]);
   if (VS !== current) return;
   const next = allowed.find(v => !(resume[v.id] >= 0.9));
-  if (next) playVideo(next, { replace: true });
+  if (!next) return;
+  // by itself: only the first Up next card you'd see, only if taste.js allows it (not live, not disliked, not finished, not 4 in a row)
+  if (automatic && !(await call('vMayAutoplay', next, current.inARow).catch(() => false))) return;
+  if (VS === current) playVideo(next, { replace: true, auto: automatic });
 }
 // From the app: progress | ended | next | previous | minimise | expand | closed | error
 window.orbitVideo = e => {
@@ -1045,7 +1048,7 @@ async function playShort(v, el) {
   videoLayout();
   if (!NATIVE) return;
   try {
-    const r = await call('vPlay', v);
+    const r = await call('vPlay', v, { short: true });
     refreshHomeSubDots();
     if (VS && VS.v.id === v.id) send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel || 'Shorts', art: `https://i.ytimg.com/vi/${v.id}/oar2.jpg` }, url: r.url, start: 0, live: false });
     // the poster goes once the video is really playing (the app says so); 3 s at most if that word never comes
