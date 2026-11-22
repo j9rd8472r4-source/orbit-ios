@@ -6,6 +6,11 @@ import WidgetKit
 // The queue and AVPlayer. Songs stream straight from YouTube Music as AAC (the page's backend finds the address; via the
 // PC only as a fallback when one is linked); background audio, the lock screen and headphone buttons come from the OS.
 // Plays go to the phone's own history (synced to a linked PC), so stats include them.
+//
+// Every start of a song is an "attempt" (a number). Anything that arrives late — the address, the item becoming ready
+// or failing, a retry timer, the end of the song — only acts if it belongs to the current attempt, so a quick
+// A -> B -> A, a pause while loading or a late failure can't start, skip or log the wrong song.
+// Per ORBIT_iOS_Playback_Latency_Research (Nov 2026): stall protection stays on, items never move between players.
 final class Player: ObservableObject {
     enum Repeat { case off, all, one }
 
@@ -27,6 +32,7 @@ final class Player: ObservableObject {
     private var playingObserver: NSKeyValueObservation?
     private var artwork: MPMediaItemArtwork?
     private var historyId: Int?
+    private var historyPending: Track?   // written once the song's audio actually moves (not at "ready")
     private var listened: Double = 0
     private var lastTick: Double?
     private var loadStarted = Date()
@@ -34,6 +40,17 @@ final class Player: ObservableObject {
     private let live = PlaybackActivity()          // the Lock Screen / Dynamic Island activity (LiveActivity.swift)
     private var coverId = ""                        // the song whose small cover and colour are ready for it
     private var coverTint: UInt32 = 0xff3322
+
+    // Ownership of the current start (see the top of the file).
+    private var attempt = 0
+    private var endCycle = 0             // repeat-one restarts within one attempt
+    private var endedKey = ""            // "attempt.cycle" that has already ended: an end is acted on once
+    private var wantPlay = true          // what the listener wants while a song is still being prepared
+    private var retryAllowed = true      // one quiet retry per song start
+    private var tailChecked = false
+    private var queueSession = 0         // a new queue (a list, a radio) starts a new session; late radio answers check it
+    private var pendingRadio: (seed: String, session: Int, tracks: [Track])?   // autoplay songs fetched during the last song
+
     // The next song, opened and partly buffered on a silent second player while this one plays (see warmNext).
     private let warmPlayer: AVPlayer = {
         let p = AVPlayer()
@@ -58,23 +75,29 @@ final class Player: ObservableObject {
         self.backend = backend
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
+        timings = Self.loadTimings()
         av.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] time in
             self?.tick(time)
         }
-        // Headphones unplugged, a call, Siri: AVPlayer pauses on its own; follow it.
+        // Headphones unplugged, a call, Siri: AVPlayer pauses on its own; follow it. While a song is being prepared the
+        // button shows what you asked for (play or pause), not the empty player.
         playingObserver = av.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.isPlaying = player.timeControlStatus != .paused
+                let status = player.timeControlStatus
+                self.isPlaying = self.isLoading ? self.wantPlay : status != .paused
+                if status == .playing { self.markPlaying(self.attempt) }
                 self.updateNowPlaying()
             }
         }
+        // After a call or Siri, iOS may allow playback to resume: only if you were listening, and no video took over.
         NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             guard let self,
                   let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   AVAudioSession.InterruptionType(rawValue: raw) == .ended,
                   let opts = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt,
-                  AVAudioSession.InterruptionOptions(rawValue: opts).contains(.shouldResume), self.video?.active != true else { return }
+                  AVAudioSession.InterruptionOptions(rawValue: opts).contains(.shouldResume),
+                  self.wantPlay, self.video?.active != true, self.av.currentItem != nil else { return }
             self.av.play()
         }
         registerRemoteCommands()
@@ -97,6 +120,8 @@ final class Player: ObservableObject {
         guard tracks.indices.contains(i) else { return }
         queue = tracks
         index = i
+        queueSession += 1
+        pendingRadio = nil
         if shuffle { shuffleUpcoming() }
         live.newSession()
         load()
@@ -137,22 +162,39 @@ final class Player: ObservableObject {
     }
 
     func stop() {
+        attempt += 1   // anything still on its way for the old song is ignored
+        finishTiming(outcome: "replaced")
         dropWarm()
         finishHistory()
+        historyPending = nil
+        wantPlay = false
         av.pause()
         av.replaceCurrentItem(with: nil)
         queue = []
         index = nil
+        isLoading = false
+        pendingRadio = nil
         updateNowPlaying()
     }
 
-    // A song plus similar songs from YouTube Music.
+    // A song plus similar songs from YouTube Music: the song starts at once; the similar ones join when they arrive
+    // (only if you're still listening to that radio).
     func startRadio(_ seed: Track) {
+        play([seed])
+        let session = queueSession
         Task { [weak self] in
             guard let self else { return }
             let raw = try? await self.backend.call("radio", [seed.id])
             let more = self.backend.decode(raw, as: [Track].self) ?? []
-            await MainActor.run { self.play([seed] + more.filter { $0.id != seed.id }) }
+            await MainActor.run {
+                guard self.queueSession == session else { return }
+                let known = Set(self.queue.map { $0.id })
+                let fresh = more.filter { !known.contains($0.id) }
+                guard !fresh.isEmpty else { return }
+                self.queue.append(contentsOf: fresh)
+                self.prefetchUpcoming()
+                self.scheduleWarm(after: 0.5)
+            }
         }
     }
 
@@ -173,12 +215,33 @@ final class Player: ObservableObject {
 
     // MARK: - Transport
 
-    func pause() { av.pause() }   // a video is starting
+    // Pause (the page, the lock screen, a video starting): also while a song is still being prepared, it won't start.
+    func pause() {
+        wantPlay = false
+        if isLoading { isPlaying = false }
+        av.pause()
+        updateNowPlaying()
+    }
+
+    func resume() {
+        guard current != nil else { return }
+        wantPlay = true
+        if isLoading {
+            isPlaying = true
+            if av.currentItem != nil { av.play() }
+            updateNowPlaying()
+        } else if av.currentItem == nil {
+            load()
+        } else {
+            av.play()
+        }
+    }
 
     func toggle() {
         guard current != nil else { return }
+        if isLoading { return wantPlay ? pause() : resume() }
         if av.currentItem == nil { return load() }
-        if av.timeControlStatus == .paused { av.play() } else { av.pause() }
+        if av.timeControlStatus == .paused { resume() } else { pause() }
     }
 
     func next() { advance(auto: false) }
@@ -204,36 +267,67 @@ final class Player: ObservableObject {
         else if auto { autoplay() }
     }
 
-    private var lastEnded = Date.distantPast
-    private func trackEnded() {
-        // The end can be reported twice (the stream's own end event and the clock passing the song's length): once only.
-        guard Date().timeIntervalSince(lastEnded) > 2 else { return }
-        lastEnded = Date()
+    // The song ended (the stream's end, its trimmed end, or the clock past the catalogue length). Acted on once per
+    // attempt and repeat cycle; an end from an older attempt is ignored.
+    private func trackEnded(_ my: Int) {
+        guard my == attempt else { return }
+        let key = "\(attempt).\(endCycle)"
+        guard endedKey != key else { return }
+        endedKey = key
         if repeatMode == .one {
+            endCycle += 1
             finishHistory()
-            if let t = current { startHistory(t) }
+            historyPending = current
+            loadStarted = Date()
             seek(0)
-            av.play()
+            if wantPlay { av.play() }
         } else {
             advance(auto: true)
         }
     }
 
-    // End of the queue: keep going with similar songs, like the desktop's autoplay.
+    // End of the queue: keep going with similar songs, like the desktop's autoplay. Usually already fetched while the
+    // last song played (prepareRadio), so the next one starts at once, often from the warm player.
     private func autoplay() {
-        guard let seed = current, !radioSeeds.contains(seed.id) else { return }
-        radioSeeds.insert(seed.id)
+        guard let seed = current else { return }
+        let session = queueSession
+        let take: ([Track]) -> Void = { [weak self] more in
+            guard let self, self.queueSession == session, self.current?.id == seed.id, let i = self.index else { return }
+            let known = Set(self.queue.map { $0.id })
+            let fresh = more.filter { !known.contains($0.id) }
+            guard !fresh.isEmpty else { return }
+            self.radioSeeds.insert(seed.id)   // only once it actually worked
+            self.pendingRadio = nil
+            self.queue.append(contentsOf: fresh)
+            self.index = i + 1
+            self.load()
+        }
+        if let p = pendingRadio, p.seed == seed.id, p.session == session { return take(p.tracks) }
+        guard !radioSeeds.contains(seed.id) else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            let raw = try? await self.backend.call("radio", [seed.id])
+            let more = self.backend.decode(raw, as: [Track].self) ?? []
+            await MainActor.run { take(more) }
+        }
+    }
+
+    // While the last song of the queue plays: fetch what autoplay will add, without touching the queue yet.
+    private func prepareRadio() {
+        guard let seed = current, repeatMode == .off, upNext.isEmpty, !radioSeeds.contains(seed.id),
+              !(pendingRadio?.seed == seed.id && pendingRadio?.session == queueSession) else { return }
+        let session = queueSession
         Task { [weak self] in
             guard let self else { return }
             let raw = try? await self.backend.call("radio", [seed.id])
             let more = self.backend.decode(raw, as: [Track].self) ?? []
             await MainActor.run {
+                guard self.queueSession == session, self.current?.id == seed.id else { return }
                 let known = Set(self.queue.map { $0.id })
                 let fresh = more.filter { !known.contains($0.id) }
-                guard !fresh.isEmpty, let i = self.index else { return }
-                self.queue.append(contentsOf: fresh)
-                self.index = i + 1
-                self.load()
+                guard !fresh.isEmpty else { return }
+                self.pendingRadio = (seed.id, session, fresh)
+                self.scheduleWarm(after: 0.5)   // its first song can be opened on the warm player too
             }
         }
     }
@@ -245,94 +339,125 @@ final class Player: ObservableObject {
 
     // MARK: - Loading
 
-    private func load() {
+    private func load(retry: Bool = false) {
         guard let track = current else { return }
+        attempt += 1
+        let my = attempt
+        endCycle = 0
+        retryAllowed = !retry
+        tailChecked = false
+        finishTiming(outcome: "replaced")
         finishHistory()
+        historyPending = nil
+        wantPlay = true
+        // The old song leaves the player now: play/pause while this one loads can't bring it back.
+        if let old = endObserver { NotificationCenter.default.removeObserver(old); endObserver = nil }
+        statusObserver = nil
         av.pause()
+        av.replaceCurrentItem(with: nil)
         isLoading = true
+        isPlaying = true
         error = nil
         position = 0
         duration = track.duration ?? 0
         loadStarted = Date()
         loadArtwork(track)
         updateNowPlaying()
-        let wanted = track.id
         // Already opened and buffered on the second player (the song after the last one): no network wait at all.
         if let w = warm, w.id == track.id {
+            beginTiming(my, track, via: retry ? "retry" : "warm")
             warm = nil; warmStatus = nil
             warmPlayer.cancelPendingPrerolls()
             warmPlayer.replaceCurrentItem(with: nil)
             // A new item on the already-opened asset: an AVPlayerItem can't move between players (iOS aborts if the old
             // player still holds it), but the asset keeps what it loaded, so it still starts quickly.
-            start(AVPlayerItem(asset: w.item.asset), track)
+            start(AVPlayerItem(asset: w.item.asset), track, my)
             prefetchUpcoming()
             return
         }
+        beginTiming(my, track, via: retry ? "retry" : "net")
         Task { [weak self] in
             guard let self else { return }
             do {
                 let address = try await self.backend.call("prepare", [Backend.json(track)]) as? String
                 guard let address, let url = URL(string: address) else { throw BackendError.message("Bad stream address.") }
-                await MainActor.run { if self.current?.id == wanted { self.start(AVPlayerItem(url: url), track) } }
+                await MainActor.run {
+                    guard self.attempt == my else { return }
+                    self.markTiming(my) { $0.resolveMs = self.msSinceStart() }
+                    self.start(AVPlayerItem(url: url), track, my)
+                }
             } catch {
-                await MainActor.run { if self.current?.id == wanted { self.failed(error.localizedDescription) } }
+                await MainActor.run { if self.attempt == my { self.failed(error.localizedDescription, my) } }
             }
         }
         prefetchUpcoming()
     }
 
-    private func start(_ item: AVPlayerItem, _ track: Track) {
+    private func start(_ item: AVPlayerItem, _ track: Track, _ my: Int) {
         if let old = endObserver { NotificationCenter.default.removeObserver(old) }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
-            self?.trackEnded()
+            self?.trackEnded(my)
         }
         statusObserver = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             DispatchQueue.main.async {
-                guard let self, self.current?.id == track.id else { return }
+                guard let self, self.attempt == my else { return }
                 if item.status == .readyToPlay, self.isLoading {
                     self.isLoading = false
-                    self.retried.remove(track.id)
-                    self.startHistory(track)
-                    self.updateNowPlaying()   // the clock starts now: lock screen and Live Activity from 0:00
+                    self.isPlaying = self.av.timeControlStatus != .paused
+                    self.markTiming(my) { $0.readyMs = self.msSinceStart() }
+                    self.historyPending = track   // written when the audio actually moves (tick)
+                    self.trimTail(item, track)
+                    self.updateNowPlaying()       // the clock starts now: lock screen and Live Activity from 0:00
                     self.scheduleWarm(after: 3)   // once this song has its head start, open the next one
                 } else if item.status == .failed {
-                    self.failed(item.error?.localizedDescription ?? "This song couldn't play.")
+                    self.failed(item.error?.localizedDescription ?? "This song couldn't play.", my)
                 }
             }
         }
         av.replaceCurrentItem(with: item)
-        av.play()
+        if wantPlay { av.play() }
     }
 
-    private var retried = Set<String>()
-
-    private func failed(_ message: String) {
+    private func failed(_ message: String, _ my: Int) {
+        guard my == attempt, let t = current else { return }
+        let failedIndex = index
         // First failure of a song: try once more after a moment (the network may just have dropped for a moment).
-        if let t = current, !retried.contains(t.id) {
-            retried.insert(t.id)
+        if retryAllowed {
+            finishTiming(outcome: "retried")
             backend.fire("forgetStream", [t.id])   // its address may have expired or belong to another network
             if warm?.id == t.id { dropWarm() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-                guard let self, self.current?.id == t.id else { return }
-                self.load()
+                guard let self, self.attempt == my, self.index == failedIndex else { return }
+                self.load(retry: true)
             }
             return
         }
+        finishTiming(outcome: "failed")
         isLoading = false
+        isPlaying = false
         error = message
         av.replaceCurrentItem(with: nil)
         // Skip a song that won't play, like the desktop does; stop at the end of the queue.
-        let failedIndex = index
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-            guard let self, self.index == failedIndex, let i = self.index, i + 1 < self.queue.count else { return }
+            guard let self, self.attempt == my, self.index == failedIndex, let i = self.index, i + 1 < self.queue.count else { return }
             self.index = i + 1
             self.load()
         }
     }
 
-    // The next song (or the first, when the queue repeats) is opened on a silent second player and its first seconds
-    // buffered, so Next, a swipe and the automatic change start without any network wait. Only one song, at most ~12 s
-    // of audio, and only after the current song has started (it gets the bandwidth first).
+    // A stream that claims to run much longer than the song (a 3:48 song showing 7:36, then silence) ends at the
+    // catalogue length: the item itself stops there and reports its end. A normal stream is left alone.
+    private func trimTail(_ item: AVPlayerItem, _ track: Track) {
+        guard let known = track.duration, known > 0 else { return }
+        let d = item.duration.seconds
+        guard d.isFinite, d > 0 else { return }
+        tailChecked = true
+        if d > known + 5 { item.forwardPlaybackEndTime = CMTime(seconds: known + 0.25, preferredTimescale: 600) }
+    }
+
+    // The next song (or the first, when the queue repeats, or autoplay's first pick) is opened on a silent second player
+    // and its first seconds buffered, so Next, a swipe and the automatic change start without any network wait. Only one
+    // song, at most ~12 s of audio, and only after the current song has started (it gets the bandwidth first).
     private func scheduleWarm(after delay: Double) {
         warmTask?.cancel()
         let task = DispatchWorkItem { [weak self] in self?.warmNext() }
@@ -340,10 +465,17 @@ final class Player: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: task)
     }
 
-    private var nextUp: Track? { upNext.first ?? (repeatMode == .all && queue.count > 1 ? queue.first : nil) }
+    private var nextUp: Track? {
+        if let t = upNext.first { return t }
+        if repeatMode == .all, queue.count > 1 { return queue.first }
+        if let p = pendingRadio, p.session == queueSession, p.seed == current?.id { return p.tracks.first }
+        return nil
+    }
 
     private func warmNext() {
-        guard current != nil, !isLoading, let next = nextUp else { return dropWarm() }
+        guard current != nil, !isLoading else { return dropWarm() }
+        if upNext.isEmpty, repeatMode == .off { prepareRadio() }
+        guard let next = nextUp else { return dropWarm() }
         if warm?.id == next.id { return }
         dropWarm()
         let id = next.id
@@ -386,12 +518,20 @@ final class Player: ObservableObject {
         if isPlaying, let last = lastTick, t > last, t - last < 2 { listened += t - last }
         lastTick = t
         position = t
-        // The catalogue's length is the truth. The stream's own estimate can run long (a 3:48 song showed 7:36, with
-        // silence after it), so it's only a fallback for songs whose length is unknown.
+        // History once the audio has really moved (not when the item merely became ready).
+        if let pending = historyPending, pending.id == current?.id, !isLoading, isPlaying, t > 0.3 {
+            historyPending = nil
+            startHistory(pending)
+        }
+        // The catalogue's length is the truth. The stream's own estimate can run long, so it's only a fallback for songs
+        // whose length is unknown.
         if let known = current?.duration, known > 0 {
             duration = known
-            // Past the real end, the song is over: the stream's end event never comes when its estimate is too long.
-            if isPlaying, t > known + 1 { av.pause(); trackEnded() }   // paused first: no silent tail, and repeat-one restarts it
+            if !tailChecked, let item = av.currentItem, let track = current { trimTail(item, track) }
+            // Last resort, when the stream never says how long it is (or says far too long): end past the real length.
+            let reported = av.currentItem?.duration.seconds ?? .nan
+            let unreliable = !reported.isFinite || reported > known + 5
+            if isPlaying, unreliable, t > known + 1 { av.pause(); trackEnded(attempt) }
         } else if let d = av.currentItem?.duration.seconds, d.isFinite, d > 0 {
             duration = d
         }
@@ -415,6 +555,60 @@ final class Player: ObservableObject {
         guard let id = historyId else { return }
         backend.fire("setListened", [id, Int(listened * 1000)])
         historyId = nil
+    }
+
+    // MARK: - Start timings (Library › Playback timings): where each start spent its time, measured on the phone
+
+    // One start of a song: ms from your tap (or Next, or the song before ending) to each step.
+    struct StartTiming: Codable {
+        var at: Double              // when it started (ms since 1970)
+        var id: String
+        var title: String
+        var via: String             // "warm" (opened ahead on the second player), "net" (fetched now), "retry"
+        var resolveMs: Int?         // the address arrived from the page's backend (a few ms: it was cached)
+        var readyMs: Int?           // AVPlayer's item ready
+        var playingMs: Int?         // AVPlayer actually playing: the sound starts
+        var outcome: String         // "pending", "playing", "failed", "retried", "replaced" (you moved on first)
+    }
+    private var timings: [StartTiming] = []
+    private var timingAttempt = -1
+    private var timingStart = CACurrentMediaTime()
+    private static var timingsFile: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("playback-timings.json")
+    }
+    private static func loadTimings() -> [StartTiming] {
+        guard let f = timingsFile, let data = try? Data(contentsOf: f) else { return [] }
+        return (try? JSONDecoder().decode([StartTiming].self, from: data)) ?? []
+    }
+    private func saveTimings() {
+        guard let f = Self.timingsFile, let data = try? JSONEncoder().encode(timings) else { return }
+        DispatchQueue.global(qos: .utility).async { try? data.write(to: f, options: .atomic) }
+    }
+    private func msSinceStart() -> Int { Int((CACurrentMediaTime() - timingStart) * 1000) }
+    private func beginTiming(_ my: Int, _ track: Track, via: String) {
+        timingAttempt = my
+        timingStart = CACurrentMediaTime()
+        timings.append(StartTiming(at: Date().timeIntervalSince1970 * 1000, id: track.id, title: track.title, via: via, outcome: "pending"))
+        if timings.count > 80 { timings.removeFirst(timings.count - 80) }
+    }
+    private func markTiming(_ my: Int, _ change: (inout StartTiming) -> Void) {
+        guard my == timingAttempt, !timings.isEmpty else { return }
+        change(&timings[timings.count - 1])
+    }
+    private func markPlaying(_ my: Int) {
+        guard my == timingAttempt, let last = timings.last, last.outcome == "pending" else { return }
+        markTiming(my) { $0.playingMs = self.msSinceStart(); $0.outcome = "playing" }
+        saveTimings()
+    }
+    private func finishTiming(outcome: String) {
+        guard let last = timings.last, last.outcome == "pending" else { return }
+        timings[timings.count - 1].outcome = outcome
+        saveTimings()
+    }
+    // For the page (Bridge "playbackTimings")
+    func timingsJSON() -> String {
+        guard let data = try? JSONEncoder().encode(timings), let s = String(data: data, encoding: .utf8) else { return "[]" }
+        return s
     }
 
     // MARK: - Lock screen
@@ -504,7 +698,7 @@ final class Player: ObservableObject {
             MPMediaItemPropertyArtist: track.artistLine,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying && !isLoading ? 1.0 : 0.0,
         ]
         if let album = track.album { info[MPMediaItemPropertyAlbumTitle] = album }
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
@@ -525,8 +719,9 @@ final class Player: ObservableObject {
                 return .success
             }
         }
-        bind(center.playCommand, .play) { $0.av.play() }
-        bind(center.pauseCommand, .pause) { $0.av.pause() }
+        // Play and pause go through the same intent as the app's own button (also while a song is being prepared).
+        bind(center.playCommand, .play) { $0.resume() }
+        bind(center.pauseCommand, .pause) { $0.pause() }
         bind(center.togglePlayPauseCommand, .toggle) { $0.toggle() }
         bind(center.nextTrackCommand, .next) { $0.next() }
         bind(center.previousTrackCommand, .previous) { $0.previous() }

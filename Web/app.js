@@ -84,9 +84,11 @@ async function call(name, ...args) {
   try { data = await window.orbitLocal.call(name, args); } catch (e) {
     throw new Error(/no connection|timed out|failed to fetch|load failed/i.test(e.message) ? "No connection. Your library still works; new music needs the internet." : e.message);
   }
-  preloadAll(data);
+  if (!NO_PRELOAD.has(name)) preloadAll(data);
   return data;
 }
+// Search answers can be stale by the time they arrive (you kept typing): their pictures are fetched only once shown.
+const NO_PRELOAD = new Set(['searchSmart', 'searchLocal', 'prefetch', 'prepare']);
 
 // No blank covers: every picture in an answer is fetched into the cache at once (6 at a time), and lazy images start immediately.
 const artSeen = new Set(), artQ = []; let artBusy = 0;
@@ -460,6 +462,7 @@ function SearchScreen(body) {
     try {
       const r = await call('searchSmart', q, cat, live, exact);
       if (my !== seq || input.value.trim() !== q) return;   // a newer search has started
+      preloadAll({ songs: (r.songs || []).slice(0, 12), artist: r.artist, artists: r.artists, albums: r.albums });   // pictures of what's shown
       if (!live) call('addSearch', q).catch(() => {});
       const artists = (r.artists || []).filter(a => a.id && (!r.artist || a.id !== r.artist.id));
       const ql = q.toLowerCase(), mine = (cat === 'all' ? playlists : []).filter(p => p.name.toLowerCase().includes(ql)).slice(0, 4);
@@ -482,7 +485,8 @@ function SearchScreen(body) {
     if (input.value.trim() !== q) return;
     sugg.innerHTML = list.filter(x => x.toLowerCase() !== q.toLowerCase()).slice(0, 5).map(x => `<button class="chip sg" data-q="${esc(x)}">${icon('search')}${esc(x)}</button>`).join('');
   };
-  form.onsubmit = e => { e.preventDefault(); input.blur(); run(input.value); };
+  // Enter: the typing timer would otherwise run the same search again right after this one
+  form.onsubmit = e => { e.preventDefault(); clearTimeout(typing); input.blur(); run(input.value); };
   input.oninput = () => {
     clearTimeout(typing);
     const q = input.value.trim();
@@ -530,7 +534,8 @@ function LibraryScreen(body) {
       <div class="chips" id="lib-chips">${[['all', 'All'], ['playlists', 'Playlists'], ['artists', 'Artists'], ['albums', 'Albums']].map(([k, l]) => `<button class="chip ${libFilter === k ? 'on' : ''}" data-lf="${k}">${l}</button>`).join('')}</div>
       <div class="lib-bar"><button data-sort>${icon('sort')}<span>${libSort === 'az' ? 'A–Z' : 'Recent'}</span></button><button data-grid aria-label="Switch layout">${icon(libGrid ? 'list' : 'grid')}</button></div></div>
       <div class="lib-list ${libGrid ? 'grid' : ''}">${shown.map(x => `<button class="lib" ${x.attrs}>${tile(x)}<span class="lib-t"><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></span></button>`).join('') || '<p class="hint">Nothing here yet.</p>'}</div>
-      ${pcPanel(await call('pcStatus'))}`;
+      ${pcPanel(await call('pcStatus'))}
+      <button class="btn wide timings-btn" data-timings>Playback timings</button>`;
     $('#lib-chips', body).onclick = e => { const c = e.target.closest('[data-lf]'); if (c) { libFilter = c.dataset.lf; draw(); } };
     $('[data-sort]', body).onclick = () => { libSort = libSort === 'az' ? 'recent' : 'az'; draw(); };
     $('[data-grid]', body).onclick = () => { libGrid = !libGrid; draw(); };
@@ -543,6 +548,7 @@ function LibraryScreen(body) {
       if (act === 'radio' && current()) send('radio', { track: current() });
     });
     pcActions(body, draw);
+    $('[data-timings]', body).onclick = () => (NATIVE ? send('playbackTimings') : toast('Measured in the iPhone app'));
   };
   const screen = body.closest('.screen');
   hideHeaderOnScroll(screen, '.mhead');
@@ -681,6 +687,25 @@ function pickCoverPhoto(id, done) {
   };
   input.click();
 }
+
+// Playback timings (Library): how long each song took from your tap to sound, measured by the player on this phone
+// (Player.swift keeps the last 80). "Copy" puts them on the clipboard as JSON, to share for analysis.
+window.orbitPlaybackTimings = list => {
+  list = Array.isArray(list) ? list : [];
+  const played = list.filter(t => t.outcome === 'playing' && t.playingMs != null);
+  const rank = (xs, p) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.round(p * (s.length - 1)))]; };
+  const sec = ms => (ms == null ? '–' : `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} s`);
+  const VIA = { warm: 'Opened ahead', net: 'Fetched on tap', retry: 'After a retry' };
+  const lines = Object.keys(VIA).map(via => {
+    const xs = played.filter(t => t.via === via).map(t => t.playingMs);
+    return xs.length ? `<p><b>${VIA[via]}</b> · typical ${sec(rank(xs, 0.5))} · slowest 1 in 20 ${sec(rank(xs, 0.95))} <small>(${xs.length})</small></p>` : '';
+  }).join('');
+  const count = o => list.filter(t => t.outcome === o).length;
+  const rows = list.slice(-15).reverse().map(t => `<li><b>${esc(t.title)}</b><small>${t.outcome === 'playing' ? `${sec(t.playingMs)} · ${esc(VIA[t.via] || t.via)} · address ${sec(t.resolveMs)} · ready ${sec(t.readyMs)}` : esc(t.outcome)}</small></li>`).join('');
+  sheet(`<div class="sheet-title">Playback timings<small>From tap to sound, measured on this phone</small></div>
+    <div class="timings">${lines || '<p>Play a few songs first.</p>'}<p class="hint">${count('failed')} failed · ${count('retried')} retried · ${count('replaced')} skipped before starting</p><ul>${rows}</ul></div>`,
+    list.length ? [['Copy for analysis', 'copy']] : [], k => { if (k === 'copy') { send('copyText', { text: JSON.stringify(list) }); toast('Copied'); } });
+};
 
 // Stats on the phone: the #1 banner, the numbers, a listening dial (24 wedges around a clock), weekday bars, top songs and artists.
 function dial(byHour) {

@@ -1061,3 +1061,13 @@ img.pl-art { object-fit: cover; }
 .fixq { margin: 4px 16px 10px; }
 .fixq b { color: var(--text); }
 .fixq button { color: var(--accent); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+
+/* Library › Playback timings */
+.timings-btn { margin-top: 10px; }
+.timings { padding: 6px 18px 4px; }
+.timings p { margin: 6px 0; font-size: 15px; }
+.timings p small { color: var(--sub); }
+.timings ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.timings li { display: flex; flex-direction: column; padding: 7px 0; border-top: 1px solid var(--line); }
+.timings li b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.timings li small { color: var(--sub); font: 12px var(--mono); }

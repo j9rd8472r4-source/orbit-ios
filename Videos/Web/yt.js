@@ -325,9 +325,13 @@
     }
     const rows = j => all(j, 'musicResponsiveListItemRenderer');
     // The visionOS player answer (see the header): AAC links for songs, the HLS address for videos.
+    // The visitor id YouTube's player wants comes with any answer. One request for it at a time, shared by everyone
+    // waiting (the launch warm-up and the first song used to send one each); a failure isn't remembered.
+    let visitorP = null;
+    const ensureVisitor = () => (visitor ? Promise.resolve() : (visitorP = visitorP || yt.suggest('a').catch(() => {}).finally(() => { visitorP = null; })));
     async function player(id, cant) {
       if (!VIDEO_ID.test(id)) throw new Error('bad id');
-      if (!visitor) await yt.suggest('a').catch(() => {});   // any answer carries a visitor id
+      if (!visitor) await ensureVisitor();   // known: no wait at all
       const r = await net('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'User-Agent': VISION.userAgent, 'X-YouTube-Client-Name': '101', 'X-YouTube-Client-Version': VISION.clientVersion, ...(visitor ? { 'X-Goog-Visitor-Id': visitor } : {}) },
@@ -354,6 +358,7 @@
     }
 
     const yt = {
+      warmup: () => ensureVisitor(),
       // What people usually mean by a half-typed query, most popular first ("kan" -> "kanye west").
       async suggest(q) {
         const j = await api('music/get_search_suggestions', { input: String(q).slice(0, 100) });

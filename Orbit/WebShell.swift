@@ -161,6 +161,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             video.setStoryboard(id, VideoPlayer.Storyboard(urls: Array(urls), w: n("w"), h: n("h"), count: n("count"), cols: n("cols"), rows: n("rows"),
                                                            interval: (body["interval"] as? NSNumber)?.doubleValue ?? 0))
         case "videoHold": video.hold(body["on"] as? Bool ?? false)
+        case "playbackTimings":
+            web?.evaluateJavaScript("window.orbitPlaybackTimings && window.orbitPlaybackTimings(\(player.timingsJSON()))", completionHandler: nil)
+        case "copyText": if let text = body["text"] as? String { UIPasteboard.general.string = String(text.prefix(200_000)) }
         case "haptic": UIImpactFeedbackGenerator(style: body["style"] as? String == "medium" ? .medium : .light).impactOccurred()
         // "More videos" in full screen (Web/video.js sendMoreVideos): checked here, then shown over the video.
         case "videoMore":
@@ -244,6 +247,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
 // orbit://app/... : the bundled screens, and /net (see the top of this file).
 final class AppScheme: NSObject, WKURLSchemeHandler {
     private var live = Set<ObjectIdentifier>()   // tasks still waiting: answering one WebKit cancelled would crash
+    private var inFlight = [ObjectIdentifier: URLSessionDataTask]()   // their network requests, cancelled when WebKit gives up
     private let session = URLSession(configuration: .default)
     private static let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "json": "application/json", "svg": "image/svg+xml", "png": "image/png"]
     // https anywhere; plain http only to the home network or Tailscale (a linked PC).
@@ -301,6 +305,7 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
 
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
         live.remove(ObjectIdentifier(task))
+        inFlight.removeValue(forKey: ObjectIdentifier(task))?.cancel()   // nobody is waiting: stop using the network for it
     }
 
     private func relay(_ task: WKURLSchemeTask, _ url: URL) {
@@ -314,9 +319,12 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         req.httpMethod = r.method == "POST" ? "POST" : "GET"
         r.headers?.forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) }
         if r.method == "POST" { req.httpBody = Data((r.body ?? "").utf8) }
-        session.dataTask(with: req) { [weak self] data, response, error in
+        let key = ObjectIdentifier(task)
+        let request = session.dataTask(with: req) { [weak self] data, response, error in
             DispatchQueue.main.async {
                 guard let self else { return }
+                self.inFlight.removeValue(forKey: key)
+                if (error as? URLError)?.code == .cancelled { return }   // WebKit stopped it (see stop)
                 if let http = response as? HTTPURLResponse, let data {
                     self.reply(task, http.statusCode, http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream", data)
                 } else {
@@ -324,7 +332,9 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
                     self.reply(task, 599, "text/plain", Data((timedOut ? "Timed out." : "No connection.").utf8))
                 }
             }
-        }.resume()
+        }
+        inFlight[key] = request
+        request.resume()
     }
 
     private func reply(_ task: WKURLSchemeTask, _ status: Int, _ type: String, _ data: Data) {

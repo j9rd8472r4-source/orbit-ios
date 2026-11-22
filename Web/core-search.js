@@ -249,19 +249,28 @@ async function smartSearch(query, p, opts = {}) {
   if (opts.exact) return { ...(await run(raw)), showing: null, lanes };   // "search for what I typed"
   if (SHORT.test(raw) && !/^\d+$/.test(raw)) {
     const low = fold(raw);
-    const completion = p.suggest(raw).then(list => list.find(x => fold(x).startsWith(low) && fold(x) !== low) || null).catch(() => null);
-    const [typed, other] = await Promise.all([run(raw), completion.then(c => (c ? run(c).then(r => ({ r, c })) : null))]);
+    let decided = false;   // the typed word turned out exact: a completion that hasn't started yet never starts
+    const other = p.suggest(raw).then(list => list.find(x => fold(x).startsWith(low) && fold(x) !== low) || null).catch(() => null)
+      .then(c => (c && !decided ? run(c).then(r => ({ r, c })).catch(() => null) : null));
+    const typed = await run(raw);
     // the word is exact when the service itself reads it that way: its top result is an artist or song of that name
-    // (songs that merely share the word, e.g. obscure tracks called "Kan", don't block the completion)
+    // (songs that merely share the word, e.g. obscure tracks called "Kan", don't block the completion). Exact: shown at
+    // once, without waiting for the completion's searches.
     const exact = (typed.artist && fold(typed.artist.name) === low) || (typed.topSong && fold(splitTitle(typed.topSong.title).core.join(' ')) === low);
-    if (!exact && other && (bestGrade(other.r.songs) >= bestGrade(typed.songs) || other.r.artist)) return { ...other.r, showing: other.c, lanes: ['typed', 'completion'] };
+    if (exact) { decided = true; return { ...typed, showing: null, lanes }; }
+    const alt = await other;
+    if (alt && (bestGrade(alt.r.songs) >= bestGrade(typed.songs) || alt.r.artist)) return { ...alt.r, showing: alt.c, lanes: ['typed', 'completion'] };
     return { ...typed, showing: null, lanes };
   }
+  // A submitted search that might need correcting: YouTube's suggestion is asked for alongside (usually already cached
+  // from typing), so a weak result doesn't wait for it afterwards.
+  const local = !opts.typing && raw.length >= 4 && opts.vocabulary ? correct(raw, opts.vocabulary) : null;
+  const sugP = !opts.typing && raw.length >= 4 && !local ? p.suggest(raw).catch(() => []) : null;
   const typed = await run(raw);
   if (opts.typing || bestGrade(typed.songs) >= 2 || typed.artist || raw.length < 4) return { ...typed, showing: null, lanes };
-  let fix = opts.vocabulary ? correct(raw, opts.vocabulary) : null;
+  let fix = local;
   if (!fix) {
-    const sug = await p.suggest(raw).catch(() => []);
+    const sug = await (sugP || p.suggest(raw).catch(() => []));
     fix = sug.find(x => fold(x) !== fold(raw)) || null;
   }
   if (!fix) return { ...typed, showing: null, lanes };

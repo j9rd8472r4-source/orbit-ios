@@ -158,9 +158,45 @@
     const hit = streams.get(key);
     if (hit && hit.pending) return hit.pending;   // already being fetched (a prefetch): wait for that one
     if (hit && hit.expire * 1000 > Date.now() + 10 * 60e3) return hit;
-    const p = get();
-    streams.set(key, { pending: p });
-    try { const s = await p; streams.set(key, s); if (!key.startsWith('v:')) keepStreams(); return s; } catch (e) { streams.delete(key); throw e; }
+    // Each fetch owns its entry: a late answer (or failure) from an older fetch never touches a newer one that replaced it.
+    const entry = { pending: get() };
+    streams.set(key, entry);
+    try {
+      const s = await entry.pending;
+      if (streams.get(key) === entry) { streams.set(key, s); if (!key.startsWith('v:')) keepStreams(); }
+      return s;
+    } catch (e) { if (streams.get(key) === entry) streams.delete(key); throw e; }
+  }
+  // Guessed songs (lists on screen, a finger on a row, what's next, the last songs at launch) wait in ONE line, newest
+  // first, at most 2 fetching at a time; nothing guessed starts while the song you chose is being fetched (it never
+  // waits behind them). Was: every list sent up to 8 at once, so two lists made 16.
+  const SPEC_MAX = 2, SPEC_QUEUE = 12;
+  let specActive = 0, chosen = 0;
+  const specQ = [];
+  const fresh = id => { const h = streams.get(String(id)); return !!h && (!!h.pending || h.expire * 1000 > Date.now() + 10 * 60e3); };
+  function speculate(tracks) {
+    for (const t of [...(tracks || [])].reverse()) {
+      if (!t || !t.id || fresh(t.id)) continue;
+      const i = specQ.findIndex(x => x.id === t.id);
+      if (i >= 0) specQ.splice(i, 1);
+      specQ.unshift(t);
+    }
+    specQ.length = Math.min(specQ.length, SPEC_QUEUE);
+    pumpSpec();
+  }
+  function pumpSpec() {
+    while (!chosen && specActive < SPEC_MAX && specQ.length) {
+      const t = specQ.shift();
+      if (fresh(t.id)) continue;
+      specActive++;
+      streamFor(t).catch(() => {}).finally(() => { specActive--; pumpSpec(); });
+    }
+  }
+  // The song you chose: straight to the front, past the guesses.
+  async function chosenStream(t) {
+    const i = specQ.findIndex(x => x.id === t.id); if (i >= 0) specQ.splice(i, 1);
+    chosen++;
+    try { return await streamFor(t); } finally { chosen--; pumpSpec(); }
   }
   // Song addresses outlive a relaunch (bounded, dropped 10 min before YouTube expires them), so the songs you played or
   // that were warmed last time start at once after reopening the app. An address that fails (it is tied to the network
@@ -452,14 +488,14 @@
 
     // The song's audio address: straight from YouTube; if that fails and a PC is linked, through the PC.
     async prepare(t) {
-      try { return await streamFor(t); } catch (e) {
+      try { return await chosenStream(t); } catch (e) {
         if (!D.pc) throw e;
         const path = await pc('prepare', [slim(t)]).catch(() => { throw e; });
         return `http://${D.pc.host}${path}?code=${encodeURIComponent(D.pc.code)}`;
       }
     },
     // The next songs' audio addresses, fetched ahead so a tap starts at once (a few at a time, the first at once).
-    prefetch(tracks) { (tracks || []).slice(0, 8).forEach((t, i) => (i ? setTimeout(() => streamFor(t).catch(() => {}), i * 120) : streamFor(t).catch(() => {}))); return null; },
+    prefetch(tracks) { speculate((tracks || []).slice(0, 8)); return null; },
     // The player couldn't play this address (expired, or tied to another network): the next try fetches a new one.
     forgetStream(id) { streams.delete(String(id)); keepStreams(); return null; },
 
@@ -822,8 +858,8 @@
   // Cold start: the visitor id YouTube's player wants (otherwise fetched in front of the first song) and the last songs'
   // addresses, now instead of on the first tap.
   setTimeout(() => {
-    yt.suggest('a').catch(() => {});
-    D.history.slice(-4).reverse().map(h => h.t).filter(Boolean).forEach((t, i) => setTimeout(() => streamFor(t).catch(() => {}), 300 + i * 150));
+    if (typeof yt.warmup === 'function') yt.warmup().catch(() => {});   // (test stand-ins may not have it)
+    speculate(D.history.slice(-4).reverse().map(h => h.t).filter(Boolean));
   }, 0);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 
