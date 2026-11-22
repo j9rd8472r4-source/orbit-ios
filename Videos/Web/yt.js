@@ -560,6 +560,7 @@
       // The video's HLS address: sound and picture together in every quality. AVPlayer plays it natively (PiP, background).
       async vstream(id) { return streamOf(await player(id, "This video can't play")); },
     };
+    yt.visitorId = () => visitor;   // the visitor id YouTube handed this phone: the signed player request sends it too
     return yt;
   }
 

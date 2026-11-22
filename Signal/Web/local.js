@@ -150,7 +150,9 @@
   let accountPlaysUntil = 0;
   const SIGN_IN = "YouTube wants you signed in to keep watching. Sign in to YouTube under You.";
   async function accountStream(id) {
-    try { return window.OrbitYT.streamOf(await signed('player', id)); }
+    // the visionOS client answers 400 without the visitor id YouTube gave this phone (the anonymous request sends it too)
+    if (!yt.visitorId()) await yt.suggest('a').catch(() => {});
+    try { return window.OrbitYT.streamOf(await signed('player', id, { visitorData: yt.visitorId() })); }
     catch (e) {
       if (/sign in|answered 40[13]/i.test(e.message)) { acct = null; throw new Error('Your YouTube sign-in has expired. Sign in to YouTube again under You.'); }
       throw e;
@@ -524,7 +526,7 @@
       id = String(id); const p = +pos || 0, d = +dur || 0;
       if (!reportedWatch.has(id) && p >= Math.min(30, d > 0 ? d * 0.4 : 30) && p >= 5) {
         reportedWatch.add(id);
-        account().then(a => a && signed('watched', id, { seconds: p }).then(() => memo.delete('signal:history'))).catch(() => reportedWatch.delete(id));
+        account().then(a => a && signed('watched', id, { seconds: p, visitorData: yt.visitorId() }).then(() => memo.delete('signal:history'))).catch(() => reportedWatch.delete(id));
       }
     },
     async vHistory(localOnly = false) {

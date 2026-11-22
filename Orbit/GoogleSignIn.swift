@@ -104,11 +104,11 @@ enum GoogleSignIn {
     // Signal plays streams without your account, so YouTube never heard what you watched here: its history and its
     // recommendations ignored Signal. This tells YouTube you watched `id` (up to `seconds`) the way its own player does: the
     // account's player answer carries the "videostats" addresses, which are then called with your cookies.
-    static func markWatched(_ id: String, seconds: Double) async throws {
+    static func markWatched(_ id: String, seconds: Double, visitor: String) async throws {
         guard isVideo(id) else { throw BackendError.message("Invalid video.") }
         // YouTube's WEB player now answers "page needs to be reloaded" without tracking; the visionOS client (the one Signal plays
         // through) still returns it, and the cookies + SAPISIDHASH tie it to your account.
-        let data = try await request("player", ["context": vision, "videoId": id, "contentCheckOk": true, "racyCheckOk": true])
+        let data = try await playerRequest(id, visitor)
         guard let j = try JSONSerialization.jsonObject(with: data) as? [String: Any], let tracking = j["playbackTracking"] as? [String: Any] else {
             throw BackendError.message("YouTube sent no watch tracking.")
         }
@@ -134,14 +134,26 @@ enum GoogleSignIn {
     }
 
     // The same client Signal plays through (Web/yt.js VISION), keep the two in step.
-    private static let vision: [String: Any] = ["client": ["clientName": "VISIONOS", "clientVersion": "1.02", "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
-                                                           "osName": "visionOS", "osVersion": "26.5.23O471", "hl": "en"]]
+    private static let visionAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+
+    // The visionOS player request exactly as Web/yt.js sends it anonymously: its client context, the visitor id YouTube
+    // handed out (the visionOS client answers 400 without it), its client-name header and its user agent.
+    private static func playerRequest(_ id: String, _ visitor: String) async throws -> Data {
+        var client: [String: Any] = ["clientName": "VISIONOS", "clientVersion": "1.02", "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
+                                     "osName": "visionOS", "osVersion": "26.5.23O471", "hl": "en"]
+        var headers = ["X-Youtube-Client-Name": "101", "X-Youtube-Client-Version": "1.02", "User-Agent": visionAgent]
+        if visitor.range(of: #"^[A-Za-z0-9_%-]{4,200}$"#, options: .regularExpression) != nil {
+            client["visitorData"] = visitor
+            headers["X-Goog-Visitor-Id"] = visitor
+        }
+        return try await request("player", ["context": ["client": client], "videoId": id, "contentCheckOk": true, "racyCheckOk": true], headers: headers)
+    }
 
     // A video's stream asked for with your account: used when YouTube stops answering anonymous plays ("Sign in to confirm
     // you're not a bot", age checks). Returns YouTube's player answer; Web/yt.js streamOf reads it.
-    static func player(_ id: String) async throws -> Data {
+    static func player(_ id: String, visitor: String) async throws -> Data {
         guard isVideo(id) else { throw BackendError.message("Invalid video.") }
-        return try await request("player", ["context": vision, "videoId": id, "contentCheckOk": true, "racyCheckOk": true])
+        return try await playerRequest(id, visitor)
     }
 
     // The next page of a feed (Home, subscriptions …): its continuation token from the page before.
@@ -150,7 +162,7 @@ enum GoogleSignIn {
         return try await request("browse", ["continuation": token])
     }
 
-    private static func request(_ endpoint: String, _ fields: [String: Any]) async throws -> Data {
+    private static func request(_ endpoint: String, _ fields: [String: Any], headers extra: [String: String] = [:]) async throws -> Data {
         let cookies = await store.allCookies().filter { $0.domain == "youtube.com" || $0.domain.hasSuffix(".youtube.com") }
         guard let sapisid = cookies.first(where: { $0.name == "SAPISID" || $0.name == "__Secure-3PAPISID" })?.value else {
             throw BackendError.message("Sign in to YouTube first.")
@@ -170,12 +182,17 @@ enum GoogleSignIn {
             req.setValue("2.20251120.01.00", forHTTPHeaderField: "X-Youtube-Client-Version")
         }
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        for (name, value) in extra { req.setValue(value, forHTTPHeaderField: name) }
         var body: [String: Any] = ["context": ["client": ["clientName": "WEB", "clientVersion": "2.20251120.01.00", "hl": "en"]]]
         body.merge(fields) { _, new in new }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await URLSession.shared.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { throw BackendError.message("YouTube answered \(status).") }
+        guard status == 200 else {
+            // YouTube says why in its error message; passed on so a refusal can be read, not guessed at
+            let why = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]).flatMap { ($0["error"] as? [String: Any])?["message"] as? String } ?? ""
+            throw BackendError.message("YouTube answered \(status)" + (why.isEmpty ? "." : ": \(String(why.prefix(160)))"))
+        }
         return data
     }
 
