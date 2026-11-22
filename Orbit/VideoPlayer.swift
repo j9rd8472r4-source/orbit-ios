@@ -16,7 +16,7 @@ import WebKit
 // ended (autoplay), next, minimise, expand, closed, error.
 final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     enum Command { case play, pause, toggle, next, previous, seek(Double) }
-    struct Info { let id: String; let title: String; let channel: String; let art: URL? }
+    struct Info { let id: String; let title: String; let channel: String; let art: URL?; var generation: Int? = nil }
     enum Mode: String { case watch, mini, short, hidden }
 
     weak var web: WKWebView? { didSet { attach() } }
@@ -619,6 +619,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         guard let info else { return }
         lastReport = Date()
         var e: [String: Any] = ["event": event, "id": info.id, "position": position, "duration": duration]
+        if let generation = info.generation { e["generation"] = generation }
         if let message { e["message"] = message }
         e.merge(extra) { _, new in new }
         guard let data = try? JSONSerialization.data(withJSONObject: e), let json = String(data: data, encoding: .utf8) else { return }

@@ -343,6 +343,7 @@ async function videoAction(button) {
 // ---------------------------------------------------------------- playing (native player; the preview can't play HLS)
 // VS: what's playing: { v, related (Up next), queue (rest of a playlist), back (what played before) }
 let VS = null;
+let nextVideoGeneration = 0;
 let vAutoOn = true;
 call('vSettings').then(s => { vAutoOn = s.autoplay; }).catch(() => {});
 async function playVideo(v, { replace = false, queue = null, fromBack = false } = {}) {
@@ -350,6 +351,10 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false } 
   stopPreview();
   closePanel();
   const onWatch = $('.screen:not([hidden]) .watch');
+  const previous = VS;
+  const back = previous ? (fromBack ? previous.back.slice(0, -1) : [...previous.back, previous.v].slice(-30)) : [];
+  const remaining = queue || (replace && previous?.queue[0]?.id === v.id ? previous.queue.slice(1) : []);
+  const playback = VS = { v, generation: ++nextVideoGeneration, related: [], queue: remaining, back };
   if (!replace || !onWatch) {
     // one watch page at a time, like YouTube: an older one in the stack goes, so minimising lands where you came from
     const s = stacks[tab];
@@ -357,35 +362,42 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false } 
     go('watch', v);
   }
   else { const s = stacks[tab]; s.pop().el.remove(); push(WatchScreen(v)); }
-  const back = VS ? (fromBack ? VS.back.slice(0, -1) : [...VS.back, VS.v].slice(-30)) : [];
-  VS = { v, related: [], queue: queue || (VS && replace && VS.queue && VS.queue[0] && VS.queue[0].id === v.id ? VS.queue.slice(1) : []), back };
   videoLayout();
   if (!NATIVE) return toast('Videos play in the iPhone app.');
   try {
     const r = await call('vPlay', v);
+    if (VS !== playback) return;
     refreshHomeSubDots();
-    if (VS && VS.v.id === v.id) send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel, art: (v.art || '').split('#')[0] }, url: r.url, start: r.start, live: r.live, autoplay: vAutoOn });
+    send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel, art: (v.art || '').split('#')[0] }, generation: playback.generation, url: r.url, start: r.start, live: r.live, autoplay: vAutoOn });
       // the app's player owns the video box now (it shows its own poster): the page's thumbnail behind it goes, so
       // nothing peeks out when the video moves (pulling it up, turning full screen)
       if (VS && VS.v.id === v.id) document.documentElement.classList.add('vnative-on');
       // scrub previews (YouTube's storyboard frames): the app fetches the sheets now, so dragging shows frames at once
       if (VS && VS.v.id === v.id && r.storyboard) send('videoStoryboard', { id: v.id, ...r.storyboard });
-  } catch (e) { toast(e.message); }
+  } catch (e) { if (VS === playback) toast(e.message); }
 }
 // Next: the playlist's next video, else the first Up next suggestion you haven't finished.
-async function playNextVideo() {
-  if (!VS) return;
-  if (VS.queue.length) return playVideo(VS.queue[0], { replace: true });
-  const resume = await call('vResume', VS.related.map(v => v.id)).catch(() => ({}));
-  const next = VS.related.find(v => !(resume[v.id] >= 0.9));
+async function playNextVideo(automatic = false) {
+  const current = VS;
+  if (!current || current.short) return;
+  if (current.queue.length) return playVideo(current.queue[0], { replace: true });
+  if (automatic && window.VIDEO_ONLY) return; // Provider suggestions lack a verified automatic-play eligibility signal.
+  const candidates = current.related.filter(v => v.id !== current.v.id);
+  const [resume, allowed] = await Promise.all([
+    call('vResume', candidates.map(v => v.id)).catch(() => ({})),
+    window.VIDEO_ONLY ? call('vAllowedRecommendations', candidates).catch(() => []) : candidates,
+  ]);
+  if (VS !== current) return;
+  const next = allowed.find(v => !(resume[v.id] >= 0.9));
   if (next) playVideo(next, { replace: true });
 }
 // From the app: progress | ended | next | previous | minimise | expand | closed | error
 window.orbitVideo = e => {
   if (!e) return;
   if (e.id && e.position != null) call('vProgress', e.id, e.position, e.duration).catch(() => {});
-  if (e.event === 'ended' && vAutoOn) playNextVideo();
-  if (e.event === 'next') { if (VS && VS.short) { const n = VS.short.nextElementSibling; if (n) n.scrollIntoView({ behavior: 'smooth' }); } else playNextVideo(); }
+  if (e.generation != null && VS?.generation !== e.generation) return;
+  if (e.event === 'ended' && vAutoOn && VS?.v.id === e.id) playNextVideo(true);
+  if (e.event === 'next' && VS?.v.id === e.id) { if (VS.short) { const n = VS.short.nextElementSibling; if (n) n.scrollIntoView({ behavior: 'smooth' }); } else playNextVideo(); }
   if (e.event === 'previous' && VS && VS.back.length) playVideo(VS.back[VS.back.length - 1], { replace: true, fromBack: true });
   if (e.event === 'minimise') { closePanel(); leaveWatch(); }
   // picture in picture (you left the app): the watch page stays, its video box shows a PiP mark; coming back, the app
@@ -413,7 +425,12 @@ window.orbitVideo = e => {
     document.querySelectorAll('[data-vauto]').forEach(b => { b.classList.toggle('on', vAutoOn); const t = $('span', b); if (t) t.textContent = `Autoplay ${vAutoOn ? 'on' : 'off'}`; });
   }
   if (e.event === 'moreVideos' && VS) sendMoreVideos().catch(err => toast(err.message));
-  if (e.event === 'pick' && VS) { const v = moreSeen.get(e.pick); if (v) playVideo(v, { replace: true }); }
+  if (e.event === 'pick' && VS === morePlayback) {
+    const v = moreSeen.get(e.pick), playback = VS;
+    if (v) call('vAllowedRecommendations', [v]).then(allowed => {
+      if (VS === playback && allowed.length) playVideo(v, { replace: true });
+    }).catch(() => {});
+  }
   if (e.event === 'action' && VS) {
     const v = VS.v;
     if (e.action === 'comments') showVideoComments(v);
@@ -428,11 +445,18 @@ window.orbitVideo = e => {
 // "More videos" in full screen (the app shows them over the playing video): All, From <channel>, Related (Up next) and
 // For you (Home's suggestions); a pick plays here.
 const moreSeen = new Map();   // id -> video, for the pick
+let morePlayback = null;
 async function sendMoreVideos() {
-  const v = VS.v, w = WSTATE.get(v.id) || {};
+  const playback = VS, v = playback.v, w = WSTATE.get(v.id) || {};
   const [chan, home] = await Promise.all([w.channelId ? call('vChannel', w.channelId).catch(() => null) : null, call('vHomeCached').catch(() => null)]);
+  if (VS !== playback) return;
   const keep = l => (l || []).filter(x => x && x.id && x.id !== v.id && !x.short);
-  const related = keep(VS.related), from = keep(chan && chan.videos), forYou = keep(home && home.forYou);
+  const groups = [keep(playback.related), keep(chan && chan.videos), keep(home && home.forYou)];
+  const allowed = window.VIDEO_ONLY ? new Set((await call('vAllowedRecommendations', groups.flat())).map(x => x.id)) : null;
+  if (VS !== playback) return;
+  const [related, from, forYou] = groups.map(g => allowed ? g.filter(x => allowed.has(x.id)) : g);
+  moreSeen.clear();
+  morePlayback = playback;
   const all = [], seen = new Set();
   for (let i = 0; i < 20; i++) for (const l of [related, from, forYou]) { const x = l[i]; if (x && !seen.has(x.id)) { seen.add(x.id); all.push(x); } }
   const pack = x => {
@@ -552,7 +576,8 @@ function VideoScreen(body) {
     const wordmark = $('.signal-home-wordmark', body);
     if (wordmark && config) { wordmark.src = config.wordmark; wordmark.alt = config.name; }
   });
-  let typing = 0, homeFilter = 'Home', lastHome = null, lastSearches = [];
+  let typing = 0, homeFilter = 'Home', lastHome = null, lastSearches = [], refreshGeneration = 0;
+  let observeCards = () => {};
   const search = q => { q = q.trim(); if (!q) return; input.value = ''; sugg.innerHTML = ''; input.blur(); call('addVSearch', q).catch(() => {}); go('vresults', q); };
   $('form', body).onsubmit = e => { e.preventDefault(); search(input.value); };
   input.oninput = () => {
@@ -570,7 +595,7 @@ function VideoScreen(body) {
     const q = e.target.closest('[data-q]'); if (q) search(q.dataset.q);
     const filter = e.target.closest('[data-vfilter]');
     if (filter) {
-      homeFilter = filter.dataset.vfilter; body.querySelectorAll('[data-vfilter]').forEach(b => b.classList.toggle('on', b === filter)); draw(lastHome, lastSearches);
+      homeFilter = filter.dataset.vfilter; body.querySelectorAll('[data-vfilter]').forEach(b => b.classList.toggle('on', b === filter)); draw(lastHome, lastSearches); observeCards();
       schedulePreview();
     }
     if (e.target.closest('[data-vrefresh]')) refresh(true);
@@ -603,10 +628,20 @@ function VideoScreen(body) {
   };
   // quiet: keep what's on screen until the new feed is in (pull to refresh, coming back to the app)
   const refresh = async (force, quiet = false) => {
+    const generation = ++refreshGeneration;
+    const current = () => generation === refreshGeneration && body.isConnected;
     const searches = await call('vSearches').catch(() => []);
     const cached = quiet ? null : await call('vHomeCached').catch(() => null);
-    if (cached) { draw(cached, searches); schedulePreview(); } else if (!quiet) out.innerHTML = skeleton();
-    try { draw(await call('vHomeRefresh', !!force), searches); schedulePreview(); } catch (e) { if (quiet) toast(e.message); else if (!cached) { splashDone(); out.innerHTML = errBox(e.message); $('[data-retry]', out).onclick = () => refresh(true); } }
+    if (!current()) return;
+    if (cached) { draw(cached, searches); observeCards(); schedulePreview(); } else if (!quiet) out.innerHTML = skeleton();
+    try {
+      const h = await call('vHomeRefresh', !!force);
+      if (current()) { draw(h, searches); observeCards(); schedulePreview(); }
+    } catch (e) {
+      if (!current()) return;
+      if (quiet) toast(e.message);
+      else if (!cached) { splashDone(); out.innerHTML = errBox(e.message); $('[data-retry]', out).onclick = () => refresh(true); }
+    }
   };
   // A fresh feed on every launch (the saved one shows meanwhile), on pull down, and after the app was away a while.
   refresh(true);
@@ -614,6 +649,7 @@ function VideoScreen(body) {
   if (window.VIDEO_ONLY) {
     const screen = body.closest('.screen');
     screen.classList.add('vhome-screen');
+    observeCards = observeRecommendationCards(screen, out, () => homeFilter === 'Home' ? lastHome : null);
     pullToRefresh(screen, out, () => refresh(true, true));
     // like YouTube's Home, it never runs out: near the end, the next page of your recommendations (signed in)
     let loadingMore = false;
@@ -623,20 +659,58 @@ function VideoScreen(body) {
       loadingMore = true;
       try {
         const r = await call('vHomeMore', h.more);
+        if (!body.isConnected || lastHome !== h) return;
         const have = new Set([...out.querySelectorAll('[data-vid]')].map(el => el.dataset.vid));
         const fresh = window.OrbitYT.diversify((r.videos || []).filter(v => !have.has(v.id)));
-        h.more = r.more;
-        if (fresh.length && homeFilter === 'Home') out.insertAdjacentHTML('beforeend', vlist(fresh));
-      } catch { h.more = null; }
-      loadingMore = false;
+        h.more = r.more === h.more ? null : r.more;
+        if (fresh.length && homeFilter === 'Home') { out.insertAdjacentHTML('beforeend', vlist(fresh)); observeCards(); }
+      } catch { h.more = null; } finally { loadingMore = false; }
     }, { passive: true });
     hideHeaderOnScroll(screen, $('.vhead', body));
     let awayAt = 0;
     document.addEventListener('visibilitychange', () => {
+      observeCards();
       if (document.hidden) { awayAt = Date.now(); return; }
       if (awayAt && Date.now() - awayAt > HOME_STALE_MS) { refresh(true, true); if (stacks.video.length === 1) screen.scrollTop = 0; }
     });
   }
+}
+function observeRecommendationCards(screen, feed, slate) {
+  if (typeof IntersectionObserver !== 'function') return () => {};
+  const seen = new Set(), pending = new Map();
+  let revision = null, epoch;
+  const observer = new IntersectionObserver(entries => {
+    const activeSlate = slate();
+    for (const { target, intersectionRatio } of entries) {
+      if (intersectionRatio < 0.5 || document.hidden || screen.hidden) {
+        clearTimeout(pending.get(target)); pending.delete(target);
+        continue;
+      }
+      const id = target.dataset.vid;
+      if (!activeSlate || seen.has(id) || pending.has(target)) continue;
+      pending.set(target, setTimeout(async () => {
+        pending.delete(target);
+        if (document.hidden || screen.hidden || !target.isConnected || target.hidden || slate() !== activeSlate || seen.has(id)) return;
+        if (document.documentElement.classList.contains('watching') || !$('#sheet').hidden || $('#vpanel')?.classList.contains('open')) return;
+        const card = target.getBoundingClientRect(), viewport = screen.getBoundingClientRect();
+        const top = Math.max(viewport.top, $('.vhead', screen)?.getBoundingClientRect().bottom || 0);
+        const bottom = Math.min(viewport.bottom, $('#tabs').getBoundingClientRect().top);
+        if (Math.min(bottom, card.bottom) - Math.max(top, card.top) < card.height / 2) return;
+        seen.add(id);
+        call('vHomeImpression', id, await epoch).catch(() => {});
+      }, 750));
+    }
+  }, { root: screen, threshold: 0.5 });
+  return () => {
+    observer.disconnect();
+    for (const timeout of pending.values()) clearTimeout(timeout);
+    pending.clear();
+    const activeSlate = slate();
+    if (!activeSlate || !screen.isConnected || document.hidden) return;
+    if (revision !== activeSlate.generatedAt) { seen.clear(); revision = activeSlate.generatedAt; }
+    epoch = call('vRecommendationEpoch').catch(() => null);
+    feed.querySelectorAll('.vcard[data-vid]').forEach(card => observer.observe(card));
+  };
 }
 const HOME_STALE_MS = 20 * 60e3;   // away longer than this: Home is rebuilt when you come back
 
@@ -1075,6 +1149,9 @@ function VYouScreen(body) {
 
 window.signalAccountChanged = () => {
   if (window.orbitLocal.forgetAccount) window.orbitLocal.forgetAccount();
+  moreSeen.clear();
+  WSTATE.clear();
+  if (VS) VS.related = [];
   for (const key of ['video', 'vshorts', 'vsubs', 'vyou']) {
     for (const s of stacks[key]) s.el.remove();
     stacks[key] = [];
@@ -1104,6 +1181,8 @@ function WatchScreen(v) {
   return (body, setTitle) => {
     setTitle(v.channel || '');
     const screen = body.closest('.screen');
+    const playback = VS;
+    const isCurrent = () => body.isConnected && VS === playback;
     screen.classList.add('watch-screen');
     const poster = `<div class="wtopbar"></div><button class="wposter" data-vreplay aria-label="Play">${img(v.art)}<span class="vplay">${icon('play')}</span><span class="wpip">${icon('pip')}<small>Playing in picture in picture</small></span></button>`;
     const head = (t, meta) => `<button class="whead" data-wdesc><h1 class="wtitle" data-vt="${esc(v.id)}">${esc(ORIG.get(v.id) || t)}</h1><span class="wmeta">${esc(meta)} <b>...more</b></span></button>`;
@@ -1111,13 +1190,19 @@ function WatchScreen(v) {
     const fill = async () => {
       body.innerHTML = `<div class="watch" data-vid="${esc(v.id)}">${poster}${head(v.title, [v.views, v.ago].filter(Boolean).join('  '))}${skeleton()}</div>`;
       let w;
-      try { w = await call('vWatch', v.id); } catch (e) { body.innerHTML = `<div class="watch" data-vid="${esc(v.id)}">${poster}${head(v.title, '')}${errBox(e.message)}</div>`; $('[data-retry]', body).onclick = fill; return; }
-      if (VS && VS.v.id === v.id) VS.related = w.related;
+      try { w = await call('vWatch', v.id); } catch (e) { if (isCurrent()) { body.innerHTML = `<div class="watch" data-vid="${esc(v.id)}">${poster}${head(v.title, '')}${errBox(e.message)}</div>`; $('[data-retry]', body).onclick = fill; } return; }
+      if (!isCurrent()) return;
+      if (playback?.v.id === v.id) {
+        const seen = new Set([v.id]);
+        w = { ...w, related: w.related.filter(item => !seen.has(item.id) && seen.add(item.id)) };
+        playback.related = w.related;
+      }
       WSTATE.set(v.id, w);
       call('vComments', v.id).catch(() => {});   // warm: the first page is ready when you open the comments
       if (NATIVE && (w.chapters || []).length) send('videoChapters', { id: v.id, chapters: w.chapters.map(c => ({ title: c.title, start: c.start })) });
       if (NATIVE && (w.heat || []).length) send('videoHeat', { id: v.id, heat: w.heat, replayed: w.replayed || [] });
       const subbed = w.subscribed != null ? w.subscribed : (await call('subs').catch(() => [])).some(s => s.id === w.channelId);
+      if (!isCurrent()) return;
       const me = { ...v, ...w, art: v.art }, watchRef = `${reg([me])}:0`;
       const pill = (act, glyph, label) => `<button data-vaction="${act}" data-vref="${watchRef}">${icon(glyph)}<span>${label}</span></button>`;
       body.innerHTML = `<div class="watch" data-vid="${esc(v.id)}">${poster}
@@ -1139,8 +1224,10 @@ function WatchScreen(v) {
         busy = true;
         try {
           const r = await call('vRelated', more); more = r.more;
-          const fresh = r.videos.filter(x => !VS || !VS.related.some(y => y.id === x.id));
-          if (VS && VS.v.id === v.id) VS.related.push(...fresh);
+          if (!isCurrent()) return;
+          const seen = new Set([v.id, ...playback.related.map(y => y.id)]);
+          const fresh = r.videos.filter(x => !seen.has(x.id) && seen.add(x.id));
+          playback.related.push(...fresh);
           $('.wnext', body).insertAdjacentHTML('beforeend', vlist(fresh));
         } catch { more = null; }
         busy = false;

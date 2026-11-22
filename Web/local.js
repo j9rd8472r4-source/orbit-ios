@@ -33,6 +33,9 @@
   // Who's signed in: asked once and remembered for 5 minutes (every like, subscribe, watch page and comments load used to
   // wait for a fresh request); forgotten the moment you sign in or out (video.js signalAccountChanged).
   let acct = null, acctAt = 0;
+  let recommendationEpoch = 0, signedHome = null, signedHomeRequest = null;
+  const homeImpressions = new Map();
+  const clearRecommendations = () => { recommendationEpoch++; signedHome = null; signedHomeRequest = null; homeImpressions.clear(); };
   const account = () => {
     if (!signal()) return Promise.resolve(null);
     if (!acct || Date.now() - acctAt > 5 * 60e3) { acctAt = Date.now(); acct = signed('status').catch(() => null); }
@@ -157,6 +160,10 @@
   // Home never opens on the same videos twice: what topped the last refreshes moves down (oldest-shown first) and
   // unseen ones come up. The first 10 of each refresh count as shown. D.vShown: id -> when, bounded.
   function freshFirst(list) {
+    if (window.VIDEO_ONLY) {
+      const stale = Date.now() - 3 * 86400e3;
+      return list.slice().sort((a, b) => (homeImpressions.get(a.id) > stale ? homeImpressions.get(a.id) : 0) - (homeImpressions.get(b.id) > stale ? homeImpressions.get(b.id) : 0));
+    }
     const shown = D.vShown || (D.vShown = {}), stale = Date.now() - 3 * 86400e3;
     const isNew = v => !(shown[v.id] > stale);
     const out = [...list.filter(isNew), ...list.filter(v => !isNew(v)).sort((a, b) => shown[a.id] - shown[b.id])];
@@ -177,6 +184,7 @@
   let vHomeInflight = null;
   const reportedWatch = new Set();   // videos already reported to YouTube this session
   async function buildVideoHome() {
+    const epoch = recommendationEpoch;
     const keep = (D.watched || []).slice(0, 300);
     const { resume, subs } = liveParts();
     // Latest from your subscriptions (their public feeds, 6 at a time).
@@ -199,7 +207,7 @@
     const fromSubs = latest.filter(v => v.at && Date.now() - v.at < 7 * 864e5);
     for (let i = 0; i < 16; i++) for (const l of [...lists, searched[0], fromSubs, searched[1]]) { const v = l && l[i]; if (v && !v.short && !v.live && !seen.has(v.id)) { seen.add(v.id); mix.push(v); } }
     const home = { generatedAt: Date.now(), resume, latest, forYou: window.OrbitYT.diversify(mix).slice(0, 60), subs };
-    cacheSet('vHome', home);
+    if (epoch === recommendationEpoch) cacheSet('vHome', home);
     return home;
   }
 
@@ -378,7 +386,7 @@
     vWatch: id => remember(`vwatch:${id}`, 30 * 60e3, async () => {
       if (!await account()) return yt.vwatch(String(id));
       return window.OrbitYT.watchPage(String(id), await signed('next', '', { videoId: String(id) }));
-    }).then(w => ({ ...w, related: unwatchedFirst(w.related) })),
+    }).then(w => ({ ...w, related: unwatchedFirst(window.VIDEO_ONLY ? keepOut(w.related) : w.related) })),
     vComments: (id, token) => remember(`vcomments:${id}:${token || ''}`, 60e3, async () => {
       if (!await account()) return yt.vcomments(String(id), token || null);
       if (!token) {
@@ -392,7 +400,8 @@
     async vComment(params, text) { if (!params) throw new Error('Sign in to YouTube to comment.'); await signed('comment', '', { params, text: String(text).slice(0, 10000) }); return true; },
     async vReply(params, text) { if (!params) throw new Error('Sign in to YouTube to reply.'); await signed('reply', '', { params, text: String(text).slice(0, 10000) }); return true; },
     async vCommentAction(token) { if (!token) throw new Error('Sign in to YouTube to rate comments.'); await signed('commentAction', '', { token }); return true; },
-    vRelated: token => remember(`vrel:${token}`, 10 * 60e3, () => yt.vrelated(String(token))),
+    vRelated: token => remember(`vrel:${token}`, 10 * 60e3, () => yt.vrelated(String(token))).then(r => window.VIDEO_ONLY ? { ...r, videos: keepOut(r.videos) } : r),
+    vAllowedRecommendations: videos => keepOut(videos),
     vChannel: id => remember(`vchan:${id}`, 15 * 60e3, () => yt.vchannel(String(id))),
     vChannelSorted: (id, token) => remember(`vchansort:${token}`, 15 * 60e3, () => yt.vchannelSorted(String(id), String(token))),
     vChannelPlaylists: id => remember(`vchanpl:${id}`, 15 * 60e3, () => yt.vchannelPlaylists(String(id))),
@@ -506,7 +515,7 @@
       D.savedVideos = had ? D.savedVideos.filter(x => x.id !== v.id) : [v, ...D.savedVideos].slice(0, 500);
       save(); return !had;
     },
-    vClearHistory() { D.watched = []; save(); },
+    vClearHistory() { D.watched = []; delete D.cache.vHome; delete D.vShown; clearRecommendations(); save(); },
     vResume: ids => Object.fromEntries((ids || []).map(id => [id, watchedOf(id)]).filter(([, w]) => w && w.dur).map(([id, w]) => [id, Math.min(1, w.pos / w.dur)])),
     async subs() {
       if (!await account()) return D.subs;
@@ -553,12 +562,20 @@
     setVIcon(name) { if (/^[A-Za-z]{2,20}$/.test(name || '')) { D.vIcon = name; save(); } return D.vIcon; },
     setVAutoplay(on) { D.vAutoplay = !!on; save(); return D.vAutoplay; },
     async vHomeMore(token) {
-      if (!token || !await account()) return { videos: [], more: null };
+      const epoch = recommendationEpoch;
+      if (!token || !await account() || epoch !== recommendationEpoch) return { videos: [], more: null };
       const j = await signed('pageMore', '', { continuation: String(token) });
-      const done = new Set(D.watched.filter(finished).map(w => w.v.id));
-      return { videos: keepOut(window.OrbitYT.signedVideos(j).filter(v => !v.short && !done.has(v.id))), more: window.OrbitYT.moreToken(j) };
+      if (epoch !== recommendationEpoch) return { videos: [], more: null };
+    return { videos: keepOut(window.OrbitYT.signedVideos(j).filter(v => !v.short)), more: window.OrbitYT.moreToken(j) };
     },
-    vHomeCached: () => { if (signal()) return null; const h = (cacheGet('vHome') || {}).data; return h ? homeOut({ ...h, ...liveParts() }) : null; },
+    vHomeCached: () => { if (signal()) return homeOut(signedHome?.value); const h = (cacheGet('vHome') || {}).data; return h ? homeOut({ ...h, ...liveParts() }) : null; },
+    vHomeImpression(id, epoch) {
+      if (epoch !== recommendationEpoch || !/^[\w-]{11}$/.test(id)) return;
+      homeImpressions.delete(id);
+      homeImpressions.set(id, Date.now());
+      if (homeImpressions.size > 800) homeImpressions.delete(homeImpressions.keys().next().value);
+    },
+    vRecommendationEpoch: () => recommendationEpoch,
     vNotInterested(id, channelId) {
       const n = nope();
       if (channelId && /^UC[\w-]{22}$/.test(channelId)) n.channels = [channelId, ...n.channels.filter(x => x !== channelId)].slice(0, 500);
@@ -567,29 +584,32 @@
     },
     vUndoNotInterested(id, channelId) { const n = nope(); n.videos = n.videos.filter(x => x !== id); if (channelId) n.channels = n.channels.filter(x => x !== channelId); save(); return true; },
     async vHomeRefresh(force) {
-      if (await account()) {
-        const [home, subscriptions, channels, shorts] = await Promise.all([
-          signedPage('FEwhat_to_watch').catch(() => null), signedPage('FEsubscriptions').catch(() => null),
-          calls.subs().catch(() => []), signedPage('FEshorts').catch(() => null),
-        ]);
-        // a new account's Home is empty until YouTube learns it: top it up with the guest picks (built from what you watch here)
-        let forYou = home ? home.videos : [];
-        if (forYou.length < 12) {
-          const c = cacheGet('vHome');
-          const guest = c && Date.now() - c.at < 10 * 60e3 ? c.data : await (vHomeInflight || (vHomeInflight = buildVideoHome().finally(() => { vHomeInflight = null; }))).catch(() => null);
-          const ids = new Set(forYou.map(v => v.id));
-          forYou = [...forYou, ...((guest && guest.forYou) || []).filter(v => !ids.has(v.id))];
-        }
-        const done = new Set(D.watched.filter(finished).map(w => w.v.id));
-        if (home || forYou.length) return homeOut({ resume: liveParts().resume, subs: channels, latest: subscriptions?.videos || [],
-          forYou: window.OrbitYT.diversify(freshFirst(forYou.filter(v => !v.short && !done.has(v.id)))), more: (home && home.more) || null,
-          shorts: home && home.shorts.length ? home.shorts : shorts?.shorts || [] });
+      const epoch = recommendationEpoch;
+      if (await account() && epoch === recommendationEpoch) {
+        if (!force && signedHome && Date.now() - signedHome.at < 2 * 60e3) return homeOut(signedHome.value);
+        if (signedHomeRequest) return signedHomeRequest;
+        const request = signedHomeRequest = (async () => {
+          const [home, subscriptions, channels, shorts] = await Promise.all([
+            signedPage('FEwhat_to_watch').catch(() => null), signedPage('FEsubscriptions').catch(() => null),
+            calls.subs().catch(() => []), signedPage('FEshorts').catch(() => null),
+          ]);
+          if (epoch !== recommendationEpoch) return null;
+          if (!home && signedHome) return homeOut(signedHome.value);
+          // Keep guest watch history out of a signed-in slate.
+          const value = { generatedAt: Date.now(), resume: [], subs: channels, latest: subscriptions?.videos || [],
+            forYou: window.OrbitYT.diversify(freshFirst(keepOut((home?.videos || []).filter(v => !v.short)))), more: home?.more || null,
+            shorts: home?.shorts.length ? home.shorts : shorts?.shorts || [] };
+          if (home) signedHome = { value, at: Date.now() };
+          return homeOut(value);
+        })();
+        try { return await request; } finally { if (signedHomeRequest === request) signedHomeRequest = null; }
       }
+      if (epoch !== recommendationEpoch) return null;
       const c = cacheGet('vHome');
       if (!force && c && Date.now() - c.at < 10 * 60e3) return homeOut({ ...c.data, ...liveParts() });
       if (!vHomeInflight) vHomeInflight = buildVideoHome().finally(() => { vHomeInflight = null; });
       const h = await vHomeInflight;
-      return homeOut({ ...h, forYou: window.OrbitYT.diversify(freshFirst(h.forYou)) });
+      return epoch === recommendationEpoch ? homeOut({ ...h, forYou: window.OrbitYT.diversify(freshFirst(h.forYou)) }) : null;
     },
 
     // ---- the optional PC link
@@ -711,6 +731,6 @@
     },
     _merge: merge,
     signalConfig: () => configP.then(config => config.signal),
-    forgetAccount: () => { acct = null; memo.delete('signal:history'); },
+    forgetAccount: () => { acct = null; memo.clear(); reportedWatch.clear(); clearRecommendations(); },
   };
 })();
