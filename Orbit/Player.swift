@@ -383,7 +383,15 @@ final class Player: ObservableObject {
         if isPlaying, let last = lastTick, t > last, t - last < 2 { listened += t - last }
         lastTick = t
         position = t
-        if let d = av.currentItem?.duration.seconds, d.isFinite, d > 0 { duration = d }
+        // The catalogue's length is the truth. The stream's own estimate can run long (a 3:48 song showed 7:36, with
+        // silence after it), so it's only a fallback for songs whose length is unknown.
+        if let known = current?.duration, known > 0 {
+            duration = known
+            // Past the real end, the song is over: the stream's end event never comes when its estimate is too long.
+            if isPlaying, t > known + 1 { av.pause(); trackEnded() }   // paused first: no silent tail, and repeat-one restarts it
+        } else if let d = av.currentItem?.duration.seconds, d.isFinite, d > 0 {
+            duration = d
+        }
     }
 
     // MARK: - History (the phone's own; synced to a linked PC)
