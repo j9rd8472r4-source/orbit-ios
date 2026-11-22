@@ -717,7 +717,7 @@ private final class CounterOrbitView: UIView {
         let dot = CAShapeLayer(), radius = 4.7 * unit
         dot.path = UIBezierPath(ovalIn: CGRect(x: center.x - radius, y: center.y - radius,
                                              width: 2 * radius, height: 2 * radius)).cgPath
-        dot.fillColor = red.cgColor
+        dot.fillColor = VideoView.red.cgColor
         layer.addSublayer(dot)
         NotificationCenter.default.addObserver(self, selector: #selector(updateMotion),
                                                name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
