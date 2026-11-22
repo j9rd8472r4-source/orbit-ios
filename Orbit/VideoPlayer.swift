@@ -75,6 +75,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
                 guard let self else { return }
                 self.view.update(position: self.position, duration: self.duration, playing: self.playing, buffering: self.waitingForMedia)
                 self.updateNowPlaying()
+                // the first real playback of this video: the page takes its poster away now (Shorts), not on a timer
+                if !self.startedReported, self.active, self.av.timeControlStatus == .playing { self.startedReported = true; self.report("started") }
             }
         }
         // Turning the phone: full screen sideways, back to the page upright.
@@ -114,6 +116,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
 
     func play(_ info: Info, url: URL, start: Double, live: Bool) {
         if active, self.info?.id != info.id { report("progress") }   // the one being replaced keeps its resume point
+        startedReported = false
         music.pause()
         active = true
         seekSequence += 1
@@ -176,6 +179,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     }
 
     // ---- speed: pre-warming and the HD-first stream list
+    private var startedReported = false
     private var currentURL: URL?, usedHDFirst = false, startWhenReady = false, lastStart: Double = 0, airPlayOverride = false
     private var airPlayActive: Bool { airPlayOverride || AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay } }
     private var warmAssets: [String: AVURLAsset] = [:], warmOrder: [String] = []
@@ -879,6 +883,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             self.onAction?(.scrub(s)); self.keepShowing()
             // the time where you're dragging to (the video itself waits for you to let go)
             if self.lastDuration > 0 { self.timePill.setTitle("\(Self.clock(s)) / \(Self.clock(self.lastDuration))", for: .normal); self.setNeedsLayout() }
+            self.showChapter(at: s)   // the chapter you're dragging through, at once
         }
         for (v, label) in [(minimise, "Minimise"), (gear, "Settings"), (prev, "Previous"), (playPause, "Play or pause"), (nextButton, "Next video"), (fullButton, "Full screen"),
                            (autoplay, "Autoplay"), (moreVideos, "More videos"), (miniPlay, "Play or pause"), (miniClose, "Close video")] as [(UIView, String)] { v.accessibilityLabel = label }
@@ -912,6 +917,13 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         autoplay.accessibilityValue = on ? "On" : "Off"
     }
 
+    // The chapter pill: the chapter at `t` (the drag position while scrubbing, else playback).
+    private func showChapter(at t: Double) {
+        guard let now = chapters.last(where: { $0.1 <= t + 0.5 }) else { return }
+        let title = "\(now.0)  ›"
+        if chapterPill.title(for: .normal) != title { chapterPill.setTitle(title, for: .normal); setNeedsLayout() }
+    }
+
     // Scrub preview: a storyboard frame filling the video (nil hides it).
     func showPreview(_ image: UIImage?) {
         preview.image = image
@@ -924,10 +936,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         progress = duration > 0 ? min(1, position / duration) : 0
         if preview.isHidden { timePill.setTitle(duration > 0 ? "\(Self.clock(position)) / \(Self.clock(duration))" : "LIVE", for: .normal) }   // while scrubbing it shows the drag target
         scrubber.set(position: position, duration: duration)
-        if let now = chapters.last(where: { $0.1 <= position + 0.5 }) {
-            let title = "\(now.0)  ›"
-            if chapterPill.title(for: .normal) != title { chapterPill.setTitle(title, for: .normal); setNeedsLayout() }
-        }
+        showChapter(at: scrubber.shownPosition)   // the bar's position: your finger while dragging, not the paused video
         let ended = duration > 0 && position >= duration - 0.5
         playPause.setImage(UIImage(systemName: playing ? "pause.fill" : ended ? "arrow.counterclockwise" : "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: (style == .full ? 34 : 28) * controlScale, weight: .bold)), for: .normal)
         miniPlay.setImage(UIImage(systemName: playing ? "pause.fill" : "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20 * controlScale, weight: .bold)), for: .normal)
@@ -1368,6 +1377,7 @@ final class Scrubber: UIView {
     // after you let go, the dot stays where you put it until the player gets there (no flick back to the old spot)
     private var heldAt: Double = 0, heldUntil = Date.distantPast
     private func hold(at t: Double) { heldAt = t; heldUntil = Date().addingTimeInterval(1.5) }
+    var shownPosition: Double { position }   // where the dot is: your finger while dragging, held after letting go
     func set(position: Double, duration: Double) {
         self.duration = duration
         if Date() < heldUntil, abs(position - heldAt) > 1 { return }
@@ -1856,7 +1866,12 @@ final class HDFirstLoader: NSObject, AVAssetResourceLoaderDelegate {
             guard let r = line.range(of: pattern, options: .regularExpression) else { return 0 }
             return Int(line[r].split(whereSeparator: { $0 == "x" || $0 == "=" }).last ?? "") ?? 0
         }
-        let height = { (i: Int) -> Int in number(lines[i], #"RESOLUTION=\d+x\d+"#) }
+        // the shorter side: upright Shorts (720x1280) are "720p" too (comparing heights picked a tiny stream for Shorts)
+        let height = { (i: Int) -> Int in
+            guard let r = lines[i].range(of: #"RESOLUTION=\d+x\d+"#, options: .regularExpression) else { return 0 }
+            let wh = lines[i][r].dropFirst("RESOLUTION=".count).split(separator: "x").compactMap { Int($0) }
+            return wh.count == 2 ? min(wh[0], wh[1]) : 0
+        }
         let bandwidth = { (i: Int) -> Int in number(lines[i], #"BANDWIDTH=\d+"#) }
         guard let best = entries.filter({ lines[$0].contains("avc1") && height($0) > 0 && height($0) <= maxHeight })
                 .max(by: { (height($0), bandwidth($0)) < (height($1), bandwidth($1)) }), best != first else { return text }

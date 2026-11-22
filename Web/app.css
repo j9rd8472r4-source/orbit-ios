@@ -624,7 +624,7 @@ h1.vq { margin: 4px 16px 14px; }
 .vshort-poster img, .vshort-poster .noimg { width: 100%; height: 100%; object-fit: cover; }
 /* the app's player is behind the page: the playing Short's screen turns see-through once the video has started */
 html.shorts-live, .shorts-live body, .shorts-live #app, .shorts-live #screens, .shorts-live .shorts-screen, .shorts-live .vshorts-view, .shorts-live .vshort-page.live { background: transparent !important; }
-.shorts-live .vshort-page.live .vshort-poster { opacity: 0; transition: opacity .25s .8s; }
+.shorts-live .vshort-page.live.started .vshort-poster { opacity: 0; transition: opacity .2s; }   /* gone once the video really plays */
 .vshort-paused { position: absolute; left: 50%; top: 50%; z-index: 2; display: none; place-items: center; width: 84px; height: 84px; transform: translate(-50%, -50%); background: rgba(0, 0, 0, .45); color: #fff; clip-path: var(--slant); pointer-events: none; }
 .vshort-paused svg { width: 38px; height: 38px; }
 .vshort-page.paused .vshort-paused { display: grid; }
@@ -996,3 +996,18 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .vmore hr { margin: 8px 0; border: 0; border-top: 1px solid var(--line); }
 .vmore .vapp svg { color: var(--accent); }
 #vsplash img { background: none; }
+
+/* Shorts, laid out like YouTube's (Signal 1.44) */
+.vshort-top-btns { display: flex; gap: 2px; margin-left: auto; }
+.vshort-side { bottom: calc(96px + var(--sab, 0px) * 0); gap: 14px; }
+.vshort-side button span { font-weight: 600; }
+.vshort-caption { bottom: 16px; right: 80px; }
+.vshort-chan { display: flex; align-items: center; gap: 10px; min-height: 36px; margin-bottom: 8px; }
+.vshort-chan:empty { display: none; }
+.vshort-who { display: flex; align-items: center; gap: 8px; min-width: 0; pointer-events: auto; color: #fff; }
+.vshort-who .vav { width: 34px; height: 34px; flex: none; }
+.vshort-who b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 600 14px var(--sys); }
+.vshort-sub { flex: none; pointer-events: auto; padding: 7px 14px; border-radius: 18px; background: #fff; color: #000; font: 700 13px var(--sys); }
+.vshort-sub.on { background: rgba(255, 255, 255, .22); color: #fff; }
+.vshort-caption p { margin: 0; font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.video-only .vshort-page { min-height: 0; }   /* one Short = exactly the feed's height, on any screen */

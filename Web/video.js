@@ -393,6 +393,7 @@ window.orbitVideo = e => {
   if (e.event === 'pip') { document.documentElement.classList.toggle('pip-on', !!e.on); if (e.on) closePanel(); }
   if (e.event === 'expand' || e.event === 'closed') document.documentElement.classList.remove('pip-on');
   if (e.event === 'drag') peekUnder(e.p || 0);
+  if (e.event === 'started' && VS && VS.short && VS.v.id === e.id) VS.short.classList.add('started');
   if (e.event === 'expand' && VS) {
     const top = stacks[tab][stacks[tab].length - 1];
     if (!(top && $(`.watch[data-vid="${VS.v.id}"]`, top.el))) {
@@ -768,6 +769,9 @@ function VSubAllScreen(body, setTitle) {
   });
 }
 
+// A Short's full-size upright frame (oar2), falling back to its small first frame.
+const shortPoster = v => `https://i.ytimg.com/vi/${v.id}/oar2.jpg#orig=${encodeURIComponent(String(v.art || '').split('#')[0] || `https://i.ytimg.com/vi/${v.id}/frame0.jpg`)}`;
+
 // The Shorts shelf (Home, search results). Tapping one opens the Shorts feed there (or just that Short: Hide Shorts).
 const shortsRail = (list, cls = '') => (list && list.length ? `<section class="vshorts-rail ${cls}"><div class="vshorts-head"><b>${icon('shorts')} Shorts</b>${cls === 'vhome-rail' ? `<button data-tab="vshorts">See all ${icon('back')}</button>` : ''}</div><div class="vshorts-scroll">${vlist(list.slice(0, 12), (v, ref) => `<button class="vshort-tile" data-vshort="${ref}" data-vid="${esc(v.id)}">${img(v.art)}<span>${vtitle(v)}</span></button>`)}</div></section>` : '');
 
@@ -817,6 +821,22 @@ switchTab = (sw => t => {
   if (tab === 'vshorts' && t !== 'vshorts' && s && s.el.classList.contains('shorts-locked')) { for (const x of stacks.vshorts) x.el.remove(); stacks.vshorts = []; }
   sw(t);
 })(switchTab);
+// The Shorts feed ends exactly where the tab bar begins, on every screen size (the bar floats; on small phones it covered
+// the channel row and title). Re-fitted when the screen turns or resizes.
+function fitShorts(view) {
+  const fit = () => {
+    if (!view.isConnected) return removeEventListener('resize', fit);
+    const tabs = $('#tabs').getBoundingClientRect(), top = view.getBoundingClientRect().top;
+    if (!(tabs.height && tabs.top > top + 200)) return;
+    const h = Math.round(tabs.top - top);
+    view.style.height = `${h}px`;
+    // a wide screen (iPad, sideways): an upright 9:16 column in the middle, like YouTube, not a cropped full-width video
+    const wide = innerWidth > h * 0.75;
+    view.style.width = wide ? `${Math.round(h * 9 / 16)}px` : '';
+    view.style.margin = wide ? '0 auto' : '';
+  };
+  requestAnimationFrame(fit); setTimeout(fit, 400); addEventListener('resize', fit);   // again once the page has settled
+}
 function VShortsScreen(body) {
   const screen = body.closest('.screen'), locked = shortsLock;
   screen.classList.add('shorts-screen');
@@ -825,11 +845,29 @@ function VShortsScreen(body) {
   let more = null, busy = false, view = null, tagShown = false;
   // The "Shorts" mark shows once, on the first one, with a quick skewed wipe, then fades out of the way.
   const top = () => (locked ? `<button class="vshort-back" data-vshort-back aria-label="Back">${icon('back')}</button>` : tagShown ? '<span></span>' : (tagShown = true, '<b class="vshort-tag">Shorts</b>'));
+  // Laid out like YouTube's: the mark, search and ⋯ at the top; Like, Dislike, Comments (with counts), Save, Share down
+  // the side; the channel (avatar, name, Subscribe) and the title at the bottom. The poster is the full-size upright frame.
+  const sideBtn = (act, glyph, label, ref) => `<button data-vaction="${act}" data-vref="${esc(ref)}" aria-label="${label}">${icon(glyph)}<span>${label}</span></button>`;
   const page = (v, ref) => `<article class="vshort-page" data-vid="${esc(v.id)}" data-sref="${ref}">
-    <div class="vshort-poster">${img(v.art)}</div><span class="vshort-paused">${icon('play')}</span>
-    <div class="vshort-overlay"><div class="vshort-top">${top()}${locked ? '' : `<button data-vshort-search aria-label="Search">${icon('search')}</button>`}</div>
-      <div class="vshort-side">${vActions(ref)}</div>
-      <div class="vshort-caption"><p>${vtitle(v)}</p>${v.views ? `<small>${esc(v.views)}</small>` : ''}</div></div></article>`;
+    <div class="vshort-poster">${img(shortPoster(v), '', true)}</div><span class="vshort-paused">${icon('play')}</span>
+    <div class="vshort-overlay"><div class="vshort-top">${top()}<span class="vshort-top-btns">${locked ? '' : `<button data-vshort-search aria-label="Search">${icon('search')}</button>`}<button data-vaction="more" data-vref="${esc(ref)}" aria-label="More">${icon('more')}</button></span></div>
+      <div class="vshort-side">${sideBtn('rate', 'thumbup', 'Like', ref)}${sideBtn('dislike', 'thumbdown', 'Dislike', ref)}${sideBtn('comments', 'comment', 'Comments', ref)}${sideBtn('save', 'bookmark', 'Save', ref)}${sideBtn('share', 'share', 'Share', ref)}</div>
+      <div class="vshort-caption"><div class="vshort-chan"></div><p>${vtitle(v)}</p></div></div></article>`;
+  // its channel and comment count (from its watch page), for the one on screen and the next
+  const fillMeta = pg => {
+    if (!pg || pg.dataset.meta) return;
+    pg.dataset.meta = '1';
+    call('vWatch', pg.dataset.vid).then(w => {
+      const row = $('.vshort-chan', pg);
+      if (row && w.channel) {
+        const who = `${avatarImg(w.channelArt, w.channel)}<b>${esc(w.channel)}</b>`;
+        row.innerHTML = `${w.channelId ? `<button class="vshort-who" data-go="vchannel" data-arg="${esc(w.channelId)}">${who}</button><button class="vshort-sub ${w.subscribed ? 'on' : ''}" data-vshortsub="${esc(w.channelId)}">${w.subscribed ? 'Subscribed' : 'Subscribe'}</button>` : `<span class="vshort-who">${who}</span>`}`;
+        row.dataset.name = w.channel; row.dataset.art = w.channelArt || '';
+      }
+      const n = String(w.commentsCount || '').replace(/\s*Comments?$/i, ''), c = $('[data-vaction="comments"] span', pg);
+      if (c && n) c.textContent = n;
+    }).catch(() => { pg.dataset.meta = ''; });
+  };
   // The page most on screen is the one playing.
   const seen = new IntersectionObserver(entries => entries.forEach(e => { if (e.isIntersecting && e.intersectionRatio >= 0.6) land(e.target); }), { threshold: [0.6] });
   const add = list => {
@@ -854,8 +892,9 @@ function VShortsScreen(body) {
         put('rate', n.likes); put('dislike', n.dislikes);
       }).catch(() => {});
     }
+    fillMeta(el); fillMeta(el.nextElementSibling);
     const ahead = []; for (let n = el.nextElementSibling, i = 0; n && i < 2; n = n.nextElementSibling, i++) ahead.push(n.dataset.vid);
-    if (ahead.length) call('vPrefetch', ahead).catch(() => {});
+    if (ahead.length) { call('vPrefetch', ahead).catch(() => {}); ahead.forEach(id => setTimeout(() => warmNative(id), 300)); }   // swiping on starts at once
     if (more && !busy && [...view.children].indexOf(el) >= all.length - 4) {   // near the end: the next page of Shorts
       busy = true;
       call('vShorts', more).then(x => { more = x.more; add(x.shorts); }).catch(() => { more = null; }).finally(() => { busy = false; });
@@ -873,6 +912,7 @@ function VShortsScreen(body) {
     }
     body.innerHTML = '<div class="vshorts-view"></div>';
     view = $('.vshorts-view', body);
+    fitShorts(view);
     add([...(start || []), ...r.shorts]);
   });
   // hold anywhere on the playing Short: 2x while your finger is down, like YouTube. The feed can't scroll while held.
@@ -898,6 +938,8 @@ function VShortsScreen(body) {
   body.onclick = e => {
     if (held) { held = false; return; }
     if (e.target.closest('[data-vshort-back]')) { switchTab(shortsFrom); return; }
+    const sub = e.target.closest('[data-vshortsub]');
+    if (sub) { const row = sub.closest('.vshort-chan'); toggleSub({ id: sub.dataset.vshortsub, name: row.dataset.name, art: row.dataset.art || null }, sub).then(() => sub.classList.toggle('on', sub.textContent === 'Subscribed')); return; }
     if (e.target.closest('[data-vshort-search]')) { switchTab('video'); const form = $('.searchbox', stacks.video[0].el); if (form) { form.hidden = false; $('input', form).focus(); } return; }
     if (e.target.closest('button')) return;
     const p = e.target.closest('.vshort-page.live');
@@ -916,7 +958,9 @@ async function playShort(v, el) {
   try {
     const r = await call('vPlay', v);
     refreshHomeSubDots();
-    if (VS && VS.v.id === v.id) send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel || 'Shorts', art: (v.art || '').split('#')[0] }, url: r.url, start: 0, live: false });
+    if (VS && VS.v.id === v.id) send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel || 'Shorts', art: `https://i.ytimg.com/vi/${v.id}/oar2.jpg` }, url: r.url, start: 0, live: false });
+    // the poster goes once the video is really playing (the app says so); 3 s at most if that word never comes
+    setTimeout(() => { if (el.isConnected) el.classList.add('started'); }, 3000);
   } catch (e) { toast(e.message); }
 }
 
