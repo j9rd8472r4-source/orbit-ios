@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.4.0"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "0.5.0"
+    CURRENT_PROJECT_VERSION: "5"
 targets:
   Orbit:
     type: application
@@ -32,6 +32,7 @@ targets:
       properties:
         CFBundleDisplayName: Orbit
         UIBackgroundModes: [audio]            # keep playing with the screen locked
+        NSSupportsLiveActivities: true        # the Lock Screen / Dynamic Island activity (Orbit/LiveActivity.swift); Orbit only
         UILaunchScreen: {}
         # Portrait, except a video full screen (OrbitAppDelegate.allowLandscape)
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
@@ -40,6 +41,9 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: Orbit can sync your likes, playlists and plays with Orbit on your PC.
+        # a playlist cover from your photos (the picker can also offer the camera, which needs this line or iOS closes the app)
+        NSCameraUsageDescription: Take a photo to use as a playlist cover.
+        NSPhotoLibraryUsageDescription: Choose a photo to use as a playlist cover.
 
   # "Videos": the simple YouTube-style app (videos only, light, iPhone and iPad). Same Swift code as Orbit, built with the
   # VIDEOS switch; its screens are Videos/Web (made by sync-web.js from orbit-app/phone-videos). Installs next to Orbit.
@@ -109,7 +113,7 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
 
-  # Home-screen widgets (small, medium, large): what's playing, in Orbit's style. Reads what the app shares (Shared/).
+  # Home-screen widgets (small, medium, large) and the Live Activity (Lock Screen, Dynamic Island): what's playing, in Orbit's style. Reads what the app shares (Shared/).
   OrbitWidget:
     type: app-extension
     platform: iOS

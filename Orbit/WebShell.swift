@@ -110,6 +110,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "seek": if let s = (body["seconds"] as? NSNumber)?.doubleValue { player.seek(s) }
         case "jump": if let i = int("index") { player.jump(to: i) }
         case "remove": if let i = int("index") { player.remove(at: i) }
+        case "move": if let from = int("from"), let to = int("to") { player.move(from: from, to: to) }   // dragging in the queue
         case "playNext": if let t = decode(Track.self, body["track"]) { player.playNext(t) }
         case "addToQueue": if let t = decode(Track.self, body["track"]) { player.addToQueue(t) }
         case "radio": if let t = decode(Track.self, body["track"]) { video.close(); player.startRadio(t) }

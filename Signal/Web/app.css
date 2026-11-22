@@ -1011,3 +1011,48 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .vshort-sub.on { background: rgba(255, 255, 255, .22); color: #fff; }
 .vshort-caption p { margin: 0; font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .video-only .vshort-page { min-height: 0; }   /* one Short = exactly the feed's height, on any screen */
+
+/* ---------- gestures (gestures.js) ---------- */
+/* Orbit's top headers (Home, Search, Library, pushed screens) leave with a downward scroll and return on the first upward one */
+.mhead { position: sticky; top: 0; z-index: 4; margin-top: calc(-1 * (var(--sat) + 4px)); padding-top: calc(var(--sat) + 4px); background: var(--bg);
+  transform: translateY(max(-100%, var(--header-shift, 0px))); transition: transform .24s cubic-bezier(.2, .8, .2, 1); }
+.mhead h1.big { font-size: 32px; margin-bottom: 8px; }
+html:not(.video-only) .topbar { transform: translateY(max(-100%, var(--header-shift, 0px))); transition: transform .24s cubic-bezier(.2, .8, .2, 1), background .2s; }
+/* while a header is away, the status bar keeps a backdrop so content doesn't run under the clock */
+html:not(.video-only) .screen.hdr-away::before { content: ''; position: sticky; top: 0; z-index: 5; display: block; height: var(--sat); margin-bottom: calc(-1 * var(--sat)); background: var(--bg); }
+/* back swipe: the screen underneath peeks in, dimmed; the slide-in plays only once */
+.screen.enter.entered, .screen.swipe-under { animation: none; }
+.screen.swiping { box-shadow: -14px 0 32px rgba(0, 0, 0, .55); }
+/* full player: still while a finger drags it; the next cover slides in from the side it was swiped to */
+#player.dragging .np-signal i { animation-play-state: paused; }
+.np-art.from-right { animation: art-in-r .34s cubic-bezier(.2, .9, .25, 1); }
+.np-art.from-left { animation: art-in-l .34s cubic-bezier(.2, .9, .25, 1); }
+@keyframes art-in-r { from { transform: translateX(55%) rotate(-1.5deg); opacity: 0; } }
+@keyframes art-in-l { from { transform: translateX(-55%) rotate(-1.5deg); opacity: 0; } }
+/* song rows: what a swipe will do shows in the gap it opens; red once letting go will do it */
+.trow { position: relative; }
+.swipe-act { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; padding: 0 16px; overflow: hidden; white-space: nowrap; font: 800 13px var(--disp); letter-spacing: .1em; text-transform: uppercase;
+  background: color-mix(in srgb, var(--text) 12%, var(--bg)); color: var(--sub); transition: background .12s, color .12s; }
+.swipe-act.l { left: 0; }
+.swipe-act.r { right: 0; justify-content: flex-end; }
+.swipe-act.armed { background: var(--accent); color: var(--on-accent); }
+/* drag handles: playlist and queue rows */
+.trow.has-grip { grid-template-columns: 1fr 40px 36px; padding-right: 0; }
+.grip { display: grid; place-items: center; align-self: stretch; color: var(--dim); touch-action: none; }
+.grip svg { width: 18px; height: 18px; }
+.trow.lifted { z-index: 3; background: var(--panel-2); box-shadow: 0 10px 28px rgba(0, 0, 0, .55); }
+.trow.shifting { transition: transform .18s cubic-bezier(.2, .8, .2, 1); }
+#screens [data-play], #screens [data-go], .np-list { -webkit-touch-callout: none; }
+
+/* ---------- playlist covers: your own picture, or a 2x2 of the first four different album covers (app.js plArt) ---------- */
+.pl-mosaic { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; width: 100%; height: 100%; overflow: hidden; background: var(--panel-2); }
+.pl-mosaic img { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: cover; }
+img.pl-art { object-fit: cover; }
+.lib-art.pl { background: var(--panel-2); }
+.pl-hero-art { display: block; width: 156px; height: 156px; margin-bottom: 16px; overflow: hidden; clip-path: var(--cut); background: var(--panel-2); }
+.pl-hero-art > img, .pl-hero-art > .pl-mosaic { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pl-empty { display: grid; place-items: center; width: 100%; height: 100%; color: var(--sub); }
+.pl-empty svg { width: 48px; height: 48px; }
+.cover-pick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 12px 18px; }
+.cover-pick button { aspect-ratio: 1; overflow: hidden; clip-path: var(--cut-s); background: var(--panel-2); }
+.cover-pick img { display: block; width: 100%; height: 100%; object-fit: cover; }

@@ -5,11 +5,11 @@ import SwiftUI
 // and a giant watermark. They show what the app last shared (Shared/NowPlaying.swift); nothing playing yet (or no app
 // group) gives the Orbit poster. Tapping opens the app.
 
-private let ink = Color(red: 7 / 255, green: 7 / 255, blue: 7 / 255)
-private let panel = Color(red: 21 / 255, green: 21 / 255, blue: 20 / 255)
-private let bone = Color(red: 236 / 255, green: 230 / 255, blue: 214 / 255)
-private let sub = Color(red: 162 / 255, green: 156 / 255, blue: 140 / 255)
-private let signal = Color(red: 1, green: 51 / 255, blue: 34 / 255)
+let ink = Color(red: 7 / 255, green: 7 / 255, blue: 7 / 255)
+let panel = Color(red: 21 / 255, green: 21 / 255, blue: 20 / 255)
+let bone = Color(red: 236 / 255, green: 230 / 255, blue: 214 / 255)
+let sub = Color(red: 162 / 255, green: 156 / 255, blue: 140 / 255)
+let signal = Color(red: 1, green: 51 / 255, blue: 34 / 255)
 
 struct Entry: TimelineEntry {
     let date: Date
@@ -38,7 +38,10 @@ extension NowPlaying {
 
 @main
 struct OrbitWidgets: WidgetBundle {
-    var body: some Widget { NowPlayingWidget() }
+    var body: some Widget {
+        NowPlayingWidget()
+        if #available(iOS 16.1, *) { OrbitLiveActivityWidget() }   // Lock Screen + Dynamic Island (OrbitLiveActivity.swift)
+    }
 }
 
 struct NowPlayingWidget: Widget {
@@ -52,7 +55,7 @@ struct NowPlayingWidget: Widget {
 
 // MARK: - pieces
 
-private struct Cut: Shape {   // a square with the bottom-right corner sliced off (the app's --cut)
+struct Cut: Shape {   // a square with the bottom-right corner sliced off (the app's --cut)
     var amount: CGFloat = 0.17
     func path(in r: CGRect) -> Path {
         let k = min(r.width, r.height) * amount
@@ -67,7 +70,7 @@ private struct Cut: Shape {   // a square with the bottom-right corner sliced of
     }
 }
 
-private struct Slant: Shape {   // a parallelogram (the app's --slant)
+struct Slant: Shape {   // a parallelogram (the app's --slant)
     func path(in r: CGRect) -> Path {
         let k = r.height * 0.45
         var p = Path()

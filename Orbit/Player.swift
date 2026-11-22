@@ -31,6 +31,19 @@ final class Player: ObservableObject {
     private var lastTick: Double?
     private var loadStarted = Date()
     private var radioSeeds = Set<String>()
+    private let live = PlaybackActivity()          // the Lock Screen / Dynamic Island activity (LiveActivity.swift)
+    private var coverId = ""                        // the song whose small cover and colour are ready for it
+    private var coverTint: UInt32 = 0xff3322
+    // The next song, opened and partly buffered on a silent second player while this one plays (see warmNext).
+    private let warmPlayer: AVPlayer = {
+        let p = AVPlayer()
+        p.isMuted = true
+        p.automaticallyWaitsToMinimizeStalling = false
+        return p
+    }()
+    private var warm: (id: String, item: AVPlayerItem)?
+    private var warmStatus: NSKeyValueObservation?
+    private var warmTask: DispatchWorkItem?
 
     var current: Track? {
         guard let i = index, queue.indices.contains(i) else { return nil }
@@ -53,6 +66,9 @@ final class Player: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isPlaying = player.timeControlStatus != .paused
+                // Songs start as soon as the first audio arrives (load()); once playing, AVPlayer goes back to waiting
+                // out a slow network instead of stuttering.
+                if player.timeControlStatus == .playing, !player.automaticallyWaitsToMinimizeStalling { player.automaticallyWaitsToMinimizeStalling = true }
                 self.updateNowPlaying()
             }
         }
@@ -65,6 +81,17 @@ final class Player: ObservableObject {
             self.av.play()
         }
         registerRemoteCommands()
+        // The Live Activity's buttons (OrbitActivity.swift); like the page's play button, music starting ends a video.
+        OrbitRemote.handler = { [weak self] command in
+            guard let self else { return }
+            switch command {
+            case .toggle:
+                if !self.isPlaying, let v = self.video, v.active { v.close() }
+                self.toggle()
+            case .next: self.next()
+            case .previous: self.previous()
+            }
+        }
     }
 
     // MARK: - Queue
@@ -74,17 +101,20 @@ final class Player: ObservableObject {
         queue = tracks
         index = i
         if shuffle { shuffleUpcoming() }
+        live.newSession()
         load()
     }
 
     func playNext(_ track: Track) {
         guard let i = index else { return play([track]) }
         queue.insert(track, at: i + 1)
+        scheduleWarm(after: 0.5)
     }
 
     func addToQueue(_ track: Track) {
         guard index != nil else { return play([track]) }
         queue.append(track)
+        scheduleWarm(after: 0.5)
     }
 
     func jump(to i: Int) {
@@ -93,13 +123,24 @@ final class Player: ObservableObject {
         load()
     }
 
+    // Reorders the songs still to come (dragging in the page's queue); the song playing now and those before it stay put.
+    func move(from: Int, to: Int) {
+        guard let current = index, from > current, to > current, queue.indices.contains(from), queue.indices.contains(to), from != to else { return }
+        queue.insert(queue.remove(at: from), at: to)
+        prefetchUpcoming()
+        shareWidget()
+        scheduleWarm(after: 0.5)
+    }
+
     // Removes a song that hasn't played yet (an index after the current one).
     func remove(at i: Int) {
         guard let current = index, i > current, queue.indices.contains(i) else { return }
         queue.remove(at: i)
+        scheduleWarm(after: 0.5)
     }
 
     func stop() {
+        dropWarm()
         finishHistory()
         av.pause()
         av.replaceCurrentItem(with: nil)
@@ -121,6 +162,7 @@ final class Player: ObservableObject {
     func toggleShuffle() {
         shuffle.toggle()
         if shuffle { shuffleUpcoming() }
+        scheduleWarm(after: 0.5)
     }
 
     func cycleRepeat() {
@@ -129,6 +171,7 @@ final class Player: ObservableObject {
         case .all: repeatMode = .one
         case .one: repeatMode = .off
         }
+        scheduleWarm(after: 0.5)   // "repeat all" makes the first song the next one at the end
     }
 
     // MARK: - Transport
@@ -213,12 +256,21 @@ final class Player: ObservableObject {
         loadArtwork(track)
         updateNowPlaying()
         let wanted = track.id
+        av.automaticallyWaitsToMinimizeStalling = false   // start on the first audio, not after a safety buffer
+        // Already opened and buffered on the second player (the song after the last one): no network wait at all.
+        if let w = warm, w.id == track.id {
+            warm = nil; warmStatus = nil
+            warmPlayer.replaceCurrentItem(with: nil)   // an item belongs to one player at a time
+            start(w.item, track)
+            prefetchUpcoming()
+            return
+        }
         Task { [weak self] in
             guard let self else { return }
             do {
                 let address = try await self.backend.call("prepare", [Backend.json(track)]) as? String
                 guard let address, let url = URL(string: address) else { throw BackendError.message("Bad stream address.") }
-                await MainActor.run { if self.current?.id == wanted { self.start(url, track) } }
+                await MainActor.run { if self.current?.id == wanted { self.start(AVPlayerItem(url: url), track) } }
             } catch {
                 await MainActor.run { if self.current?.id == wanted { self.failed(error.localizedDescription) } }
             }
@@ -226,19 +278,20 @@ final class Player: ObservableObject {
         prefetchUpcoming()
     }
 
-    private func start(_ url: URL, _ track: Track) {
-        let item = AVPlayerItem(url: url)
+    private func start(_ item: AVPlayerItem, _ track: Track) {
         if let old = endObserver { NotificationCenter.default.removeObserver(old) }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             self?.trackEnded()
         }
-        statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+        statusObserver = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             DispatchQueue.main.async {
                 guard let self, self.current?.id == track.id else { return }
                 if item.status == .readyToPlay, self.isLoading {
                     self.isLoading = false
                     self.retried.remove(track.id)
                     self.startHistory(track)
+                    self.updateNowPlaying()   // the clock starts now: lock screen and Live Activity from 0:00
+                    self.scheduleWarm(after: 3)   // once this song has its head start, open the next one
                 } else if item.status == .failed {
                     self.failed(item.error?.localizedDescription ?? "This song couldn't play.")
                 }
@@ -254,6 +307,8 @@ final class Player: ObservableObject {
         // First failure of a song: try once more after a moment (the network may just have dropped for a moment).
         if let t = current, !retried.contains(t.id) {
             retried.insert(t.id)
+            backend.fire("forgetStream", [t.id])   // its address may have expired or belong to another network
+            if warm?.id == t.id { dropWarm() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
                 guard let self, self.current?.id == t.id else { return }
                 self.load()
@@ -270,6 +325,51 @@ final class Player: ObservableObject {
             self.index = i + 1
             self.load()
         }
+    }
+
+    // The next song (or the first, when the queue repeats) is opened on a silent second player and its first seconds
+    // buffered, so Next, a swipe and the automatic change start without any network wait. Only one song, at most ~12 s
+    // of audio, and only after the current song has started (it gets the bandwidth first).
+    private func scheduleWarm(after delay: Double) {
+        warmTask?.cancel()
+        let task = DispatchWorkItem { [weak self] in self?.warmNext() }
+        warmTask = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: task)
+    }
+
+    private var nextUp: Track? { upNext.first ?? (repeatMode == .all && queue.count > 1 ? queue.first : nil) }
+
+    private func warmNext() {
+        guard current != nil, !isLoading, let next = nextUp else { return dropWarm() }
+        if warm?.id == next.id { return }
+        dropWarm()
+        let id = next.id
+        Task { [weak self] in
+            guard let self else { return }
+            guard let address = try? await self.backend.call("prepare", [Backend.json(next)]) as? String, let url = URL(string: address) else { return }
+            await MainActor.run {
+                guard self.nextUp?.id == id, self.warm == nil, self.current?.id != id else { return }
+                let item = AVPlayerItem(url: url)
+                item.preferredForwardBufferDuration = 12
+                self.warm = (id, item)
+                self.warmPlayer.replaceCurrentItem(with: item)
+                self.warmStatus = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+                    guard item.status == .readyToPlay else { return }
+                    DispatchQueue.main.async {
+                        guard let self, self.warm?.item === item, self.warmPlayer.status == .readyToPlay, self.warmPlayer.rate == 0 else { return }
+                        self.warmPlayer.preroll(atRate: 1) { _ in }   // fill its buffer now
+                    }
+                }
+            }
+        }
+    }
+
+    private func dropWarm() {
+        warmTask?.cancel()
+        warmStatus = nil
+        warm = nil
+        warmPlayer.cancelPendingPrerolls()
+        warmPlayer.replaceCurrentItem(with: nil)
     }
 
     // The next songs' addresses are found while this one plays, so they start at once.
@@ -323,7 +423,7 @@ final class Player: ObservableObject {
                     guard let self, self.current?.id == track.id else { return }
                     self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                     self.updateNowPlaying()
-                    self.shareCover(image)
+                    self.shareCover(image, for: track.id)
                 }
             }.resume()
         }
@@ -343,7 +443,7 @@ final class Player: ObservableObject {
         WidgetCenter.shared.reloadAllTimelines()
     }
 
-    private func shareCover(_ image: UIImage) {
+    private func shareCover(_ image: UIImage, for id: String) {
         guard let file = NowPlaying.artFile else { return }
         let side: CGFloat = 600, scale = side / max(1, min(image.size.width, image.size.height))
         let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
@@ -352,14 +452,40 @@ final class Player: ObservableObject {
         }
         DispatchQueue.global(qos: .utility).async {
             try? small.jpegData(compressionQuality: 0.85)?.write(to: file, options: .atomic)
-            DispatchQueue.main.async { WidgetCenter.shared.reloadAllTimelines() }
+            // The Live Activity's copy: small (iOS won't draw large images there), one file per song, older ones removed.
+            let tint = PlaybackActivity.tint(of: small)
+            if PlaybackActivity.supported, let cover = NowPlaying.cover(for: id), let dir = NowPlaying.container {
+                let thumb = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 160)).image { _ in small.draw(in: CGRect(x: 0, y: 0, width: 160, height: 160)) }
+                try? thumb.jpegData(compressionQuality: 0.8)?.write(to: cover, options: .atomic)
+                for old in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+                where old.lastPathComponent.hasPrefix("cover-") && old.lastPathComponent != cover.lastPathComponent { try? FileManager.default.removeItem(at: old) }
+            }
+            DispatchQueue.main.async { [weak self] in
+                WidgetCenter.shared.reloadAllTimelines()
+                guard let self, self.current?.id == id else { return }
+                self.coverId = id
+                self.coverTint = tint
+                self.updateNowPlaying()
+            }
         }
+    }
+
+    // The Live Activity follows what the lock screen shows (called from updateNowPlaying, i.e. only on real changes).
+    private func syncActivity() {
+        guard let t = current else { return live.show(nil) }
+        let playing = av.timeControlStatus == .playing && !isLoading   // a stall pauses its clock instead of letting it run ahead
+        let hasCover = coverId == t.id
+        live.show(OrbitPlaybackState(title: t.title, artist: t.artistLine, trackId: t.id, playing: playing,
+                                     start: playing ? Date(timeIntervalSince1970: (Date().timeIntervalSince1970 - position).rounded()) : .distantPast,
+                                     position: playing ? 0 : position.rounded(), duration: duration.rounded(),
+                                     cover: hasCover, tint: hasCover ? coverTint : 0xff3322))
     }
 
     func updateNowPlaying() {
         if video?.active == true { return }   // the video's info is showing
         guard let track = current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            live.show(nil)
             return
         }
         var info: [String: Any] = [
@@ -373,6 +499,7 @@ final class Player: ObservableObject {
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         shareWidget()
+        syncActivity()
     }
 
     private func registerRemoteCommands() {

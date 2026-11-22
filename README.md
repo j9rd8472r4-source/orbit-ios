@@ -50,11 +50,18 @@ Every push to `main` builds an unsigned `Orbit.ipa` on a cloud Mac (`.github/wor
 | `Orbit/VideoPlayer.swift` | Videos (Video tab): full-screen AVPlayerViewController on YouTube's HLS stream, picture in picture, background/screen-off play, lock-screen controls, reports progress to the page |
 | `Orbit/GoogleSignIn.swift` | TEST: YouTube sign-in with your Google account (Library › YouTube sign-in) and a check of who YouTube sees |
 | `Orbit/Backend.swift` | The player's calls into the page's backend (stream address, radio, history) |
-| `Orbit/Player.swift` | Queue, AVPlayer, shuffle/repeat, autoplay, history, lock screen |
+| `Orbit/Player.swift` | Queue, AVPlayer, shuffle/repeat, autoplay, history, lock screen, feeds the Live Activity |
+| `Orbit/LiveActivity.swift` | Starts, updates and ends the Orbit Live Activity from Player (no state of its own); the cover colour |
+| `Shared/OrbitActivity.swift` | The Live Activity's data and its Play/Next/Previous buttons (iOS 17+, run in the app) |
+| `OrbitWidget/OrbitLiveActivity.swift` | The Lock Screen banner and Dynamic Island layouts |
 | `Orbit/Models.swift`, `Theme.swift` | Track shape, colours |
-| `OrbitWidget/OrbitWidget.swift` | Home-screen widgets (small, medium, large) |
+| `OrbitWidget/OrbitWidget.swift` | Home-screen widgets (small, medium, large); registers the Live Activity |
 | `Shared/NowPlaying.swift` | What the app shares with the widgets (app group `group.app.orbit.test`) |
 | `Entitlements/` | App group for app and widget (stamped by the build's ad-hoc signing) |
+
+## Gestures and the Live Activity
+
+Gestures live in `orbit-app/phone/gestures.js` (music screens; Signal keeps its simple edge swipe). Every gesture also has a button. The Orbit Live Activity (iOS 16.2+; buttons on iOS 17+) sits beside the native Now Playing controls, which iOS keeps for itself: the Lock Screen media player, Control Center and AirPods controls can't be restyled, only fed (title, artist, cover, progress). Turn the activity off in iOS Settings › Orbit › Live Activities. iOS only lets an app start one while it is open, so it appears when you start music in Orbit and then follows it in the background.
 
 ## Limits
 

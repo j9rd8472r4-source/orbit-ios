@@ -77,6 +77,25 @@
   const signedHistory = () => remember('signal:history', 2 * 60e3, () => signedPage('FEhistory').then(page => page.videos));
 
   // ---- library (shapes as main/db.js)
+  // Playlist covers, like Spotify's: the first four different album covers in the playlist's order (by album, else by
+  // picture). Remembered per playlist until its songs change (any change: adds, removes, moves, a PC sync), so drawing
+  // the Library or a playlist never re-scans. The page lays them out as a 2x2 (or one cover when there are fewer).
+  const artsMemo = new Map();
+  function artsOf(p) {
+    const sig = p.tracks.map(t => t.id).join(','), hit = artsMemo.get(p.id);
+    if (hit && hit.sig === sig) return hit.arts;
+    const seen = new Set(), arts = [];
+    for (const t of p.tracks) {
+      if (arts.length === 4) break;
+      if (typeof t.art !== 'string' || !/^https:\/\//.test(t.art)) continue;
+      const key = t.albumId || t.art.split('#')[0];
+      if (seen.has(key)) continue;
+      seen.add(key); arts.push(t.art);
+    }
+    artsMemo.set(p.id, { sig, arts });
+    return arts;
+  }
+  const okCover = c => typeof c === 'string' && ((c.length < 2000 && /^https:\/\/[^\s"'<>]+$/.test(c)) || (c.length < 400000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(c)));
   const slim = t => ({ id: String(t.id), title: String(t.title || ''), artists: (t.artists || []).map(a => ({ name: a.name, id: a.id || null })), album: t.album || null, albumId: t.albumId || null, duration: t.duration ?? null, explicit: !!t.explicit, art: t.art || null, kind: t.kind || 'official', source: t.source || 'ytmusic' });
   const playlistById = id => D.playlists.find(p => p.id === +id);
   function tasteArtists(n = 8) {
@@ -102,7 +121,24 @@
     if (hit && hit.expire * 1000 > Date.now() + 10 * 60e3) return hit;
     const p = get();
     streams.set(key, { pending: p });
-    try { const s = await p; streams.set(key, s); return s; } catch (e) { streams.delete(key); throw e; }
+    try { const s = await p; streams.set(key, s); if (!key.startsWith('v:')) keepStreams(); return s; } catch (e) { streams.delete(key); throw e; }
+  }
+  // Song addresses outlive a relaunch (bounded, dropped 10 min before YouTube expires them), so the songs you played or
+  // that were warmed last time start at once after reopening the app. An address that fails (it is tied to the network
+  // you were on) is forgotten by the player (forgetStream) and fetched fresh.
+  const SKEY = 'orbit-streams';
+  try {
+    for (const [k, v] of Object.entries(JSON.parse(localStorage.getItem(SKEY) || '{}'))) {
+      if (v && typeof v.url === 'string' && /^https:\/\//.test(v.url) && v.expire * 1000 > Date.now() + 10 * 60e3) streams.set(k, v);
+    }
+  } catch { /* storage unavailable: memory only */ }
+  let keepTimer = 0;
+  function keepStreams() {
+    clearTimeout(keepTimer);
+    keepTimer = setTimeout(() => {
+      const keep = [...streams].filter(([k, v]) => !k.startsWith('v:') && v && v.url && v.expire * 1000 > Date.now() + 10 * 60e3).slice(-80);
+      try { localStorage.setItem(SKEY, JSON.stringify(Object.fromEntries(keep))); } catch { /* full or private */ }
+    }, 1500);
   }
   const streamFor = async t => (await cachedStream(t.id, () => yt.resolve(t.id))).url;
   const videoStream = id => cachedStream(`v:${id}`, () => yt.vstream(id));
@@ -269,12 +305,27 @@
       if (i >= 0) D.likes.splice(i, 1); else D.likes.unshift({ t: slim(t), at: Date.now() });
       save(); return i < 0;
     },
-    playlists: () => D.playlists.map(p => ({ id: p.id, name: p.name, count: p.tracks.length })),
-    playlist: id => { const p = playlistById(id); return p ? { id: p.id, name: p.name, tracks: p.tracks } : { id: +id, name: '', tracks: [] }; },
+    playlists: () => D.playlists.map(p => ({ id: p.id, name: p.name, count: p.tracks.length, cover: p.cover || null, arts: artsOf(p) })),
+    playlist: id => { const p = playlistById(id); return p ? { id: p.id, name: p.name, tracks: p.tracks, cover: p.cover || null, arts: artsOf(p) } : { id: +id, name: '', tracks: [], arts: [] }; },
+    // Your own picture for a playlist (a photo the page shrank to a JPEG, or one of its songs' covers); null: automatic again.
+    setPlaylistCover(id, cover) {
+      const p = playlistById(id);
+      if (!p) return;
+      if (cover == null || cover === '') delete p.cover;
+      else if (okCover(cover)) p.cover = cover;
+      else throw new Error("That picture can't be used.");
+      save();
+    },
     createPlaylist(name) { const p = { id: D.nextId++, name: String(name).slice(0, 100) || 'New playlist', at: Date.now(), tracks: [] }; D.playlists.push(p); save(); return p.id; },
     renamePlaylist(id, name) { const p = playlistById(id); if (p) { p.name = String(name).slice(0, 100); save(); } },
     deletePlaylist(id) { D.playlists = D.playlists.filter(p => p.id !== +id); save(); },
     addToPlaylist(id, t) { const p = playlistById(id); if (p) { p.tracks.push(slim(t)); save(); } },
+    // Drag-to-reorder (gestures.js) and Move up/down. Order stays on the phone: the PC sync matches songs, not their order.
+    movePlaylistTrack(id, from, to) {
+      const p = playlistById(id), n = p ? p.tracks.length : 0;
+      if (!p || !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < 0 || from >= n || to >= n || from === to) return;
+      p.tracks.splice(to, 0, p.tracks.splice(from, 1)[0]); save();
+    },
     removeFromPlaylist(id, trackId) { const p = playlistById(id), i = p ? p.tracks.findIndex(t => t.id === trackId) : -1; if (i >= 0) { p.tracks.splice(i, 1); save(); } },
 
     // Plays: kept on the phone (the newest 10000, the PC's included) and copied to the PC by sync().
@@ -305,8 +356,10 @@
         return `http://${D.pc.host}${path}?code=${encodeURIComponent(D.pc.code)}`;
       }
     },
-    // The next songs' audio addresses, fetched ahead so a tap starts at once (a few at a time).
-    prefetch(tracks) { (tracks || []).slice(0, 6).forEach((t, i) => setTimeout(() => streamFor(t).catch(() => {}), i * 250)); return null; },
+    // The next songs' audio addresses, fetched ahead so a tap starts at once (a few at a time, the first at once).
+    prefetch(tracks) { (tracks || []).slice(0, 8).forEach((t, i) => (i ? setTimeout(() => streamFor(t).catch(() => {}), i * 120) : streamFor(t).catch(() => {}))); return null; },
+    // The player couldn't play this address (expired, or tied to another network): the next try fetches a new one.
+    forgetStream(id) { streams.delete(String(id)); keepStreams(); return null; },
 
     // ---- videos (the Video tab)
     vSuggest: q => remember(`vsug:${String(q).toLowerCase()}`, 10 * 60e3, () => yt.vsuggest(String(q).slice(0, 100))),
@@ -615,6 +668,12 @@
   }
   // In the background, like Spotify: on launch, whenever the app comes back to the front, and every 2 minutes.
   setTimeout(sync, 1500); setInterval(sync, 2 * 60e3);
+  // Cold start: the visitor id YouTube's player wants (otherwise fetched in front of the first song) and the last songs'
+  // addresses, now instead of on the first tap.
+  setTimeout(() => {
+    yt.suggest('a').catch(() => {});
+    D.history.slice(-4).reverse().map(h => h.t).filter(Boolean).forEach((t, i) => setTimeout(() => streamFor(t).catch(() => {}), 300 + i * 150));
+  }, 0);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 
   window.orbitLocal = {
