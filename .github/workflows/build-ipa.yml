@@ -36,13 +36,18 @@ jobs:
         run: |
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Orbit.app Payload/
-          zip -qry Orbit-0.6.0.ipa Payload
+          zip -qry Orbit.ipa Payload
 
       - name: Verify packaged build
         run: |
-          unzip -tq Orbit-0.6.0.ipa
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Payload/Orbit.app/Info.plist)" = "0.6.0"
+          unzip -tq Orbit.ipa
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Payload/Orbit.app/Info.plist)" = "1.0"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' Payload/Orbit.app/Info.plist)" = "app.orbit.test"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' Payload/Orbit.app/Info.plist)" = "7"
+          WIDGET=Payload/Orbit.app/PlugIns/OrbitWidget.appex/Info.plist
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$WIDGET")" = "app.orbit.test.widget"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$WIDGET")" = "1.0"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$WIDGET")" = "7"
           for file in discovery local app; do
             cmp "Web/$file.js" "Payload/Orbit.app/Web/$file.js"
             node --check "Payload/Orbit.app/Web/$file.js"
@@ -50,6 +55,6 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          path: Orbit-0.6.0.ipa
+          path: Orbit.ipa
           archive: false
 
