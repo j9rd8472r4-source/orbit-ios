@@ -669,6 +669,15 @@ function openSearch(initial = '') {
   show();
 }
 
+// Signal 2.3: a screen's top glows with the colours of its first video (like YouTube's ambient mode): the small thumbnail,
+// blurred far past recognition behind the page (app.css .vglow). Nothing to download beyond a 320 px picture.
+function setGlow(screenEl, id) {
+  if (!window.VIDEO_ONLY || !screenEl) return;
+  if (!id || !/^[\w-]{11}$/.test(id)) { screenEl.classList.remove('vglow'); return; }
+  screenEl.style.setProperty('--vglow', `url("https://i.ytimg.com/vi/${id}/mqdefault.jpg")`);
+  screenEl.classList.add('vglow');
+}
+
 // ---------------------------------------------------------------- screens
 function VideoScreen(body) {
   const header = window.VIDEO_ONLY
@@ -722,6 +731,7 @@ function VideoScreen(body) {
       // Music and Live are YouTube's own pages (their shelves), More is YouTube's list of the rest
       if (homeFilter === 'Music' || homeFilter === 'Live') { topicInto(out, homeFilter); return; }
       if (homeFilter === 'More') { out.innerHTML = moreList(); return; }
+      setGlow(body.closest('.screen'), videos[0] && videos[0].id);
       out.innerHTML = `${vlist(videos.slice(0, 2))}${rail}${vlist(videos.slice(2))}
         ${!videos.length && !rail ? `<div class="vempty"><b>${homeFilter === 'Home' ? 'Find something to watch' : `No ${esc(homeFilter)} videos yet`}</b><p class="hint">${homeFilter === 'Home' ? 'Search or watch a video to start your feed.' : 'Try another category.'}</p><div class="chips wrap">${['Music videos', 'Podcasts', 'Gaming', 'News'].map(q => `<button class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>` : ''}`;
       return;
@@ -1186,7 +1196,7 @@ function VSavedScreen(body, setTitle) {
 }
 
 // The home-screen icons Signal can switch to (ios/Signal/make-icons.js; previews are icon-<Name>.png).
-const SIGNAL_ICONS = [['AppIcon', 'Signal 2'], ['Classic', 'Beacon 05'], ['Beacon', 'Beacon'], ['Bars', 'Bars'], ['Wave', 'Wave'], ['CutPlay', 'Cut play'], ['Tower', 'Tower'], ['Eye', 'Eye'], ['Pulse', 'Pulse'], ['Blocks', 'Blocks'], ['Static', 'Static']];
+const SIGNAL_ICONS = [['AppIcon', 'Afterglow'], ['Volt', 'Signal 2'], ['Classic', 'Beacon 05'], ['Beacon', 'Beacon'], ['Bars', 'Bars'], ['Wave', 'Wave'], ['CutPlay', 'Cut play'], ['Tower', 'Tower'], ['Eye', 'Eye'], ['Pulse', 'Pulse'], ['Blocks', 'Blocks'], ['Static', 'Static']];
 // iOS answers after it asks you to confirm the change.
 window.signalIconSet = async (name, ok) => {
   if (!ok) return toast("Couldn't change the icon.");
@@ -1331,6 +1341,7 @@ function WatchScreen(v) {
     const playback = VS;
     const isCurrent = () => body.isConnected && VS === playback;
     screen.classList.add('watch-screen');
+    setGlow(screen, v.id);
     const poster = `<div class="wtopbar"></div><button class="wposter" data-vreplay aria-label="Play">${img(v.art)}<span class="vplay">${icon('play')}</span><span class="wpip">${icon('pip')}<small>Playing in picture in picture</small></span></button>`;
     const head = (t, meta) => `<button class="whead" data-wdesc><h1 class="wtitle" data-vt="${esc(v.id)}">${esc(ORIG.get(v.id) || t)}</h1><span class="wmeta">${esc(meta)} <b>...more</b></span></button>`;
     // What the tapped card already knows shows at once; the rest fills in.

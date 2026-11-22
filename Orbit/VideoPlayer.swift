@@ -764,12 +764,16 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
     // the accent (app.config.js): Signal 2.0's yellow, Orbit's red
     #if SIGNAL
-    static let red = UIColor(red: 1, green: 194.0 / 255, blue: 26.0 / 255, alpha: 1)
+    static let red = UIColor(red: 1, green: 178.0 / 255, blue: 31.0 / 255, alpha: 1)   // 2.3: amber (#ffb21f)
     #else
     static let red = UIColor(red: 1, green: 0.2, blue: 0.133, alpha: 1)
     #endif
     static let bone = UIColor(red: 0.925, green: 0.902, blue: 0.839, alpha: 1)  // Signal bone (the text colour)
+    #if SIGNAL
+    static func display(_ size: CGFloat) -> UIFont { .systemFont(ofSize: size, weight: .bold) }   // 2.3: the system font, like the page
+    #else
     static func display(_ size: CGFloat) -> UIFont { UIFont(name: "AvenirNextCondensed-Bold", size: size) ?? .systemFont(ofSize: size, weight: .heavy) }
+    #endif
 
     let surface = PlayerSurface()
     private let poster = UIImageView()

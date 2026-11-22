@@ -5,7 +5,14 @@
 const zlib = require('zlib'), fs = require('fs'), path = require('path');
 
 const INK = [7, 7, 7], INK2 = [24, 23, 21], BONE = [236, 230, 214], RED = [255, 51, 34], DIM = [70, 67, 60];
-const YELLOW = [255, 194, 26], AMBER = [122, 90, 0];   // Signal 2.0's signal yellow (app.config.js signal.accent) and its shadow
+const YELLOW = [255, 194, 26], AMBER = [122, 90, 0];
+// Signal 2.3 "Afterglow" (app.config.js signal.accentSoft -> accent -> accentHot), as a gradient over the icon
+const mix = (a, b, t) => a.map((x, i) => Math.round(x + (b[i] - x) * Math.max(0, Math.min(1, t))));
+const SOFT = [255, 214, 107], AMB = [255, 178, 31], HOT = [255, 107, 26], EMBER = [196, 56, 8], WARM_INK = [26, 15, 0];
+const afterglow = (u, v) => {
+  const t = Math.max(0, Math.min(1, 0.5 * u + 0.62 * v - 0.06));
+  return t < 0.48 ? mix(SOFT, AMB, t / 0.48) : t < 0.86 ? mix(AMB, HOT, (t - 0.48) / 0.38) : mix(HOT, EMBER, (t - 0.86) / 0.14);
+};   // Signal 2.0's signal yellow (app.config.js signal.accent) and its shadow
 
 // ---- shapes in unit coordinates (0..1, y down); each is (x, y) => inside?
 const poly = pts => (x, y) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
@@ -23,9 +30,24 @@ const cut = (x0, y0, x1, y1, c) => poly([[x0, y0], [x1, y0], [x1, y1 - c], [x1 -
 // ---- the icons: layers painted in order over a gradient ink background
 const D = Math.PI / 180;
 const ICONS = {
-  // Signal 2.0's default: the slanted beacon in ink on signal yellow, its outer waves cast an amber shadow
+  // Signal 2.3's default, "Afterglow": a rounded play mark sending out two waves, in warm ink on an amber-to-ember
+  // gradient, with a soft ember shadow under the mark.
+  AppIcon: (() => {
+    const tri = [[0.23, 0.30], [0.23, 0.70], [0.55, 0.50]];
+    const mark = dx => {
+      const t = poly(tri.map(([x, y]) => [x + dx, y + dx])), edge = line([...tri, tri[0]].map(([x, y]) => [x + dx, y + dx]), 0.07);
+      const waves = [[0.30, 0.355, 42], [0.42, 0.475, 38]].flatMap(([a, b, deg]) => {
+        const cx = 0.33 + dx, cy = 0.5 + dx, m = (a + b) / 2, r = (b - a) / 2, t0 = deg * D;
+        return [ring(cx, cy, a, b, -t0, t0), circle(cx + m * Math.cos(t0), cy + m * Math.sin(t0), r), circle(cx + m * Math.cos(t0), cy - m * Math.sin(t0), r)];
+      });
+      return (x, y) => t(x, y) || edge(x, y) || waves.some(w => w(x, y));
+    };
+    const shadow = (u, v) => mix(afterglow(u, v), EMBER, 0.6);
+    return [[afterglow, rect(0, 0, 1, 1)], [shadow, mark(0.018)], [WARM_INK, mark(0)]];
+  })(),
+  // Signal 2.0's default (the Volt choice): the slanted beacon in ink on signal yellow, its outer waves cast an amber shadow
   // (the 1.x default, "Beacon 05", stays as the Classic choice: Assets.xcassets/Classic.appiconset)
-  AppIcon: [
+  Volt: [
     [YELLOW, rect(0, 0, 1, 1)],
     ...[[0.13, 0.175], [0.23, 0.275], [0.33, 0.375]].flatMap(([a, b]) => [[-50, 50], [130, 180], [-180, -130]].map(([x, y]) => [AMBER, skew(-0.2, 0.5, (u, v) => ring(0.5, 0.5, a, b, x * D, y * D)(u - 0.018, v - 0.018))])),
     [AMBER, skew(-0.2, 0.5, circle(0.518, 0.518, 0.07))],
@@ -101,7 +123,7 @@ function raw(layers, N) {
       for (let i = 0; i < SS; i++) for (let j = 0; j < SS; j++) {
         const u = (x + (i + 0.5) / SS) / N, v = (y + (j + 0.5) / SS) / N;
         let c = INK.map((k, n) => k + (INK2[n] - k) * (1 - v));   // a faint lift at the top
-        for (const [col, f] of layers) if (f(u, v)) c = col;
+        for (const [col, f] of layers) if (f(u, v)) c = typeof col === 'function' ? col(u, v) : col;   // a colour or a gradient
         acc[0] += c[0]; acc[1] += c[1]; acc[2] += c[2];
       }
       const o = y * row + 1 + x * 3;

@@ -472,7 +472,7 @@ h1.vq { margin: 4px 16px 14px; }
 .vsignal-by small i { font-style: normal; }
 .vsignal-card-actions { display: flex; align-items: center; gap: 0; flex: none; }
 .vsignal-card-actions button { display: grid; place-items: center; width: 36px; height: 36px; color: var(--text); }
-@container (max-width: 350px) { .vsignal-card-actions [data-vaction="comments"], .vsignal-card-actions [data-vaction="save"] { display: none; } }
+@container (max-width: 315px) { .vsignal-card-actions [data-vaction="comments"], .vsignal-card-actions [data-vaction="save"] { display: none; } }
 .vsignal-card-actions svg { width: 21px; height: 21px; }
 .signal-watch { padding-bottom: 18px; }
 .signal-watch .vtitle { font-size: 22px; }
@@ -1118,3 +1118,163 @@ img.pl-art { object-fit: cover; }
 .vsp-fill { display: grid; place-items: center; flex: none; width: 46px; height: 46px; color: var(--text); }
 .vsp-fill svg { width: 24px; height: 24px; }
 .vsp-empty { margin: 24px 20px; }
+
+/* =====================================================================================================================
+   Signal 2.3 "Afterglow": the design overhaul.
+   - colour: warm black and one colour, an amber-to-ember gradient (--grad: signal-soft -> accent -> signal-hot), from
+     app.config.js `signal` (theme.css writes them under .video-only); the glow of the video at the top of a screen
+   - shape: soft and rounded (no cut corners or slants), cards that float, pills for everything you press
+   - type: the system font, tight bold headings, no condensed capitals or mono labels
+   - glass for what floats over the page: the tab bar, the header, the mini player, panels, sheets, toasts
+   Signal only (.video-only); Orbit keeps its look.
+   ===================================================================================================================== */
+.video-only {
+  --cut: none; --cut-s: none; --slant: none;
+  --disp: -apple-system, "SF Pro Display", BlinkMacSystemFont, system-ui, sans-serif;
+  --grad: linear-gradient(135deg, var(--signal-soft) 0%, var(--accent) 46%, var(--signal-hot) 100%);
+  --glass: color-mix(in srgb, var(--panel) 72%, transparent);
+  --glass-line: color-mix(in srgb, var(--text) 9%, transparent);
+  --blur: blur(24px) saturate(1.7);
+  --r-s: 10px; --r-m: 16px; --r-l: 22px;
+  --lift: 0 14px 36px rgba(0, 0, 0, .5);
+}
+.video-only body { background: var(--bg); }
+
+/* ---- type: headings in the system font, tight, sentence case */
+.video-only :is(h1.big, h1.title, h2.sh, .vtop b, .vsection h2, .vshorts-head b, .vcomments-head b, .vpanel-head b, .signal-section-title button,
+  .signal-you-library h2, .signal-settings h2, .signal-icons h2, .vshort-top b, .vempty b, .sheet-head b, .sheet-title, .dialog b, .ch-head h1,
+  .pl-head h1, .vdesc-title, .wtitle, .signal-you-profile h1, .vshort-caption b, .vplayer-choices b) { font-family: var(--disp); text-transform: none; letter-spacing: -.02em; }
+.video-only :is(h1.big, h1.title) { font-weight: 800; font-size: 32px; line-height: 1.05; }
+.video-only h2.sh { padding-left: 0; font: 700 21px/1.1 var(--disp); }
+.video-only :is(h2.sh, .kicker)::before { display: none; }
+.video-only .kicker { font: 600 12px var(--sys); letter-spacing: .02em; text-transform: none; color: var(--accent); }
+.video-only .vtop b { font-size: 26px; font-weight: 800; }
+.video-only :is(.signal-section-title button, .signal-you-library h2, .signal-settings h2, .signal-icons h2) { font: 700 20px var(--disp); letter-spacing: -.02em; }
+.video-only .wtitle { font: 700 19px/1.25 var(--disp); }
+.video-only :is(.vpanel-head b, .vcomments-head b) { font: 700 19px var(--disp); letter-spacing: -.015em; }
+.video-only :is(.sheet-head b, .sheet-title, .dialog b) { font: 700 18px var(--disp); letter-spacing: -.01em; }
+.video-only .vempty b { font: 700 22px var(--disp); }
+.video-only .ch-head h1 { font: 800 26px/1.1 var(--disp); }
+.video-only .vdesc-title { font: 700 19px/1.25 var(--disp); }
+.video-only .signal-you-profile h1 { font: 800 26px var(--disp); }
+.video-only .vshort-top b { font: 800 22px var(--disp); letter-spacing: -.02em; }
+.video-only .vshort-caption b { font: 700 16px/1.3 var(--sys); }
+.video-only .vshorts-head b { font: 800 20px var(--disp); color: var(--text); }
+.video-only .vshorts-head b svg { color: var(--accent); }
+.video-only .vshorts-head button { font: 600 13.5px var(--sys); text-transform: none; color: var(--sub); }
+
+/* ---- pills: everything you press */
+.video-only .btn { border-radius: 999px; padding: 12px 18px; font: 600 15px/1 var(--sys); letter-spacing: 0; text-transform: none; background: var(--panel-2); }
+.video-only :is(.btn.primary, .wsub:not(.on), .ch-sub:not(.on), .vc-compose button) { background: var(--grad); color: var(--on-accent); }
+.video-only :is(.wsub, .ch-sub, .wactions > button, .wlike, .signal-watch-actions button, .ch-sorts button, .vc-sorts button, .vc-compose button,
+  .signal-you-top > button, .searchbox, .chip, .vtopics button) { border-radius: 999px; }
+.video-only :is(.wsub, .ch-sub) { font: 700 14.5px var(--sys); }
+.video-only :is(.wsub.on, .ch-sub.on) { background: var(--panel-2); color: var(--text); }
+.video-only :is(.wactions > button, .wlike, .signal-watch-actions button, .signal-you-top > button) { background: var(--panel-2); }
+.video-only .chip { font: 600 14px/1 var(--sys); letter-spacing: 0; text-transform: none; background: var(--panel-2); }
+.video-only :is(.chip.on, .ch-sorts button.on, .vc-sorts button.on) { background: var(--text); color: var(--bg); }
+.video-only .vtoggle { border-radius: 999px; }
+.video-only .vtoggle::after { border-radius: 50%; }
+.video-only .vswitch.on .vtoggle { background: var(--grad); }
+
+/* ---- the top of Home: a glass header over the glow, and the topics as pills */
+.video-only .vhead { background: color-mix(in srgb, var(--bg) 62%, transparent); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
+.video-only .vtopics { gap: 8px; padding: 4px 12px 10px; }
+.video-only .vtopics button { padding: 8px 16px; background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); font: 600 14.5px var(--sys); }
+.video-only .vtopics button.on { background: var(--grad); color: var(--on-accent); }
+.video-only .vtopics button.on::after { display: none; }
+
+/* ---- the glow: a screen's top takes the colours of its first video (YouTube's "ambient mode"), blurred past recognition
+   (video.js setGlow sets --vglow); You glows in Signal's own colour */
+.video-only .screen { isolation: isolate; }
+.video-only .screen.vglow::before, .video-only .vyou-screen::before {
+  content: ''; position: absolute; left: -15%; right: -15%; top: -60px; height: 560px; z-index: -1; pointer-events: none;
+  background: var(--vglow) center / cover no-repeat; filter: blur(64px) saturate(1.6); opacity: .55; transform: translateZ(0);
+  -webkit-mask-image: linear-gradient(#000 25%, transparent 92%); mask-image: linear-gradient(#000 25%, transparent 92%); transition: opacity .4s; }
+.video-only .vyou-screen::before { background: var(--grad); opacity: .2; height: 380px; }
+.video-only .screen.watch-screen.vglow::before { top: calc(var(--sat) + var(--wcol) * .5625 - 120px); opacity: .45; }
+
+/* ---- feed cards float: rounded, on their own surface (Home, search, subscriptions, Up next) */
+.video-only :is(.vfeed, .wnext) > .vsignal-card { margin: 0 10px 14px; border: 0; border-radius: var(--r-l); overflow: hidden; background: var(--panel);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 5%, transparent), 0 6px 18px rgba(0, 0, 0, .25); }
+.video-only .vsignal-card .vthumb { border-radius: 0; }
+.video-only .vsignal-card-info { padding: 11px 14px 12px; }
+.video-only .vsignal-card-actions button { color: var(--sub); }
+.video-only .vsignal-by > span { color: var(--text); font-weight: 500; }
+.video-only .wnext { border-top: 0; padding-top: 4px; }
+@media (min-width: 700px) {
+  .video-only .vfeed > .vsignal-card { margin: 0 0 12px; }
+  .video-only .vsignal-card .vthumb { clip-path: none; }
+}
+/* pictures elsewhere: soft corners */
+.video-only .vthumb { clip-path: none; }
+.video-only :is(.vrow .vthumb, .vsmall .vthumb, .ch-pl-art, .vchap-art, .ch-post-img img, .sheet-head img, .sheet-head .noimg) { border-radius: var(--r-s); }
+.video-only :is(.ch-banner, .pl-head img) { border-radius: var(--r-l); }
+.video-only .vshort-tile { border-radius: var(--r-m); }
+.video-only .vbadge { right: 8px; bottom: 8px; padding: 3px 7px; border-radius: 7px; background: rgba(0, 0, 0, .62); color: #fff; font: 600 12px var(--sys); font-variant-numeric: tabular-nums;
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.video-only .vbadge.live { background: var(--grad); color: var(--on-accent); }
+.video-only .vbar { height: 4px; }
+.video-only .vbar::after { background: var(--grad); }
+.video-only .vplay { border-radius: 50%; background: var(--grad); box-shadow: var(--lift); }
+.video-only .vav { background: var(--grad); font-family: var(--sys); }
+
+/* ---- surfaces */
+.video-only :is(.wcomments, .signal-comments-card) { border-radius: var(--r-m); background: var(--panel); box-shadow: inset 0 0 0 1px var(--glass-line); }
+.video-only .vplayer-choices button { border-radius: var(--r-m); border: 0; background: var(--panel); box-shadow: inset 0 0 0 1px var(--glass-line); }
+.video-only .vplayer-choices button.on { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.video-only .vpull i { border-radius: 50%; }
+
+/* ---- You: the profile ringed in Signal's colour; library and settings as soft tiles */
+.video-only .signal-you-profile .vav { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--accent); }
+.video-only .signal-you-links .btn { background: var(--panel); box-shadow: inset 0 0 0 1px var(--glass-line); }
+.video-only :is(.signal-you-library, .signal-settings) { gap: 8px; }
+.video-only :is(.signal-you-library, .signal-settings) > h2 { margin: 16px 0 4px; }
+.video-only :is(.signal-you-library, .signal-settings) .vlink { border-radius: var(--r-m); padding: 13px 12px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--glass-line); }
+.video-only :is(.signal-you-library, .signal-settings) .vlink > svg:first-child { color: var(--accent); }
+/* the Player tile shows the choice under its name (it was hidden with the tiles' other small print) */
+.video-only .signal-settings .vlink[data-vplayer] { display: grid; grid-template-columns: 20px minmax(0, 1fr); row-gap: 1px; }
+.video-only .signal-settings .vlink[data-vplayer] small.vcount { display: block; grid-column: 2; color: var(--accent); font-size: 12px; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.video-only .vversion { text-align: center; }
+
+/* ---- what floats: glass */
+.video-only #tabs { position: absolute; left: 0; right: 0; bottom: 0; background: var(--glass); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+  border: 1px solid var(--glass-line); box-shadow: var(--lift); }
+.video-only #tabs button { color: var(--sub); }
+.video-only #tabs button.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.video-only #tabs [data-tab="vyou"] svg { background: var(--grad); }
+.video-only #vmini-slot { border-radius: var(--r-m); background: var(--glass); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+  box-shadow: var(--lift), inset 0 0 0 1px var(--glass-line); }
+.video-only #vpanel { border-top: 0; border-radius: 24px 24px 0 0; background: var(--panel); box-shadow: 0 -12px 36px rgba(0, 0, 0, .45); }
+.video-only .vpanel-head { border-bottom-color: var(--glass-line); }
+@media (min-width: 1100px) { .video-only #vpanel, .video-only.watching #vpanel { border-radius: 24px 0 0 24px; border-left: 0; } }
+.video-only .sheet-card { border-top: 0; border-radius: 24px 24px 0 0; background: color-mix(in srgb, var(--panel) 90%, transparent);
+  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: 0 -12px 36px rgba(0, 0, 0, .45); }
+.video-only :is(.sheet-head, .sheet-title, .sheet-item.cancel) { border-color: var(--glass-line); }
+.video-only .dialog { border-top: 0; border-radius: var(--r-l); background: var(--panel); box-shadow: var(--lift), inset 0 0 0 1px var(--glass-line); }
+.video-only .dialog input { border-radius: 12px; border-color: var(--glass-line); }
+.video-only #toast { clip-path: none; border-radius: 18px; padding: 12px 18px; background: color-mix(in srgb, var(--panel-2) 86%, transparent); color: var(--text);
+  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: var(--lift), inset 0 0 0 1px var(--glass-line);
+  font: 600 14px/1.35 var(--sys); letter-spacing: 0; text-transform: none; }
+.video-only #toast .toast-act { color: var(--accent); font-weight: 700; }
+
+/* ---- the watch page */
+.video-only .wmeta b { color: var(--accent); }
+.video-only .wauto.on svg, .video-only .wlike button.on, .video-only .vc-acts button.on { color: var(--accent); }
+
+/* ---- Shorts: glass buttons down the side, Signal's colour in the marks */
+.video-only .vshort-side button svg { box-sizing: content-box; padding: 11px; border-radius: 50%; background: rgba(0, 0, 0, .34); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+.video-only .vshort-side { gap: 14px; }
+.video-only :is(.vshort-paused, .vshort-poster > span) { border-radius: 50%; }
+.video-only .vshort-poster > span { background: var(--grad); }
+.video-only .vshort-tag::before { background: var(--grad); transform: none; border-radius: 3px; }
+.video-only .vshort-tag { border-radius: 8px; }
+
+/* ---- the search page */
+.video-only .vsp-top input { background: var(--panel-2); }
+.video-only .vsp-art { border-radius: 8px; }
+.video-only .signal-you-top > button { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+/* the switch tile takes a whole row (its name and the switch don't fit half), the other tiles fill in around it */
+.video-only .signal-settings { grid-auto-flow: dense; }
+.video-only .signal-settings .vswitch { grid-column: 1 / -1; }
+.video-only .signal-settings .vlink[data-vplayer] small.vcount { font-family: var(--sys); }
