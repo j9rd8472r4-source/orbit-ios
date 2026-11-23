@@ -35,7 +35,7 @@
 .np-card.slab.slab-black_steel .slab-hardware::before { inset:3%; border:1px solid #ed2b23; box-shadow:0 0 8px #ed2b2344; }
 .np-card.slab.slab-black_steel .np-back-in b { text-align:left; align-self:stretch; font-size:clamp(27px,8vw,40px); }
 .np-card.slab.slab-black_steel .np-back .slab-hardware::after { width:23%; height:115%; top:-5%; right:15%; transform:skewX(-20deg); background:linear-gradient(#fc3e31,#ad1617); opacity:.85; }
-.np-card.slab.slab-black_steel .np-back-in { position:relative; z-index:1; }
+.np-card.slab.slab-black_steel .np-back-in { z-index:1; }
 .np-card.slab.slab-smoked_acrylic { --metal:#0e3138; --material:linear-gradient(145deg,#092127,#10242c 52%,#040d13); --slab-ink:#bdfcf1; --slab-side:linear-gradient(90deg,#095765,#26e4d0,#094855,#03232e); --slab-label:#97ffee; --slab-border:7px; --slab-inset:5%; }
 .np-card.slab.slab-smoked_acrylic .np-face { box-shadow:inset 0 0 0 2px #22e1dd70,0 0 14px #1deadd35; }
 .np-card.slab.slab-smoked_acrylic .slab-hardware::before { inset:2%; border:1px solid #24eddf90; box-shadow:0 0 15px #25e4d050,inset 0 0 12px #26e4d025; }
@@ -45,7 +45,7 @@
 .np-card.slab.slab-layered_architecture .np-face { outline:3px solid #ec3229; outline-offset:3px; }
 .np-card.slab.slab-layered_architecture .np-front .slab-hardware::after { background:#f33329; width:22%; height:36%; left:0; top:0; clip-path:polygon(0 0,100% 0,0 100%); }
 .np-card.slab.slab-layered_architecture .np-back .slab-hardware::before { inset:-15%; background:linear-gradient(126deg,transparent 30%,#f42b28 30% 45%,transparent 45% 57%,#b8c1c8 57% 67%,transparent 67%); }
-.np-card.slab.slab-layered_architecture .np-back-in { position:relative; }
+.np-card.slab.slab-layered_architecture .np-back-in { z-index:1; }
 .np-card.slab.slab-minidisc_cartridge { --metal:#bacdd1; --material:linear-gradient(125deg,#e0eeee,#9fb8bc); --slab-ink:#30474c; --slab-side:linear-gradient(90deg,#9db6ba,#e8f3f2,#6a969e); --slab-border:11px; --slab-inset:9%; --slab-label:#2a454c; --slab-radius:8px; }
 .np-card.slab.slab-minidisc_cartridge .np-front .slab-hardware::before { top:4%; left:5%; width:90%; height:11%; background:#3c555d; }
 .np-card.slab.slab-minidisc_cartridge .np-back .slab-hardware::before { top:19%; left:26%; width:48%; height:20%; border-radius:8px; border:2px solid #547a80; background:radial-gradient(circle at 30% 50%,#d0e8e7 0 9%,#385c63 10% 15%,transparent 16%),radial-gradient(circle at 70% 50%,#d0e8e7 0 9%,#385c63 10% 15%,transparent 16%),#91b5ba; opacity:.65; }
