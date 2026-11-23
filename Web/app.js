@@ -117,6 +117,14 @@ function toast(msg, action, onAction) {
 let P = { queue: [], index: -1, playing: false, loading: false, position: 0, duration: 0, shuffle: false, repeat: 'off', error: null };
 function setPlayer(patch) { P = { ...P, ...patch }; drawMini(); drawPlayer(); markPlaying(); if (window.stageSync) window.stageSync(); }
 window.orbitState = s => setPlayer(s);
+/* Validated native PCM records arrive independently of playback and never
+   restart the song or mutate its already visible slab. On a later visit,
+   confidence-gated selection can use the saved reading. */
+window.orbitVibe = reading => {
+  if(!window.OrbitSlabs || !window.OrbitSlabs.takeReading(reading)) return;
+  if(window.stageSync) window.stageSync();
+};
+
 const current = () => P.queue[P.index] || null;
 const send = NATIVE ? (cmd, data = {}) => window.webkit.messageHandlers.orbit.postMessage({ cmd, ...data }) : (cmd, data = {}) => webPlayer(cmd, data);
 const play = (tracks, index = 0) => { if (tracks && tracks.length) send('play', { tracks, index }); };
@@ -1006,12 +1014,34 @@ function songMenu(ref) {
     ...(artist ? [['Go to artist', 'artist']] : []), ...(t.albumId ? [['Go to album', 'album']] : []),
     ...(r.ctx.query ? [['Not this version', 'wrong']] : []),
     ...(r.ctx.home ? [['Hide from Home', 'hide']] : []),
-    ...(r.ctx.player ? [[popLyricsOn() ? 'Turn off pop-up lyrics' : 'Turn on pop-up lyrics', 'pop']] : []),
+    ...(r.ctx.player ? [
+      [popLyricsOn() ? 'Turn off pop-up lyrics' : 'Turn on pop-up lyrics', 'pop'],
+      ['Next slab design', 'slabNext'], ['Use automatic slab', 'slabAuto']
+    ] : []),
     ...(r.ctx.playlistId ? [['Remove from this playlist', 'remove', 'danger']] : [])];
   sheet(`<div class="sheet-head">${img(t.art)}<span><b>${esc(t.title)}</b><small>${esc(artistLine(t))}</small></span></div>`, items, async act => {
     if (act === 'queue') { send('addToQueue', { track: t }); toast('Added to queue'); }
     if (act === 'like') toggleLike(t);
     if (act === 'pop') { setPopLyrics(!popLyricsOn()); toast(popLyricsOn() ? 'Pop-up lyrics on' : 'Pop-up lyrics off'); }
+    if (act === 'slabNext') {
+      const next=window.OrbitSlabs.next(t);
+      window.OrbitSlabs.setOverride(t,next.id);
+      if(current() && current().id===t.id) {
+        const card=$('#player .np-art > .np-card');
+        if(card && window.OrbitSlabRip) window.OrbitSlabRip.applyStyle(card,next);
+      }
+      toast(next.name);
+    }
+    if (act === 'slabAuto') {
+      window.OrbitSlabs.setOverride(t,null);
+      const selected=window.OrbitSlabs.forTrack(t);
+      if(current() && current().id===t.id) {
+        const card=$('#player .np-art > .np-card');
+        if(card && window.OrbitSlabRip)window.OrbitSlabRip.applyStyle(card,selected);
+      }
+      toast('Automatic slab: '+selected.name);
+    }
+
     if (act === 'artist') go('artist', artist.id);
     if (act === 'album') go('album', t.albumId);
     if (act === 'addto') sheet('<div class="sheet-title">Add to playlist</div>', [['New playlist…', 'new'], ...playlists.map(p => [p.name, String(p.id)])], async pid => {

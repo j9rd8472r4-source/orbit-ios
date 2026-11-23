@@ -15,7 +15,8 @@
   const colour = () => (player.style.getPropertyValue('--tint') || getComputedStyle(document.documentElement).getPropertyValue('--accent') || '#ff3322').trim();
   const bone = () => getComputedStyle(document.documentElement).getPropertyValue('--text').trim() || '#ece6d6';
   const songHash = () => { const id = (current() || { id: 'x' }).id; let h = 0; for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
-  const bpm = () => 92 + songHash() % 50;
+  // A decorative pulse only. Never report this as measured BPM.
+  const visualPulse = () => 94 + songHash() % 26;
   const rgbOf = c => { const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c); if (m) return [+m[1], +m[2], +m[3]]; const h = /^#?([0-9a-f]{6})$/i.exec(c); return h ? [0, 2, 4].map(i => parseInt(h[1].slice(i, i + 2), 16)) : [255, 51, 34]; };
   const rgba = (rgb, a) => `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a})`;
   const mix = (a, b, k) => a.map((v, i) => Math.round(v + (b[i] - v) * k));
@@ -37,7 +38,7 @@
   }
 
   // Simulated spectrum: smooth drifting bands, bigger in the middle, a beat kick in the low bands.
-  const beatPhase = () => t * bpm() / 60;
+  const beatPhase = () => t * visualPulse() / 60;
   const beatAt = () => Math.pow(Math.max(0, Math.cos(beatPhase() * Math.PI * 2)), 8);
   const band = (i, n, beat) => {
     const u = i / (n - 1), env = Math.pow(Math.sin(Math.PI * (0.08 + 0.84 * u)), 1.4);
@@ -113,18 +114,16 @@
     g.restore();
   }
 
-  // The readout: what the song reads as, and the pulse (a dot blinking on each beat). Faint, under the top bar.
+  // Audio labels come only from a measured or manually corrected vibe record.
   function readout() {
-    const [r, gg, b] = rgbOf(colour()), mx = Math.max(r, gg, b) / 255, mn = Math.min(r, gg, b) / 255, light = (mx + mn) / 2, warm = r > b, fast = bpm() >= 118;
-    const vibe = fast ? (light > 0.55 ? 'ELECTRIC' : warm ? 'HEAVY' : 'BRIGHT') : light > 0.55 ? 'AIRY' : warm ? 'WARM' : 'DEEP';
-    const y = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat')) || 47) + 58;
-    g.font = '700 10px -apple-system, "Segoe UI", sans-serif';
-    g.textBaseline = 'middle';
-    g.fillStyle = rgba(rgbOf(colour()), 0.85);
-    g.fillText(energy > 0.3 ? `READS AS ${vibe}` : 'LISTENING…', 34, y);
-    g.fillStyle = 'rgba(236,230,214,.5)';
-    g.fillText(`PULSE ~${bpm()} BPM`, 34, y + 15);
-    g.beginPath(); g.arc(25, y + 15, 3, 0, Math.PI * 2); g.fillStyle = rgba(rgbOf(colour()), 0.25 + 0.75 * flash); g.fill();
+    const song=current(), info=window.OrbitSlabs && song ? window.OrbitSlabs.readout(song) : {title:'NO AUDIO READ YET',sub:'VISUALS ARE DECORATIVE'};
+    const y=(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat'))||47)+58;
+    g.font='700 10px -apple-system,"Segoe UI",sans-serif';
+    g.textBaseline='middle';
+    g.fillStyle=rgba(rgbOf(colour()),.85);g.fillText(info.title.slice(0,48),34,y);
+    g.fillStyle='rgba(236,230,214,.55)';g.fillText(info.sub.slice(0,48),34,y+15);
+    g.beginPath();g.arc(25,y+15,3,0,Math.PI*2);
+    g.fillStyle=rgba(rgbOf(colour()),.25+.55*flash);g.fill();
   }
 
   function frame(now) {
@@ -138,13 +137,13 @@
     const target = P.playing ? 1 : 0;
     energy += (target - energy) * (1 - Math.exp(-dt * (target ? 5 : 16)));
     const n = Math.floor(beatPhase() + 0.5);
-    if (n !== lastBeatN) { lastBeatN = n; if (P.playing) { flash = 1; lineKick = 0.35 + (n % 4 === 0 ? 0.2 : 0); if (n % 4 === 0) glowHue = (glowHue + 47) % 360; } }
+    if (n !== lastBeatN) { lastBeatN = n; if (P.playing) { flash = 1; lineKick = 0.35 + (n % 4 === 0 ? 0.2 : 0); if (n % 4 === 0) glowHue = (glowHue + 17) % 360; } }
     // the slab's sides glow on the beat, in a colour that moves on every bar (from the cover's own hue)
-    const card = player.querySelector('.np-card');
+    const card = player.querySelector('.np-art > .np-card');
     if (card) {
-      const [r0, g0, b0] = rgbOf(colour()), base = Math.round(Math.atan2(Math.sqrt(3) * (g0 - b0), 2 * r0 - g0 - b0) * 180 / Math.PI + 360) % 360;
+
       card.style.setProperty('--glow', (0.25 + 0.75 * flash * energy).toFixed(3));
-      card.style.setProperty('--glowc', `hsl(${(base + glowHue) % 360} 95% 60%)`);
+      card.style.setProperty('--glowc', card.style.getPropertyValue('--slab-highlight') || colour());
     }
     flash *= Math.exp(-dt * 6);
     g.setTransform(dpr, 0, 0, dpr, 0, 0);

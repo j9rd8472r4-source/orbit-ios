@@ -1,7 +1,7 @@
 /* ORBIT — eight physically distinct CSS 3D slab materials.
    Face art and labels remain live per track, unlike the reference GLB demos.
    Keep this after app.css so it intentionally overrides the legacy metal preset. */
-.np-card.slab { --t:var(--slab-depth,16px); --metal:#babec1; --material:#171b20; --slab-edge:#666; --slab-ink:#eee; --slab-highlight:var(--slab-accent,#ef3828); isolation:isolate; }
+.np-card.slab { --t:var(--slab-depth,16px); --metal:#babec1; --material:#171b20; --slab-edge:#666; --slab-ink:#eee; --slab-highlight:var(--slab-accent,#ef3828); transform-style:preserve-3d; -webkit-transform-style:preserve-3d; }
 .np-card.slab .np-face { border-radius:var(--slab-radius,3px); }
 .np-card.slab .np-front { background:var(--material); border:var(--slab-border,6px) solid var(--metal); box-shadow:inset 0 0 0 1px #ffffff70,0 16px 26px #000a; }
 .np-card.slab .np-inlay { inset:var(--slab-inset,3%); border-radius:var(--slab-inlay-radius,1px); box-shadow:0 0 0 1px #080b0b,inset 0 0 12px #0009; }
@@ -70,3 +70,56 @@
 /* Text remains above decorative geometry on both sides. */
 .np-card.slab .np-back-in > :not(.slab-hardware) { position:relative; z-index:1; }
 .np-card.slab .np-back-in .slab-id,.np-card.slab .np-back-in .slab-foot { position:absolute; }
+
+
+/* V2: preserve actual depth — no isolation/filter/opacity on the 3D card.
+   The two faces are separated by translateZ; four walls meet at the seams. */
+#player .np-art { perspective:950px; -webkit-perspective:950px; perspective-origin:50% 50%; overflow:visible; transform-style:preserve-3d; filter:none; }
+#player .np-card.slab { position:relative; transform-style:preserve-3d!important; -webkit-transform-style:preserve-3d!important; backface-visibility:visible; -webkit-backface-visibility:visible; transform-origin:50% 50%; }
+#player .np-card.slab .np-face { transform-style:flat; }
+#player .np-card.slab .np-front { transform:translateZ(calc(var(--t) / 2)); }
+#player .np-card.slab .np-back { transform:rotateY(180deg) translateZ(calc(var(--t) / 2)); }
+#player .np-card.slab .np-side { backface-visibility:visible; -webkit-backface-visibility:visible; }
+#player .np-card.slab .s-r { right:calc(var(--t) / -2); transform:rotateY(90deg); }
+#player .np-card.slab .s-l { left:calc(var(--t) / -2); transform:rotateY(-90deg); }
+#player .np-card.slab .s-t { top:calc(var(--t) / -2); transform:rotateX(90deg); }
+#player .np-card.slab .s-b { bottom:calc(var(--t) / -2); transform:rotateX(-90deg); }
+#player .np-card.slab .np-back { visibility:hidden; }
+#player .np-card.slab.flipside .np-back { visibility:visible; }
+#player .np-card.slab.flipside .np-front { visibility:hidden; }
+/* The component contains a visible physical spine for oblique viewing. */
+#player .np-card.slab .np-side { border:1px solid #ffffff26; background-clip:padding-box; }
+/* Ripping two sides of a real slab reveals the fully rendered next slab beneath.
+   Clip only the two sacrificial shell copies, NOT the core .np-card. */
+#player .np-art.slab-ripping { isolation:auto; }
+#player .np-art.slab-ripping > .np-card { visibility:visible; }
+#player .slab-rip-overlay { position:absolute; inset:0; z-index:10; pointer-events:none;
+  perspective:950px; transform-style:preserve-3d; --gap:calc(var(--rip,0) * 62px); }
+#player .slab-rip-shard { position:absolute; inset:-1px; overflow:hidden;
+  transform-style:preserve-3d; will-change:transform,opacity;
+  filter:drop-shadow(0 9px 10px #0009); }
+#player .slab-rip-shard .np-card { position:absolute; inset:0; width:100%; height:100%;
+  transform:none!important; backface-visibility:visible; pointer-events:none; }
+#player .slab-rip-left { clip-path:polygon(0 0,54% 0,50% 13%,55% 22%,47% 33%,54% 45%,48% 57%,53% 69%,46% 80%,52% 92%,48% 100%,0 100%);
+  transform:translate3d(calc(var(--rip,0) * -115px),calc(var(--rip,0) * -12px),calc(var(--rip,0) * 36px))
+  rotate(calc(var(--rip,0) * -11deg)) rotateY(calc(var(--rip,0) * -19deg));
+  opacity:clamp(0,calc(1.3 - var(--rip,0) * .85),1); }
+#player .slab-rip-right { clip-path:polygon(54% 0,100% 0,100% 100%,48% 100%,52% 92%,46% 80%,53% 69%,48% 57%,54% 45%,47% 33%,55% 22%,50% 13%);
+  transform:translate3d(calc(var(--rip,0) * 115px),calc(var(--rip,0) * 12px),calc(var(--rip,0) * 36px))
+  rotate(calc(var(--rip,0) * 11deg)) rotateY(calc(var(--rip,0) * 19deg));
+  opacity:clamp(0,calc(1.3 - var(--rip,0) * .85),1); }
+#player .slab-rip-seam { position:absolute; inset:2% 47%; width:5%; opacity:calc(var(--rip,0) * .9);
+  background:linear-gradient(90deg,transparent,var(--slab-accent,#f32),#fff9,var(--slab-accent,#f32),transparent);
+  filter:blur(10px); transform:translateZ(50px); }
+#player .np-card.slab-entering { animation:slab-assemble .48s cubic-bezier(.18,1.3,.35,1); }
+@keyframes slab-assemble { 0% { transform:scale(.91) rotateY(-9deg); } 65% { transform:scale(1.025) rotateY(2deg); } 100% { transform:scale(1); } }
+@media(prefers-reduced-motion:reduce) {
+  #player .slab-rip-shard { transition:none; filter:none; }
+  #player .np-card.slab-entering { animation:none; }
+}
+
+/* Position the fragment layer exactly over the face, not over the full player. */
+#player .np-art { position:relative; width:fit-content; margin-inline:auto; }
+#player .slab-rip-overlay { inset:0; border-radius:var(--slab-radius,3px); }
+#player .slab-rip-shard .np-card { width:100%; height:100%; }
+#player .slab-rip-shard .np-card .np-face { box-shadow:none; }

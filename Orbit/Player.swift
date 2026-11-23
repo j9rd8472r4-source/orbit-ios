@@ -40,6 +40,30 @@ final class Player: ObservableObject {
     private let live = PlaybackActivity()          // the Lock Screen / Dynamic Island activity (LiveActivity.swift)
     private var coverId = ""                        // the song whose small cover and colour are ready for it
     private var coverTint: UInt32 = 0xff3322
+    // Audio analysis is optional and asynchronous. It reads a completed locally
+    // cached file independently of the player. No network or playback delay.
+    var onVibeReading: (([String: Any]) -> Void)?
+    private var vibeCompleted = Set<String>()
+    private var vibeInProgress = Set<String>()
+    func analyzeCurrentIfCached() {
+        guard let track = current else { return }
+        let id = track.id
+        guard !vibeCompleted.contains(id), !vibeInProgress.contains(id),
+              let file = Downloads.shared.file(for: id) else { return }
+        vibeInProgress.insert(id)
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let reading = VibeAnalyzer.analyze(file: file, trackId: id)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.vibeInProgress.remove(id)
+                guard let reading else { return }
+                self.vibeCompleted.insert(id)
+                // Don't apply analysis from the previous song to the new song.
+                if self.current?.id == id { self.onVibeReading?(reading) }
+            }
+        }
+    }
+
 
     // Ownership of the current start (see the top of the file).
     private var attempt = 0
@@ -424,6 +448,12 @@ final class Player: ObservableObject {
         }
         av.replaceCurrentItem(with: item)
         if wantPlay { av.play() }
+        // Existing cached copy: begin feature extraction only after playback
+        // has been handed to the native player. Never stall song start.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, self.attempt == my else { return }
+            self.analyzeCurrentIfCached()
+        }
     }
 
     private func failed(_ message: String, _ my: Int) {

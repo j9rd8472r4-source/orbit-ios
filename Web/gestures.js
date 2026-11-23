@@ -217,30 +217,52 @@
     };
   })();
 
-  // Pinch the cover closed to hide it (Pulsar gets the screen); pinch open to bring it back.
+  // Pinch OUT: physically split the current shell and expose the next slab.
+  // Pinch IN: preserve existing hide-cover action; the gesture never seeks or skips.
   let pinch = null;
-  const gap = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  const gap = t => Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
   player.addEventListener('touchstart', e => {
-    if (e.touches.length === 2 && openNow() && npView === 'art') pinch = { d0: gap(e.touches) || 1, k: 1, hidden: window.coverIsHidden && window.coverIsHidden() };
-  }, { passive: true });
-  player.addEventListener('touchmove', e => {
-    if (!pinch || e.touches.length !== 2) return;
-    if (e.cancelable) e.preventDefault();
-    pinch.k = gap(e.touches) / pinch.d0;
-    const art = $('.np-art', player);
-    if (art && !pinch.hidden) { art.style.transition = 'none'; art.style.transform = `scale(${Math.min(1.12, pinch.k)}) rotate(-1.5deg)`; art.style.opacity = String(Math.max(0.2, Math.min(1, pinch.k * 1.25 - 0.15))); }
-  }, { passive: false });
-  const pinchEnd = e => {
-    if (!pinch || e.touches.length >= 2) return;
-    const { k, hidden } = pinch, art = $('.np-art', player);
-    pinch = null;
-    if (art) { art.style.transition = ''; art.style.transform = ''; art.style.opacity = ''; }
-    if (!hidden && k < 0.72) { window.coverShown(false); haptic('medium'); }
-    else if (hidden && k > 1.3) { window.coverShown(true); haptic(); }
-    dragEnded = Date.now();
+    if(e.touches.length!==2||!openNow()||npView!=='art') return;
+    const art=e.target.closest('.np-art');
+    if(!art)return;
+    const hidden=!!(window.coverIsHidden && window.coverIsHidden());
+    pinch={d0:gap(e.touches)||1,k:1,hidden,art,mode:null};
+    if(!hidden && window.OrbitSlabRip) window.OrbitSlabRip.begin(current());
+  },{passive:true});
+  player.addEventListener('touchmove',e=>{
+    if(!pinch||e.touches.length!==2)return;
+    if(e.cancelable)e.preventDefault();
+    const p=pinch;
+    p.k=gap(e.touches)/p.d0;
+    if(p.hidden)return;
+    if(p.k>1.035){
+      p.mode='rip';
+      if(window.OrbitSlabRip)window.OrbitSlabRip.progress(p.k);
+    }else if(p.mode!=='rip'){
+      p.mode='hide';
+      p.art.style.transition='none';
+      p.art.style.transform='scale('+Math.max(.68,Math.min(1,p.k))+')';
+    }
+  },{passive:false});
+  const pinchEnd=e=>{
+    if(!pinch||e.touches.length>=2)return;
+    const p=pinch;
+    pinch=null;
+    p.art.style.transition='';
+    p.art.style.transform='';
+    p.art.style.opacity='';
+    if(p.mode==='rip'){
+      if(window.OrbitSlabRip && p.k>=1.26 && window.OrbitSlabRip.finish())haptic('medium');
+      else if(window.OrbitSlabRip)window.OrbitSlabRip.cancel();
+    }else{
+      if(window.OrbitSlabRip)window.OrbitSlabRip.cancel();
+      if(!p.hidden && p.k<.72){window.coverShown(false);haptic('medium');}
+      else if(p.hidden && p.k>1.3){window.coverShown(true);haptic();}
+    }
+    dragEnded=Date.now();
   };
-  player.addEventListener('touchend', pinchEnd, { passive: true });
-  player.addEventListener('touchcancel', pinchEnd, { passive: true });
+  player.addEventListener('touchend',pinchEnd,{passive:true});
+  player.addEventListener('touchcancel',pinchEnd,{passive:true});
 
   // Double tap: the cover flips; with the cover hidden, a double tap anywhere on the stage brings it back.
   let lastTap = 0;
