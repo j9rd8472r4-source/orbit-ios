@@ -54,7 +54,21 @@
     el.addEventListener('touchmove', e => {
       if (!g) return;
       if (owner && owner !== g) { g = null; return; }                       // another recognizer has this touch
-      if (e.touches.length !== 1) { if (g.on) { r.end(g.ctx, g.dx, g.dy, 0, 0); dragEnded = Date.now(); } g = null; return; }   // a second finger: settle where it is
+      if (e.touches.length !== 1) {
+        // The new second finger belongs to the pinch tear, NOT the one-finger
+        // close/queue/rotate gesture. Ending a close here could leave the
+        // player half translated and show the underlying light screen.
+        if (g.on) {
+          if (g.ctx.mode === 'close') settlePlayer(true, 0);
+          else if (g.ctx.mode === 'spin') spin.grab();
+          else if (g.ctx.stage) {
+            g.ctx.stage.style.transition = '';
+            g.ctx.stage.style.transform = '';
+            g.ctx.stage.style.opacity = '';
+          }
+        }
+        g = null; owner = null; return;
+      }
       const p = e.touches[0], dx = p.clientX - g.x, dy = p.clientY - g.y;
       if (!g.on) {
         if (Math.hypot(dx, dy) < AXIS) return;
