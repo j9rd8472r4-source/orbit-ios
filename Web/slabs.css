@@ -117,3 +117,9 @@
   #player .slab-rip-shard { transition:none; filter:none; }
   #player .np-card.slab-entering { animation:none; }
 }
+
+/* Position the fragment layer exactly over the face, not over the full player. */
+#player .np-art { position:relative; width:fit-content; margin-inline:auto; }
+#player .slab-rip-overlay { inset:0; border-radius:var(--slab-radius,3px); }
+#player .slab-rip-shard .np-card { width:100%; height:100%; }
+#player .slab-rip-shard .np-card .np-face { box-shadow:none; }
