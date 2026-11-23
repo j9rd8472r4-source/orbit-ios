@@ -1,7 +1,9 @@
 'use strict';
 // Gestures for Orbit's music screens (loaded after app.js; uses their globals: P, send, current, npView,
 // drawPlayer, stacks, tab, back, songMenu, sheet, toast, fromRef, pullToRefresh…).
-//  - full player: drag down anywhere to minimise (it follows the finger, snaps back if you don't go far enough), swipe the
+//  - full player: drag down (off the cover) to minimise (it follows the finger, snaps back if you don't go far enough);
+//    the cover is yours to play with: drag it to turn it in 3D, flick it to spin, double tap to flip it (the song's details
+//    are on the back), pinch it closed to hide it and see Pulsar (pinch open, double tap or Show cover brings it back); the
 //    cover sideways for next/previous, swipe up for the queue, pull the queue or lyrics down to go back to the cover
 //  - mini player: drag up to open the full player, swipe sideways for next/previous
 //  - back: drag from the left edge; the screen follows the finger with the previous one underneath
@@ -170,6 +172,84 @@
     settleTimer = setTimeout(() => { player.style.transition = ''; }, ms + 40);
   }
 
+  // The cover card (app.js .np-card): turned by the finger, spinning on after a flick (slowing down), then settling face
+  // front or face back, whichever is nearer. Reduce Motion: no spin, it settles at once.
+  const spin = (() => {
+    let rx = 0, ry = 0, wx = 0, wy = 0, base = { rx: 0, ry: 0 }, raf = 0;
+    const card = () => $('.np-card', player);
+    const apply = () => { const c = card(); if (c) c.style.transform = `rotateX(${rx}deg) rotateY(${ry}deg)`; };
+    function run() {
+      cancelAnimationFrame(raf);
+      let last = performance.now();
+      const step = now => {
+        const dt = Math.min(48, now - last); last = now;
+        ry += wy * dt; rx += wx * dt;
+        wy *= Math.pow(0.9962, dt); wx *= Math.pow(0.994, dt);   // friction
+        if (Math.abs(wy) + Math.abs(wx) < 0.05) {
+          wy = wx = 0;
+          const ty = Math.round(ry / 180) * 180, k = Math.min(1, dt / 70);
+          ry += (ty - ry) * k; rx += (0 - rx) * k;
+          if (Math.abs(ty - ry) < 0.3 && Math.abs(rx) < 0.3) { ry = ty; rx = 0; apply(); raf = 0; return; }
+        }
+        apply(); raf = requestAnimationFrame(step);
+      };
+      raf = requestAnimationFrame(step);
+    }
+    return {
+      grab() {
+        cancelAnimationFrame(raf); raf = 0;
+        const c = card(); if (c) { c.style.transition = 'none'; if (!c.style.transform) rx = ry = 0; }   // a new song's card starts face front
+        base = { rx, ry };
+      },
+      drag(dx, dy) { ry = base.ry + dx * 0.55; rx = Math.max(-70, Math.min(70, base.rx - dy * 0.45)); apply(); },
+      release(vx, vy) { wy = motion.matches ? 0 : vx * 0.55; wx = motion.matches ? 0 : -vy * 0.3; run(); },
+      flip() {
+        const c = card(); if (!c) return;
+        cancelAnimationFrame(raf); raf = 0; wx = wy = 0;
+        if (!c.style.transform) rx = ry = 0;
+        ry = (Math.round(ry / 180) + 1) * 180; rx = 0;
+        c.style.transition = motion.matches ? 'none' : 'transform .6s cubic-bezier(.3, 1.35, .45, 1)';
+        apply();
+      },
+    };
+  })();
+
+  // Pinch the cover closed to hide it (Pulsar gets the screen); pinch open to bring it back.
+  let pinch = null;
+  const gap = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  player.addEventListener('touchstart', e => {
+    if (e.touches.length === 2 && openNow() && npView === 'art') pinch = { d0: gap(e.touches) || 1, k: 1, hidden: window.coverIsHidden && window.coverIsHidden() };
+  }, { passive: true });
+  player.addEventListener('touchmove', e => {
+    if (!pinch || e.touches.length !== 2) return;
+    if (e.cancelable) e.preventDefault();
+    pinch.k = gap(e.touches) / pinch.d0;
+    const art = $('.np-art', player);
+    if (art && !pinch.hidden) { art.style.transition = 'none'; art.style.transform = `scale(${Math.min(1.12, pinch.k)}) rotate(-1.5deg)`; art.style.opacity = String(Math.max(0.2, Math.min(1, pinch.k * 1.25 - 0.15))); }
+  }, { passive: false });
+  const pinchEnd = e => {
+    if (!pinch || e.touches.length >= 2) return;
+    const { k, hidden } = pinch, art = $('.np-art', player);
+    pinch = null;
+    if (art) { art.style.transition = ''; art.style.transform = ''; art.style.opacity = ''; }
+    if (!hidden && k < 0.72) { window.coverShown(false); haptic('medium'); }
+    else if (hidden && k > 1.3) { window.coverShown(true); haptic(); }
+    dragEnded = Date.now();
+  };
+  player.addEventListener('touchend', pinchEnd, { passive: true });
+  player.addEventListener('touchcancel', pinchEnd, { passive: true });
+
+  // Double tap: the cover flips; with the cover hidden, a double tap anywhere on the stage brings it back.
+  let lastTap = 0;
+  player.addEventListener('click', e => {
+    if (!openNow() || npView !== 'art' || !e.target.closest('.np-stage') || e.target.closest('button')) return;
+    const now = Date.now(), second = now - lastTap < 320;
+    lastTap = second ? 0 : now;
+    if (!second) return;
+    if (window.coverIsHidden && window.coverIsHidden()) { window.coverShown(true); haptic(); }
+    else if (e.target.closest('.np-art')) { spin.flip(); haptic(); }
+  });
+
   recognizer(player, {
     begin(e) {
       if (!openNow() && !player.classList.contains('dragging')) return null;
@@ -177,7 +257,8 @@
       return { base: at(player), list: e.target.closest('.np-list, .np-lyrics'), art: e.target.closest('.np-art'), stage: $('.np-stage', player) };
     },
     accept(c, axis, dx, dy) {
-      if (axis === 'x') { c.mode = c.art ? 'art' : null; return !!c.art; }
+      if (c.art && !(window.coverIsHidden && window.coverIsHidden())) { c.mode = 'spin'; spin.grab(); return true; }   // the cover: turn it, any direction
+      if (axis === 'x') return false;
       if (c.list && (dy < 0 || c.list.scrollTop > 0)) return false;   // the list scrolls
       if (c.list && npView !== 'art') { c.mode = 'stage'; return true; }   // pull the queue / lyrics down: back to the cover
       c.mode = dy < 0 && npView === 'art' ? 'queue' : 'close';
@@ -193,12 +274,7 @@
         c.stage.style.opacity = 1 - Math.min(0.5, Math.abs(d) / 320);
         return;
       }
-      const art = $('.np-art', player);   // mode 'art'
-      if (!art) return;
-      const ok = dx < 0 ? canNext() : canPrev(), d = ok ? dx : rubber(dx, 36);
-      art.style.transition = 'none';
-      art.style.transform = `translateX(${d}px) rotate(${-1.5 + d / 60}deg)`;
-      art.style.opacity = 1 - Math.min(0.55, Math.abs(d) / innerWidth);
+      if (c.mode === 'spin') spin.drag(dx, dy);
     },
     end(c, dx, dy, vx, vy) {
       if (c.mode === 'close') {
@@ -213,18 +289,7 @@
         glide(c.stage, '', go ? 0 : vy); c.stage.style.opacity = '';
         return;
       }
-      const art = $('.np-art', player);
-      if (!art) return;
-      const ok = dx < 0 ? canNext() : canPrev();
-      if (ok && (Math.abs(dx) > innerWidth * 0.28 || (Math.abs(vx) > FLICK && Math.abs(dx) > 40))) {
-        glide(art, `translateX(${Math.sign(dx) * innerWidth * 1.2}px) rotate(${Math.sign(dx) * 8}deg)`, vx);
-        art.style.opacity = '0';
-        npArtEnter = dx < 0 ? 'from-right' : 'from-left';
-        haptic();
-        if (dx < 0) send('next'); else previousTrack();
-        // the song didn't change after all (end of the queue, an error): the cover comes back
-        setTimeout(() => { if (art.isConnected) { npArtEnter = ''; glide(art, '', 0); art.style.opacity = ''; } }, 1500);
-      } else { glide(art, '', vx); art.style.opacity = ''; }
+      if (c.mode === 'spin') spin.release(vx, vy);
     },
   });
 

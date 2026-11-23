@@ -293,7 +293,7 @@ html[data-audio="playing"] .np-signal i { animation: sig var(--s) ease-in-out va
 .sheet-item { display: block; width: 100%; padding: 15px 18px; font-size: 17px; }
 .sheet-item:active { background: color-mix(in srgb, var(--text) 10%, transparent); }
 .sheet-item.danger { color: var(--bad); }
-.sheet-item.cancel { color: var(--sub); border-top: 1px solid var(--line); margin-top: 4px; }
+
 .dialog { width: calc(100% - 40px); margin: auto auto 40%; padding: 18px; background: var(--panel); border-top: 3px solid var(--accent); }
 .dialog b { display: block; margin-bottom: 12px; font: 800 20px var(--disp); text-transform: uppercase; }
 .dialog input { width: 100%; padding: 11px 12px; font: 17px var(--sys); background: var(--panel-2); border: 1px solid var(--line); color: var(--text); outline: none; -webkit-user-select: text; user-select: text; }
@@ -324,31 +324,6 @@ html[data-audio="playing"] .np-signal i { animation: sig var(--s) ease-in-out va
 .btile { container-type: inline-size; }
 .btile span { max-width: 60%; font-size: clamp(14px, 9.2cqw, 22px); overflow-wrap: normal; word-break: normal; }
 
-/* Stage: full-screen waves behind the song's name */
-#stage { position: fixed; inset: 0; z-index: 30; background: #070707; opacity: 0; transition: opacity .25s; }
-#stage.open { opacity: 1; }
-#stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
-.st-top { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 10px; padding: calc(var(--sat) + 6px) 12px 0; }
-.st-top > button { display: grid; place-items: center; width: 40px; height: 40px; background: rgba(0, 0, 0, .4); border-radius: 50%; }
-.st-scenes { display: flex; gap: 6px; margin-left: auto; }
-.st-scenes button { padding: 8px 14px; font: 800 13px var(--disp); letter-spacing: .1em; text-transform: uppercase; background: rgba(0, 0, 0, .45); color: var(--sub); clip-path: var(--slant); }
-.st-scenes button.on { background: var(--accent); color: var(--on-accent); }
-.st-meta { position: absolute; left: 20px; right: 20px; bottom: calc(var(--sab) + 150px); pointer-events: none; transition: bottom .35s; }
-#stage.quiet .st-meta { bottom: calc(var(--sab) + 26px); }
-.st-bottom { position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 20px calc(var(--sab) + 14px); background: linear-gradient(transparent, rgba(7, 7, 7, .72)); transition: opacity .35s, transform .35s; }
-#stage.quiet .st-bottom, #stage.quiet .st-top { opacity: 0; transform: translateY(8px); pointer-events: none; }
-.st-top { transition: opacity .35s; }
-.st-seek { width: 100%; height: 22px; -webkit-appearance: none; appearance: none; background: transparent; }
-.st-seek::-webkit-slider-runnable-track { height: 3px; background: linear-gradient(90deg, var(--accent) var(--p, 0%), rgba(255, 255, 255, .22) var(--p, 0%)); }
-.st-seek::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; margin-top: -4.5px; background: var(--text); clip-path: polygon(25% 0, 100% 0, 75% 100%, 0 100%); }
-.st-times { display: flex; justify-content: space-between; font: 600 11px var(--mono, monospace); color: var(--sub); letter-spacing: .08em; }
-.st-ctl { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
-.st-ctl button { display: grid; place-items: center; width: 44px; height: 44px; color: var(--text); }
-.st-ctl button.on { color: var(--accent); }
-.st-ctl .st-play { width: 64px; background: var(--accent); color: var(--on-accent); clip-path: var(--slant); }
-.st-album { display: block; font: 700 11px var(--mono); letter-spacing: .2em; text-transform: uppercase; color: var(--accent); margin-bottom: 4px; }
-.st-title { margin: 0; font: 800 clamp(40px, 15vw, 72px)/.88 var(--disp); text-transform: uppercase; color: transparent; -webkit-text-stroke: 1.5px color-mix(in srgb, var(--text) 85%, transparent); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.st-artist { margin-top: 8px; font: 700 15px var(--disp); letter-spacing: .2em; text-transform: uppercase; color: var(--sub); }
 
 /* News rows without a picture: text only, full width */
 .news.text { grid-template-columns: 1fr; }
@@ -374,7 +349,6 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 
 #toast .toast-act { margin-left: 14px; padding: 0; color: var(--accent); font: inherit; letter-spacing: inherit; text-transform: inherit; }
 
-
 /* ---------- gestures (gestures.js) ---------- */
 /* Orbit's top headers (Home, Search, Library, pushed screens) leave with a downward scroll and return on the first upward one */
 .mhead { position: sticky; top: 0; z-index: 4; margin-top: calc(-1 * (var(--sat) + 4px)); padding-top: calc(var(--sat) + 4px); background: var(--bg);
@@ -388,10 +362,7 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .screen.swiping { box-shadow: -14px 0 32px rgba(0, 0, 0, .55); }
 /* full player: still while a finger drags it; the next cover slides in from the side it was swiped to */
 #player.dragging .np-signal i { animation-play-state: paused; }
-.np-art.from-right { animation: art-in-r .34s cubic-bezier(.2, .9, .25, 1); }
-.np-art.from-left { animation: art-in-l .34s cubic-bezier(.2, .9, .25, 1); }
-@keyframes art-in-r { from { transform: translateX(55%) rotate(-1.5deg); opacity: 0; } }
-@keyframes art-in-l { from { transform: translateX(-55%) rotate(-1.5deg); opacity: 0; } }
+
 /* song rows: what a swipe will do shows in the gap it opens; red once letting go will do it */
 .trow { position: relative; }
 .swipe-act { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; padding: 0 16px; overflow: hidden; white-space: nowrap; font: 800 13px var(--disp); letter-spacing: .1em; text-transform: uppercase;
@@ -484,20 +455,20 @@ button.np-a:not(:disabled):active { color: var(--text); }
 .crop-frame { position: relative; width: 100%; aspect-ratio: 1; overflow: hidden; touch-action: none; background: #000; outline: 2px solid var(--text); outline-offset: -2px; }
 .crop-frame img { position: absolute; left: 50%; top: 50%; max-width: none; transform-origin: 0 0; }
 .crop-zoom { margin: 28px 24px 0; accent-color: var(--accent); }
-/* Stage readout (stage.js hud): what the song reads as and the Stage's pulse, a dot blinking on each beat */
-.st-hud { position: absolute; left: 20px; top: calc(var(--sat) + 60px); display: flex; flex-direction: column; gap: 6px; pointer-events: none; font: 700 12px var(--sys); letter-spacing: .14em; color: var(--sub); transition: opacity .35s; }
-.st-vibe { color: var(--accent); font-weight: 800; }
-.st-bpm { display: flex; align-items: center; gap: 8px; }
-.st-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); opacity: .25; }
+
 /* PC link: only a problem that needs you is shown in red (a PC that's off is normal) */
 .pc-note.bad { color: var(--bad); }
 
 /* ---------- Orbit 1.1.1: playlist header, no Cancel rows ---------- */
 /* the name renames on tap: a small pencil after it */
-.pl-name { display: flex; align-items: flex-end; gap: 10px; max-width: 100%; text-align: left; }
-.pl-name h1 { min-width: 0; overflow-wrap: anywhere; }
-.pl-name svg { flex: none; width: 20px; height: 20px; margin-bottom: 10px; color: var(--sub); }
-.pl-name:active svg { color: var(--accent); }
+.pl-name { display: block; max-width: 100%; text-align: left; }
+.pl-name h1 { overflow-wrap: anywhere; }
+/* the pencil follows the last word of the name (a long name wraps with it) */
+.pl-name .pencil { display: inline-block; margin-left: .25em; vertical-align: .12em; }
+.pl-name .pencil svg { display: block; width: 20px; height: 20px; color: var(--sub); }
+.pl-name:active .pencil svg { color: var(--accent); }
+/* the playlist's cover sits in the middle, a little larger */
+.hero.flat .pl-hero-art { align-self: center; width: 210px; height: 210px; margin: 6px 0 20px; }
 /* download: a small square button in the Play row */
 .actions .dl-btn { padding: 13px 14px; gap: 5px; }
 .actions .dl-btn svg { width: 18px; height: 18px; }
@@ -508,3 +479,36 @@ button.np-a:not(:disabled):active { color: var(--text); }
 /* naming a playlist: × in the corner */
 .namer { position: relative; }
 .namer-close { position: absolute; top: calc(var(--sat) + 4px); left: 8px; }
+
+/* ---------- Orbit 1.2: Pulsar behind the player, the cover to play with, pop-up lyrics (stage.js, gestures.js) ---------- */
+.np-bg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+#player > :not(.np-bg) { position: relative; z-index: 1; }
+.np-stage { position: relative; }
+/* the cover card: a front (the art) and a back (the song's details), turned in 3D by the finger */
+.np-art { filter: none; perspective: 1100px; transition: transform .45s cubic-bezier(.2, .9, .25, 1), opacity .35s; touch-action: none; }
+.np-card { position: relative; width: min(100%, 330px); aspect-ratio: 1; transform-style: preserve-3d; will-change: transform; }
+.np-face { position: absolute; inset: 0; -webkit-backface-visibility: hidden; backface-visibility: hidden; filter: drop-shadow(10px 10px 0 var(--tint, var(--accent))); }
+.np-card img, .np-card .noimg { display: block; width: 100%; height: 100%; object-fit: cover; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 26px), calc(100% - 26px) 100%, 0 100%); }
+.np-back { transform: rotateY(180deg); }
+.np-back span { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; padding: 26px 24px 40px;
+  background: linear-gradient(transparent 20%, rgba(7, 7, 7, .88) 75%), var(--art) center / cover; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 26px), calc(100% - 26px) 100%, 0 100%); }
+.np-back small { font: 700 11px var(--mono); letter-spacing: .2em; text-transform: uppercase; color: var(--tint, var(--accent)); }
+.np-back b { font: 800 30px/1 var(--disp); text-transform: uppercase; }
+.np-back em { font-style: normal; color: var(--sub); }
+.np-back i { font: 12px var(--mono); font-style: normal; color: var(--sub); }
+/* hidden: the cover shrinks away into Pulsar; "Show cover" waits where it was */
+#player.cover-off .np-art { transform: scale(.12) rotate(-1.5deg); opacity: 0; pointer-events: none; }
+#player.cover-off .np-signal { opacity: 0; }
+.np-signal { transition: opacity .35s; }
+.np-uncover { display: none; }
+#player.cover-off .np-uncover { position: absolute; left: 50%; bottom: 52px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 8px 14px;
+  background: rgba(7, 7, 7, .55); border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); border-radius: 999px; font: 600 12px var(--sys); color: var(--sub); }
+.np-uncover svg { width: 14px; height: 14px; }
+/* pop-up lyrics: the line being sung pops in over the cover (or alone in Pulsar), then fades */
+.np-pop { position: absolute; left: 0; right: 0; top: 40%; transform: translateY(-50%); z-index: 3; padding: 0 18px; text-align: center; pointer-events: none;
+  font: 800 30px/1.08 var(--disp); text-transform: uppercase; color: var(--text); text-shadow: 0 2px 18px rgba(0, 0, 0, .85), 0 0 2px rgba(0, 0, 0, .9);
+  opacity: 0; transition: opacity .45s ease, filter .45s ease; filter: blur(4px); }
+.np-pop.show { opacity: 1; filter: none; animation: lyric-pop .5s cubic-bezier(.2, 1.4, .4, 1); }
+#player.cover-off .np-pop { font-size: 38px; color: var(--text); text-shadow: 0 0 24px color-mix(in srgb, var(--tint, var(--accent)) 70%, transparent), 0 2px 10px rgba(0, 0, 0, .9); }
+@keyframes lyric-pop { from { transform: translateY(-50%) scale(.6); } 60% { transform: translateY(-50%) scale(1.06); } to { transform: translateY(-50%) scale(1); } }
+@media (prefers-reduced-motion: reduce) {.np-pop.show { animation: none; }.np-art { transition: opacity .2s; } }

@@ -688,7 +688,7 @@ function PlaylistScreen(id) {
       body.innerHTML = `<div class="hero flat ambient" ${ambient(art)}><button class="icon-btn hero-more" data-pl-menu aria-label="Playlist options">${icon('more')}</button>
           <button class="pl-hero-art" data-pl-cover aria-label="Playlist cover">${plArt(p) || `<span class="pl-empty">${icon('camera')}<small>Add a cover</small></span>`}</button>
           <span class="kicker">Playlist · ${plural(p.tracks.length, 'song')}${secs ? ` · ${duration(secs * 1000)}` : ''}</span>
-          <button class="pl-name" data-pl-rename aria-label="Rename ${esc(p.name)}"><h1 class="title left">${esc(p.name)}</h1>${icon('pencil')}</button>
+          <button class="pl-name" data-pl-rename aria-label="Rename ${esc(p.name)}"><h1 class="title left">${esc(p.name)}<span class="pencil">${icon('pencil')}</span></h1></button>
           ${p.tracks.length ? `<div class="actions">${playButtons(p.tracks).replace(/^<div class="actions">|<\/div>$/g, '')}
             <button class="btn dl-btn ${down ? 'on' : ''}" data-pl-dl aria-pressed="${down}" aria-label="${dlLabel}">${icon(down ? 'downloaded' : 'download')}${down && have < p.tracks.length ? `<small>${have}/${p.tracks.length}</small>` : ''}</button></div>` : ''}</div>
         ${p.tracks.length ? `<button class="add-row" data-pl-add>${icon('plus')}<span>Add songs</span></button>
@@ -712,33 +712,36 @@ function PlaylistScreen(id) {
 // ---- playlists: making, renaming, deleting, downloading (also from the hold menu in gestures.js)
 // Making one, like Spotify: a full-screen "Give your playlist a name" with a suggested name, then its empty page with
 // "Add to this playlist". tracks: songs to put in it straight away (⋯ › Add to playlist › New playlist), staying where you are.
-function newPlaylist(tracks = []) {
+// A full-screen page for a playlist's name (making one, like Spotify's "Give your playlist a name", and renaming).
+// Resolves with the name, or null when closed with ×.
+function nameScreen(title, value, action) {
   return new Promise(resolve => {
     const el = $('#sheet');
     sheetSeq++;
-    const n = playlists.length + 1;
-    el.innerHTML = `<form class="namer"><b>Give your playlist a name</b><input value="My playlist #${n}" maxlength="100" autocapitalize="sentences" enterkeyhint="done">
-      <div><button class="btn primary">Create</button></div><button type="button" class="icon-btn namer-close" data-no aria-label="Close">${icon('close')}</button></form>`;
+    el.innerHTML = `<form class="namer"><b>${esc(title)}</b><input value="${esc(value)}" maxlength="100" autocapitalize="sentences" enterkeyhint="done">
+      <div><button class="btn primary">${esc(action)}</button></div><button type="button" class="icon-btn namer-close" data-no aria-label="Close">${icon('close')}</button></form>`;
     el.hidden = false; el.classList.add('open', 'full');
     const input = $('input', el);
     setTimeout(() => { input.focus(); input.select(); }, 60);
-    const done = id => { el.classList.remove('open', 'full'); el.hidden = true; resolve(id); };
+    const done = v => { el.classList.remove('open', 'full'); el.hidden = true; resolve(v); };
     el.onclick = e => { if (e.target.closest('[data-no]')) done(null); };
-    $('form', el).onsubmit = async e => {
-      e.preventDefault();
-      const name = input.value.trim() || `My playlist #${n}`;
-      try {
-        const id = await call('createPlaylist', name);
-        for (const t of tracks) await call('addToPlaylist', id, t);
-        await refreshLibrary(); if (libraryRedraw) libraryRedraw();
-        done(id);
-        if (!tracks.length) go('playlist', id);
-      } catch (err) { toast(err.message); done(null); }
-    };
+    $('form', el).onsubmit = e => { e.preventDefault(); done(input.value.trim() || value); };
   });
 }
+// tracks: songs to put in it straight away (⋯ › Add to playlist › New playlist), staying where you are.
+async function newPlaylist(tracks = []) {
+  const name = await nameScreen('Give your playlist a name', `My playlist #${playlists.length + 1}`, 'Create');
+  if (!name) return null;
+  try {
+    const id = await call('createPlaylist', name);
+    for (const t of tracks) await call('addToPlaylist', id, t);
+    await refreshLibrary(); if (libraryRedraw) libraryRedraw();
+    if (!tracks.length) go('playlist', id);
+    return id;
+  } catch (err) { toast(err.message); return null; }
+}
 async function renamePlaylist(id, name) {
-  const next = await ask('Rename playlist', name);
+  const next = await nameScreen('Rename your playlist', name, 'Save');
   if (!next || next === name) return false;
   try { await call('renamePlaylist', id, next); await refreshLibrary(); if (libraryRedraw) libraryRedraw(); return true; } catch (e) { toast(e.message); return false; }
 }
@@ -953,10 +956,12 @@ function songMenu(ref) {
     ...(artist ? [['Go to artist', 'artist']] : []), ...(t.albumId ? [['Go to album', 'album']] : []),
     ...(r.ctx.query ? [['Not this version', 'wrong']] : []),
     ...(r.ctx.home ? [['Hide from Home', 'hide']] : []),
+    ...(r.ctx.player ? [[popLyricsOn() ? 'Turn off pop-up lyrics' : 'Turn on pop-up lyrics', 'pop']] : []),
     ...(r.ctx.playlistId ? [['Remove from this playlist', 'remove', 'danger']] : [])];
   sheet(`<div class="sheet-head">${img(t.art)}<span><b>${esc(t.title)}</b><small>${esc(artistLine(t))}</small></span></div>`, items, async act => {
     if (act === 'queue') { send('addToQueue', { track: t }); toast('Added to queue'); }
     if (act === 'like') toggleLike(t);
+    if (act === 'pop') { setPopLyrics(!popLyricsOn()); toast(popLyricsOn() ? 'Pop-up lyrics on' : 'Pop-up lyrics off'); }
     if (act === 'artist') go('artist', artist.id);
     if (act === 'album') go('album', t.albumId);
     if (act === 'addto') sheet('<div class="sheet-title">Add to playlist</div>', [['New playlist…', 'new'], ...playlists.map(p => [p.name, String(p.id)])], async pid => {
@@ -1031,7 +1036,9 @@ function drawMini() {
   $('.mini-bar b', el).style.width = `${pct}%`;
 }
 
-let npArtEnter = '';   // 'from-left' / 'from-right': the next cover slides in from that side (an artwork swipe, gestures.js)
+// Pop-up lyrics (stage.js shows each synced line over the cover, or over Pulsar when the cover is hidden): on unless turned off.
+const popLyricsOn = () => { try { return localStorage.getItem('popLyrics') !== 'off'; } catch { return true; } };
+const setPopLyrics = on => { try { localStorage.setItem('popLyrics', on ? 'on' : 'off'); } catch { /* private mode */ } };
 let npView = 'art', seeking = false, lyricsLines = [], lyricsLine = -2;
 const lyricsCache = new Map();   // track id -> lyrics (or null when there are none)
 function openPlayer() { if (!current()) return; $('#player').classList.add('open'); drawPlayer(true); }
@@ -1049,7 +1056,7 @@ function drawPlayer(force) {
       <div class="np-times"><span class="np-pos"></span><span class="np-msg"></span><span class="np-dur"></span></div>
       <div class="np-ctl"><button data-cmd="shuffle" class="np-shuffle" aria-label="Shuffle">${icon('shuffle')}</button><button data-cmd="previous" aria-label="Previous">${icon('prev')}</button>
         <button data-cmd="toggle" class="np-play" aria-label="Play or pause"></button><button data-cmd="next" aria-label="Next">${icon('next')}</button><button data-cmd="repeat" class="np-repeat" aria-label="Repeat"></button></div>
-      <div class="np-views"><button data-view="lyrics" hidden>${icon('mic')}<span>Lyrics</span></button><button data-view="queue">${icon('queue')}<span>Queue</span></button><button data-cmd="stage">${icon('wave')}<span>Stage</span></button></div>`;
+      <div class="np-views"><button data-view="lyrics" hidden>${icon('mic')}<span>Lyrics</span></button><button data-view="queue">${icon('queue')}<span>Queue</span></button></div>`;
     const seek = $('.np-seek', el);
     seek.oninput = () => { seeking = true; $('.np-pos', el).textContent = clock(seek.value / 1000 * P.duration); };
     seek.onchange = () => { seeking = false; send('seek', { seconds: seek.value / 1000 * P.duration }); };
@@ -1075,8 +1082,9 @@ function drawPlayer(force) {
       stage.innerHTML = `<div class="np-lyrics">${spinner}</div>`;
       loadLyrics(t);
     } else {
-      stage.innerHTML = `<div class="np-art">${img(t.art)}</div><div class="np-signal" aria-hidden="true">${Array.from({ length: 36 }, (_, i) => `<i style="--d:${((i * 37) % 11) * -90}ms;--s:${520 + (i * 53) % 460}ms;--m:${28 + (i * 29) % 58}%"></i>`).join('')}</div>`;
-      if (npArtEnter) { $('.np-art', stage).classList.add(npArtEnter); npArtEnter = ''; }
+      stage.innerHTML = `<div class="np-art"><div class="np-card"><div class="np-face">${img(t.art, '', true)}</div>
+        <div class="np-face np-back" style="--art:${safeImg(t.art) ? `url('${esc(safeImg(t.art))}')` : 'none'}"><span><small>${esc(t.album || 'Single')}</small><b>${esc(t.title)}</b><em>${esc(artistLine(t))}</em>${t.duration ? `<i>${clock(t.duration)}</i>` : ''}</span></div></div></div>
+        <button class="np-uncover" data-cmd="uncover">${icon('music')}<span>Show cover</span></button><div class="np-signal" aria-hidden="true">${Array.from({ length: 36 }, (_, i) => `<i style="--d:${((i * 37) % 11) * -90}ms;--s:${520 + (i * 53) % 460}ms;--m:${28 + (i * 29) % 58}%"></i>`).join('')}</div>`;
     }
     tintOf(t.art).then(c => { if (current() && current().id === t.id) el.style.setProperty('--tint', c || ''); });
     document.querySelectorAll('.np-views button').forEach(b => b.classList.toggle('on', b.dataset.view === npView));
@@ -1161,9 +1169,9 @@ document.addEventListener('click', e => {
   if (d.link) { if (/^https:\/\//.test(d.link)) send('open', { url: d.link }); return null; }
   if (d.cmd) {
     if (d.cmd === 'close') return closePlayer();
-    if (d.cmd === 'stage') return window.openStage && window.openStage();
     if (d.cmd === 'like') return current() && toggleLike(current());
-    if (d.cmd === 'np-more') { const k = reg([current()]); return songMenu(`${k}:0`); }
+    if (d.cmd === 'np-more') { const k = reg([current()], { player: true }); return songMenu(`${k}:0`); }
+    if (d.cmd === 'uncover') return window.coverShown && window.coverShown(true);
     if (d.cmd === 'np-artist') { const a = current() && (current().artists || []).find(x => x && x.id); return a ? go('artist', a.id) : null; }
     return send(d.cmd);
   }
