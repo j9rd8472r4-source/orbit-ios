@@ -85,7 +85,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         // Turning the phone: full screen sideways, back to the page upright.
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
         NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self?.layout(animated: true) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self?.clearStalePip(); self?.layout(animated: true) }
         }
         if AVPictureInPictureController.isPictureInPictureSupported() {
             pip = AVPictureInPictureController(playerLayer: view.surface.playerLayer)
@@ -101,12 +101,20 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.pip?.canStartPictureInPictureAutomaticallyFromInline = false   // back in the app: never by itself here
+            self?.clearStalePip()
             guard let self, self.pipOn, let pip = self.pip, pip.isPictureInPictureActive else { return }
             self.returning = true
             pip.stopPictureInPicture()
         }
     }
     private var returning = false
+    // "PiP on" with no PiP window: the flag is cleared and the video goes back into its place
+    private func clearStalePip() {
+        guard pipOn, pip?.isPictureInPictureActive != true, !restoring else { return }
+        pipOn = false
+        report("pip", extra: ["on": false])
+        layout(animated: true)
+    }
 
     private var position: Double { let s = av.currentTime().seconds; return s.isFinite ? s : 0 }
     private var duration: Double { let s = av.currentItem?.duration.seconds ?? 0; return s.isFinite ? s : 0 }
@@ -634,9 +642,17 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         pipOn = false
         report("pip", extra: ["on": false])
         if restoring || returning { restoring = false; returning = false; layout(animated: true); return }
-        // Closed with the small window's ✕ while you're in the app: stop, like YouTube. (With the phone locked, PiP ends
-        // too but the sound carries on in the background.)
-        if UIApplication.shared.applicationState == .active { close() } else { layout(animated: false) }
+        // Ended while you're in the app: on its watch page the video goes back into its box and keeps playing (iOS can end
+        // a PiP by itself, e.g. one that started as the video left full screen; that used to stop the player and leave a
+        // black box). Elsewhere it was the small window's ✕: stop, like YouTube. (Locked, the sound carries on.)
+        if UIApplication.shared.applicationState == .active, mode != .watch { close() } else { layout(animated: false) }
+    }
+
+    // PiP that couldn't start: not "on" (it stayed on and kept the video hidden from its box)
+    func pictureInPictureController(_ c: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        pipOn = false
+        report("pip", extra: ["on": false])
+        layout(animated: true)
     }
 
     // MARK: - Reporting to the page, lock screen
