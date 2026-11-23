@@ -325,7 +325,16 @@
     subs: new Set([...D.subs, ...(signedHome?.value?.subs || []), ...subs].map(s => s && s.id).filter(Boolean)),
     finished: new Map(D.watched.filter(finished).map(w => [w.v.id, w.at])),
   });
-  const rankHome = (list, subs) => (T ? T.rank('home', list, tasteCtx(null, subs)) : window.OrbitYT.diversify(freshFirst(list)));
+  // Home's first eight cards are remembered (D.vLastTop). A refresh (reshuffle changes) makes those step back and shuffles
+  // close cards; redraws in between keep the same order. A page of "more" doesn't count as the top.
+  let shownFor = -1, shownSet = new Set();
+  const rankHome = (list, subs, more = false) => {
+    if (!T) return window.OrbitYT.diversify(freshFirst(list));
+    if (shownFor !== reshuffle) { shownFor = reshuffle; shownSet = new Set(Array.isArray(D.vLastTop) ? D.vLastTop : []); }
+    const out = T.rank('home', list, { ...tasteCtx(null, subs), shown: shownSet, shuffle: reshuffle > 0 });
+    if (!more && out.length > 8) { const top = out.slice(0, 8).map(v => v.id); if (String(top) !== String(D.vLastTop)) { D.vLastTop = top; save(); } }
+    return out;
+  };
   const rankNext = (list, anchor) => (T ? T.rank('watch', list, tasteCtx(anchor)) : unwatchedFirst(list));
   // Watching on purpose = real playing time (a seek or a stall adds nothing): 30 s, or 40% of a short video, 5 s at least.
   // Autoplayed videos and Shorts count for this sitting only; previews never get here.
@@ -796,7 +805,7 @@
       if (!token || !await account() || epoch !== recommendationEpoch) return { videos: [], more: null };
       const j = await signed('pageMore', '', { continuation: String(token) });
       if (epoch !== recommendationEpoch) return { videos: [], more: null };
-      return { videos: rankHome(keepOut(window.OrbitYT.signedVideos(j).filter(v => !v.short))), more: window.OrbitYT.moreToken(j) };
+      return { videos: rankHome(keepOut(window.OrbitYT.signedVideos(j).filter(v => !v.short)), undefined, true), more: window.OrbitYT.moreToken(j) };
     },
     vHomeCached: () => { if (signal()) return homeOut(signedHome?.value); const h = (cacheGet('vHome') || {}).data; return h ? homeOut({ ...h, ...liveParts(), forYou: T ? rankHome(h.forYou || []) : h.forYou }) : null; },
     vHomeImpression(id, epoch) {

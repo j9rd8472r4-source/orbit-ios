@@ -1312,3 +1312,11 @@ img.pl-art { object-fit: cover; }
 .video-only .wchannel-main b { min-width: 0; flex: 0 1 auto; }
 .video-only .wchannel-main small { flex: none; white-space: nowrap; }
 .video-only .wchannel { gap: 8px; }
+/* Signal 2.7: the tab bar like YouTube's: lower (just over the home indicator), dark grey glass, white icons, the chosen
+   tab a light see-through pill with a filled icon, You a grey circle */
+.video-only #tabs { margin-bottom: max(0px, calc(var(--sab) - 26px)); background: color-mix(in srgb, #1c1c1e 84%, transparent); border-color: rgba(255, 255, 255, .1); }
+.video-only #tabs button { color: #fff; }
+.video-only #tabs button.on { color: #fff; background: rgba(255, 255, 255, .15); }
+.video-only #tabs button.on svg { fill: currentColor; }
+.video-only #tabs [data-tab="vyou"] svg { background: #8e8e93; color: #fff; }
+.video-only #tabs [data-tab="vyou"].on svg { fill: none; background: #c7c7cc; color: #1c1c1e; }

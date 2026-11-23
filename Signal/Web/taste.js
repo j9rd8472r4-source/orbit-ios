@@ -162,15 +162,21 @@
   // from one channel in the first 12 (Home) / 8 (Up next), and on Home one "something new" pick around place 6 (a
   // reasonably good card from a channel you don't know, the same one for the same seed). Nothing is dropped: the
   // whole list comes back, reordered.
+  const SHOWN_PENALTY = .3, SHUFFLE = .08;
   function rank(surface, videos, ctx) {
     const list = (videos || []).filter(v => v && v.id);
     if (list.length < 2 || !ctx || !ctx.profile) return list;
     const home = surface === 'home', capWindow = home ? 12 : 8, lambda = home ? .12 : .07;
     const aff = standing(ctx.profile, ctx.now);
     const seenIds = new Set();
+    // Home, refreshed: what topped the last feed (ctx.shown) steps back, and a small shuffle (ctx.seed changes with each
+    // refresh) lets close cards trade places, so the top isn't the same few videos every time. Clearly better ones stay up.
+    const shown = home && ctx.shown instanceof Set ? ctx.shown : null;
+    const jitter = id => { let h = 2166136261 ^ (ctx.seed | 0); for (let k = 0; k < id.length; k++) h = Math.imul(h ^ id.charCodeAt(k), 16777619); return ((h >>> 0) % 1000) / 1000 - .5; };
     const pool = list.filter(v => !seenIds.has(v.id) && seenIds.add(v.id)).map((v, i) => {
       const x = features(surface, v, i, ctx, aff);
-      return { v, i, s: score(surface, x.f), f: x.f, words: x.words, c: x.c };
+      const s = score(surface, x.f) - (shown && shown.has(v.id) ? SHOWN_PENALTY : 0) + (home && ctx.shuffle ? SHUFFLE * jitter(v.id) : 0);
+      return { v, i, s, f: x.f, words: x.words, c: x.c };
     });
     const out = [], creators = new Map();
     const top = pool.reduce((m, x) => Math.max(m, x.s), -1);
