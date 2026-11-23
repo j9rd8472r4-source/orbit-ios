@@ -48,7 +48,7 @@ struct WebShell: UIViewRepresentable {
         context.coordinator.web = web
         backend.web = web
         Downloads.shared.backend = backend
-        Downloads.shared.onChange = { [weak coordinator = context.coordinator] in coordinator?.sendOffline(); coordinator?.player.analyzeCurrentIfCached() }
+        Downloads.shared.onChange = { [weak coordinator = context.coordinator] in coordinator?.sendOffline(); coordinator?.analyzeCachedVibe() }
         web.load(URLRequest(url: URL(string: "orbit://app/index.html")!))
         return web
     }
@@ -91,6 +91,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     } }
     let scheme = AppScheme()
     private let player: Player
+    func analyzeCachedVibe() { player.analyzeCurrentIfCached() }
     private lazy var video = VideoPlayer(music: player)
     private var watch: AnyCancellable?
     private var sentQueue = "\u{0}"
