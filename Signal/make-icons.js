@@ -37,8 +37,11 @@ const ICONS = {
     const beacon = (rs, w, dot, deg) => (x, y) => circle(0.5, 0.5, dot)(x, y) || rs.some(r =>
       ring(0.5, 0.5, r, r + w, -deg * D, deg * D)(x, y) || ring(0.5, 0.5, r, r + w, (180 - deg) * D, 180 * D)(x, y) || ring(0.5, 0.5, r, r + w, -180 * D, (-180 + deg) * D)(x, y));
     const band = tilt(-10, rect(-0.2, 0.4, 1.2, 0.6));
-    return [[WARM_INK, rect(0, 0, 1, 1)], [afterglow, band],
-      [(u, v) => (band(u, v) ? WARM_INK : afterglow(u, v)), tilt(-10, beacon([0.17, 0.29, 0.41], 0.05, 0.07, 40))]];
+    // 2.5: a little brighter: a warm brown ground instead of near-black, and the amber lifted toward light
+    const ground = (u, v) => mix([78, 44, 10], [34, 19, 3], v * 0.8 + u * 0.2);
+    const bright = (u, v) => mix(afterglow(u, v), [255, 236, 180], 0.18);
+    return [[ground, rect(0, 0, 1, 1)], [bright, band],
+      [(u, v) => (band(u, v) ? ground(u, v) : bright(u, v)), tilt(-10, beacon([0.17, 0.29, 0.41], 0.05, 0.07, 40))]];
   })(),
   // Signal 2.3's default (the Afterglow choice): a rounded play mark sending out two waves, in warm ink on an
   // amber-to-ember gradient, with a soft ember shadow under the mark.

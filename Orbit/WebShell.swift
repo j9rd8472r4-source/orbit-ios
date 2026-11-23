@@ -44,6 +44,7 @@ struct WebShell: UIViewRepresentable {
         web.scrollView.showsHorizontalScrollIndicator = false
         web.scrollView.showsVerticalScrollIndicator = false
         web.hideKeyboardBar()
+        web.navigationDelegate = context.coordinator   // (only to recover if iOS stops the page: see webViewWebContentProcessDidTerminate)
         context.coordinator.web = web
         backend.web = web
         web.load(URLRequest(url: URL(string: "orbit://app/index.html")!))
@@ -329,6 +330,19 @@ extension Bridge: WKNavigationDelegate {
         if let url, ["https", "http"].contains(url.scheme ?? ""), action.navigationType == .linkActivated || action.targetFrame == nil {
             UIApplication.shared.open(url)
         }
+    }
+
+    // iOS stopped the page's process (usually memory). YouTube's player: just close it. The app's page: load it again in
+    // place, with the library as it is on disk now (the copy put in at launch is old: reloading with it would bring back
+    // old data and then save over the newer file).
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if webView === embed { closeEmbed(); return }
+        let scripts = webView.configuration.userContentController
+        let others = scripts.userScripts.filter { !$0.source.hasPrefix("window.orbitSaved") }
+        scripts.removeAllUserScripts()
+        scripts.addUserScript(WKUserScript(source: "window.orbitSaved = \(Library.load());", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        others.forEach { scripts.addUserScript($0) }
+        webView.reload()
     }
 }
 

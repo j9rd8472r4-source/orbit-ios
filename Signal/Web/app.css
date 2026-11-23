@@ -1189,14 +1189,14 @@ img.pl-art { object-fit: cover; }
 .video-only .screen { isolation: isolate; }
 .video-only .screen.vglow::before, .video-only .vyou-screen::before {
   content: ''; position: absolute; left: -15%; right: -15%; top: -60px; height: 560px; z-index: -1; pointer-events: none;
-  background: var(--vglow) center / cover no-repeat; filter: blur(64px) saturate(1.6); opacity: .55; transform: translateZ(0);
-  -webkit-mask-image: linear-gradient(#000 25%, transparent 92%); mask-image: linear-gradient(#000 25%, transparent 92%); transition: opacity .4s; }
+  background: var(--vglow) center / cover no-repeat; filter: blur(44px) saturate(1.6); opacity: .55;
+  -webkit-mask-image: linear-gradient(#000 25%, transparent 92%); mask-image: linear-gradient(#000 25%, transparent 92%); }
 .video-only .vyou-screen::before { background: var(--grad); opacity: .2; height: 380px; }
 .video-only .screen.watch-screen.vglow::before { top: calc(var(--sat) + var(--wcol) * .5625 - 120px); opacity: .45; }
 
 /* ---- feed cards float: rounded, on their own surface (Home, search, subscriptions, Up next) */
 .video-only :is(.vfeed, .wnext) > .vsignal-card { margin: 0 10px 14px; border: 0; border-radius: var(--r-l); overflow: hidden; background: var(--panel);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 5%, transparent), 0 6px 18px rgba(0, 0, 0, .25); }
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 5%, transparent); }   /* (no blurred shadow: pull to refresh moves a hundred cards at once) */
 .video-only .vsignal-card .vthumb { border-radius: 0; }
 .video-only .vsignal-card-info { padding: 11px 14px 12px; }
 .video-only .vsignal-card-actions button { color: var(--sub); }
@@ -1211,8 +1211,7 @@ img.pl-art { object-fit: cover; }
 .video-only :is(.vrow .vthumb, .vsmall .vthumb, .ch-pl-art, .vchap-art, .ch-post-img img, .sheet-head img, .sheet-head .noimg) { border-radius: var(--r-s); }
 .video-only :is(.ch-banner, .pl-head img) { border-radius: var(--r-l); }
 .video-only .vshort-tile { border-radius: var(--r-m); }
-.video-only .vbadge { right: 8px; bottom: 8px; padding: 3px 7px; border-radius: 7px; background: rgba(0, 0, 0, .62); color: #fff; font: 600 12px var(--sys); font-variant-numeric: tabular-nums;
-  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.video-only .vbadge { right: 8px; bottom: 8px; padding: 3px 7px; border-radius: 7px; background: rgba(0, 0, 0, .72); color: #fff; font: 600 12px var(--sys); font-variant-numeric: tabular-nums; }
 .video-only .vbadge.live { background: var(--grad); color: var(--on-accent); }
 .video-only .vbar { height: 4px; }
 .video-only .vbar::after { background: var(--grad); }
@@ -1278,3 +1277,28 @@ img.pl-art { object-fit: cover; }
 .video-only .signal-settings { grid-auto-flow: dense; }
 .video-only .signal-settings .vswitch { grid-column: 1 / -1; }
 .video-only .signal-settings .vlink[data-vplayer] small.vcount { font-family: var(--sys); }
+
+/* ---- Signal 2.5: the watch page, tighter from the video down to the first Up next card */
+.video-only .whead { margin-top: 6px; }
+.video-only .wtitle { margin: 2px 14px 2px; font-size: 18px; line-height: 1.22; }
+.video-only .wmeta { margin-bottom: 8px; font-size: 12.5px; }
+.video-only .wchannel { padding: 0 14px 8px; }
+.video-only .wchannel-main .vav { width: 34px; height: 34px; }
+.video-only .wchannel-main b { font-size: 15px; }
+.video-only .wsub { padding: 8px 15px; font-size: 14px; }
+.video-only .wactions { gap: 6px; padding-bottom: 10px; }
+.video-only :is(.wactions > button, .wlike, .wlike button) { height: 34px; }
+.video-only .wcomments { margin-bottom: 10px; padding: 10px 13px; }
+.video-only .wcomment-first { margin-top: 6px; }
+.video-only .wnext { padding-top: 0; }
+.video-only .wmeta { margin-bottom: 6px; }
+.video-only .wchannel { padding-bottom: 6px; }
+.video-only .wchannel-main .vav { width: 32px; height: 32px; }
+.video-only .wactions { padding-bottom: 8px; }
+.video-only :is(.wactions > button, .wlike, .wlike button) { height: 32px; font-size: 12.5px; }
+.video-only .wcomments { padding: 8px 12px; margin-bottom: 8px; }
+.video-only .wcomments b { font-size: 14px; }
+.video-only .wcomment-first { margin-top: 4px; }
+.video-only .wcomment-first > span:last-child { -webkit-line-clamp: 1; }
+/* Signal 2.5: the floating tab bar sits lower, just above the home indicator */
+.video-only #tabs { margin-bottom: max(2px, calc(var(--sab) - 12px)); }
