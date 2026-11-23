@@ -9,7 +9,7 @@
   const player = document.getElementById('player');
   let raf = 0, last = 0, t = 0, energy = 0, hist = [], wasPlaying = false, cw = 0, ch = 0, dpr = 1, cv = null, g = null;
   let lastBeatN = -1, flash = 0, line = 0.45, lineKick = 0, sparks = [];
-  let popLine = -2, popTimer = 0, coverHidden = false, glowHue = 0;
+  let popLine = -2, popTimer = 0, coverHidden = false, glowHue = 0, qk = 0, bigText = '';
   try { coverHidden = localStorage.getItem('coverHidden') === '1'; } catch { /* private mode */ }
 
   const colour = () => (player.style.getPropertyValue('--tint') || getComputedStyle(document.documentElement).getPropertyValue('--accent') || '#ff3322').trim();
@@ -27,6 +27,9 @@
     if (!cv || !cv.isConnected) { cv = document.createElement('canvas'); cv.className = 'np-bg'; cv.setAttribute('aria-hidden', 'true'); player.prepend(cv); g = cv.getContext('2d'); size(); }
     const stage = player.querySelector('.np-stage');
     if (stage && !stage.querySelector('.np-pop')) { const p = document.createElement('div'); p.className = 'np-pop'; p.setAttribute('aria-live', 'off'); stage.append(p); popLine = -2; }
+    if (!player.querySelector('.np-big')) { const big = document.createElement('div'); big.className = 'np-big'; big.setAttribute('aria-hidden', 'true'); big.innerHTML = '<b></b><small></small>'; player.append(big); }
+    const tr = current(), want = tr ? tr.title + '|' + artistLine(tr) : '';
+    if (want !== bigText && tr) { bigText = want; player.querySelector('.np-big b').textContent = tr.title; player.querySelector('.np-big small').textContent = artistLine(tr); }
     player.classList.toggle('cover-off', coverHidden);
     return true;
   }
@@ -69,7 +72,8 @@
     // runs on under the song's name (the text has a shadow), fading out only just above the play controls
     const ctl = player.querySelector('.np-seek'), cr = ctl ? ctl.getBoundingClientRect() : { top: r.bottom + 120 };
     const ir = { top: cr.top - 60 };
-    const top = r.top + (coverHidden ? 0 : 8), front = cr.top - 6, span = Math.max(80, front - top);
+    const top = r.top + (coverHidden ? 0 : 8), frontNormal = cr.top - 6, frontIdle = ch * 0.97;
+    const front = frontNormal + (frontIdle - frontNormal) * qk, span = Math.max(80, front - top);
     let crest = null;
     for (let k = 0; k < hist.length; k++) {
       const pos = hist.length - 1 - k, depth = pos / LINES;
@@ -106,8 +110,10 @@
     // the controls' end of the screen fades to the background
     const f0 = ir.top - 30, fade = g.createLinearGradient(0, f0, 0, front + 6);
     fade.addColorStop(0, 'rgba(7,7,7,0)'); fade.addColorStop(0.6, 'rgba(7,7,7,.8)'); fade.addColorStop(1, 'rgba(7,7,7,1)');
+    g.save(); g.globalAlpha = 1 - qk;
     g.fillStyle = fade; g.fillRect(0, f0, cw, front + 6 - f0);
     g.fillStyle = '#070707'; g.fillRect(0, front + 6, cw, ch);
+    g.restore();
   }
 
   // The readout: what the song reads as, and the pulse (a dot blinking on each beat). Faint, under the top bar.
@@ -131,6 +137,7 @@
     const dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now;
     if (now - frame.drawn < 20) return;   // about 45 fps: smooth without draining the battery
     frame.drawn = now; t += dt;
+    qk += ((player.classList.contains('quiet') && P.playing ? 1 : 0) - qk) * (1 - Math.exp(-dt * 3.5));
     const target = P.playing ? 1 : 0;
     energy += (target - energy) * (1 - Math.exp(-dt * (target ? 5 : 16)));
     const n = Math.floor(beatPhase() + 0.5);
