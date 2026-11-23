@@ -68,6 +68,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         av.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] _ in
             guard let self, self.active else { return }
             self.view.update(position: self.position, duration: self.duration, playing: self.playing, buffering: self.waitingForMedia)
+            // "started" also from the clock: the play-state observer only fires on a change, and a video that starts while the
+            // player was already "playing" never sent it (the page then restarted it after 12 s)
+            if !self.startedReported, self.active, self.position > 0.3, self.av.timeControlStatus == .playing { self.startedReported = true; self.report("started") }
             if Date().timeIntervalSince(self.lastReport) >= 5 { self.report("progress") }
         }
         rateObserver = av.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in

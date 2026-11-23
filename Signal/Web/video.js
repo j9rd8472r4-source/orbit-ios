@@ -461,6 +461,9 @@ window.orbitVideo = e => {
   if (!e) return;
   if (e.id && e.position != null) call('vProgress', e.id, e.position, e.duration).catch(() => {});
   if (e.generation != null && VS?.generation !== e.generation) return;
+  // its position is moving: it plays, so the start check (stuck) leaves it alone even if the "started" report was missed
+  // (2.10: a playing video was restarted from 0:00 twelve seconds in, around a turn to full screen and back)
+  if (VS && !VS.short && VS.v.id === e.id && e.position > 0.5) VS.started = true;
   if (e.event === 'ended' && vAutoOn && VS?.v.id === e.id) playNextVideo(true);
   if (e.event === 'next' && VS?.v.id === e.id) { if (VS.short) { const n = VS.short.nextElementSibling; if (n) n.scrollIntoView({ behavior: 'smooth' }); } else playNextVideo(); }
   if (e.event === 'previous' && VS && VS.back.length) playVideo(VS.back[VS.back.length - 1], { replace: true, fromBack: true });
