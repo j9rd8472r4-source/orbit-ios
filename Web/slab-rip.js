@@ -121,5 +121,14 @@
     if(!a.prepared){clean();return;}
     animate(0,180,()=>{if(active===a){applyStyle(a.card,a.from);clean();}});
   }
-  window.OrbitSlabRip=Object.freeze({begin,progress,finish,cancel,clear:clean,applyStyle});
+  // A deliberate one-tap fallback. This runs the SAME rip animation and
+  // per-song persistence as the native two-finger gesture. A tap works even if
+  // WKWebView suppresses a gesture under Accessibility or OS multitouch.
+  function cycle() {
+    const song=track();
+    if(!song||!begin(song)||!prepare())return false;
+    animate(.76,220,()=>{if(active)finish();});
+    return true;
+  }
+  window.OrbitSlabRip=Object.freeze({begin,progress,finish,cancel,clear:clean,applyStyle,cycle});
 })();
