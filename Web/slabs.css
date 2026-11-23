@@ -92,25 +92,54 @@
 #player .np-card.slab.flipside .np-front { visibility:hidden; }
 /* The component contains a visible physical spine for oblique viewing. */
 #player .np-card.slab .np-side { border:1px solid #ffffff26; background-clip:padding-box; }
-/* A single old shell peels away from right to left, with its image registered to the new slab beneath. */
+/* A split outer shell flies apart, revealing the new complete slab beneath.
+   Never filter/isolate/opacity-transform .np-card itself: preserve 3D depth. */
 #player .np-art.slab-ripping { isolation:auto; }
 #player .np-art.slab-ripping > .np-card { visibility:visible; }
-#player .slab-rip-overlay { position:absolute; inset:0; z-index:10; pointer-events:none; }
-#player .slab-rip-shell { position:absolute; inset:0; will-change:clip-path; }
-#player .slab-rip-shell .np-card { position:absolute; inset:0; width:100%; height:100%;
-  transform:none!important; transition:none!important; pointer-events:none; }
-#player .slab-rip-shell .np-face { box-shadow:none; }
-#player .slab-rip-seam { position:absolute; width:18px; opacity:0; pointer-events:none;
-  transform-origin:50% 0;
-  background:linear-gradient(90deg,#0009 0%,#0007 28%,var(--slab-accent,#f32) 48%,#fff8 55%,transparent 100%);
-  clip-path:polygon(50% 0,24% 15%,63% 29%,17% 44%,60% 58%,20% 73%,61% 87%,30% 100%,100% 100%,100% 0); }
-#player .np-card.slab-entering { animation:slab-assemble .48s cubic-bezier(.18,1.3,.35,1); }
-@keyframes slab-assemble { 0% { transform:scale(.91) rotateY(-9deg); } 65% { transform:scale(1.025) rotateY(2deg); } 100% { transform:scale(1); } }
+#player .slab-rip-overlay { position:absolute; inset:0; z-index:10;
+  pointer-events:none; perspective:950px; transform-style:preserve-3d; }
+#player .slab-rip-fragment { position:absolute; inset:0; overflow:hidden;
+  will-change:transform,opacity; transform-origin:50% 50%; }
+#player .slab-rip-fragment .np-card { position:absolute!important; inset:0;
+  width:100%!important; height:100%; transform:none!important;
+  transition:none!important; animation:none!important;
+  pointer-events:none; box-shadow:none!important; }
+#player .slab-rip-fragment .np-face { box-shadow:none!important; }
+/* The irregular seam is shared by both halves, without any transparent crack
+   before the fingers begin to separate. */
+#player .slab-rip-left { clip-path:polygon(
+  0 0,52% 0,48% 11%,53% 22%,47% 34%,54% 47%,48% 59%,52% 71%,46% 85%,51% 100%,0 100%);
+  transform:translate3d(calc(var(--rip,0) * -93px),calc(var(--rip,0) * -10px),calc(var(--rip,0) * 30px))
+  rotate(calc(var(--rip,0) * -9deg)) rotateY(calc(var(--rip,0) * -12deg));
+  opacity:clamp(0,calc(1.16 - var(--rip,0) * .62),1); }
+#player .slab-rip-right { clip-path:polygon(
+  52% 0,100% 0,100% 100%,51% 100%,46% 85%,52% 71%,48% 59%,54% 47%,47% 34%,53% 22%,48% 11%);
+  transform:translate3d(calc(var(--rip,0) * 93px),calc(var(--rip,0) * 12px),calc(var(--rip,0) * 30px))
+  rotate(calc(var(--rip,0) * 9deg)) rotateY(calc(var(--rip,0) * 12deg));
+  opacity:clamp(0,calc(1.16 - var(--rip,0) * .62),1); }
+#player .slab-rip-spark { position:absolute; inset:0; width:100%; opacity:clamp(0,calc(var(--rip,0) * 1.6),.95);
+  background:linear-gradient(90deg,transparent 46%,var(--slab-accent,#f32) 49%,#fff8 50%,var(--slab-accent,#f32) 51%,transparent 54%);
+  filter:blur(9px); transform:translateZ(36px); pointer-events:none; }
+#player .np-card.slab-entering { animation:slab-assemble .44s cubic-bezier(.18,1.3,.35,1); }
+@keyframes slab-assemble { 0% { transform:scale(.94) rotateY(-6deg); } 65% { transform:scale(1.015) rotateY(1deg); } 100% { transform:scale(1); } }
 @media(prefers-reduced-motion:reduce) {
-  #player .slab-rip-shell { will-change:auto; }
+  #player .slab-rip-fragment { will-change:auto; }
   #player .np-card.slab-entering { animation:none; }
 }
 
 /* Position the tear layer exactly over the face, not over the full player. */
 #player .np-art { position:relative; width:fit-content; margin-inline:auto; }
 #player .slab-rip-overlay { inset:0; border-radius:var(--slab-radius,3px); }
+
+/* Keep the player opaque even during quiet-mode transitions or interrupted
+   two-finger gestures; the underlying Library may have a light theme. */
+html:has(#player.open), body:has(#player.open) { background:#070707!important; }
+body:has(#player.open) #app::after {
+  content:"";position:fixed;inset:0;z-index:18;background:#070707;
+  pointer-events:none;
+}
+#player { background-color:#070707!important; }
+#player::before { background:#070707!important; }
+#player .np-bg { background:#070707; }
+#player.art-view .np-stage { isolation:auto; }
+#player .np-art { touch-action:none; user-select:none; -webkit-user-select:none; }
