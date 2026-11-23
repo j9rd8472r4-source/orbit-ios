@@ -81,23 +81,23 @@ enum VibeAnalyzer {
         let zcr = mean(crossingWindows)
         var flux: [Double] = []
         for i in 1..<energyWindows.count {
-            flux.append(max(0, energyWindows[i] - energyWindows[i-1]) / max(.015, rms))
+            flux.append(max(0, energyWindows[i] - energyWindows[i-1]) / max(0.015, rms))
         }
         let avgFlux = mean(flux)
-        let onsetCount = flux.filter { $0 >= .18 }.count
+        let onsetCount = flux.filter { $0 >= 0.18 }.count
         let onsetDensity = Double(onsetCount) / Double(max(1,flux.count))
         // Initial, explicitly heuristic normalization. These are not subjective
         // tags, calibrated classifications, or BPM predictions.
-        let energy = Self.clamp((rms - .012) / .14)
-        let bass = Self.clamp((avgBass / max(rms,.001) - .18) / .65)
-        let brightness = Self.clamp((zcr - .02) / .20)
-        let punch = Self.clamp(avgFlux / .24)
-        let density = Self.clamp(onsetDensity / .52)
+        let energy = Self.clamp((rms - 0.012) / 0.14)
+        let bass = Self.clamp((avgBass / max(rms,0.001) - 0.18) / 0.65)
+        let brightness = Self.clamp((zcr - 0.02) / 0.20)
+        let punch = Self.clamp(avgFlux / 0.24)
+        let density = Self.clamp(onsetDensity / 0.52)
         var tags:[[String:Any]]=[]
-        if bass >= .77 { tags.append(["id":"bass-forward","probability":0.68,"evidence":"phone_pcm"]) }
-        if punch >= .77 { tags.append(["id":"percussive","probability":0.68,"evidence":"phone_pcm"]) }
-        if energy <= .19 { tags.append(["id":"gentle","probability":0.68,"evidence":"phone_pcm"]) }
-        if brightness >= .83 { tags.append(["id":"bright-texture","probability":0.68,"evidence":"phone_pcm"]) }
+        if bass >= 0.77 { tags.append(["id":"bass-forward","probability":0.68,"evidence":"phone_pcm"]) }
+        if punch >= 0.77 { tags.append(["id":"percussive","probability":0.68,"evidence":"phone_pcm"]) }
+        if energy <= 0.19 { tags.append(["id":"gentle","probability":0.68,"evidence":"phone_pcm"]) }
+        if brightness >= 0.83 { tags.append(["id":"bright-texture","probability":0.68,"evidence":"phone_pcm"]) }
         return [
             "schemaVersion":1,
             "trackId":trackId,
@@ -105,7 +105,7 @@ enum VibeAnalyzer {
             "analyzerVersion":"offline-pcm-dsp-1",
             "analyzedSeconds":seconds,
             "coverage":1.0,
-            "confidence": min(0.75, 0.48 + (seconds / 30) * .27),
+            "confidence": min(0.75, 0.48 + (seconds / 30) * 0.27),
             "measured":[
                 "energy":energy, "punch":punch,
                 "bass":bass, "brightness":brightness,
