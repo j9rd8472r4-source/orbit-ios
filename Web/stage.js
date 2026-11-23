@@ -9,7 +9,7 @@
   const player = document.getElementById('player');
   let raf = 0, last = 0, t = 0, energy = 0, hist = [], wasPlaying = false, cw = 0, ch = 0, dpr = 1, cv = null, g = null;
   let lastBeatN = -1, flash = 0, line = 0.45, lineKick = 0, sparks = [];
-  let popLine = -2, popTimer = 0, coverHidden = false, glowHue = 0, qk = 0, bigText = '';
+  let popLine = -2, popTimer = 0, coverHidden = false, glowHue = 0, qk = 0;
   try { coverHidden = localStorage.getItem('coverHidden') === '1'; } catch { /* private mode */ }
 
   const colour = () => (player.style.getPropertyValue('--tint') || getComputedStyle(document.documentElement).getPropertyValue('--accent') || '#ff3322').trim();
@@ -27,9 +27,6 @@
     if (!cv || !cv.isConnected) { cv = document.createElement('canvas'); cv.className = 'np-bg'; cv.setAttribute('aria-hidden', 'true'); player.prepend(cv); g = cv.getContext('2d'); size(); }
     const stage = player.querySelector('.np-stage');
     if (stage && !stage.querySelector('.np-pop')) { const p = document.createElement('div'); p.className = 'np-pop'; p.setAttribute('aria-live', 'off'); stage.append(p); popLine = -2; }
-    if (!player.querySelector('.np-big')) { const big = document.createElement('div'); big.className = 'np-big'; big.setAttribute('aria-hidden', 'true'); big.innerHTML = '<b></b><small></small>'; player.append(big); }
-    const tr = current(), want = tr ? tr.title + '|' + artistLine(tr) : '';
-    if (want !== bigText && tr) { bigText = want; player.querySelector('.np-big b').textContent = tr.title; player.querySelector('.np-big small').textContent = artistLine(tr); }
     player.classList.toggle('cover-off', coverHidden);
     return true;
   }
@@ -67,7 +64,7 @@
     lineKick += (0 - lineKick) * (1 - Math.exp(-dt * 3.2));
     line += (Math.min(0.95, drift + lineKick * energy) - line) * (1 - Math.exp(-dt * 9));
     const c1 = rgbOf(colour()), cb = rgbOf(bone()), cx = cw / 2;
-    // Pulsar fills the stage (the cover's area), never the title and controls below it
+    // Pulsar runs behind the cover and the idle player details.
     const st = player.querySelector('.np-stage'), r = st ? st.getBoundingClientRect() : { top: ch * 0.1, bottom: ch * 0.62 };
     // runs on under the song's name (the text has a shadow), fading out only just above the play controls
     const ctl = player.querySelector('.np-seek'), cr = ctl ? ctl.getBoundingClientRect() : { top: r.bottom + 120 };
@@ -191,7 +188,7 @@
   };
   window.coverIsHidden = () => coverHidden;
 
-  // Idle: while playing, the controls fade after 4 s without a touch (the cover and title stay, like the old Stage), and
+  // Idle: while playing, the extra controls fade after 4 s without a touch (the cover and compact details stay), and
   // "Show cover" (cover hidden) fades after 2 s. A tap brings the controls back first; with the controls up, a tap brings
   // "Show cover" back. Paused: everything stays.
   let quietTimer = 0, pillTimer = 0;
