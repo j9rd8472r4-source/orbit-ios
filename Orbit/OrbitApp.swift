@@ -7,6 +7,7 @@ struct OrbitApp: App {
     @UIApplicationDelegateAdaptor(OrbitAppDelegate.self) private var appDelegate
     private let backend: Backend
     @StateObject private var player: Player
+    @State private var videoFull = false   // a video in full screen (VideoPlayer): no status bar or home bar over it
 
     init() {
         let backend = Backend()
@@ -24,6 +25,9 @@ struct OrbitApp: App {
                 .preferredColorScheme(.dark)   // Orbit is always dark; Videos follows the device
                 #endif
                 .tint(Color.orbitAccent)
+                .statusBarHidden(videoFull)
+                .persistentSystemOverlays(videoFull ? .hidden : .automatic)
+                .onReceive(NotificationCenter.default.publisher(for: VideoPlayer.fullScreenNote)) { videoFull = ($0.object as? Bool) ?? false }
         }
     }
 }

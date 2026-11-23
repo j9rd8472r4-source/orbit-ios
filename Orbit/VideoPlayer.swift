@@ -32,6 +32,24 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     private var landscapeAllowed = false
     private let isPad = UIDevice.current.userInterfaceIdiom == .pad
     private var padFull = false
+    // iPhone full screen (2.15): the app and its page stay upright and untouched; only the video turns, drawn rotated to
+    // fill the screen. Turning the whole app sideways made the page re-lay itself out and WebKit re-order its views, and the
+    // video kept landing in the wrong place or under the page when it came back (2.4-2.14). The Videos app (it turns freely)
+    // and the iPad (full screen without turning) keep their own way.
+    private var rotateVideo: Bool {
+        #if VIDEOS
+        return false
+        #else
+        return !isPad
+        #endif
+    }
+    static let fullScreenNote = Notification.Name("VideoPlayerFullScreen")   // OrbitApp hides the status bar and home bar
+    private var phoneFull = false { didSet { if phoneFull != oldValue { NotificationCenter.default.post(name: Self.fullScreenNote, object: phoneFull) } } }
+    private var fullAngle: CGFloat = .pi / 2, deviceSideways = false
+    // the turn for a phone held sideways: home button / bar on the right = a quarter turn clockwise, on the left = back
+    private static func turn(for o: UIDeviceOrientation) -> CGFloat? {
+        switch o { case .landscapeLeft: return .pi / 2; case .landscapeRight: return -.pi / 2; default: return nil }
+    }
     private var lastMini: CGRect = .zero
     private var pipOn = false, restoring = false
 
@@ -86,7 +104,22 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         // Turning the phone: full screen sideways, back to the page upright.
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
         NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self?.clearStalePip(); self?.layout(animated: true) }
+            guard let self else { return }
+            guard self.rotateVideo else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self.clearStalePip(); self.layout(animated: true) }
+                return
+            }
+            // iPhone: sideways on its watch page = full screen, turned the way the phone is held; upright again = back
+            let o = UIDevice.current.orientation
+            if let a = Self.turn(for: o) {
+                self.deviceSideways = true
+                guard self.active, self.mode == .watch, self.pageKnowsLayout, !self.pipOn else { return }
+                if !self.phoneFull || a != self.fullAngle { self.fullAngle = a; self.phoneFull = true; self.layout(animated: true) }
+            } else if o == .portrait {
+                let was = self.deviceSideways
+                self.deviceSideways = false
+                if was, self.phoneFull { self.phoneFull = false; self.layout(animated: true) }
+            }
         }
         if AVPictureInPictureController.isPictureInPictureSupported() {
             pip = AVPictureInPictureController(playerLayer: view.surface.playerLayer)
@@ -218,7 +251,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     func setLayout(_ mode: Mode, rect: CGRect) {
         pageKnowsLayout = true
         self.mode = mode
-        if mode != .watch { padFull = false }
+        if mode != .watch { padFull = false; phoneFull = false }
         if rect.width > 10, rect.height > 10 { self.rect = rect }
         layout(animated: true)
     }
@@ -236,6 +269,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         av.replaceCurrentItem(with: nil)
         info = nil
         mode = .hidden
+        phoneFull = false
         layout(animated: false)
         music.updateNowPlaying()
     }
@@ -259,7 +293,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         guard let web else { return }
         let b = web.bounds, landscape = b.width > b.height
         // Sideways is only for a video on its watch page (or the old full-screen pages).
-        allowLandscape(active && (mode == .watch || !pageKnowsLayout))
+        allowLandscape(!rotateVideo && active && (mode == .watch || !pageKnowsLayout))
         // In picture in picture the box on the watch page stays, with a PiP mark (and the small window flies back into it).
         let pipBox = pipOn && mode == .watch && pageKnowsLayout
         view.setPip(pipBox)
@@ -277,7 +311,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         }
         placeBehind(web, false)
         let style: VideoView.Style, frame: CGRect
-        if !pageKnowsLayout || (mode == .watch && !pipBox && (isPad ? padFull : landscape)) {
+        if !pageKnowsLayout || (mode == .watch && !pipBox && (isPad ? padFull : rotateVideo ? phoneFull : landscape)) {
             style = .full; frame = b
         } else if mode == .mini {
             style = .mini; frame = CGRect(x: max(0, rect.minX), y: rect.minY, width: min(rect.width, b.width), height: rect.height)
@@ -292,7 +326,24 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         }
         view.isHidden = false
         web.bringSubviewToFront(view)
-        let apply = { self.view.frame = frame; self.view.style = style; self.view.layoutIfNeeded() }
+        // iPhone full screen: the video turned a quarter, filling the upright screen; the notch and home bar end up at its
+        // sides, so the controls keep clear of both there
+        let turned = style == .full && rotateVideo && phoneFull && pageKnowsLayout
+        let edge = max(web.safeAreaInsets.top, web.safeAreaInsets.bottom)
+        view.baseRotation = turned ? fullAngle : 0
+        view.fullInsets = turned ? UIEdgeInsets(top: 0, left: edge, bottom: 6, right: edge) : nil
+        let apply = {
+            if turned {
+                self.view.transform = CGAffineTransform(rotationAngle: self.fullAngle)
+                self.view.bounds = CGRect(x: 0, y: 0, width: b.height, height: b.width)
+                self.view.center = CGPoint(x: b.midX, y: b.midY)
+            } else {
+                self.view.transform = .identity
+                self.view.frame = frame
+            }
+            self.view.style = style
+            self.view.layoutIfNeeded()
+        }
         if animated, !view.frame.isEmpty {
             UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 0.88, initialSpringVelocity: 0.2, options: [.beginFromCurrentState, .allowUserInteraction], animations: apply)
         } else { apply() }
@@ -322,6 +373,13 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
 
     private func setFullScreen(_ on: Bool) {
         if isPad { padFull = on; layout(animated: true); return }
+        if rotateVideo {
+            // the page stays as it is; the video turns (layout): the way the phone is held, else as if turned left
+            if on, let a = Self.turn(for: UIDevice.current.orientation) { fullAngle = a } else if on { fullAngle = .pi / 2 }
+            phoneFull = on
+            layout(animated: true)
+            return
+        }
         guard let scene = web?.window?.windowScene, let web else { return }
         if on {
             allowLandscape(true)
@@ -794,6 +852,10 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     var onAction: ((Action) -> Void)?
     var style: Style = .inline { didSet { if style != oldValue { styleChanged() } } }
     var isFull: Bool { style == .full }
+    // Set by VideoPlayer in iPhone full screen: the quarter turn it's drawn at, and its margins in its own (turned) terms
+    var baseRotation: CGFloat = 0
+    var fullInsets: UIEdgeInsets? { didSet { if fullInsets != oldValue { setNeedsLayout() } } }
+    override var safeAreaInsets: UIEdgeInsets { fullInsets ?? super.safeAreaInsets }
 
     // The bar sits on the inline video's very bottom edge and the page's title starts right under it, so a finger a little
     // low used to open the description. The bar also takes touches this far below the video (more on iPad).
@@ -1173,11 +1235,13 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func drag(_ g: UIPanGestureRecognizer) {
-        let t = g.translation(in: superview), v = g.velocity(in: superview)
+        // turned (iPhone full screen): the finger read in the video's own terms, so "down" is down as you see it
+        let unturn = CGAffineTransform(rotationAngle: -baseRotation)
+        let t = g.translation(in: superview).applying(unturn), v = g.velocity(in: superview).applying(unturn)
         let spring = { (changes: @escaping () -> Void, done: (() -> Void)?) in
             UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0.3, options: [.beginFromCurrentState, .allowUserInteraction], animations: changes) { _ in done?() }
         }
-        let reset = { spring({ self.transform = .identity; self.alpha = 1 }, nil) }
+        let reset = { spring({ self.transform = CGAffineTransform(rotationAngle: self.baseRotation); self.alpha = 1 }, nil) }
         // the video's own part of the mini player (its right end: pulled down, the video always heads bottom right);
         // the bar grows out of it once the page has moved on
         // (Signal's card is all video: the whole card is the target)
@@ -1212,7 +1276,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
                     transform = CGAffineTransform(scaleX: s, y: s)
                     tellPage(0)
                 }
-            case .full: transform = CGAffineTransform(translationX: 0, y: max(0, t.y) * 0.5)
+            case .full: transform = CGAffineTransform(rotationAngle: baseRotation).translatedBy(x: 0, y: max(0, t.y) * 0.5)
             case .mini: transform = CGAffineTransform(translationX: t.x, y: min(t.y, 50)); alpha = 1 - min(0.7, abs(t.x) / 300)
             case .short: break
             }
