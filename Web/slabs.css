@@ -29,7 +29,7 @@
 .np-card.slab .np-front .np-signal i { background:var(--slab-highlight); }
 .np-card.slab .np-front .np-signal { bottom:4%; height:10%; }
 .np-card.slab .np-face,.np-card.slab .np-side { transition:box-shadow .18s; }
-.np-card.slab.slab-machined_aluminium { --metal:linear-gradient(135deg,#cfd9dc,#6f858d 34%,#f1f6f4 55%,#788a8b 86%,#bac8cc); --material:#c5cdd0; --slab-ink:#28373b; --slab-side:repeating-linear-gradient(90deg,#687b83 0 2px,#c4d3d6 3px 5px,#a7b6bd 6px 8px); --slab-border:8px; --slab-inset:4%; --slab-label:#193439; }
+.np-card.slab.slab-machined_aluminium { --metal:#aebfc5; --material:#c5cdd0; --slab-ink:#28373b; --slab-side:repeating-linear-gradient(90deg,#687b83 0 2px,#c4d3d6 3px 5px,#a7b6bd 6px 8px); --slab-border:8px; --slab-inset:4%; --slab-label:#193439; }
 .np-card.slab.slab-machined_aluminium .np-back-in { background:repeating-linear-gradient(0deg,#ffffff19 0 1px,transparent 1px 3px); }
 .np-card.slab.slab-black_steel { --metal:#292f36; --material:linear-gradient(140deg,#1b2229,#07090d 75%); --slab-ink:#f3f1ec; --slab-side:linear-gradient(90deg,#141820,#4a555f,#171b20 75%,#ec3025); --slab-label:#eee; --slab-border:9px; --slab-inset:4%; }
 .np-card.slab.slab-black_steel .slab-hardware::before { inset:3%; border:1px solid #ed2b23; box-shadow:0 0 8px #ed2b2344; }
@@ -55,7 +55,7 @@
 .np-card.slab.slab-crt_instrument .np-inlay img { filter:saturate(.75) contrast(1.15); }
 .np-card.slab.slab-crt_instrument .np-back-in { background:repeating-linear-gradient(0deg,#0000 0 3px,#75c87916 3px 4px); }
 .np-card.slab.slab-crt_instrument .np-back-in b { font-family:var(--mono); font-size:clamp(18px,5vw,26px); font-weight:700; }
-.np-card.slab.slab-flight_case { --metal:linear-gradient(130deg,#e3eff0,#7e9a9d 36%,#f7ffff 55%,#8aa0a4); --material:linear-gradient(#46535b,#26333b); --slab-ink:#e5eeec; --slab-side:repeating-linear-gradient(90deg,#34434c 0 3px,#869da2 4px 8px); --slab-border:10px; --slab-inset:7%; --slab-label:#fff; }
+.np-card.slab.slab-flight_case { --metal:#a6bfc3; --material:linear-gradient(#46535b,#26333b); --slab-ink:#e5eeec; --slab-side:repeating-linear-gradient(90deg,#34434c 0 3px,#869da2 4px 8px); --slab-border:10px; --slab-inset:7%; --slab-label:#fff; }
 .np-card.slab.slab-flight_case .slab-hardware::before { inset:0; background:linear-gradient(90deg,#e5f3f3 0 5%,transparent 5% 95%,#e5f3f3 95%),linear-gradient(#d2e3e3 0 5%,transparent 5% 95%,#d2e3e3 95%); opacity:.9; }
 .np-card.slab.slab-flight_case .slab-hardware::after { inset:4%; border:2px solid #a8c2c4; }
 .np-card.slab.slab-flight_case .np-back-in .slab-foot { font-size:7px; }
@@ -66,3 +66,7 @@
 .np-card.slab.slab-orbit_signature .np-back-in { z-index:1; }
 .np-card.slab.slab-orbit_signature .np-back-in b { align-self:stretch; text-align:left; font-size:clamp(28px,8vw,40px); }
 @media(prefers-reduced-motion:reduce) { .np-card.slab .np-face,.np-card.slab .np-side { transition:none!important; } }
+
+/* Text remains above decorative geometry on both sides. */
+.np-card.slab .np-back-in > :not(.slab-hardware) { position:relative; z-index:1; }
+.np-card.slab .np-back-in .slab-id,.np-card.slab .np-back-in .slab-foot { position:absolute; }
