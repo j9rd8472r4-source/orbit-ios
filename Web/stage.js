@@ -70,7 +70,12 @@
     // runs on under the song's name (the text has a shadow), fading out only just above the play controls
     const ctl = player.querySelector('.np-seek'), cr = ctl ? ctl.getBoundingClientRect() : { top: r.bottom + 120 };
     const ir = { top: cr.top - 60 };
-    const top = r.top + (coverHidden ? 0 : 8), frontNormal = cr.top - 6, frontIdle = ch * 0.97;
+    // Extend the visual field into the large empty area above the cover.
+    // Keep the top readout legible and let the ridges travel BEHIND artwork.
+    const safeTop = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat')) || 47);
+    const top = Math.max(safeTop + 75, r.top - Math.min(ch * 0.23, 235));
+    const frontNormal = Math.min(ch - 20, cr.top + 24);
+    const frontIdle = ch + 18;
     const front = frontNormal + (frontIdle - frontNormal) * qk, span = Math.max(80, front - top);
     let crest = null;
     for (let k = 0; k < hist.length; k++) {
@@ -105,12 +110,13 @@
       g.fillStyle = h; g.fillRect(p.x - r * 3, p.y - r * 3, r * 6, r * 6);
     }
     g.globalCompositeOperation = 'source-over';
-    // the controls' end of the screen fades to the background
-    const f0 = ir.top - 30, fade = g.createLinearGradient(0, f0, 0, front + 6);
+    // The ridge field now starts higher, and the fade only protects controls,
+    // not the entire area beneath the cover.
+    const f0 = Math.max(top + 90, ir.top + 10), fade = g.createLinearGradient(0, f0, 0, Math.max(f0 + 1, front + 28));
     fade.addColorStop(0, 'rgba(7,7,7,0)'); fade.addColorStop(0.6, 'rgba(7,7,7,.8)'); fade.addColorStop(1, 'rgba(7,7,7,1)');
     g.save(); g.globalAlpha = 1 - qk;
     g.fillStyle = fade; g.fillRect(0, f0, cw, front + 6 - f0);
-    g.fillStyle = '#070707'; g.fillRect(0, front + 6, cw, ch);
+    g.fillStyle = '#070707'; g.fillRect(0, Math.max(front + 28,f0 + 1), cw, ch);
     g.restore();
   }
 
