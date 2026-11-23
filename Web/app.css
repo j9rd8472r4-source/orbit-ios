@@ -484,12 +484,6 @@ button.np-a:not(:disabled):active { color: var(--text); }
 .np-face { position: absolute; inset: 0; -webkit-backface-visibility: hidden; backface-visibility: hidden; filter: drop-shadow(10px 10px 0 var(--tint, var(--accent))); }
 .np-card img, .np-card .noimg { display: block; width: 100%; height: 100%; object-fit: cover; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 26px), calc(100% - 26px) 100%, 0 100%); }
 .np-back { transform: rotateY(180deg); }
-.np-back span { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; padding: 26px 24px 40px;
-  background: linear-gradient(transparent 20%, rgba(7, 7, 7, .88) 75%), var(--art) center / cover; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 26px), calc(100% - 26px) 100%, 0 100%); }
-.np-back small { font: 700 11px var(--mono); letter-spacing: .2em; text-transform: uppercase; color: var(--tint, var(--accent)); }
-.np-back b { font: 800 30px/1 var(--disp); text-transform: uppercase; }
-.np-back em { font-style: normal; color: var(--sub); }
-.np-back i { font: 12px var(--mono); font-style: normal; color: var(--sub); }
 /* hidden: the cover shrinks away into Pulsar; "Show cover" waits where it was */
 #player.cover-off .np-art { transform: scale(.12) rotate(-1.5deg); opacity: 0; pointer-events: none; }
 #player.cover-off .np-signal { opacity: 0; }
@@ -569,3 +563,47 @@ button.np-a:not(:disabled):active { color: var(--text); }
 #player.cover-off .np-pop .w { -webkit-text-stroke: 1px color-mix(in srgb, var(--text) 30%, transparent); }
 @keyframes word-in { to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .np-pop .w { animation: none; opacity: 1; transform: none; } }
+
+/* ---------- Orbit 1.4: covers made for the slab, an engraved steel back, glowing sides, Pulsar under the title ---------- */
+/* the title sits over Pulsar now: a shadow keeps it readable */
+.np-info { text-shadow: 0 2px 14px rgba(0, 0, 0, .95), 0 0 3px rgba(0, 0, 0, .9); }
+/* the front is a brushed-metal plate; the art is set into it a little inset, with four screws */
+.np-front { background: repeating-linear-gradient(90deg, rgba(255,255,255,.05) 0 1px, rgba(0,0,0,.05) 1px 3px), linear-gradient(135deg, #d8d5ce, #8c8982 35%, #eeebe4 55%, #7d7a74 80%, #b9b6af); }
+.np-front::before { display: none; }
+.np-inlay { position: absolute; inset: 5.5%; overflow: hidden; border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(0,0,0,.55), 0 1px 0 1.5px rgba(255,255,255,.35), inset 0 0 14px rgba(0,0,0,.35); }
+.np-inlay img, .np-inlay .noimg { display: block; width: 100%; height: 100%; object-fit: cover; filter: contrast(1.06) saturate(1.1); }
+.np-inlay::before { content: ''; position: absolute; inset: 55% 0 0; background: linear-gradient(transparent, rgba(0, 0, 0, .55)); pointer-events: none; z-index: 1; }
+.np-inlay::after { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 2; mix-blend-mode: screen;
+  background: linear-gradient(115deg, rgba(255,255,255,.18), rgba(255,255,255,0) 30%, rgba(255,255,255,0) 65%, rgba(255,255,255,.08)); }
+.np-inlay .np-signal { z-index: 3; }
+.np-screw { position: absolute; width: 7px; height: 7px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fff, #8a877f 55%, #3d3b37);
+  box-shadow: 0 1px 1px rgba(0,0,0,.6); }
+.np-screw::after { content: ''; position: absolute; left: 1px; right: 1px; top: 3px; height: 1px; background: rgba(0,0,0,.55); transform: rotate(35deg); }
+.np-screw:nth-of-type(1) { left: 1.6%; top: 1.6%; } .np-screw:nth-of-type(2) { right: 1.6%; top: 1.6%; }
+.np-screw:nth-of-type(3) { left: 1.6%; bottom: 1.6%; } .np-screw:nth-of-type(4) { right: 1.6%; bottom: 1.6%; }
+/* the back: a brushed-steel plate, the song engraved into it, a speaker grill, a strip lit in the glow colour */
+.np-back { background: repeating-linear-gradient(0deg, rgba(255,255,255,.06) 0 1px, rgba(0,0,0,.06) 1px 3px), linear-gradient(160deg, #c9c6bf, #96938c 30%, #dedbd4 52%, #85827b 75%, #b0ada6); }
+.np-back::before { display: none; }
+.np-back-in { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 30px 26px; background: none; text-align: center; }
+.np-back-in b, .np-back-in em, .np-back-in small { color: rgba(30, 28, 25, .78); text-shadow: 0 1px 0 rgba(255,255,255,.55), 0 -1px 0 rgba(0,0,0,.25); }
+.np-back-in b { font: 800 28px/1 var(--disp); text-transform: uppercase; letter-spacing: .02em; }
+.np-back-in em { font: 600 14px var(--sys); font-style: normal; }
+.np-spec { display: flex; gap: 14px; margin-top: 8px; }
+.np-spec small { font: 700 10px var(--mono); letter-spacing: .22em; text-transform: uppercase; }
+.np-grill { width: 46%; aspect-ratio: 3; margin-bottom: 14px; border-radius: 4px; background: radial-gradient(circle, rgba(20,19,17,.75) 1.6px, transparent 2px) 0 0 / 9px 9px;
+  box-shadow: inset 0 1px 2px rgba(0,0,0,.35), 0 1px 0 rgba(255,255,255,.4); }
+.np-strip { width: 62%; height: 5px; margin-top: 16px; border-radius: 3px; background: var(--glowc, var(--accent));
+  box-shadow: 0 0 calc(4px + var(--glow, 0) * 16px) var(--glowc, var(--accent)), inset 0 1px 1px rgba(0,0,0,.3); opacity: calc(.55 + var(--glow, 0) * .45); }
+/* the sides glow on the beat; the colour moves on every bar (stage.js sets --glow and --glowc on the card) */
+.np-side { box-shadow: 0 0 calc(var(--glow, 0) * 22px) calc(var(--glow, 0) * 2px) var(--glowc, var(--accent)); }
+.np-side::after { content: ''; position: absolute; inset: 0; background: var(--glowc, var(--accent)); opacity: calc(var(--glow, 0) * .6); mix-blend-mode: screen; }
+.np-front { box-shadow: 0 0 calc(var(--glow, 0) * 18px) color-mix(in srgb, var(--glowc, var(--accent)) 60%, transparent); }
+/* the face pointing away is hidden by gestures.js (.flipside), not by backface-visibility, which blend effects break */
+.np-card .np-back { visibility: hidden; }
+.np-card.flipside .np-back { visibility: visible; }
+.np-card.flipside .np-front { visibility: hidden; }
+.np-card .np-face { -webkit-backface-visibility: visible; backface-visibility: visible; }
+/* no filter on the card's container: a filter flattens the 3D card and the back face drew wrongly; the shadow is on the faces */
+.np-art { filter: none; }
+.np-card .np-face { box-shadow: 0 26px 34px -10px rgba(0, 0, 0, .7), 0 0 calc(var(--glow, 0) * 18px) color-mix(in srgb, var(--glowc, var(--accent)) 60%, transparent); }

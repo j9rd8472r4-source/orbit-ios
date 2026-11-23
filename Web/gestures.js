@@ -177,7 +177,9 @@
   const spin = (() => {
     let rx = 0, ry = 0, wx = 0, wy = 0, base = { rx: 0, ry: 0 }, raf = 0;
     const card = () => $('.np-card', player);
-    const apply = () => { const c = card(); if (c) c.style.transform = `rotateX(${rx}deg) rotateY(${ry}deg)`; };
+    // Which face points at you is worked out here (the faces' blend effects make WebKit ignore backface-visibility).
+    const facingBack = () => Math.cos(ry * Math.PI / 180) * Math.cos(rx * Math.PI / 180) < 0;
+    const apply = (side = true) => { const c = card(); if (!c) return; c.style.transform = `rotateX(${rx}deg) rotateY(${ry}deg)`; if (side) c.classList.toggle('flipside', facingBack()); };
     function run() {
       cancelAnimationFrame(raf);
       let last = performance.now();
@@ -209,7 +211,8 @@
         if (!c.style.transform) rx = ry = 0;
         ry = (Math.round(ry / 180) + 1) * 180; rx = 0;
         c.style.transition = motion.matches ? 'none' : 'transform .6s cubic-bezier(.3, 1.35, .45, 1)';
-        apply();
+        apply(false);
+        setTimeout(() => c.classList.toggle('flipside', facingBack()), motion.matches ? 0 : 200);   // the faces swap as it passes edge-on
       },
     };
   })();

@@ -9,7 +9,7 @@
   const player = document.getElementById('player');
   let raf = 0, last = 0, t = 0, energy = 0, hist = [], wasPlaying = false, cw = 0, ch = 0, dpr = 1, cv = null, g = null;
   let lastBeatN = -1, flash = 0, line = 0.45, lineKick = 0, sparks = [];
-  let popLine = -2, popTimer = 0, coverHidden = false;
+  let popLine = -2, popTimer = 0, coverHidden = false, glowHue = 0;
   try { coverHidden = localStorage.getItem('coverHidden') === '1'; } catch { /* private mode */ }
 
   const colour = () => (player.style.getPropertyValue('--tint') || getComputedStyle(document.documentElement).getPropertyValue('--accent') || '#ff3322').trim();
@@ -66,9 +66,10 @@
     const c1 = rgbOf(colour()), cb = rgbOf(bone()), cx = cw / 2;
     // Pulsar fills the stage (the cover's area), never the title and controls below it
     const st = player.querySelector('.np-stage'), r = st ? st.getBoundingClientRect() : { top: ch * 0.1, bottom: ch * 0.62 };
-    // reaches down into the song's name, fading out there; the controls below stay clear
-    const info = player.querySelector('.np-info'), ir = info ? info.getBoundingClientRect() : { top: r.bottom, bottom: r.bottom + 60 };
-    const top = r.top + (coverHidden ? 0 : 8), front = ir.bottom - 4, span = Math.max(80, front - top);
+    // runs on under the song's name (the text has a shadow), fading out only just above the play controls
+    const ctl = player.querySelector('.np-seek'), cr = ctl ? ctl.getBoundingClientRect() : { top: r.bottom + 120 };
+    const ir = { top: cr.top - 60 };
+    const top = r.top + (coverHidden ? 0 : 8), front = cr.top - 6, span = Math.max(80, front - top);
     let crest = null;
     for (let k = 0; k < hist.length; k++) {
       const pos = hist.length - 1 - k, depth = pos / LINES;
@@ -133,7 +134,14 @@
     const target = P.playing ? 1 : 0;
     energy += (target - energy) * (1 - Math.exp(-dt * (target ? 5 : 16)));
     const n = Math.floor(beatPhase() + 0.5);
-    if (n !== lastBeatN) { lastBeatN = n; if (P.playing) { flash = 1; lineKick = 0.35 + (n % 4 === 0 ? 0.2 : 0); } }
+    if (n !== lastBeatN) { lastBeatN = n; if (P.playing) { flash = 1; lineKick = 0.35 + (n % 4 === 0 ? 0.2 : 0); if (n % 4 === 0) glowHue = (glowHue + 47) % 360; } }
+    // the slab's sides glow on the beat, in a colour that moves on every bar (from the cover's own hue)
+    const card = player.querySelector('.np-card');
+    if (card) {
+      const [r0, g0, b0] = rgbOf(colour()), base = Math.round(Math.atan2(Math.sqrt(3) * (g0 - b0), 2 * r0 - g0 - b0) * 180 / Math.PI + 360) % 360;
+      card.style.setProperty('--glow', (0.25 + 0.75 * flash * energy).toFixed(3));
+      card.style.setProperty('--glowc', `hsl(${(base + glowHue) % 360} 95% 60%)`);
+    }
     flash *= Math.exp(-dt * 6);
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.fillStyle = '#070707'; g.fillRect(0, 0, cw, ch);
@@ -195,7 +203,8 @@
 
   // app.js calls these: stageSync on every player update, stageMeta when the song changes.
   window.stageSync = () => { if (ensure()) { popLyrics(); start(); } };
-  window.stageMeta = () => { popLine = -2; sparks = []; hist = []; };
+  // a new song always starts with its cover showing
+  window.stageMeta = () => { popLine = -2; sparks = []; hist = []; if (coverHidden) window.coverShown(true); };
   new MutationObserver(() => { if (ensure()) { popLyrics(); start(); } }).observe(player, { attributes: true, attributeFilter: ['class'] });
   addEventListener('resize', size);
   document.addEventListener('visibilitychange', start);

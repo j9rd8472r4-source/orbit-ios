@@ -1135,9 +1135,12 @@ function drawPlayer(force) {
       // the cover is a slab: a front (the art, with the signal bars along its bottom), a back, and four metal sides
       const bars = `<div class="np-signal" aria-hidden="true">${Array.from({ length: 28 }, (_, i) => `<i style="--d:${((i * 37) % 11) * -90}ms;--s:${520 + (i * 53) % 460}ms;--m:${28 + (i * 29) % 58}%"></i>`).join('')}</div>`;
       stage.innerHTML = `<div class="np-art"><div class="np-card"><i class="np-side s-r"></i><i class="np-side s-l"></i><i class="np-side s-t"></i><i class="np-side s-b"></i>
-        <div class="np-face np-front">${img(t.art, '', true)}${bars}</div>
-        <div class="np-face np-back" style="--art:${safeImg(t.art) ? `url('${esc(safeImg(t.art))}')` : 'none'}"><span class="np-back-in"><i class="np-back-mark">${icon('music')}</i>
-          <small>${esc(t.album || 'Single')}</small><b>${esc(t.title)}</b><em>${esc(artistLine(t))}</em>${t.duration ? `<i class="np-back-len">${clock(t.duration)}</i>` : ''}</span></div></div></div>
+        <div class="np-face np-front"><span class="np-inlay">${img(t.art, '', true)}${bars}</span><i class="np-screw"></i><i class="np-screw"></i><i class="np-screw"></i><i class="np-screw"></i></div>
+        <div class="np-face np-back"><span class="np-back-in">
+          <i class="np-grill" aria-hidden="true"></i>
+          <b>${esc(t.title)}</b><em>${esc(artistLine(t))}</em>
+          <span class="np-spec"><small>${esc(t.album || 'Single')}</small>${t.duration ? `<small>${clock(t.duration)}</small>` : ''}</span>
+          <i class="np-strip" aria-hidden="true"></i></span></div></div></div>
         <button class="np-uncover" data-cmd="uncover">${icon('music')}<span>Show cover</span></button>`;
     }
     tintOf(t.art).then(c => { if (current() && current().id === t.id) el.style.setProperty('--tint', c || ''); });
