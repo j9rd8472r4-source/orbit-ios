@@ -84,7 +84,7 @@
     if(!track()||engine().key(track())!==a.trackId){clean();return false;}
     const px=Number(spreadPx)||0;
     if(!a.prepared&&px<=9)return false;
-    if(!prepare())return false;
+    if(!a.prepared && !prepare())return false;
     paint(a,clamp((px-9)/52,0,1));
     return true;
   }
