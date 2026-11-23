@@ -542,8 +542,15 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
                 self.audioOptions = group.options
                 // Always the original language: YouTube names its tracks "English - original", "Deutsch - dubbed" … and
                 // marks none as default, so iOS would pick a dub matching the phone's language. (Audio track still switches.)
-                if let original = group.options.first(where: { $0.displayName.lowercased().contains("original") }) {
+                // Switching tracks after playback started left the video silent for ~5 s (iOS drops the old audio and
+                // waits for the new track to buffer; a skip fixed it). So: only switch when it differs, and then seek to
+                // the same spot so the new track's audio starts at once.
+                if let original = group.options.first(where: { $0.displayName.lowercased().contains("original") }),
+                   item.currentMediaSelection.selectedMediaOption(in: group) != original {
                     item.select(original, in: group)
+                    if item.status == .readyToPlay, !self.startWhenReady, !self.seeking {
+                        self.av.seek(to: self.av.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero)
+                    }
                 }
                 self.audioChoice = item.currentMediaSelection.selectedMediaOption(in: group)
             }
@@ -1245,6 +1252,8 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         let b = bounds
+        // inline, the progress dot sits on the very bottom edge: it may hang over the page below, on top of it, uncut
+        clipsToBounds = style != .inline
         CATransaction.begin(); CATransaction.setDisableActions(true); shade.frame = b; CATransaction.commit()
         #if SIGNAL
         updateControlGlyphs()

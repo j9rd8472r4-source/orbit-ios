@@ -1196,7 +1196,7 @@ function VSavedScreen(body, setTitle) {
 }
 
 // The home-screen icons Signal can switch to (ios/Signal/make-icons.js; previews are icon-<Name>.png).
-const SIGNAL_ICONS = [['AppIcon', 'Afterglow'], ['Volt', 'Signal 2'], ['Classic', 'Beacon 05'], ['Beacon', 'Beacon'], ['Bars', 'Bars'], ['Wave', 'Wave'], ['CutPlay', 'Cut play'], ['Tower', 'Tower'], ['Eye', 'Eye'], ['Pulse', 'Pulse'], ['Blocks', 'Blocks'], ['Static', 'Static']];
+const SIGNAL_ICONS = [['AppIcon', 'Pass through'], ['Afterglow', 'Afterglow'], ['Volt', 'Signal 2'], ['Classic', 'Beacon 05'], ['Beacon', 'Beacon'], ['Bars', 'Bars'], ['Wave', 'Wave'], ['CutPlay', 'Cut play'], ['Tower', 'Tower'], ['Eye', 'Eye'], ['Pulse', 'Pulse'], ['Blocks', 'Blocks'], ['Static', 'Static']];
 // iOS answers after it asks you to confirm the change.
 window.signalIconSet = async (name, ok) => {
   if (!ok) return toast("Couldn't change the icon.");
