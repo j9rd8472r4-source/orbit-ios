@@ -50,17 +50,16 @@
     const overlay=document.createElement('div');
     overlay.className='slab-rip-overlay';
     overlay.setAttribute('aria-hidden','true');
-    for(const side of ['left','right']){
-      const shard=document.createElement('div');
-      shard.className='slab-rip-shard slab-rip-'+side;
-      const replica=a.card.cloneNode(true);
-      replica.removeAttribute('id');
-      replica.classList.add('slab-rip-replica');
-      replica.style.transform='none';
-      replica.style.transition='none';
-      shard.append(replica);
-      overlay.append(shard);
-    }
+    // One aligned copy of the old shell keeps the artwork intact while the next slab is revealed.
+    const shell=document.createElement('div');
+    shell.className='slab-rip-shell';
+    const replica=a.card.cloneNode(true);
+    replica.removeAttribute('id');
+    replica.classList.add('slab-rip-replica');
+    replica.style.transform='none';
+    replica.style.transition='none';
+    shell.append(replica);
+    overlay.append(shell);
     const seam=document.createElement('div');seam.className='slab-rip-seam';
     overlay.append(seam);
     a.art.append(overlay);
