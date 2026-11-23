@@ -48,7 +48,7 @@ struct WebShell: UIViewRepresentable {
         context.coordinator.web = web
         backend.web = web
         Downloads.shared.backend = backend
-        Downloads.shared.onChange = { [weak coordinator = context.coordinator] in coordinator?.sendOffline() }
+        Downloads.shared.onChange = { [weak coordinator = context.coordinator] in coordinator?.sendOffline(); coordinator?.player.analyzeCurrentIfCached() }
         web.load(URLRequest(url: URL(string: "orbit://app/index.html")!))
         return web
     }
@@ -120,6 +120,11 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     init(player: Player) {
         self.player = player
         super.init()
+        player.onVibeReading = { [weak self] reading in
+            guard let self, let data = try? JSONSerialization.data(withJSONObject: reading),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            self.web?.evaluateJavaScript("window.orbitVibe && window.orbitVibe(\(json))", completionHandler: nil)
+        }
         // Player state to the page whenever it changes (position updates twice a second while playing).
         watch = player.objectWillChange
             .debounce(for: .milliseconds(60), scheduler: RunLoop.main)
