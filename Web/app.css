@@ -608,17 +608,21 @@ button.np-a:not(:disabled):active { color: var(--text); }
 .np-art { filter: none; }
 .np-card .np-face { box-shadow: 0 26px 34px -10px rgba(0, 0, 0, .7), 0 0 calc(var(--glow, 0) * 18px) color-mix(in srgb, var(--glowc, var(--accent)) 60%, transparent); }
 
-/* Keep the expanded player as one vertically centred group below its fixed top bar. */
-#player.art-view { --np-card-size: min(calc(100vw - 44px), 330px, calc(100dvh - var(--sat) - var(--sab) - 300px));
-  justify-content: center; gap: 11px; }
+/* The cover is centred in the space between the readout and the bottom player strip. */
+#player.art-view { --np-card-size: min(calc(100vw - 44px), 330px, calc(100dvh - var(--sat) - var(--sab) - 335px));
+  --np-strip-top: 235px; }
 #player.art-view .np-top { position: absolute; top: calc(var(--sat) + 4px); left: 22px; right: 22px; }
-#player.art-view .np-stage { flex: 0 0 var(--np-card-size); height: var(--np-card-size); }
+#player.art-view .np-stage { position: absolute; top: calc((100dvh + var(--sat) + 100px - var(--sab) - var(--np-strip-top) - var(--np-card-size)) / 2);
+  left: 22px; right: 22px; height: var(--np-card-size); }
 #player.art-view .np-card { width: var(--np-card-size); }
-#player.art-view .np-times { margin-top: -5px; }
+#player.art-view .np-info { position: absolute; left: 22px; right: 22px; bottom: calc(var(--sab) + 185px); }
+#player.art-view .np-seek { position: absolute; left: 22px; right: 22px; bottom: calc(var(--sab) + 153px); width: calc(100% - 44px); }
+#player.art-view .np-times { position: absolute; left: 22px; right: 22px; bottom: calc(var(--sab) + 135px); margin: 0; }
+#player.art-view .np-ctl { position: absolute; left: 22px; right: 22px; bottom: calc(var(--sab) + 63px); }
+#player.art-view .np-views { position: absolute; left: 22px; right: 22px; bottom: calc(var(--sab) + 16px); }
 
 /* Idle: leave the cover and Pulsar in view. The existing song details and essential controls settle at the bottom. */
-#player.art-view.quiet { justify-content: flex-start; }
-#player.quiet .np-stage { justify-content: flex-start; padding-top: 6px; }
+#player.art-view.quiet { --np-strip-top: 185px; }
 #player.quiet .np-info { position: absolute; left: 22px; right: 22px; bottom: calc(var(--sab) + 130px); z-index: 2;
   align-items: flex-end; opacity: 1; transform: none; }
 #player.quiet .np-info > span { flex: 1; }
