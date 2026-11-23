@@ -1175,6 +1175,7 @@ function drawPlayer(force) {
           <span class="np-spec"><small>${esc(t.album || 'Single')}</small>${t.duration ? `<small>${clock(t.duration)}</small>` : ''}</span>
           ${window.OrbitSlabs.trace(t)}
           <i class="np-strip" aria-hidden="true"></i><span class="slab-foot"><span>ORBIT / AUDIO OBJECT</span><span>${slab.number} — 08</span></span></span></div></div></div>
+        <button class="slab-switch" data-cmd="slab-switch" aria-label="Rip to next slab style"><i aria-hidden="true">⟫</i><span>RIP / NEXT</span></button>
         <button class="np-uncover" data-cmd="uncover">${icon('music')}<span>Show cover</span></button>`;
     }
     tintOf(t.art).then(c => { if (current() && current().id === t.id) el.style.setProperty('--tint', c || ''); });
@@ -1308,6 +1309,11 @@ document.addEventListener('click', e => {
     if (d.cmd === 'like') return current() && toggleLike(current());
     if (d.cmd === 'np-more') { const k = reg([current()], { player: true }); return songMenu(`${k}:0`); }
     if (d.cmd === 'uncover') return window.coverShown && window.coverShown(true);
+    if (d.cmd === 'slab-switch') {
+      const ok = window.OrbitSlabRip && window.OrbitSlabRip.cycle();
+      if (ok && NATIVE) send('haptic', {style:'medium'});
+      return null;
+    }
     if (d.cmd === 'np-artist') { const a = current() && (current().artists || []).find(x => x && x.id); return a ? go('artist', a.id) : null; }
     return send(d.cmd);
   }

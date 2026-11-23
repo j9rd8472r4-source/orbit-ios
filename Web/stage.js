@@ -61,7 +61,9 @@
       while (hist.length < LINES + 1) hist.unshift(snap());
       if (!pulsar.at || performance.now() - pulsar.at > STEP) { pulsar.at = performance.now(); hist.push(snap()); hist.shift(); }
     } else while (hist.length < LINES + 1) hist.unshift(new Float32Array(PTS));
-    const drift = 0.3 + 0.2 * Math.sin(t * 0.21 + songHash() % 7) + 0.1 * Math.sin(t * 0.57);
+    // Push the glowing ridge boundary farther into the distance, so more
+    // colour/shape is visible around the upper half of the physical slab.
+    const drift = 0.57 + 0.12 * Math.sin(t * 0.21 + songHash() % 7) + 0.07 * Math.sin(t * 0.57);
     lineKick += (0 - lineKick) * (1 - Math.exp(-dt * 3.2));
     line += (Math.min(0.95, drift + lineKick * energy) - line) * (1 - Math.exp(-dt * 9));
     const c1 = rgbOf(colour()), cb = rgbOf(bone()), cx = cw / 2;
@@ -73,7 +75,9 @@
     // Extend the visual field into the large empty area above the cover.
     // Keep the top readout legible and let the ridges travel BEHIND artwork.
     const safeTop = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat')) || 47);
-    const top = Math.max(safeTop + 75, r.top - Math.min(ch * 0.23, 235));
+    // The waveform should occupy the entire Now Playing stage, including
+    // above the slab, instead of starting halfway down a tall iPhone screen.
+    const top = Math.max(28, safeTop - 12);
     const frontNormal = Math.min(ch - 20, cr.top + 24);
     const frontIdle = ch + 18;
     const front = frontNormal + (frontIdle - frontNormal) * qk, span = Math.max(80, front - top);
@@ -93,8 +97,9 @@
       g.lineTo(edgeR, ch); g.lineTo(edgeL, ch); g.closePath();
       g.fillStyle = 'rgba(7,7,7,.94)'; g.fill();                       // each ridge hides the ones behind it
       const lit = depth <= line, glow = Math.max(0, 1 - Math.abs(depth - line) * LINES / 2.5);
-      const col = lit ? mix(c1, cb, Math.max(0, depth / Math.max(line, 0.01) - 0.55) * 0.6) : mix(cb, [60, 58, 52], depth);
-      g.strokeStyle = rgba(col, Math.min(1, 0.18 + 0.85 * u + glow * 0.5));
+      const col = lit ? mix(c1, cb, Math.max(0, depth / Math.max(line, 0.01) - 0.55) * 0.6)
+        : mix(cb, [Math.round(c1[0]*.40+33),Math.round(c1[1]*.40+33),Math.round(c1[2]*.40+33)], depth);
+      g.strokeStyle = rgba(col, Math.min(1, 0.31 + 0.7 * u + glow * 0.45));
       g.lineWidth = 0.7 + 1.6 * u * u + glow * 1.8;
       g.stroke();
       if (glow > 0.3) { g.strokeStyle = rgba(c1, 0.18 * glow); g.lineWidth = 7 * glow; g.stroke(); }   // the beat line's glow

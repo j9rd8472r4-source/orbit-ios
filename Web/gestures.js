@@ -256,7 +256,60 @@
     return touch.clientX >= r.left - margin && touch.clientX <= r.right + margin
       && touch.clientY >= r.top - margin && touch.clientY <= r.bottom + margin;
   };
+  // Native iOS pinch is delivered by a UIPinchGestureRecognizer in WebShell.
+  // WebKit can suppress the second DOM touch even with touch-action:none, so
+  // on iPhone UIKit owns the scale; DOM touch remains the desktop/PWA fallback.
+  let nativePinch = null;
+  window.orbitNativePinch = (phase, scale, x, y) => {
+    const rip = window.OrbitSlabRip;
+    if (!rip) return false;
+    if (phase === 'begin') {
+      nativePinch = null;
+      if (!openNow() || npView !== 'art') return false;
+      const art = $('.np-art', player);
+      if (!art) return false;
+      const hidden = !!(window.coverIsHidden && window.coverIsHidden());
+      const point = {clientX:Number(x),clientY:Number(y)};
+      const hit = hidden
+        ? onCover(point, $('.np-stage',player), 80)
+        : onCover(point,art,90);
+      if (!hit) return false;
+      nativePinch = {hidden, spread:0};
+      if (!hidden) rip.begin(current());
+      dragEnded = Date.now();
+      return true;
+    }
+    const p = nativePinch;
+    if (!p) return false;
+    const value = Number(scale);
+    if (Number.isFinite(value)) {
+      p.spread = Math.max(-170,Math.min(270,(value-1)*205));
+      if (phase==='move' && !p.hidden && p.spread>7) rip.progress(p.spread);
+    }
+    if (phase==='move') return true;
+    nativePinch=null;
+    if (phase==='cancel') {
+      if (!p.hidden) rip.cancel();
+    } else if (phase==='end') {
+      if (p.hidden && p.spread>25) {
+        window.coverShown(true);
+        haptic();
+      } else if (!p.hidden && p.spread>=30) {
+        rip.progress(p.spread);
+        if (rip.finish()) haptic('medium');
+        else rip.cancel();
+      } else if (!p.hidden && p.spread<=-35) {
+        rip.cancel();
+        window.coverShown(false);
+        haptic('medium');
+      } else if (!p.hidden) rip.cancel();
+    }
+    dragEnded = Date.now();
+    return true;
+  };
+
   player.addEventListener('touchstart', e => {
+    if (window.orbitHasNativePinch) return;
     if (!openNow() || npView !== 'art') return;
     const art = $('.np-art', player);
     if (!art) return;
@@ -286,6 +339,7 @@
   }, { passive:true });
 
   player.addEventListener('touchmove', e => {
+    if (window.orbitHasNativePinch) return;
     const p = pinch;
     if (!p || e.touches.length !== 2) return;
     if (e.cancelable) e.preventDefault();
@@ -306,6 +360,7 @@
   }, { passive:false });
 
   function endPinch(e, cancelled = false) {
+    if (window.orbitHasNativePinch) return;
     const p = pinch;
     if (!p) return;
     // Continue until one of our two fingers lifts, regardless of unrelated touches.
