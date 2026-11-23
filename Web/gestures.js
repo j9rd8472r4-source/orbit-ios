@@ -172,8 +172,8 @@
     settleTimer = setTimeout(() => { player.style.transition = ''; }, ms + 40);
   }
 
-  // The cover card (app.js .np-card): turned by the finger, spinning on after a flick (slowing down), then settling face
-  // front or face back, whichever is nearer. Reduce Motion: no spin, it settles at once.
+  // The cover card (app.js .np-card): turned by the finger, spinning on after a flick (slowing down), then settling with
+  // the artwork facing front. The back is only a deliberate double tap. Reduce Motion: no flick spin.
   const spin = (() => {
     let rx = 0, ry = 0, wx = 0, wy = 0, base = { rx: 0, ry: 0 }, raf = 0;
     const card = () => $('.np-card', player);
@@ -189,7 +189,7 @@
         wy *= Math.pow(0.9962, dt); wx *= Math.pow(0.994, dt);   // friction
         if (Math.abs(wy) + Math.abs(wx) < 0.05) {
           wy = wx = 0;
-          const ty = Math.round(ry / 180) * 180, k = Math.min(1, dt / 70);
+          const ty = Math.round(ry / 360) * 360, k = Math.min(1, dt / 70);
           ry += (ty - ry) * k; rx += (0 - rx) * k;
           if (Math.abs(ty - ry) < 0.3 && Math.abs(rx) < 0.3) { ry = ty; rx = 0; apply(); raf = 0; return; }
         }
