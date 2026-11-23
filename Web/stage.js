@@ -66,12 +66,14 @@
     const c1 = rgbOf(colour()), cb = rgbOf(bone()), cx = cw / 2;
     // Pulsar fills the stage (the cover's area), never the title and controls below it
     const st = player.querySelector('.np-stage'), r = st ? st.getBoundingClientRect() : { top: ch * 0.1, bottom: ch * 0.62 };
-    const top = r.top + (coverHidden ? 0 : 8), front = r.bottom - 6, span = Math.max(80, front - top);
+    // reaches down into the song's name, fading out there; the controls below stay clear
+    const info = player.querySelector('.np-info'), ir = info ? info.getBoundingClientRect() : { top: r.bottom, bottom: r.bottom + 60 };
+    const top = r.top + (coverHidden ? 0 : 8), front = ir.bottom - 4, span = Math.max(80, front - top);
     let crest = null;
     for (let k = 0; k < hist.length; k++) {
       const pos = hist.length - 1 - k, depth = pos / LINES;
       if (depth > 1) continue;
-      const u = 1 - depth, persp = 0.42 + 0.58 * u * u;           // far ridges are narrower and closer together
+      const u = 1 - depth, persp = 0.74 + 0.26 * u;           // far ridges are narrower and closer together
       const base = top + span * (1 - Math.pow(depth, 0.85)), amp = (span / LINES) * 6 * (0.35 + 0.95 * u * u), row = hist[k];
       g.beginPath();
       for (let i = 0; i < PTS; i++) {
@@ -101,10 +103,10 @@
     }
     g.globalCompositeOperation = 'source-over';
     // the controls' end of the screen fades to the background
-    const fade = g.createLinearGradient(0, front - 36, 0, front + 10);
-    fade.addColorStop(0, 'rgba(7,7,7,0)'); fade.addColorStop(1, 'rgba(7,7,7,1)');
-    g.fillStyle = fade; g.fillRect(0, front - 36, cw, 46);
-    g.fillStyle = '#070707'; g.fillRect(0, front + 10, cw, ch);
+    const f0 = ir.top - 30, fade = g.createLinearGradient(0, f0, 0, front + 6);
+    fade.addColorStop(0, 'rgba(7,7,7,0)'); fade.addColorStop(0.6, 'rgba(7,7,7,.8)'); fade.addColorStop(1, 'rgba(7,7,7,1)');
+    g.fillStyle = fade; g.fillRect(0, f0, cw, front + 6 - f0);
+    g.fillStyle = '#070707'; g.fillRect(0, front + 6, cw, ch);
   }
 
   // The readout: what the song reads as, and the pulse (a dot blinking on each beat). Faint, under the top bar.

@@ -1132,7 +1132,7 @@ function drawPlayer(force) {
       stage.innerHTML = `<div class="np-lyrics">${spinner}</div>`;
       loadLyrics(t);
     } else {
-      stage.innerHTML = `<div class="np-art"><div class="np-card"><div class="np-face">${img(t.art, '', true)}</div>
+      stage.innerHTML = `<div class="np-art"><div class="np-card">${'<i class="np-layer"></i>'.repeat(6)}<div class="np-face">${img(t.art, '', true)}</div>
         <div class="np-face np-back" style="--art:${safeImg(t.art) ? `url('${esc(safeImg(t.art))}')` : 'none'}"><span><small>${esc(t.album || 'Single')}</small><b>${esc(t.title)}</b><em>${esc(artistLine(t))}</em>${t.duration ? `<i>${clock(t.duration)}</i>` : ''}</span></div></div></div>
         <button class="np-uncover" data-cmd="uncover">${icon('music')}<span>Show cover</span></button><div class="np-signal" aria-hidden="true">${Array.from({ length: 36 }, (_, i) => `<i style="--d:${((i * 37) % 11) * -90}ms;--s:${520 + (i * 53) % 460}ms;--m:${28 + (i * 29) % 58}%"></i>`).join('')}</div>`;
     }
