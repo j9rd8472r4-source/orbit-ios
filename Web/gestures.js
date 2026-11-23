@@ -46,15 +46,42 @@
   function recognizer(el, r) {
     let g = null;
     el.addEventListener('touchstart', e => {
+      // A second finger fires touchstart BEFORE touchmove. The previous
+      // recognizer used to drop g immediately, stranding a dragged player.
+      if (e.touches.length !== 1) {
+        if (g && g.on) {
+          if (g.ctx.mode === 'close') settlePlayer(true, 0);
+          else if (g.ctx.mode === 'spin') spin.grab();
+          else if (g.ctx.stage) {
+            g.ctx.stage.style.transition = '';
+            g.ctx.stage.style.transform = '';
+            g.ctx.stage.style.opacity = '';
+          }
+        }
+        g = null; owner = null; return;
+      }
       g = null;
-      if (e.touches.length !== 1) return;
       const p = e.touches[0], ctx = r.begin(e, p.clientX, p.clientY);
       if (ctx) g = { ctx, x: p.clientX, y: p.clientY, dx: 0, dy: 0, on: false, s: [[e.timeStamp, p.clientX, p.clientY]] };
     }, { passive: true });
     el.addEventListener('touchmove', e => {
       if (!g) return;
       if (owner && owner !== g) { g = null; return; }                       // another recognizer has this touch
-      if (e.touches.length !== 1) { if (g.on) { r.end(g.ctx, g.dx, g.dy, 0, 0); dragEnded = Date.now(); } g = null; return; }   // a second finger: settle where it is
+      if (e.touches.length !== 1) {
+        // The new second finger belongs to the pinch tear, NOT the one-finger
+        // close/queue/rotate gesture. Ending a close here could leave the
+        // player half translated and show the underlying light screen.
+        if (g.on) {
+          if (g.ctx.mode === 'close') settlePlayer(true, 0);
+          else if (g.ctx.mode === 'spin') spin.grab();
+          else if (g.ctx.stage) {
+            g.ctx.stage.style.transition = '';
+            g.ctx.stage.style.transform = '';
+            g.ctx.stage.style.opacity = '';
+          }
+        }
+        g = null; owner = null; return;
+      }
       const p = e.touches[0], dx = p.clientX - g.x, dy = p.clientY - g.y;
       if (!g.on) {
         if (Math.hypot(dx, dy) < AXIS) return;
@@ -217,59 +244,96 @@
     };
   })();
 
-  // Pinch OUT: physically split the current shell and expose the next slab.
-  // Pinch IN: preserve existing hide-cover action; the gesture never seeks or skips.
-  let pinch = null;
-  const gap = t => Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
-  player.addEventListener('touchstart', e => {
-    if(e.touches.length!==2||!openNow()||npView!=='art') return;
-    const art=e.target.closest('.np-art');
-    if(!art)return;
-    const hidden=!!(window.coverIsHidden && window.coverIsHidden());
-    pinch={d0:gap(e.touches)||1,k:1,hidden,art,mode:null,
-      start:[...e.touches].map(t=>({x:t.clientX,y:t.clientY}))};
-    if(!hidden && window.OrbitSlabRip) window.OrbitSlabRip.begin(current());
-  },{passive:true});
-  player.addEventListener('touchmove',e=>{
-    if(!pinch||e.touches.length!==2)return;
-    if(e.cancelable)e.preventDefault();
-    const p=pinch;
-    p.k=gap(e.touches)/p.d0;
-    if(p.hidden)return;
-    if(p.k>1.035){
-      p.mode='rip';
-      if(window.OrbitSlabRip){
-        const moves=[...e.touches].map((t,i)=>({x:t.clientX-p.start[i].x,y:t.clientY-p.start[i].y}));
-        const length=v=>Math.hypot(v.x,v.y);
-        const dominant=length(moves[1])>=length(moves[0])?moves[1]:moves[0];
-        const direction=length(dominant)>6?dominant:{x:e.touches[1].clientX-e.touches[0].clientX,y:e.touches[1].clientY-e.touches[0].clientY};
-        window.OrbitSlabRip.progress(p.k,direction);
-      }
-    }else if(p.mode!=='rip'){
-      p.mode='hide';
-      p.art.style.transition='none';
-      p.art.style.transform='scale('+Math.max(.68,Math.min(1,p.k))+')';
-    }
-  },{passive:false});
-  const pinchEnd=e=>{
-    if(!pinch||e.touches.length>=2)return;
-    const p=pinch;
-    pinch=null;
-    p.art.style.transition='';
-    p.art.style.transform='';
-    p.art.style.opacity='';
-    if(p.mode==='rip'){
-      if(window.OrbitSlabRip && p.k>=1.26 && window.OrbitSlabRip.finish())haptic('medium');
-      else if(window.OrbitSlabRip)window.OrbitSlabRip.cancel();
-    }else{
-      if(window.OrbitSlabRip)window.OrbitSlabRip.cancel();
-      if(!p.hidden && p.k<.72){window.coverShown(false);haptic('medium');}
-      else if(p.hidden && p.k>1.3){window.coverShown(true);haptic();}
-    }
-    dragEnded=Date.now();
+  // Slab gesture: track the FIRST finger, not the second finger's event target.
+  // WKWebView reports the target of the newly landed finger on touchstart;
+  // the second finger frequently lands outside the artwork. The old handler
+  // silently ignored those real pinches. Work with Touch identifiers instead.
+  let pinch = null, coverTouchId = null;
+  const gap = ts => Math.hypot(ts[0].clientX - ts[1].clientX, ts[0].clientY - ts[1].clientY);
+  const onCover = (touch, art, margin = 24) => {
+    if (!touch || !art) return false;
+    const r = art.getBoundingClientRect();
+    return touch.clientX >= r.left - margin && touch.clientX <= r.right + margin
+      && touch.clientY >= r.top - margin && touch.clientY <= r.bottom + margin;
   };
-  player.addEventListener('touchend',pinchEnd,{passive:true});
-  player.addEventListener('touchcancel',pinchEnd,{passive:true});
+  player.addEventListener('touchstart', e => {
+    if (!openNow() || npView !== 'art') return;
+    const art = $('.np-art', player);
+    if (!art) return;
+    if (e.touches.length === 1) {
+      const touch = e.touches[0];
+      // Remember the origin even while stage.js wakes up and repositions the
+      // art from its quiet/idle position under the first finger.
+      coverTouchId = onCover(touch, art) ? touch.identifier : null;
+      return;
+    }
+    if (e.touches.length !== 2 || pinch) return;
+    const ts = [...e.touches], hidden = !!(window.coverIsHidden && window.coverIsHidden());
+    const startedOnArt = ts.some(t => t.identifier === coverTouchId)
+      || ts.some(t => onCover(t, art))
+      || !!(e.target.closest && e.target.closest('.np-art'));
+    // If the cover was hidden, a spread anywhere in the stage can restore it.
+    if (!hidden && !startedOnArt) return;
+    if (hidden && !ts.some(t => onCover(t, $('.np-stage', player), 40))) return;
+    pinch = {
+      art, hidden, d0: gap(ts), d: gap(ts), spread: 0, mode: null,
+      start: ts.map(t => ({ id:t.identifier, x:t.clientX, y:t.clientY })),
+      began: Date.now()
+    };
+    if (!hidden && window.OrbitSlabRip) window.OrbitSlabRip.begin(current());
+    // One-finger spin recognizers must not own the second finger.
+    dragEnded = Date.now();
+  }, { passive:true });
+
+  player.addEventListener('touchmove', e => {
+    const p = pinch;
+    if (!p || e.touches.length !== 2) return;
+    if (e.cancelable) e.preventDefault();
+    const ts = p.start.map(start => [...e.touches].find(t => t.identifier === start.id));
+    if (ts.some(t => !t)) return;
+    p.d = gap(ts);
+    p.spread = p.d - p.d0; // physical px, not a ratio (works for wide initial pinches)
+    if (p.hidden) return;
+    if (p.spread > 9 || p.mode === 'rip') {
+      p.mode = 'rip';
+      // A two-finger tear stays attached to both hands as they separate.
+      if (window.OrbitSlabRip) window.OrbitSlabRip.progress(p.spread);
+    } else if (p.mode !== 'rip' && p.spread < -8) {
+      p.mode = 'hide';
+      p.art.style.transition = 'none';
+      p.art.style.transform = 'scale(' + Math.max(.74, Math.min(1, 1 + p.spread / 240)) + ')';
+    }
+  }, { passive:false });
+
+  function endPinch(e, cancelled = false) {
+    const p = pinch;
+    if (!p) return;
+    // Continue until one of our two fingers lifts, regardless of unrelated touches.
+    if (!cancelled && p.start.every(start =>
+      [...e.touches].some(t => t.identifier === start.id))) return;
+    pinch = null; coverTouchId = null;
+    p.art.style.transition = '';
+    p.art.style.transform = '';
+    p.art.style.opacity = '';
+    if (cancelled) {
+      if (window.OrbitSlabRip) window.OrbitSlabRip.cancel();
+    } else if (p.mode === 'rip') {
+      // ~30 px separation is intentional even with fingers originally near
+      // opposite edges. 1.26x scale required too much hand travel.
+      if (p.spread >= 30 && window.OrbitSlabRip && window.OrbitSlabRip.finish()) haptic('medium');
+      else if (window.OrbitSlabRip) window.OrbitSlabRip.cancel();
+    } else {
+      if (window.OrbitSlabRip) window.OrbitSlabRip.cancel();
+      if (p.hidden && p.spread > 25) { window.coverShown(true); haptic(); }
+      else if (!p.hidden && p.spread < -35) { window.coverShown(false); haptic('medium'); }
+    }
+    dragEnded = Date.now();
+  }
+  player.addEventListener('touchend', e => endPinch(e), { passive:true });
+  player.addEventListener('touchcancel', e => endPinch(e,true), { passive:true });
+  player.addEventListener('touchend', e => {
+    if (e.touches.length === 0) coverTouchId = null;
+  }, { passive:true });
 
   // Double tap: the cover flips; with the cover hidden, a double tap anywhere on the stage brings it back.
   let lastTap = 0;

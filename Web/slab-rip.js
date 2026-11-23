@@ -1,17 +1,17 @@
 'use strict';
-// Pinch OUT to tear the current shell apart and reveal the next physical slab.
-// The next shell is still the same song and actual artwork; only its material changes.
-(function() {
-  let active = null;
-  const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const clamp = (x,a,b) => Math.min(b,Math.max(a,x));
-  const currentTrack = () => typeof current==='function' ? current() : null;
-
+// Two-finger outward tear: split a copy of the CURRENT 3D shell into two
+// angular physical fragments; uncover a live rendering of the NEXT shell.
+// This changes visual style only. Audio, track identity and playback time stay put.
+(function () {
+  let active=null;
+  const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+  const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const track=()=>typeof current==='function'?current():null;
+  const engine=()=>window.OrbitSlabs;
   function applyStyle(card, style) {
-    if (!card || !style) return;
-    const registry=window.OrbitSlabs;
-    for (const s of registry.styles) card.classList.remove('slab-'+s.id);
-    card.classList.add('slab', 'slab-'+style.id);
+    if(!card||!style||!engine())return;
+    for(const s of engine().styles)card.classList.remove('slab-'+s.id);
+    card.classList.add('slab','slab-'+style.id);
     card.dataset.slab=style.id;
     card.style.setProperty('--slab-depth',style.depth+'px');
     card.style.setProperty('--slab-accent',style.accent);
@@ -23,128 +23,103 @@
     const last=card.querySelector('.slab-foot span:last-child');
     if(last)last.textContent=style.number+' — 08';
   }
-  function clear() {
-    const a=active;
-    if(!a)return;
+  function clean() {
+    const a=active;if(!a)return;
     active=null;
-    if(a.raf) cancelAnimationFrame(a.raf);
-    if(a.overlay) a.overlay.remove();
-    if(a.art) a.art.classList.remove('slab-ripping');
-    if(a.art) a.art.style.removeProperty('--rip');
-    if(a.card && a.card.isConnected) a.card.style.removeProperty('visibility');
+    if(a.raf)cancelAnimationFrame(a.raf);
+    if(a.overlay)a.overlay.remove();
+    if(a.art){a.art.classList.remove('slab-ripping');a.art.style.removeProperty('--rip');}
   }
-  function begin(track) {
-    if(active) clear();
+  function begin(song) {
+    clean();
     const art=document.querySelector('#player .np-art');
-    const card=art && art.querySelector(':scope > .np-card');
-    if(!art||!card||!track||!window.OrbitSlabs)return false;
-    active={trackId:window.OrbitSlabs.key(track),art,card,
-      from:window.OrbitSlabs.byId.get(card.dataset.slab)||window.OrbitSlabs.forTrack(track),
-      to:window.OrbitSlabs.next(track),progress:0,committed:false,prepared:false,
-      overlay:null,shell:null,seam:null,direction:{x:1,y:0},raf:0};
+    const card=art&&art.querySelector(':scope > .np-card');
+    if(!art||!card||!song||!engine())return false;
+    const id=engine().key(song);
+    active={trackId:id,art,card,
+      from:engine().byId.get(card.dataset.slab)||engine().forTrack(song),
+      to:engine().next(song),progress:0,overlay:null,raf:0,prepared:false,committed:false};
     return true;
   }
   function prepare() {
-    const a=active;if(!a||a.prepared||!a.card.isConnected)return;
+    const a=active;
+    if(!a||a.prepared||!a.card.isConnected)return false;
     a.prepared=true;
     const overlay=document.createElement('div');
     overlay.className='slab-rip-overlay';
     overlay.setAttribute('aria-hidden','true');
-    // One aligned copy of the old shell keeps the artwork intact while the next slab is revealed.
-    const shell=document.createElement('div');
-    shell.className='slab-rip-shell';
-    const replica=a.card.cloneNode(true);
-    replica.removeAttribute('id');
-    replica.classList.add('slab-rip-replica');
-    replica.style.transform='none';
-    replica.style.transition='none';
-    shell.append(replica);
-    overlay.append(shell);
-    const seam=document.createElement('div');seam.className='slab-rip-seam';
-    overlay.append(seam);
+    for(const side of ['left','right']){
+      const fragment=document.createElement('div');
+      fragment.className='slab-rip-fragment slab-rip-'+side;
+      // The whole slab must be copied inside each clipped fragment so the
+      // cover, metal rim, corner screws and sidewalls stay registered.
+      const copy=a.card.cloneNode(true);
+      copy.classList.add('slab-rip-replica');
+      copy.removeAttribute('id');
+      copy.style.transform='none';
+      copy.style.transition='none';
+      copy.style.animation='none';
+      fragment.append(copy);
+      overlay.append(fragment);
+    }
+    const spark=document.createElement('i');
+    spark.className='slab-rip-spark';
+    overlay.append(spark);
     a.art.append(overlay);
-    a.overlay=overlay;a.shell=shell;a.seam=seam;
+    a.overlay=overlay;
     a.art.classList.add('slab-ripping');
+    // New material already exists physically UNDER the two pieces.
     applyStyle(a.card,a.to);
     paint(a,0);
-  }
-  // Clip the old shell by a moving half-plane. Its edge stays perpendicular to the finger movement.
-  function paint(a,progress) {
-    if(!a.shell)return;
-    const w=a.card.offsetWidth,h=a.card.offsetHeight,p=clamp(progress,0,1);
-    const d=a.direction, corners=[[0,0],[w,0],[w,h],[0,h]];
-    const dot=v=>v[0]*d.x+v[1]*d.y;
-    const scores=corners.map(dot), edge=Math.max(...scores)-p*(Math.max(...scores)-Math.min(...scores));
-    if(p>=1){a.shell.style.clipPath='inset(0 100% 0 0)';a.seam.style.opacity='0';return;}
-    const clipped=[];let previous=corners[3];
-    for(const point of corners){
-      const before=dot(previous)-edge,after=dot(point)-edge;
-      if((before<=0)!==(after<=0)){
-        const t=before/(before-after);
-        clipped.push([previous[0]+(point[0]-previous[0])*t,previous[1]+(point[1]-previous[1])*t]);
-      }
-      if(after<=0)clipped.push(point);
-      previous=point;
-    }
-    a.shell.style.clipPath='polygon('+clipped.map(v=>v[0].toFixed(2)+'px '+v[1].toFixed(2)+'px').join(',')+')';
-    const ends=clipped.filter(v=>Math.abs(dot(v)-edge)<.5);
-    if(ends.length<2||p<.005){a.seam.style.opacity='0';return;}
-    const first=ends[0],last=ends[ends.length-1],dx=last[0]-first[0],dy=last[1]-first[1];
-    a.seam.style.left=(first[0]-9)+'px';a.seam.style.top=first[1]+'px';
-    a.seam.style.height=Math.hypot(dx,dy)+'px';
-    a.seam.style.transform='rotate('+(Math.atan2(dy,dx)*180/Math.PI-90)+'deg)';
-    a.seam.style.opacity=String(Math.min(1,p*5));
-  }
-  function progress(scale,direction) {
-    const a=active;if(!a)return false;
-    if(window.OrbitSlabs.key(currentTrack())!==a.trackId){clear();return false;}
-    if(!a.prepared && scale<=1.06)return false;
-    prepare();
-    const p=clamp((scale-1.06)/.5,0,1);
-    if(direction&&Math.hypot(direction.x,direction.y)>.01){
-      const n=Math.hypot(direction.x,direction.y);
-      a.direction={x:direction.x/n,y:direction.y/n};
-    }
-    a.progress=p;
-    paint(a,p);
-    if(a.overlay)a.overlay.style.opacity='1';
     return true;
   }
-  function animate(target, done, duration=350) {
+  function paint(a,p) {
+    if(!a||!a.overlay)return;
+    a.progress=clamp(p,0,1.35);
+    a.art.style.setProperty('--rip',a.progress.toFixed(4));
+  }
+  function progress(spreadPx) {
+    const a=active;
+    if(!a)return false;
+    if(!track()||engine().key(track())!==a.trackId){clean();return false;}
+    const px=Number(spreadPx)||0;
+    if(!a.prepared&&px<=9)return false;
+    if(!prepare())return false;
+    paint(a,clamp((px-9)/52,0,1));
+    return true;
+  }
+  function animate(to,ms,done) {
     const a=active;if(!a)return;
-    if(reduced()) {a.progress=target;paint(a,target);done();return;}
-    const from=a.progress, start=performance.now();
-    const frame=now=>{
-      if(active!==a)return;
-      const t=clamp((now-start)/duration,0,1),ease=1-Math.pow(1-t,3);
-      a.progress=from+(target-from)*ease;
-      paint(a,a.progress);
-      if(t<1)a.raf=requestAnimationFrame(frame);else done();
-    };
+    if(a.raf)cancelAnimationFrame(a.raf);
+    if(reduced()){paint(a,to);done();return;}
+    const from=a.progress,start=performance.now();
+    function frame(now){
+      if(a!==active)return;
+      const t=clamp((now-start)/ms,0,1),ease=1-(1-t)**3;
+      paint(a,from+(to-from)*ease);
+      if(t<1)a.raf=requestAnimationFrame(frame);
+      else{a.raf=0;done();}
+    }
     a.raf=requestAnimationFrame(frame);
   }
   function finish() {
     const a=active;
-    if(!a||!a.prepared){clear();return false;}
-    const track=currentTrack();
-    if(!track||window.OrbitSlabs.key(track)!==a.trackId){clear();return false;}
+    if(!a||!a.prepared||!track()||engine().key(track())!==a.trackId){clean();return false;}
     if(a.progress<.34){cancel();return false;}
     a.committed=true;
-    window.OrbitSlabs.setOverride(track,a.to.id);
-    // This does not seek, restart, rebuild the stage, or touch AVPlayer.
-    animate(1.35,()=>{
+    engine().setOverride(track(),a.to.id);
+    animate(1.3,330,()=>{
       if(active!==a)return;
-      clear();
+      clean();
       const card=document.querySelector('#player .np-art > .np-card');
-      if(card) {card.classList.remove('slab-entering');void card.offsetWidth;card.classList.add('slab-entering');
-        setTimeout(()=>card.classList.remove('slab-entering'),550);}
-    },370);
+      if(card){card.classList.add('slab-entering');setTimeout(()=>card.classList.remove('slab-entering'),500);}
+    });
     return true;
   }
-  function cancel(){
+  function cancel() {
     const a=active;if(!a)return;
-    if(!a.prepared){clear();return;}
-    animate(0,()=>{if(active===a){applyStyle(a.card,a.from);clear();}},180);
+    if(!a.prepared){clean();return;}
+    animate(0,180,()=>{if(active===a){applyStyle(a.card,a.from);clean();}});
   }
-  window.OrbitSlabRip=Object.freeze({begin,progress,finish,cancel,clear,applyStyle});
+  window.OrbitSlabRip=Object.freeze({begin,progress,finish,cancel,clear:clean,applyStyle});
 })();
