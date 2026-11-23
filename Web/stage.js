@@ -192,18 +192,34 @@
   // "Show cover" (cover hidden) fades after 2 s. A tap brings the controls back first; with the controls up, a tap brings
   // "Show cover" back. Paused: everything stays.
   let quietTimer = 0, pillTimer = 0;
+  const moving = '.np-stage, .np-info, .np-seek, .np-times, .np-ctl';
+  function setQuiet(on) {
+    if (player.classList.contains('quiet') === on) return;
+    const parts = [...player.querySelectorAll(moving)];
+    const before = parts.map(el => el.getBoundingClientRect());
+    parts.forEach(el => el.getAnimations().forEach(a => a.cancel()));
+    player.classList.toggle('quiet', on);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    parts.forEach((el, i) => {
+      const after = el.getBoundingClientRect(), dx = before[i].left - after.left, dy = before[i].top - after.top;
+      if (Math.abs(dx) + Math.abs(dy) < 1) return;
+      el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
+        { duration: 580, easing: 'cubic-bezier(.22, .8, .2, 1)' });
+    });
+  }
   function idle() {
     clearTimeout(quietTimer); clearTimeout(pillTimer);
-    if (!P.playing) { player.classList.remove('quiet', 'pill-off'); return; }
-    quietTimer = setTimeout(() => { if (P.playing) player.classList.add('quiet'); }, 4000);
+    if (!P.playing || npView !== 'art' || !player.classList.contains('open')) { setQuiet(false); player.classList.remove('pill-off'); return; }
+    quietTimer = setTimeout(() => { if (P.playing && npView === 'art' && player.classList.contains('open')) setQuiet(true); }, 4000);
     pillTimer = setTimeout(() => player.classList.add('pill-off'), 2000);
   }
   player.addEventListener('pointerdown', () => {
-    if (player.classList.contains('quiet')) { player.classList.remove('quiet'); idle(); player.classList.add('pill-off'); return; }
+    if (player.classList.contains('quiet')) { setQuiet(false); idle(); player.classList.add('pill-off'); return; }
     player.classList.remove('pill-off'); idle();
   }, { capture: true, passive: true });
   let wasOn = null;
   setInterval(() => { if (P.playing !== wasOn) { wasOn = P.playing; idle(); } }, 500);
+  window.stageIdle = idle;
 
   // app.js calls these: stageSync on every player update, stageMeta when the song changes.
   window.stageSync = () => { if (ensure()) { popLyrics(); start(); } };

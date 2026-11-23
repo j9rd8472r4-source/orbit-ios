@@ -1091,8 +1091,8 @@ const popLyricsOn = () => { try { return localStorage.getItem('popLyrics') !== '
 const setPopLyrics = on => { try { localStorage.setItem('popLyrics', on ? 'on' : 'off'); } catch { /* private mode */ } };
 let npView = 'art', seeking = false, lyricsLines = [], lyricsLine = -2;
 const lyricsCache = new Map();   // track id -> lyrics (or null when there are none)
-function openPlayer() { if (!current()) return; $('#player').classList.add('open'); drawPlayer(true); }
-function closePlayer() { $('#player').classList.remove('open'); }
+function openPlayer() { if (!current()) return; $('#player').classList.add('open'); drawPlayer(true); if (window.stageIdle) window.stageIdle(); }
+function closePlayer() { $('#player').classList.remove('open'); if (window.stageIdle) window.stageIdle(); }
 function drawPlayer(force) {
   const el = $('#player'), t = current();
   if (!el.classList.contains('open') && !force) return;
@@ -1110,8 +1110,9 @@ function drawPlayer(force) {
     const seek = $('.np-seek', el);
     seek.oninput = () => { seeking = true; $('.np-pos', el).textContent = clock(seek.value / 1000 * P.duration); };
     seek.onchange = () => { seeking = false; send('seek', { seconds: seek.value / 1000 * P.duration }); };
-    el.addEventListener('click', e => { const v = e.target.closest('[data-view]'); if (v) { npView = npView === v.dataset.view ? 'art' : v.dataset.view; el.dataset.track = ''; drawPlayer(); } });
+    el.addEventListener('click', e => { const v = e.target.closest('[data-view]'); if (v) { npView = npView === v.dataset.view ? 'art' : v.dataset.view; el.dataset.track = ''; drawPlayer(); if (window.stageIdle) window.stageIdle(); } });
   }
+  el.classList.toggle('art-view', npView === 'art');
   const key = `${t.id}|${npView}|${P.queue.length}|${P.index}|${npView === 'queue' ? P.queue.slice(P.index + 1).map(x => x.id).join(',') : ''}`;
   const changed = el.dataset.track !== key;
   if (changed) {

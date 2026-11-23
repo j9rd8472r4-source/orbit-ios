@@ -608,17 +608,26 @@ button.np-a:not(:disabled):active { color: var(--text); }
 .np-art { filter: none; }
 .np-card .np-face { box-shadow: 0 26px 34px -10px rgba(0, 0, 0, .7), 0 0 calc(var(--glow, 0) * 18px) color-mix(in srgb, var(--glowc, var(--accent)) 60%, transparent); }
 
+/* Keep the expanded player as one vertically centred group below its fixed top bar. */
+#player.art-view { --np-card-size: min(calc(100vw - 44px), 330px, calc(100dvh - var(--sat) - var(--sab) - 300px));
+  justify-content: center; gap: 11px; }
+#player.art-view .np-top { position: absolute; top: calc(var(--sat) + 4px); left: 22px; right: 22px; }
+#player.art-view .np-stage { flex: 0 0 var(--np-card-size); height: var(--np-card-size); }
+#player.art-view .np-card { width: var(--np-card-size); }
+#player.art-view .np-times { margin-top: -5px; }
+
 /* Idle: leave the cover and Pulsar in view. The existing song details and essential controls settle at the bottom. */
+#player.art-view.quiet { justify-content: flex-start; }
 #player.quiet .np-stage { justify-content: flex-start; padding-top: 6px; }
 #player.quiet .np-info { position: absolute; left: 22px; right: 22px; bottom: calc(var(--sab) + 130px); z-index: 2;
   align-items: flex-end; opacity: 1; transform: none; }
 #player.quiet .np-info > span { flex: 1; }
 #player.quiet .np-t { font: 800 clamp(26px, 8vw, 38px)/.98 var(--disp); white-space: nowrap; }
 #player.quiet .np-a { margin-top: 5px; font: 700 13px var(--disp); letter-spacing: .12em; text-transform: uppercase; }
-#player.quiet .np-like { display: none; }
+#player.quiet .np-like { width: 0; opacity: 0; pointer-events: none; }
 #player.quiet .np-ctl { position: absolute; left: 22px; right: 22px; bottom: calc(var(--sab) + 12px); z-index: 2;
   justify-content: center; gap: 38px; opacity: 1; transform: none; pointer-events: auto; }
-#player.quiet .np-ctl .np-shuffle, #player.quiet .np-ctl .np-repeat { display: none; }
+#player.quiet .np-ctl .np-shuffle, #player.quiet .np-ctl .np-repeat { width: 0; opacity: 0; pointer-events: none; }
 #player.quiet .np-ctl > button { width: 36px; height: 42px; }
 #player.quiet .np-ctl > button svg { width: 21px; height: 21px; }
 #player.quiet .np-ctl .np-play { width: 58px; height: 42px; }
@@ -628,3 +637,4 @@ button.np-a:not(:disabled):active { color: var(--text); }
 #player.quiet .np-times { position: absolute; left: 22px; right: 22px; bottom: calc(var(--sab) + 58px); z-index: 2;
   margin: 0; font-size: 10px; opacity: .7; }
 #player .np-info, #player .np-seek, #player .np-times, #player .np-ctl { transition: opacity .5s, transform .5s; }
+#player .np-t, #player .np-a, #player .np-ctl button, #player .np-ctl svg, #player .np-like { transition: font-size .5s, width .5s, height .5s, opacity .5s; }
