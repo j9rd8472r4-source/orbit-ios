@@ -224,7 +224,7 @@
   //               changes or 2 hours pass: a refused connection isn't asked again and again (each ask is another refusal).
   //   signalOnly  Signal's player every time; only the refused video opens in YouTube's player.
   //   youtube     YouTube's own player always: Signal never asks for a stream.
-  const PLAYERS = ['signal', 'signalOnly', 'youtube'], REFUSAL_HOLD = 2 * 3600e3;
+  const PLAYERS = ['signal', 'signalOnly', 'youtube'], REFUSAL_HOLD = 30 * 60e3;   // 30 min (2 h until 2.9: a short refusal kept a whole evening in YouTube's player)
   const playerMode = () => (PLAYERS.includes(D.vPlayer) ? D.vPlayer : 'signal');
   const holding = () => playerMode() === 'signal' && !!D.vRefused && Date.now() - D.vRefused.at < REFUSAL_HOLD;
   const useEmbed = () => playerMode() === 'youtube' || holding();
@@ -788,6 +788,7 @@
     vSettings: () => ({ learn: D.vLearn !== false, autoplay: D.vAutoplay !== false, icon: D.vIcon || 'AppIcon', hideShorts: !!D.vHideShorts, player: playerMode() }),
     setVPlayer(mode) { if (PLAYERS.includes(mode)) { D.vPlayer = mode; D.vRefused = null; save(); } return playerMode(); },   // choosing again = try afresh
     vCount(name) { bump(String(name)); return null; },
+    vClearHold() { if (D.vRefused) { D.vRefused = null; save(); } return null; },   // the start check: Signal's player once more
     // a deliberate video's time from the tap to its first picture (video.js): kept as a sum, so the panel shows an average
     vTiming(ms) { if (+ms >= 0 && +ms < 120e3) { bump('started'); bump('startMs', Math.round(+ms)); } return null; },
     // The last 7 days' counts, the network kind, and whether videos are being held in YouTube's player (and until when).

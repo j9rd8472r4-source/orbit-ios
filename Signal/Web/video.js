@@ -339,7 +339,7 @@ let VS = null;
 let nextVideoGeneration = 0;
 let vAutoOn = true;
 call('vSettings').then(s => { vAutoOn = s.autoplay; }).catch(() => {});
-async function playVideo(v, { replace = false, queue = null, fromBack = false, auto = false } = {}) {
+async function playVideo(v, { replace = false, queue = null, fromBack = false, auto = false, retried = false } = {}) {
   if (!v || !v.id) return;
   stopPreview();
   closePanel();
@@ -350,8 +350,8 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
   // inARow: videos started by autoplay since you last chose one (it stops after 3, like YouTube asking if you're still there)
   const playback = VS = { v, generation: ++nextVideoGeneration, related: [], queue: remaining, back, inARow: auto ? (previous?.inARow || 0) + 1 : 0 };
   playback.tapped = performance.now();
-  // no picture within 15 s: counted once, for the Player panel (the video keeps trying)
-  setTimeout(() => { if (VS === playback && !playback.started && !playback.embed) call('vCount', 'slowStart').catch(() => {}); }, 15e3);
+  playback.retried = retried;
+  setTimeout(() => stuck(playback), 12e3);   // the start check (below)
   if (!replace || !onWatch) {
     // one watch page at a time, like YouTube: an older one in the stack goes, so minimising lands where you came from
     const s = stacks[tab];
@@ -375,6 +375,21 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
   } catch (e) {
     if (VS === playback) showProblem(e.message, PROBLEM_ACTION[e.kind] || 'youtube', v.id);
   }
+}
+// The start check, 12 s after a tap with nothing playing (a black box and no message, 2.8 and before):
+// - Signal's player: its stream address is dropped and the video starts once more with a fresh one (an address from
+//   another network, or an expired one, plays black instead of failing)
+// - YouTube's player after a refusal: Signal's player gets one more try (the refusal may be over by now)
+// Once per tap, never in a loop; after that, or in the YouTube's player you chose, it says so with a way out.
+function stuck(playback) {
+  if (VS !== playback || playback.started || (playback.embed && (playback.embed.said || playback.embed.blocked))) return;
+  call('vCount', 'slowStart').catch(() => {});
+  const v = playback.v, again = () => { if (VS === playback) playVideo(v, { replace: true, queue: playback.queue, retried: true }); };
+  if (!playback.retried) {
+    if (!playback.embed) return call('forgetStream', v.id).catch(() => {}).then(again);
+    if (playback.embed.why !== 'chosen') return call('vClearHold').catch(() => {}).then(again);
+  }
+  showProblem("This video isn't starting.", playback.embed ? 'youtube' : 'retry', v.id);
 }
 // YouTube's own embedded player (WebShell.swift videoEmbed) in the watch page's video box: when you chose it (You > Player),
 // or YouTube refused Signal's player on this network. Nothing is said until it really plays (its IFrame API reports back
@@ -413,9 +428,11 @@ function embedEvent(e) {
     else if (p.embed.why === 'held') toast("In YouTube's player for now: YouTube refused Signal's player on this network", 'Open on YouTube', () => openOnYouTube(p.v.id));
   }
   if (e.state === 'ended' && vAutoOn) playNextVideo(true);   // the same autoplay rules as Signal's player (taste.js guard)
-  if (e.state === 'blocked') toast('Tap the video to start it');
+  if (e.state === 'blocked') { p.embed.blocked = true; toast('Tap the video to start it'); }
   if (e.state === 'error') {
     call('vCount', 'youtubeFailed').catch(() => {});
+    // YouTube's player failed after a refusal: Signal's player gets one more try first (once per tap)
+    if (p.embed.why !== 'chosen' && !p.retried && e.code !== 100 && e.code !== 101 && e.code !== 150) { p.retried = true; return call('vClearHold').catch(() => {}).then(() => { if (VS === p) playVideo(p.v, { replace: true, queue: p.queue, retried: true }); }); }
     toast(EMBED_ERRORS[e.code] || "YouTube's player couldn't play this video.", 'Open on YouTube', () => openOnYouTube(p.v.id));
   }
 }
@@ -1212,7 +1229,7 @@ const installedVersion = () => {
 };
 const PLAYER_NAMES = { signal: 'Signal', signalOnly: 'Signal only', youtube: "YouTube's player" };
 const PLAYER_ABOUT = {
-  signal: "Signal's player, with picture in picture, background audio and scrub previews. If YouTube refuses it, videos open in YouTube's player on that network for 2 hours, so YouTube isn't asked again and again.",
+  signal: "Signal's player, with picture in picture, background audio and scrub previews. If YouTube refuses it, videos open in YouTube's player on that network for 30 minutes, so YouTube isn't asked again and again.",
   signalOnly: "Signal's player every time. Only a video YouTube refuses opens in YouTube's player.",
   youtube: "YouTube's own player: never refused by YouTube's bot check. Its controls and ads; no picture in picture, background audio or scrub previews. Shorts open on a watch page.",
 };

@@ -332,6 +332,14 @@ extension Bridge: WKNavigationDelegate {
         }
     }
 
+    // YouTube's player page couldn't load (no network, a blocked request): the page hears it as an error, not a black box.
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if webView === embed { embedSaid(["state": "error", "code": -1]) }
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if webView === embed { embedSaid(["state": "error", "code": -1]) }
+    }
+
     // iOS stopped the page's process (usually memory). YouTube's player: just close it. The app's page: load it again in
     // place, with the library as it is on disk now (the copy put in at launch is old: reloading with it would bring back
     // old data and then save over the newer file).
