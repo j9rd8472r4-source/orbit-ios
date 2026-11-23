@@ -46,8 +46,21 @@
   function recognizer(el, r) {
     let g = null;
     el.addEventListener('touchstart', e => {
+      // A second finger fires touchstart BEFORE touchmove. The previous
+      // recognizer used to drop g immediately, stranding a dragged player.
+      if (e.touches.length !== 1) {
+        if (g && g.on) {
+          if (g.ctx.mode === 'close') settlePlayer(true, 0);
+          else if (g.ctx.mode === 'spin') spin.grab();
+          else if (g.ctx.stage) {
+            g.ctx.stage.style.transition = '';
+            g.ctx.stage.style.transform = '';
+            g.ctx.stage.style.opacity = '';
+          }
+        }
+        g = null; owner = null; return;
+      }
       g = null;
-      if (e.touches.length !== 1) return;
       const p = e.touches[0], ctx = r.begin(e, p.clientX, p.clientY);
       if (ctx) g = { ctx, x: p.clientX, y: p.clientY, dx: 0, dy: 0, on: false, s: [[e.timeStamp, p.clientX, p.clientY]] };
     }, { passive: true });
