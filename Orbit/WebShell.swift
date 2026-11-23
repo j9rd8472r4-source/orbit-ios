@@ -19,6 +19,14 @@ struct WebShell: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.userContentController.add(context.coordinator, name: "orbit")
+        #if !SIGNAL && !VIDEOS
+        // The page's touch events are not reliable for two fingers in
+        // WKWebView when scrolling and zoom are disabled. Use UIKit to detect
+        // a real native pinch and forward its scale to the slab controller.
+        config.userContentController.addUserScript(WKUserScript(
+            source: "window.orbitHasNativePinch = true;",
+            injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        #endif
         config.userContentController.addUserScript(WKUserScript(source: "window.orbitSaved = \(Library.load());", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // The installed version and build (You > Settings shows them, so you can tell whether the phone is up to date)
         let info = Bundle.main.infoDictionary ?? [:]
@@ -28,9 +36,21 @@ struct WebShell: UIViewRepresentable {
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []   // Home's muted previews start by themselves, like YouTube's
         let web = PageView(frame: .zero, configuration: config)
+        #if !SIGNAL && !VIDEOS
+        // Make the actual WebKit backing surface opaque ink. A transparent
+        // WKWebView can expose white native compositor tiles during animated
+        // canvas/FLIP transitions despite the HTML background being black.
+        let ink = UIColor(red: 7.0 / 255.0, green: 7.0 / 255.0, blue: 7.0 / 255.0, alpha: 1)
+        web.isOpaque = true
+        web.backgroundColor = ink
+        web.scrollView.backgroundColor = ink
+        web.layer.backgroundColor = ink.cgColor
+        web.scrollView.layer.backgroundColor = ink.cgColor
+        #else
         web.isOpaque = false
         web.backgroundColor = UIColor(Color.appBg)
         web.scrollView.backgroundColor = UIColor(Color.appBg)
+        #endif
         web.scrollView.contentInsetAdjustmentBehavior = .never   // the page handles the notch and home bar itself
         web.scrollView.bounces = false
         // The page never moves as a whole (each screen scrolls inside itself), so the web view's own scrolling is off from
@@ -39,6 +59,14 @@ struct WebShell: UIViewRepresentable {
         // No pinch-zoom anywhere (the page, the mini player, picture in picture, the feed previews): the web view ignores
         // the page's own "no zoom" setting, so its pinch recognizer is switched off.
         web.scrollView.pinchGestureRecognizer?.isEnabled = false
+        #if !SIGNAL && !VIDEOS
+        let slabPinch = UIPinchGestureRecognizer(target: context.coordinator,
+                                                 action: #selector(Bridge.handleSlabPinch(_:)))
+        slabPinch.cancelsTouchesInView = false
+        slabPinch.delaysTouchesBegan = false
+        slabPinch.delegate = context.coordinator
+        web.addGestureRecognizer(slabPinch)
+        #endif
         web.allowsLinkPreview = false   // no long-press previews or menus (the page also blocks them on pictures)
         web.scrollView.alwaysBounceHorizontal = false
         web.scrollView.showsHorizontalScrollIndicator = false
@@ -92,6 +120,24 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     let scheme = AppScheme()
     private let player: Player
     func analyzeCachedVibe() { player.analyzeCurrentIfCached() }
+    // UIKit pinch recognizer works even when WKWebView's page zoom recognizer
+    // is intentionally disabled. JS guards whether the gesture began on art.
+    @objc func handleSlabPinch(_ recognizer: UIPinchGestureRecognizer) {
+        guard let web else { return }
+        let phase: String
+        switch recognizer.state {
+        case .began: phase = "begin"
+        case .changed: phase = "move"
+        case .ended: phase = "end"
+        case .cancelled, .failed: phase = "cancel"
+        default: return
+        }
+        let point = recognizer.location(in: web)
+        // All numeric values originate in UIKit, not from a web string.
+        let scale = recognizer.scale.isFinite ? min(4.0, max(0.1, recognizer.scale)) : 1.0
+        let js = "window.orbitNativePinch && window.orbitNativePinch('\(phase)',\(scale),\(point.x),\(point.y))"
+        web.evaluateJavaScript(js, completionHandler: nil)
+    }
     private lazy var video = VideoPlayer(music: player)
     private var watch: AnyCancellable?
     private var sentQueue = "\u{0}"
@@ -582,3 +628,14 @@ extension Bridge: UIImagePickerControllerDelegate, UINavigationControllerDelegat
         return top
     }
 }
+
+#if !SIGNAL && !VIDEOS
+extension Bridge: UIGestureRecognizerDelegate {
+    // Our pinch observes rather than cancels web touches, preserving the
+    // one-finger flip, drag, audio controls and other app gestures.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        true
+    }
+}
+#endif
