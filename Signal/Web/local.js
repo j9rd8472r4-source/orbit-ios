@@ -226,7 +226,9 @@
   //   youtube     YouTube's own player always: Signal never asks for a stream.
   const PLAYERS = ['signal', 'signalOnly', 'youtube'], REFUSAL_HOLD = 30 * 60e3;   // 30 min (2 h until 2.9: a short refusal kept a whole evening in YouTube's player)
   const playerMode = () => (PLAYERS.includes(D.vPlayer) ? D.vPlayer : 'signal');
-  const holding = () => playerMode() === 'signal' && !!D.vRefused && Date.now() - D.vRefused.at < REFUSAL_HOLD;
+  // YouTube's player didn't start on this phone (it stayed black): for a day, no video is sent to it by itself
+  const embedBroken = () => !!D.vEmbedFail && Date.now() - D.vEmbedFail < 24 * 3600e3;
+  const holding = () => playerMode() === 'signal' && !!D.vRefused && Date.now() - D.vRefused.at < REFUSAL_HOLD && !embedBroken();
   const useEmbed = () => playerMode() === 'youtube' || holding();
   // The network kind from the app (WebShell.swift: wifi | cell | other). A different kind = a different connection, so
   // a remembered refusal no longer applies.
@@ -709,6 +711,7 @@
         if (e.kind === 'refused') why = 'refused';
         else { bump(e.kind); throw e; }   // an age gate, unavailable or a failed connection: the page says what to do
       }
+      if (why === 'refused' && embedBroken()) throw problem(BLOCKED, 'refused');   // said plainly, with Open on YouTube
       const old = watchedOf(v.id);
       const w = { v: { ...(old ? old.v : {}), ...v }, at: Date.now(), pos: old ? old.pos : 0, dur: (s && s.duration) || (old && old.dur) || v.duration || 0 };
       D.watched = [w, ...D.watched.filter(x => x.v.id !== v.id)].slice(0, 500);
@@ -787,8 +790,9 @@
     }),
     vSettings: () => ({ learn: D.vLearn !== false, autoplay: D.vAutoplay !== false, icon: D.vIcon || 'AppIcon', hideShorts: !!D.vHideShorts, player: playerMode() }),
     setVPlayer(mode) { if (PLAYERS.includes(mode)) { D.vPlayer = mode; D.vRefused = null; save(); } return playerMode(); },   // choosing again = try afresh
-    vCount(name) { bump(String(name)); return null; },
-    vClearHold() { if (D.vRefused) { D.vRefused = null; save(); } return null; },   // the start check: Signal's player once more
+    vCount(name) { if (name === 'youtube' && D.vEmbedFail) D.vEmbedFail = null; bump(String(name)); return null; },   // it played: it works again
+    vClearHold() { if (D.vRefused) { D.vRefused = null; save(); } return null; },
+    vEmbedFailed() { D.vEmbedFail = Date.now(); save(); return null; },   // the start check: Signal's player once more
     // a deliberate video's time from the tap to its first picture (video.js): kept as a sum, so the panel shows an average
     vTiming(ms) { if (+ms >= 0 && +ms < 120e3) { bump('started'); bump('startMs', Math.round(+ms)); } return null; },
     // The last 7 days' counts, the network kind, and whether videos are being held in YouTube's player (and until when).

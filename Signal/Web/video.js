@@ -384,12 +384,14 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
 function stuck(playback) {
   if (VS !== playback || playback.started || (playback.embed && (playback.embed.said || playback.embed.blocked))) return;
   call('vCount', 'slowStart').catch(() => {});
+  if (playback.embed) call('vEmbedFailed').catch(() => {});   // YouTube's player stayed black: not used by itself for a day
   const v = playback.v, again = () => { if (VS === playback) playVideo(v, { replace: true, queue: playback.queue, retried: true }); };
   if (!playback.retried) {
     if (!playback.embed) return call('forgetStream', v.id).catch(() => {}).then(again);
     if (playback.embed.why !== 'chosen') return call('vClearHold').catch(() => {}).then(again);
   }
   showProblem("This video isn't starting.", playback.embed ? 'youtube' : 'retry', v.id);
+  send('videoClose');   // no black box left covering the page
 }
 // YouTube's own embedded player (WebShell.swift videoEmbed) in the watch page's video box: when you chose it (You > Player),
 // or YouTube refused Signal's player on this network. Nothing is said until it really plays (its IFrame API reports back
@@ -398,7 +400,7 @@ const openOnYouTube = id => { call('vCount', 'opened').catch(() => {}); send('op
 // A video that won't play, with the one thing to do about it: Try again (a fresh request: the address may have expired or
 // belong to another network) or Open on YouTube (an age gate, or YouTube says it isn't available). Bot-check refusals never
 // get here: they go to YouTube's player (openEmbed).
-const PROBLEM_ACTION = { age: 'youtube', unavailable: 'youtube', network: 'retry' };
+const PROBLEM_ACTION = { age: 'youtube', unavailable: 'youtube', network: 'retry', refused: 'youtube' };
 function showProblem(message, action, id) {
   const v = VS && id && VS.v.id === id ? VS.v : null;
   if (action === 'retry' && v) { const queue = VS.queue; return toast(message, 'Try again', () => playVideo(v, { replace: true, queue })); }
@@ -431,6 +433,7 @@ function embedEvent(e) {
   if (e.state === 'blocked') { p.embed.blocked = true; toast('Tap the video to start it'); }
   if (e.state === 'error') {
     call('vCount', 'youtubeFailed').catch(() => {});
+    if (![100, 101, 150].includes(e.code)) call('vEmbedFailed').catch(() => {});   // the player itself failed, not this video
     // YouTube's player failed after a refusal: Signal's player gets one more try first (once per tap)
     if (p.embed.why !== 'chosen' && !p.retried && e.code !== 100 && e.code !== 101 && e.code !== 150) { p.retried = true; return call('vClearHold').catch(() => {}).then(() => { if (VS === p) playVideo(p.v, { replace: true, queue: p.queue, retried: true }); }); }
     toast(EMBED_ERRORS[e.code] || "YouTube's player couldn't play this video.", 'Open on YouTube', () => openOnYouTube(p.v.id));

@@ -151,7 +151,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
                     let start = self.pendingStart
                     self.pendingStart = 0
                     self.av.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600)) { [weak self] _ in
-                        DispatchQueue.main.async { if let self, self.av.currentItem === item, self.startWhenReady { self.startWhenReady = false; self.av.playImmediately(atRate: self.speed) } }
+                        DispatchQueue.main.async { if let self, self.av.currentItem === item, self.startWhenReady { self.startWhenReady = false; self.av.rate = self.speed } }
                     }
                 } else if item.status == .failed {
                     if self.usedHDFirst, let url = self.currentURL, let info = self.info {
@@ -170,7 +170,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         av.defaultRate = speed
         lastStart = pendingStart
         // resuming part-way: wait for the seek instead of downloading the opening seconds first
-        if pendingStart > 0 { startWhenReady = true } else { startWhenReady = false; av.playImmediately(atRate: speed) }   // now, not after iOS's "enough buffered" wait
+        // A start waits until both the picture and the sound have data (playImmediately started the picture first, and the
+        // sound, a separate track in YouTube's streams, stayed silent for seconds until a seek re-synced it)
+        if pendingStart > 0 { startWhenReady = true } else { startWhenReady = false; av.rate = speed }
         if mode == .hidden { mode = .watch }
         view.showControls(true)
         loadArtwork(info.art, for: info.id)
@@ -302,6 +304,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
 
     private func setFullScreen(_ on: Bool) {
         if isPad { padFull = on; layout(animated: true); return }
+        // the turn moves the player around: iOS could take that for "leaving" and start picture in picture
+        pip?.canStartPictureInPictureAutomaticallyFromInline = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.pip?.canStartPictureInPictureAutomaticallyFromInline = true }
         guard let scene = web?.window?.windowScene, let web else { return }
         if on {
             allowLandscape(true)
@@ -594,6 +599,14 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     }
 
     // MARK: - Picture in picture
+
+    func pictureInPictureControllerDidStartPictureInPicture(_ c: AVPictureInPictureController) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, UIApplication.shared.applicationState == .active, c.isPictureInPictureActive else { return }
+            self.returning = true
+            c.stopPictureInPicture()
+        }
+    }
 
     func pictureInPictureControllerWillStartPictureInPicture(_ c: AVPictureInPictureController) {
         pipOn = true
