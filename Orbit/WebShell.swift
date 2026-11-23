@@ -94,6 +94,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     private lazy var video = VideoPlayer(music: player)
     private var watch: AnyCancellable?
     private var sentQueue = "\u{0}"
+    fileprivate var coverFor: Int?   // the playlist whose cover is being picked (pickCover)
 
     private(set) var embed: WKWebView?   // YouTube's embedded player (videoEmbed)
     private var embedVideo: (id: String, generation: Int?) = ("", nil)
@@ -260,6 +261,8 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "playbackTimings":
             web?.evaluateJavaScript("window.orbitPlaybackTimings && window.orbitPlaybackTimings(\(player.timingsJSON()))", completionHandler: nil)
         case "copyText": if let text = body["text"] as? String { UIPasteboard.general.string = String(text.prefix(200_000)) }
+        // A playlist cover from the photo library, framed in iOS's own square crop (move and scale), like the system apps.
+        case "pickCover": if let id = int("id") { pickCover(id) }
         case "haptic": UIImpactFeedbackGenerator(style: body["style"] as? String == "medium" ? .medium : .light).impactOccurred()
         // "More videos" in full screen (Web/video.js sendMoreVideos): checked here, then shown over the video.
         case "videoMore":
@@ -510,5 +513,48 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         task.didReceive(response)
         task.didReceive(data)
         task.didFinish()
+    }
+}
+
+// Playlist covers: the system photo picker with its square crop ("Choose Photo": move and scale, Cancel / Choose), then
+// a 600 px JPEG square for the page (Web/app.js orbitCoverPicked). Nothing is kept here; the page stores the picture.
+extension Bridge: UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+    func pickCover(_ id: Int) {
+        guard UIImagePickerController.isSourceTypeAvailable(.photoLibrary), let top = Self.topController() else { return }
+        let picker = UIImagePickerController()
+        picker.sourceType = .photoLibrary
+        picker.allowsEditing = true
+        picker.delegate = self
+        coverFor = id
+        top.present(picker, animated: true)
+    }
+
+    func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+        picker.dismiss(animated: true)
+        defer { coverFor = nil }
+        guard let id = coverFor, let image = (info[.editedImage] ?? info[.originalImage]) as? UIImage else { return }
+        // the crop is square already; fill a 600 px square in case it isn't quite
+        let side: CGFloat = 600
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let scale = max(side / max(image.size.width, 1), side / max(image.size.height, 1))
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let square = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+            image.draw(in: CGRect(x: (side - size.width) / 2, y: (side - size.height) / 2, width: size.width, height: size.height))
+        }
+        guard let jpeg = square.jpegData(compressionQuality: 0.85) else { return }
+        web?.evaluateJavaScript("window.orbitCoverPicked && window.orbitCoverPicked({ id: \(id), data: 'data:image/jpeg;base64,\(jpeg.base64EncodedString())' })", completionHandler: nil)
+    }
+
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated: true)
+        coverFor = nil
+    }
+
+    // The screen on top (the web view's controller, or whatever it is presenting).
+    static func topController() -> UIViewController? {
+        var top = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        return top
     }
 }

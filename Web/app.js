@@ -67,6 +67,8 @@ const I = {
   wave: '<path d="M2 12h3l2-7 3 14 3-11 2 8 2-4h5"/>',
   download: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',
   downloaded: '<circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="M12 7.5v8M8.5 12.5l3.5 3.5 3.5-3.5" stroke="var(--bg)" stroke-width="2.2"/>',
+  pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
   camera: '<path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   wifi: '<path d="M3 9a13 13 0 0 1 18 0M6 12.5a8.5 8.5 0 0 1 12 0M9 16a4 4 0 0 1 6 0"/><circle cx="12" cy="19" r="1" fill="currentColor"/>',
 };
@@ -681,11 +683,14 @@ function PlaylistScreen(id) {
       const art = coverOk(p.cover) && !p.cover.startsWith('data:') ? p.cover : (p.arts || [])[0] || (p.tracks.find(t => safeImg(t.art)) || {}).art;
       const redraw = () => load(body, draw);
       const down = offlinePl.includes(p.id), have = p.tracks.filter(t => offlineIds.has(t.id)).length;
+      const secs = p.tracks.reduce((n, t) => n + (+t.duration || 0), 0);   // its length, from the songs that know theirs
+      const dlLabel = down ? (have < p.tracks.length ? `Downloading: ${have} of ${p.tracks.length}` : 'Downloaded: remove the download') : 'Download';
       body.innerHTML = `<div class="hero flat ambient" ${ambient(art)}><button class="icon-btn hero-more" data-pl-menu aria-label="Playlist options">${icon('more')}</button>
           <button class="pl-hero-art" data-pl-cover aria-label="Playlist cover">${plArt(p) || `<span class="pl-empty">${icon('camera')}<small>Add a cover</small></span>`}</button>
-          <span class="kicker">Playlist · ${plural(p.tracks.length, 'song')}</span><h1 class="title left">${esc(p.name)}</h1>
+          <span class="kicker">Playlist · ${plural(p.tracks.length, 'song')}${secs ? ` · ${duration(secs * 1000)}` : ''}</span>
+          <button class="pl-name" data-pl-rename aria-label="Rename ${esc(p.name)}"><h1 class="title left">${esc(p.name)}</h1>${icon('pencil')}</button>
           ${p.tracks.length ? `<div class="actions">${playButtons(p.tracks).replace(/^<div class="actions">|<\/div>$/g, '')}
-            <button class="btn dl-btn ${down ? 'on' : ''}" data-pl-dl aria-pressed="${down}">${icon(down ? 'downloaded' : 'download')}<span>${down ? (have < p.tracks.length ? `${have}/${p.tracks.length}` : 'Downloaded') : 'Download'}</span></button></div>` : ''}</div>
+            <button class="btn dl-btn ${down ? 'on' : ''}" data-pl-dl aria-pressed="${down}" aria-label="${dlLabel}">${icon(down ? 'downloaded' : 'download')}${down && have < p.tracks.length ? `<small>${have}/${p.tracks.length}</small>` : ''}</button></div>` : ''}</div>
         ${p.tracks.length ? `<button class="add-row" data-pl-add>${icon('plus')}<span>Add songs</span></button>
           ${tlist(p.tracks, { playlistId: id, refresh: () => load(body, draw), redraw: () => draw().catch(e => toast(e.message)) }, { grip: true })}`
           : `<div class="pl-start"><b>Let's start building your playlist</b><button class="btn primary" data-pl-add>Add to this playlist</button></div>`}`;
@@ -693,12 +698,9 @@ function PlaylistScreen(id) {
       $('[data-pl-cover]', body).onclick = () => playlistCoverMenu(p, redraw);
       body.querySelectorAll('[data-pl-add]').forEach(b => { b.onclick = () => push(AddSongsScreen(id, redraw)); });
       const dl = $('[data-pl-dl]', body); if (dl) dl.onclick = () => setPlaylistDownload(id, !down).then(redraw);
-      $('[data-pl-menu]', body).onclick = () => sheet(`<div class="sheet-title">${esc(p.name)}</div>`, [['Add songs', 'add'], ['Rename', 'rename'], ['Change cover…', 'cover'], ...(p.cover ? [['Use automatic cover', 'auto']] : []), downloadItem(p.id), ['Delete playlist', 'delete', 'danger']], async act => {
-        if (act === 'add') push(AddSongsScreen(id, redraw));
-        if (act === 'cover') playlistCoverMenu(p, redraw);
-        if (act === 'auto') setPlaylistCover(p.id, null, redraw);
-        if (act === 'download' || act === 'undownload') setPlaylistDownload(id, act === 'download').then(redraw);
-        if (act === 'rename' && await renamePlaylist(id, p.name)) redraw();
+      $('[data-pl-rename]', body).onclick = async () => { if (await renamePlaylist(id, p.name)) redraw(); };
+      // ⋯: only what has no button of its own (adding songs, renaming, the cover and downloading are on the page)
+      $('[data-pl-menu]', body).onclick = () => sheet(`<div class="sheet-title">${esc(p.name)}</div>`, [['Delete playlist', 'delete', 'danger']], async act => {
         if (act === 'delete' && await deletePlaylist(id)) back();
       });
     };
@@ -716,7 +718,7 @@ function newPlaylist(tracks = []) {
     sheetSeq++;
     const n = playlists.length + 1;
     el.innerHTML = `<form class="namer"><b>Give your playlist a name</b><input value="My playlist #${n}" maxlength="100" autocapitalize="sentences" enterkeyhint="done">
-      <div><button type="button" class="btn" data-no>Cancel</button><button class="btn primary">Create</button></div></form>`;
+      <div><button class="btn primary">Create</button></div><button type="button" class="icon-btn namer-close" data-no aria-label="Close">${icon('close')}</button></form>`;
     el.hidden = false; el.classList.add('open', 'full');
     const input = $('input', el);
     setTimeout(() => { input.focus(); input.select(); }, 60);
@@ -817,8 +819,12 @@ function playlistCoverMenu(p, done) {
 function setPlaylistCover(id, cover, done) {
   call('setPlaylistCover', id, cover).then(() => { toast(cover ? 'Cover updated' : 'Automatic cover'); refreshLibrary(); done(); if (libraryRedraw) libraryRedraw(); }).catch(e => toast(e.message));
 }
-// The photo picker (iOS hands the page the picture), then the cropper. Runs inside the tap, as iOS requires.
+// The photo: in the app, iOS's own picker with its square crop (WebShell.swift pickCover; the picture comes back through
+// orbitCoverPicked). In the laptop preview, a file and the page's cropper. Runs inside the tap, as iOS requires.
+let coverDone = null;
+window.orbitCoverPicked = r => { if (r && Number.isInteger(r.id) && coverOk(r.data)) setPlaylistCover(r.id, r.data, coverDone || (() => {})); };
 function pickCoverPhoto(id, done) {
+  if (NATIVE) { coverDone = done; send('pickCover', { id }); return; }
   const input = document.createElement('input');
   input.type = 'file'; input.accept = 'image/*'; input.hidden = true;
   document.body.append(input);
@@ -834,11 +840,11 @@ function pickCoverPhoto(id, done) {
   input.click();
 }
 // The cropper: the photo under a square frame. One finger moves it, two fingers (or the slider) zoom; it always covers
-// the frame. done(jpegDataUrl) on Use, done(null) on Cancel.
+// the frame. done(jpegDataUrl) on Use, done(null) on ×. (Laptop preview only: the app uses iOS's own crop.)
 function cropCover(im, done) {
   const el = $('#sheet');
   sheetSeq++;
-  el.innerHTML = `<div class="cropper"><div class="crop-top"><button class="btn" data-no>Cancel</button><b>Move and scale</b><button class="btn primary" data-use>Use</button></div>
+  el.innerHTML = `<div class="cropper"><div class="crop-top"><button type="button" class="icon-btn" data-no aria-label="Close">${icon('close')}</button><b>Move and scale</b><button class="btn primary" data-use>Use</button></div>
     <div class="crop-frame"><img alt=""></div><input class="crop-zoom" type="range" min="100" max="400" value="100" aria-label="Zoom"></div>`;
   el.hidden = false; el.classList.add('open', 'full');
   const frame = $('.crop-frame', el), pic = $('img', frame), zoom = $('.crop-zoom', el);
@@ -971,12 +977,12 @@ function songMenu(ref) {
   });
 }
 
-// An iOS-style action sheet: a list of [label, key, style] and Cancel.
-// onPick gets the chosen key, or '' for Cancel / a tap outside.
+// An action sheet: a list of [label, key, style]. No Cancel row: a tap outside closes it.
+// onPick gets the chosen key, or '' for a tap outside.
 let sheetSeq = 0;
 function sheet(headHtml, items, onPick, cls = '') {
   const el = $('#sheet'), mine = ++sheetSeq;
-  el.innerHTML = `<div class="sheet-card ${cls}">${headHtml}${items.map(([label, key, style]) => `<button class="sheet-item ${style || ''}" data-key="${esc(key)}">${esc(label)}</button>`).join('')}<button class="sheet-item cancel" data-key="">Cancel</button></div>`;
+  el.innerHTML = `<div class="sheet-card ${cls}">${headHtml}${items.map(([label, key, style]) => `<button class="sheet-item ${style || ''}" data-key="${esc(key)}">${esc(label)}</button>`).join('')}</div>`;
   el.hidden = false;
   requestAnimationFrame(() => el.classList.add('open'));
   el.onclick = e => {
@@ -992,7 +998,7 @@ function ask(title, value) {
   return new Promise(resolve => {
     const el = $('#sheet');
     sheetSeq++;
-    el.innerHTML = `<form class="dialog"><b>${esc(title)}</b><input value="${esc(value)}" maxlength="100" autocapitalize="sentences"><div><button type="button" class="btn" data-no>Cancel</button><button class="btn primary">Save</button></div></form>`;
+    el.innerHTML = `<form class="dialog"><b>${esc(title)}</b><input value="${esc(value)}" maxlength="100" autocapitalize="sentences"><div><button class="btn primary">Save</button></div></form>`;
     el.hidden = false; el.classList.add('open');
     const input = $('input', el), done = v => { el.classList.remove('open'); el.hidden = true; resolve(v); };
     setTimeout(() => input.focus(), 50);

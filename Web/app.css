@@ -491,3 +491,20 @@ button.np-a:not(:disabled):active { color: var(--text); }
 .st-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); opacity: .25; }
 /* PC link: only a problem that needs you is shown in red (a PC that's off is normal) */
 .pc-note.bad { color: var(--bad); }
+
+/* ---------- Orbit 1.1.1: playlist header, no Cancel rows ---------- */
+/* the name renames on tap: a small pencil after it */
+.pl-name { display: flex; align-items: flex-end; gap: 10px; max-width: 100%; text-align: left; }
+.pl-name h1 { min-width: 0; overflow-wrap: anywhere; }
+.pl-name svg { flex: none; width: 20px; height: 20px; margin-bottom: 10px; color: var(--sub); }
+.pl-name:active svg { color: var(--accent); }
+/* download: a small square button in the Play row */
+.actions .dl-btn { padding: 13px 14px; gap: 5px; }
+.actions .dl-btn svg { width: 18px; height: 18px; }
+.actions .dl-btn small { font: 700 11px var(--mono); letter-spacing: 0; }
+.hero .actions { flex-wrap: nowrap; }
+/* sheets end with their last choice (no Cancel row) */
+#sheet .sheet-card { padding-bottom: calc(var(--sab) + 10px); }
+/* naming a playlist: × in the corner */
+.namer { position: relative; }
+.namer-close { position: absolute; top: calc(var(--sat) + 4px); left: 8px; }
