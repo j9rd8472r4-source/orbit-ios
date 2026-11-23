@@ -1246,7 +1246,7 @@ function lightLyric(position, immediate = false) {
   const needsAlignment = immediate || (changed && (drift > 10));
   if (!needsAlignment && drift < 32) return;
   if (!changed && !immediate && drift < 80) return;
-  const behavior = immediate || Math.abs(i - lyricsScrollPending) > 2 || now - lyricsLastScrollAt < 250 ? 'instant' : 'smooth';
+  const behavior = immediate || Math.abs(i - lyricsScrollPending) > 2 || now - lyricsLastScrollAt < 250 ? 'auto' : 'smooth';
   lyricsScrollPending = i;
   lyricsLastScrollAt = now;
   box.scrollTo({ top: target, behavior });
