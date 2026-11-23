@@ -1320,3 +1320,12 @@ img.pl-art { object-fit: cover; }
 .video-only #tabs button.on svg { fill: currentColor; }
 .video-only #tabs [data-tab="vyou"] svg { background: #8e8e93; color: #fff; }
 .video-only #tabs [data-tab="vyou"].on svg { fill: none; background: #c7c7cc; color: #1c1c1e; }
+/* Signal 2.8: YouTube's shapes. The top row of Home is plain text with a thin underline under the chosen one (not pills);
+   the buttons under a video are soft rounded rectangles; Subscribe is a rounded rectangle too. Chips elsewhere stay pills. */
+.video-only .vtopics { gap: 22px; padding: 2px 16px 0; }
+.video-only .vtopics button { padding: 10px 0 12px; background: none; border-radius: 0; color: var(--sub); font: 600 16px/1 var(--sys); }
+.video-only .vtopics button.on { background: none; color: var(--text); }
+.video-only .vtopics button.on::after { display: block; background: var(--accent); }
+.video-only .wactions > button, .video-only .wlike { border-radius: 10px; }
+.video-only .wsub { border-radius: 18px; }
+.video-only .wsub.on { border-radius: 18px; }
