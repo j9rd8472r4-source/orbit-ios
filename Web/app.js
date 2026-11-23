@@ -1241,7 +1241,7 @@ function lightLyric(position, immediate = false) {
   const now = performance.now();
   // The native audio clock may correct itself on entry/seek. Force the first
   // alignment and large jumps, animate only ordinary sequential lyric moves.
-  const target = Math.max(0, line.offsetTop - box.offsetTop - (box.clientHeight - line.clientHeight) / 2);
+  const target = Math.max(0, (line.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop) - (box.clientHeight - line.clientHeight) / 2);
   const drift = Math.abs(box.scrollTop - target);
   const needsAlignment = immediate || (changed && (drift > 10));
   if (!needsAlignment && drift < 32) return;
