@@ -143,3 +143,43 @@ body:has(#player.open) #app::after {
 #player .np-bg { background:#070707; }
 #player.art-view .np-stage { isolation:auto; }
 #player .np-art { touch-action:none; user-select:none; -webkit-user-select:none; }
+
+
+/* Orbit 1.5.5: reliable independent style change control.
+   Small machinery-inspired action just under the physical cover; the native
+   UIKit pinch uses the same tear animation and saves the same override. */
+#player.art-view .slab-switch {
+  position:absolute;
+  right:5px;
+  bottom:-39px;
+  z-index:10;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:7px;
+  height:28px;
+  padding:0 11px;
+  color:#eee9dd;
+  background:rgba(18,20,22,.96);
+  border:1px solid #5a5c60;
+  border-radius:2px;
+  box-shadow:0 2px 10px #0009;
+  font:800 10px/1 var(--mono);
+  letter-spacing:.1em;
+  touch-action:manipulation;
+}
+#player.art-view .slab-switch i {
+  font:900 15px/1 var(--mono);
+  color:var(--accent);
+  font-style:normal;
+}
+#player.art-view .slab-switch:active { background:#393939; transform:translateY(1px); }
+#player.cover-off .slab-switch { display:none!important; }
+#player:not(.art-view) .slab-switch { display:none!important; }
+
+/* Eliminate the pseudo-element compositor path: the opaque native WKWebView,
+   root player and stage canvas all paint the exact same near-black. */
+#player { background:#070707!important; min-height:100%; }
+#player::before { display:none!important; }
+#player .np-bg { background:#070707!important; }
+html,body { background-color:#070707!important; }
