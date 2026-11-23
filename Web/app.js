@@ -11,7 +11,8 @@
 // Hard block on zoom: pinches never scale the page (belt and braces with the native pinch being off).
 document.addEventListener('gesturestart', e => e.preventDefault(), { passive: false });
 document.addEventListener('gesturechange', e => e.preventDefault(), { passive: false });
-document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+// Not in the player: cancelling a two-finger touch there makes WebKit fail the app's native slab pinch (WebShell.swift).
+document.addEventListener('touchmove', e => { if (e.touches.length > 1 && !(e.target.closest && e.target.closest('#player'))) e.preventDefault(); }, { passive: false });
 
 const params = new URLSearchParams(location.search);
 const NATIVE = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.orbit);

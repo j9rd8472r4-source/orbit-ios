@@ -85,8 +85,8 @@
     for (let k = 0; k < hist.length; k++) {
       const pos = hist.length - 1 - k, depth = pos / LINES;
       if (depth > 1) continue;
-      const u = 1 - depth, persp = 0.74 + 0.26 * u;           // far ridges are narrower and closer together
-      const base = top + span * (1 - Math.pow(depth, 0.85)), amp = (span / LINES) * 6 * (0.35 + 0.95 * u * u), row = hist[k];
+      const u = 1 - depth, persp = 1;   // every ridge full width (narrowing towards the top looked worse)
+      const base = top + span * (1 - Math.pow(depth, 0.85)), amp = (span / LINES) * 6 * (0.6 + 0.7 * u), row = hist[k];
       g.beginPath();
       for (let i = 0; i < PTS; i++) {
         const x = cx + (i / (PTS - 1) - 0.5) * cw * 1.08 * persp, y = base - row[i] * amp;
@@ -99,7 +99,7 @@
       const lit = depth <= line, glow = Math.max(0, 1 - Math.abs(depth - line) * LINES / 2.5);
       const col = lit ? mix(c1, cb, Math.max(0, depth / Math.max(line, 0.01) - 0.55) * 0.6)
         : mix(cb, [Math.round(c1[0]*.40+33),Math.round(c1[1]*.40+33),Math.round(c1[2]*.40+33)], depth);
-      g.strokeStyle = rgba(col, Math.min(1, 0.31 + 0.7 * u + glow * 0.45));
+      g.strokeStyle = rgba(col, Math.min(1, 0.45 + 0.55 * u + glow * 0.45));
       g.lineWidth = 0.7 + 1.6 * u * u + glow * 1.8;
       g.stroke();
       if (glow > 0.3) { g.strokeStyle = rgba(c1, 0.18 * glow); g.lineWidth = 7 * glow; g.stroke(); }   // the beat line's glow

@@ -64,8 +64,12 @@ struct WebShell: UIViewRepresentable {
                                                  action: #selector(Bridge.handleSlabPinch(_:)))
         slabPinch.cancelsTouchesInView = false
         slabPinch.delaysTouchesBegan = false
+        slabPinch.delaysTouchesEnded = false   // on the window it sees every touch: never hold back a tap's end
         slabPinch.delegate = context.coordinator
-        web.addGestureRecognizer(slabPinch)
+        // On the window, not the web view: WebKit defers (and then fails) gesture recognizers on the web view and its
+        // subviews whenever the page handles the touch itself, which the slab's own touch code always does. That is
+        // why the pinch was recognised in tests but never on the phone. PageView moves it to its window.
+        web.slabPinch = slabPinch
         #endif
         web.allowsLinkPreview = false   // no long-press previews or menus (the page also blocks them on pictures)
         web.scrollView.alwaysBounceHorizontal = false
@@ -461,6 +465,14 @@ final class PageView: WKWebView {
     override func layoutSubviews() {
         super.layoutSubviews()
         raiseFloats()
+    }
+    // Orbit's slab pinch lives on the window (see makeUIView): moved there whenever the page joins a window.
+    var slabPinch: UIPinchGestureRecognizer?
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard let pinch = slabPinch, let window, pinch.view !== window else { return }
+        pinch.view?.removeGestureRecognizer(pinch)
+        window.addGestureRecognizer(pinch)
     }
 }
 

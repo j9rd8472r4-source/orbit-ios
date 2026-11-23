@@ -131,15 +131,6 @@
 #player .np-art { position:relative; width:fit-content; margin-inline:auto; }
 #player .slab-rip-overlay { inset:0; border-radius:var(--slab-radius,3px); }
 
-/* Keep the player opaque even during quiet-mode transitions or interrupted
-   two-finger gestures; the underlying Library may have a light theme. */
-html:has(#player.open), body:has(#player.open) { background:#070707!important; }
-body:has(#player.open) #app::after {
-  content:"";position:fixed;inset:0;z-index:18;background:#070707;
-  pointer-events:none;
-}
-#player { background-color:#070707!important; }
-#player::before { background:#070707!important; }
 #player .np-bg { background:#070707; }
 #player.art-view .np-stage { isolation:auto; }
 #player .np-art { touch-action:none; user-select:none; -webkit-user-select:none; }

@@ -275,6 +275,7 @@
         : onCover(point,art,90);
       if (!hit) return false;
       nativePinch = {hidden, spread:0};
+      haptic();   // recognised: felt at once, before any tear shows
       if (!hidden) rip.begin(current());
       dragEnded = Date.now();
       return true;

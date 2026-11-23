@@ -226,7 +226,7 @@ html[data-audio="playing"] .eq i { animation: eq .8s ease-in-out infinite altern
 
 /* ---------- full player ---------- */
 #player { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; gap: 14px; padding: calc(var(--sat) + 4px) 22px calc(var(--sab) + 14px);
-  background: linear-gradient(color-mix(in srgb, var(--tint, var(--accent)) 38%, transparent), transparent 52%, var(--bg) 92%), var(--art) center / cover, var(--bg);
+  background: var(--bg);   /* no album art under the player: it showed through as a light panel whenever WebKit dropped the layers above */
   transform: translateY(105%); transition: transform .36s cubic-bezier(.2, .8, .2, 1); overflow: hidden; }
 #player::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--bg); }
 #player.open { transform: none; }
