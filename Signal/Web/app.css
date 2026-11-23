@@ -1302,3 +1302,13 @@ img.pl-art { object-fit: cover; }
 .video-only .wcomment-first > span:last-child { -webkit-line-clamp: 1; }
 /* Signal 2.5: the floating tab bar sits lower, just above the home indicator */
 .video-only #tabs { margin-bottom: max(2px, calc(var(--sab) - 12px)); }
+/* Signal 2.6: text never runs under a button or another text at a larger text size.
+   Card lines wrap onto a second line; the channel name shortens before the count beside it. */
+.video-only .vsignal-by { min-width: 0; }
+.video-only .vsignal-by small { flex-wrap: wrap; white-space: normal; min-width: 0; column-gap: 10px; row-gap: 0; }
+.video-only .vsignal-by small i { white-space: nowrap; }
+.video-only .vsignal-card-actions { flex-shrink: 0; }
+.video-only .wchannel-main { min-width: 0; flex: 1; }
+.video-only .wchannel-main b { min-width: 0; flex: 0 1 auto; }
+.video-only .wchannel-main small { flex: none; white-space: nowrap; }
+.video-only .wchannel { gap: 8px; }
