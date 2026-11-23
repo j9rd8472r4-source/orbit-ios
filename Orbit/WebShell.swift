@@ -129,7 +129,17 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             DispatchQueue.main.async { guard let self, kind != self.netKind else { return }; self.netKind = kind; self.sendNet() }
         }
         path.start(queue: .global(qos: .utility))
+        // The PC link in the background (BackgroundSync.swift): leaving the app writes the library and syncs in iOS's
+        // grace period; coming back shows the page what happened while it was away.
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in BackgroundSync.enteringBackground() }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.sendSyncLog()
+        }
     }
+    // The background sync attempts (BackgroundSync.log) for Library › Your PC: window.orbitSyncLog([...]).
+    func sendSyncLog() { web?.evaluateJavaScript("window.orbitSyncLog && window.orbitSyncLog(\(BackgroundSync.logJSON))", completionHandler: nil) }
 
     // MARK: page -> app
 
@@ -138,7 +148,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         guard let body = message.body as? [String: Any], let cmd = body["cmd"] as? String else { return }
         let int = { (key: String) -> Int? in (body[key] as? NSNumber)?.intValue }
         switch cmd {
-        case "ready": sentQueue = "\u{0}"; pushState(); sendNet(); sendOffline()
+        case "ready": sentQueue = "\u{0}"; pushState(); sendNet(); sendOffline(); sendSyncLog()
         // Songs to keep on the phone (Downloads.swift; the page's local.js decides which).
         case "offline":
             Downloads.shared.update(want: decode([Track].self, body["want"]) ?? [], kept: body["kept"] as? [String],

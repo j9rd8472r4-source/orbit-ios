@@ -489,3 +489,5 @@ button.np-a:not(:disabled):active { color: var(--text); }
 .st-vibe { color: var(--accent); font-weight: 800; }
 .st-bpm { display: flex; align-items: center; gap: 8px; }
 .st-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); opacity: .25; }
+/* PC link: only a problem that needs you is shown in red (a PC that's off is normal) */
+.pc-note.bad { color: var(--bad); }

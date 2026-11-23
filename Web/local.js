@@ -421,7 +421,9 @@
     forgetStream(id) { streams.delete(String(id)); keepStreams(); return null; },
 
     // ---- the optional PC link
-    pcStatus: () => ({ linked: !!D.pc, host: D.pc ? D.pc.host : '', lastSync: D.lastSync || 0, error: syncError }),
+    // error: only when it needs you (a changed code) or nothing has synced for a day; a PC that's off is normal.
+    pcStatus: () => ({ linked: !!D.pc, host: D.pc ? D.pc.host : '', lastSync: D.lastSync || 0, pending: D.pc ? pending() : 0, version: D.pc ? D.pc.version || 0 : 0,
+      error: lastError && (lastError.auth || Date.now() - (D.lastSync || 0) > 86400e3) ? lastError.message : '' }),
     async linkPc(host, code) {
       host = String(host).trim().replace(/^https?:\/\//, '').replace(/\/+$/, ''); if (!/:\d+$/.test(host)) host += ':47800';
       code = String(code).toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -429,19 +431,29 @@
       if (r.status === 401) throw new Error("That code isn't right. It's in Orbit on the PC: Settings › iPhone.");
       if (!r.ok) throw new Error(`The PC answered ${r.status}.`);
       const info = await r.json().catch(() => ({}));
-      D.pc = { host, code, hosts: [...new Set([host, ...(info.addresses || [])])] }; D.base = null; D.pcCursor = 0; save();
+      D.pc = { host, code, hosts: [...new Set([host, ...(info.addresses || [])])], instance: info.instance || null, version: +info.version || 2 };
+      D.base = null; D.pcCursor = 0; D.pcCursor2 = null; D.outbox = null; save();
       return sync();
     },
-    unlinkPc() { D.pc = null; D.base = null; save(); },
-    syncNow: () => sync(),
+    unlinkPc() { D.pc = null; D.base = null; D.outbox = null; D.pcCursor2 = null; save(); },
+    // You pressed Sync now: the real outcome, even a miss the status line would keep quiet about.
+    syncNow: () => sync().then(st => ({ ...st, ok: !lastError, problem: lastError ? lastError.message : '' })),
+    // The app is going to the background (Orbit/WebShell.swift, inside iOS's extra seconds): write the library now, then sync.
+    flush: () => { writeNow(); return calls.syncNow(); },
   };
 
-  // ---- sync with the PC (when linked and reachable). Plays are copied over once; likes, playlists and their songs are
-  // merged against what both sides had at the last sync, so an add or a removal on either side reaches the other.
+  // ---- sync with the PC (when linked and reachable). The phone works without it: this only shares likes, playlists and
+  // plays, quietly, whenever both can see each other. ORBIT_Phone_PC_Link_Research (2026-11-23), "middle" tier:
+  //  - a PC with protocol 3 (ping.version) gets everything compared in one syncSnapshot and every change in syncApply
+  //    batches. Each change has an op id the PC remembers, and the batch is saved on the phone (D.outbox) before it is
+  //    sent: a lost answer, a crash or the app being closed mid-sync resends it, and nothing is applied twice.
+  //  - likes are set (not toggled), plays carry their own id (<device>:<n>), the PC's plays are read with a (time, row)
+  //    cursor, so two plays in one millisecond are both copied.
+  //  - an older PC keeps the old call-by-call sync (legacySync), unchanged.
   async function pc(name, args = []) {
-    const r = await net(`http://${D.pc.host}/api/call`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${D.pc.code}` }, body: JSON.stringify({ name, args }), timeout: 15 });
+    const r = await net(`http://${D.pc.host}/api/call`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${D.pc.code}` }, body: JSON.stringify({ name, args }), timeout: 20 });
     const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(body.error || `The PC answered ${r.status}.`);
+    if (!r.ok) throw Object.assign(new Error(body.error || `The PC answered ${r.status}.`), { status: r.status });
     return body.data;
   }
   // 3-way merge of two sets against their common past: [onlyHere -> add there | remove here, onlyThere -> add here | remove there]
@@ -451,32 +463,150 @@
     for (const k of there) if (!here.has(k)) (base.has(k) ? out.delThere : out.addHere).push(k);
     return out;
   }
-  // Which of the PC's addresses answers right now (home Wi-Fi, Tailscale...): tried quickly, the last good one first.
-  async function reach() {
-    for (const host of [...new Set([D.pc.host, ...(D.pc.hosts || [])])]) {
-      const r = await net(`http://${host}/api/ping`, { headers: { Authorization: `Bearer ${D.pc.code}` }, timeout: 3 }).catch(() => null);
-      if (r && r.status === 401) throw new Error("The PC's code has changed: unlink and link again.");
-      if (r && r.ok) {
-        const info = await r.json().catch(() => ({}));
-        D.pc.host = host; if (info.addresses) D.pc.hosts = [...new Set([host, ...info.addresses, ...(D.pc.hosts || [])])].slice(0, 8);
-        return true;
-      }
-    }
-    throw new Error("Can't reach the PC right now. It syncs by itself next time it can.");
+  // This phone's id (for play ids and op ids): made once, kept in the library.
+  const deviceId = () => D.deviceId || (D.deviceId = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(36).padStart(2, '0')).join(''));
+  const nextOp = () => `${deviceId()}.${D.opSeq = (D.opSeq || 0) + 1}`;
+
+  // Which of the PC's addresses answers right now (home Wi-Fi, Tailscale...). The last good one first, alone and quick;
+  // then all the others at once, the first real answer wins (it used to try them one by one, 3 s each). An answer only
+  // counts if it is Orbit, and the same PC as before (its instance id): a different service on an old address is ignored.
+  async function ping(host, timeout) {
+    const r = await net(`http://${host}/api/ping`, { headers: { Authorization: `Bearer ${D.pc.code}` }, timeout });
+    const body = await r.json().catch(() => ({}));
+    if (r.status === 401 && /pairing code/i.test(body.error || '')) throw Object.assign(new Error("The PC's code has changed: unlink and link again."), { auth: true });
+    if (!r.ok || body.app !== 'orbit') throw new Error('not Orbit');
+    if (D.pc.instance && body.instance && body.instance !== D.pc.instance) throw new Error('a different PC');
+    return { host, info: body };
   }
-  let syncing = null, syncTimer = 0, syncError = '';
-  const syncSoon = () => { clearTimeout(syncTimer); if (D.pc) syncTimer = setTimeout(sync, 8000); };
+  async function reach() {
+    const all = [...new Set([D.pc.host, ...(D.pc.hosts || [])])].slice(0, 8);
+    let got = await ping(all[0], 2.5).catch(e => { if (e.auth) throw e; return null; });
+    if (!got && all.length > 1) {
+      got = await new Promise((resolve, reject) => {
+        let left = all.length - 1, auth = null;
+        for (const host of all.slice(1)) ping(host, 4).then(resolve, e => { if (e.auth) auth = e; if (--left === 0) (auth ? reject(auth) : resolve(null)); });
+      });
+    }
+    if (!got) throw Object.assign(new Error("Can't reach the PC right now. It syncs by itself next time it can."), { offline: true });
+    const { host, info } = got;
+    D.pc.host = host;
+    if (info.instance) D.pc.instance = info.instance;
+    if (info.addresses) D.pc.hosts = [...new Set([host, ...info.addresses, ...(D.pc.hosts || [])])].slice(0, 8);
+    D.pc.version = +info.version || 2;
+    return info;
+  }
+
+  // The library file, written now (not on the usual delay) and without scheduling another sync.
+  function writeNow() {
+    clearTimeout(saveTimer);
+    const s = JSON.stringify(D);
+    if (NATIVE) window.webkit.messageHandlers.orbit.postMessage({ cmd: 'save', data: s }); else try { localStorage.setItem(KEY, s); } catch { /* ignore */ }
+  }
+  // When it last worked, and why not since. A miss (PC off, other network) is normal and not shown as a problem until
+  // nothing has synced for a day; a changed code is shown at once.
+  let syncing = null, syncTimer = 0, lastError = null;
+  const pending = () => D.history.filter(x => !x.synced && x.device !== 'pc').length + ((D.outbox && D.outbox.ops.length) || 0);
+  const syncSoon = (ms = 8000) => { clearTimeout(syncTimer); if (D.pc) syncTimer = setTimeout(sync, ms); };
   function sync() {
     if (!D.pc) return Promise.resolve(calls.pcStatus());
-    if (!syncing) syncing = doSync().then(() => { syncError = ''; }, e => { syncError = e.message; }).then(() => { syncing = null; return calls.pcStatus(); });
+    if (!syncing) {
+      syncing = (async () => {
+        const info = await reach();
+        await (info.version >= 3 ? syncV3() : legacySync());
+        D.lastSync = Date.now(); lastError = null; writeNow();
+      })().catch(e => { lastError = { message: e.message, auth: !!e.auth, offline: !!e.offline, at: Date.now() }; })
+        .then(() => { syncing = null; return calls.pcStatus(); });
+    }
     return syncing;
   }
-  async function doSync() {
-    await reach();
+
+  // The PC's plays since the cursor, for the phone's stats (its copies of the phone's own plays are skipped). A play still
+  // going on the PC (no length yet, under 3 h old) waits for the next sync. Returns whether anything was added.
+  function takePcPlays(rows) {
+    let added = false;
+    for (const r of rows) {
+      if (r.listened == null && Date.now() - r.at < 3 * 3600e3) return { added, stop: true };
+      D.pcCursor2 = { at: r.at, id: r.id };
+      if (r.device === 'iphone') continue;
+      D.history.push({ id: D.nextId++, t: slim(r.t), at: r.at, startup: r.startup, listened: r.listened, device: 'pc', synced: true });
+      added = true;
+    }
+    return { added, stop: false };
+  }
+
+  async function syncV3() {
+    let changed = false;
+    // 1. a batch left from last time (sent, but no answer kept): send it again first; the PC skips what it already has
+    await flushOutbox();
+    // 2. one snapshot (more pages only while there are more of the PC's plays)
+    if (!D.pcCursor2) D.pcCursor2 = { at: +D.pcCursor || 0, id: D.pcCursor ? Number.MAX_SAFE_INTEGER : 0 };   // from the old cursor: nothing re-copied
+    let snap = await pc('syncSnapshot', [D.pcCursor2]);
+    for (let page = 0; ; page++) {
+      const { added, stop } = takePcPlays(snap.history || []);
+      changed = changed || added;
+      if (stop || !snap.more || page >= 20) break;
+      snap = await pc('syncSnapshot', [D.pcCursor2]);
+    }
+    if (changed) { D.history.sort((a, b) => a.at - b.at); if (D.history.length > 10000) D.history.splice(0, D.history.length - 10000); }
+    // 3. compare with what both had last time; change the phone now, and collect what the PC needs
+    const base = D.base || { likes: [], playlists: {} }, done = { likes: [], playlists: {} }, ops = [];
+    const pcLikes = snap.likes || [], pcIds = new Set(pcLikes.map(t => t.id)), myIds = new Set(D.likes.map(l => l.t.id));
+    const m = merge(new Set(base.likes), myIds, pcIds);
+    for (const id of m.addThere) ops.push({ opId: nextOp(), op: 'like', t: slim(D.likes.find(l => l.t.id === id).t), on: true });
+    for (const id of m.delThere) ops.push({ opId: nextOp(), op: 'like', t: slim(pcLikes.find(t => t.id === id)), on: false });
+    if (m.delHere.length || m.addHere.length) changed = true;
+    D.likes = D.likes.filter(l => !m.delHere.includes(l.t.id));
+    for (const id of m.addHere) D.likes.push({ t: slim(pcLikes.find(t => t.id === id)), at: Date.now() });
+    done.likes = D.likes.map(l => l.t.id);
+    // playlists, matched by name; then the songs in each (a new one on the PC side is named by its create op)
+    const byName = new Map((snap.playlists || []).map(p => [p.name, p]));
+    const pm = merge(new Set(Object.keys(base.playlists)), new Set(D.playlists.map(p => p.name)), new Set(byName.keys()));
+    for (const name of pm.addThere) { const opId = nextOp(); ops.push({ opId, op: 'plCreate', name }); byName.set(name, { id: `new:${opId}`, name, tracks: [] }); }
+    for (const name of pm.delThere) { ops.push({ opId: nextOp(), op: 'plDelete', id: byName.get(name).id }); byName.delete(name); }
+    if (pm.delHere.length || pm.addHere.length) changed = true;
+    D.playlists = D.playlists.filter(p => !pm.delHere.includes(p.name));
+    for (const name of pm.addHere) D.playlists.push({ id: D.nextId++, name, at: Date.now(), tracks: [] });
+    for (const p of D.playlists) {
+      const there = byName.get(p.name); if (!there) continue;
+      const pcTracks = there.tracks || [];
+      const tm = merge(new Set(base.playlists[p.name] || []), new Set(p.tracks.map(t => t.id)), new Set(pcTracks.map(t => t.id)));
+      for (const id of tm.addThere) ops.push({ opId: nextOp(), op: 'plAdd', id: there.id, t: slim(p.tracks.find(t => t.id === id)) });
+      for (const id of tm.delThere) ops.push({ opId: nextOp(), op: 'plRemove', id: there.id, trackId: id });
+      if (tm.delHere.length || tm.addHere.length) changed = true;
+      p.tracks = p.tracks.filter(t => !tm.delHere.includes(t.id)).concat(tm.addHere.map(id => slim(pcTracks.find(t => t.id === id))));
+      done.playlists[p.name] = p.tracks.map(t => t.id);
+    }
+    // 4. the phone's finished plays (the one playing now goes once it has ended)
+    const plays = D.history.filter(x => !x.synced && x.device !== 'pc' && (x.listened != null || Date.now() - x.at > 3 * 3600e3));
+    for (const h of plays) ops.push({ opId: `${deviceId()}.play.${h.id}`, op: 'play', playId: `${deviceId()}:${h.id}`, t: slim(h.t), at: h.at, startup: h.startup ?? null, listened: h.listened ?? null });
+    // 5. saved with the phone's own changes in one write, then sent; the common past moves only once all of it is in
+    D.outbox = { ops, base: done, plays: plays.map(h => h.id) };
+    writeNow();
+    if (changed) window.dispatchEvent(new Event('orbit-synced'));   // app.js redraws the library
+    await flushOutbox();
+  }
+  // Sends what's waiting in D.outbox, 100 changes per request, saving progress after each.
+  async function flushOutbox() {
+    const box = D.outbox;
+    if (!box) return;
+    while (box.ops.length) {
+      const chunk = box.ops.slice(0, 100);
+      const results = await pc('syncApply', [chunk]);
+      if (!Array.isArray(results) || results.length !== chunk.length) throw new Error('The PC gave an unexpected answer.');
+      box.ops = box.ops.slice(chunk.length);
+      writeNow();
+    }
+    const sent = new Set(box.plays || []);
+    for (const h of D.history) if (sent.has(h.id)) h.synced = true;
+    D.base = box.base;
+    D.outbox = null;
+    writeNow();
+  }
+
+  // The sync for a PC that hasn't been updated (protocol 2): call by call, as before.
+  async function legacySync() {
     const base = D.base || { likes: [], playlists: {} }, done = { likes: [], playlists: {} };
     let changed = false;
-    // the PC's own plays, for the phone's stats (the phone's plays the PC already has come back marked iphone: skipped).
-    // A play still going on the PC (no length yet, under 3 h old) waits for the next sync.
     for (const r of await pc('historySince', [D.pcCursor || 0])) {
       if (r.listened == null && Date.now() - r.at < 3 * 3600e3) break;
       D.pcCursor = r.at;
@@ -484,13 +614,11 @@
       D.history.push({ id: D.nextId++, t: slim(r.t), at: r.at, startup: r.startup, listened: r.listened, device: 'pc', synced: true }); changed = true;
     }
     if (changed) { D.history.sort((a, b) => a.at - b.at); if (D.history.length > 10000) D.history.splice(0, D.history.length - 10000); }
-    // plays (finished ones: the current one is copied once it has ended)
     for (const h of D.history.filter(x => !x.synced && (x.listened != null || Date.now() - x.at > 3 * 3600e3)).slice(0, 200)) {
       const id = await pc('addHistory', [h.t, h.startup, h.at]);
       if (h.listened != null) await pc('setListened', [id, h.listened]);
       h.synced = true;
     }
-    // likes
     const pcLikes = await pc('likes'), pcIds = new Set(pcLikes.map(t => t.id)), myIds = new Set(D.likes.map(l => l.t.id));
     const m = merge(new Set(base.likes), myIds, pcIds);
     for (const id of [...m.addThere, ...m.delThere]) await pc('toggleLike', [m.addThere.includes(id) ? D.likes.find(l => l.t.id === id).t : pcLikes.find(t => t.id === id)]);
@@ -498,7 +626,6 @@
     D.likes = D.likes.filter(l => !m.delHere.includes(l.t.id));
     for (const id of m.addHere) D.likes.push({ t: slim(pcLikes.find(t => t.id === id)), at: Date.now() });
     done.likes = D.likes.map(l => l.t.id);
-    // playlists, matched by name; then the songs in each
     const pcLists = await pc('playlists'), byName = new Map(pcLists.map(p => [p.name, p]));
     const pm = merge(new Set(Object.keys(base.playlists)), new Set(D.playlists.map(p => p.name)), new Set(byName.keys()));
     for (const name of pm.addThere) byName.set(name, { id: await pc('createPlaylist', [name]), name });
@@ -516,13 +643,17 @@
       p.tracks = p.tracks.filter(t => !tm.delHere.includes(t.id)).concat(tm.addHere.map(id => slim(pcTracks.find(t => t.id === id))));
       done.playlists[p.name] = p.tracks.map(t => t.id);
     }
-    D.base = done; D.lastSync = Date.now();
-    clearTimeout(saveTimer); const s = JSON.stringify(D);   // save without scheduling another sync
-    if (NATIVE) window.webkit.messageHandlers.orbit.postMessage({ cmd: 'save', data: s }); else try { localStorage.setItem(KEY, s); } catch { /* ignore */ }
-    if (changed) window.dispatchEvent(new Event('orbit-synced'));   // app.js redraws the library
+    D.base = done;
+    if (changed) window.dispatchEvent(new Event('orbit-synced'));
   }
-  // In the background, like Spotify: on launch, whenever the app comes back to the front, and every 2 minutes.
-  setTimeout(sync, 1500); setInterval(sync, 2 * 60e3);
+
+  // When it syncs: at launch, when the app comes back to the front, 8 s after a change, when the network changes, and
+  // when the app asks (a song ending while music plays in the background, the app going to the background, iOS's
+  // background refresh: Orbit/WebShell.swift). While open, also every 5 minutes; never on a timer in the background.
+  setTimeout(sync, 1500);
+  setInterval(() => { if (!document.hidden) sync(); }, 5 * 60e3);
+  let netKind = '';
+  window.orbitNet = e => { const k = String((e && e.kind) || ''); if (netKind && k && k !== netKind) syncSoon(2000); netKind = k; };
   // Cold start: the visitor id YouTube's player wants (otherwise fetched in front of the first song) and the last songs'
   // addresses, now instead of on the first tap.
   setTimeout(() => {
@@ -530,7 +661,7 @@
     speculate(D.history.slice(-4).reverse().map(h => h.t).filter(Boolean));
     offlineKeep();   // downloaded playlists: anything still missing is fetched
   }, 0);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) writeNow(); else sync(); });
 
   window.orbitLocal = {
     async call(name, args) {

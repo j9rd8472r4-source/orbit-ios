@@ -11,6 +11,7 @@ struct OrbitApp: App {
     init() {
         let backend = Backend()
         self.backend = backend
+        BackgroundSync.backend = backend   // the PC link's background chances (BackgroundSync.swift)
         _player = StateObject(wrappedValue: Player(backend: backend))
     }
 
@@ -30,6 +31,12 @@ struct OrbitApp: App {
 // Orbit stays portrait; only a full-screen video may turn sideways. The Videos app turns any way.
 final class OrbitAppDelegate: NSObject, UIApplicationDelegate {
     private static var landscape = false
+
+    // iOS's background refresh must be registered before launching finishes (only apps that list it: Orbit).
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        BackgroundSync.register()
+        return true
+    }
 
     static func allowLandscape(_ on: Bool) {
         landscape = on

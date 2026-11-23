@@ -600,16 +600,28 @@ let libraryRedraw = null;
 window.addEventListener('orbit-synced', () => { refreshLibrary(); if (libraryRedraw && $('#tabs [data-tab="library"].on')) libraryRedraw(); });
 // The optional PC link (Library, at the bottom): Orbit on the PC (Settings › iPhone) shows its address and code.
 const ago = ms => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+// What the PC link did while Orbit was in the background (the app's BackgroundSync.swift log: when, why, whether it worked).
+// iOS decides when that happens, so this shows how often it really does on this phone.
+let syncLog = [];
+window.orbitSyncLog = list => { syncLog = Array.isArray(list) ? list.filter(x => x && Number.isFinite(+x.at)) : []; };
+const WHY = { refresh: 'iOS background refresh', song: 'a song change', leave: 'leaving the app', schedule: 'asking iOS' };
+function bgLine() {
+  const week = syncLog.filter(x => Date.now() - x.at < 7 * 86400e3);
+  if (!week.length) return NATIVE ? 'No background syncs yet this week.' : '';
+  const last = week[week.length - 1];
+  return `In the background this week: ${week.filter(x => x.ok).length} of ${plural(week.length, 'sync')} worked; the last ${ago(last.at)}, on ${WHY[last.why] || 'its own'}${last.ok ? '' : ' (missed)'}.`;
+}
 const pcPanel = st => (st.linked
   ? `<div class="pc"><span>Synced with your PC</span><code>${esc(st.host)}</code></div>
-     <p class="hint pc-note">${st.error ? `Last try: ${esc(st.error)}` : st.lastSync ? `Likes, playlists and plays synced ${ago(st.lastSync)}.` : 'Not synced yet.'} Works without it.</p>
+     <p class="hint pc-note">${st.lastSync ? `Synced ${ago(st.lastSync)}.` : 'Not synced yet.'}${st.pending ? ` ${plural(st.pending, 'change')} waiting: sent next time your PC is reachable.` : ''} Everything works without it.${st.version && st.version < 3 ? ' Update Orbit on your PC for quicker, safer syncing.' : ''}</p>
+     ${st.error ? `<p class="hint pc-note bad">${esc(st.error)}</p>` : ''}${bgLine() ? `<p class="hint pc-note">${esc(bgLine())}</p>` : ''}
      <div class="pc-btns"><button class="btn" data-sync>Sync now</button><button class="btn danger" data-unlink>Unlink</button></div>`
   : `<div class="pc"><span>Your PC</span><code>not linked</code></div>
      <p class="hint pc-note">Optional. Link Orbit on your PC to share likes, playlists and stats. Everything else works without it.</p>
      <button class="btn wide" data-link>Link a PC</button>`);
 function pcActions(body, redraw) {
   const on = (sel, fn) => { const b = $(sel, body); if (b) b.onclick = fn; };
-  on('[data-sync]', async () => { toast('Syncing…'); const st = await call('syncNow').catch(e => ({ error: e.message })); toast(st.error ? st.error : 'Synced'); refreshLibrary(); redraw(); });
+  on('[data-sync]', async () => { toast('Syncing…'); const st = await call('syncNow').catch(e => ({ ok: false, problem: e.message })); toast(st.ok ? 'Synced' : st.problem); refreshLibrary(); redraw(); });
   on('[data-unlink]', async () => { if (await confirmBox('Unlink this PC?', 'Everything stays on this phone and on the PC. They just stop syncing.', 'Unlink')) { await call('unlinkPc'); redraw(); } });
   on('[data-link]', async () => {
     const host = await ask('PC address (Orbit on the PC: Settings › iPhone)', ''); if (!host) return;

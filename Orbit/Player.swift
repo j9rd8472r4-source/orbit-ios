@@ -549,6 +549,7 @@ final class Player: ObservableObject {
     // MARK: - History (the phone's own; synced to a linked PC)
 
     private func startHistory(_ track: Track) {
+        Task { @MainActor in BackgroundSync.songChanged() }   // music playing in the background: a chance to sync with the PC
         let ms = Int(Date().timeIntervalSince(loadStarted) * 1000)
         listened = 0
         lastTick = nil
