@@ -610,7 +610,7 @@ button.np-a:not(:disabled):active { color: var(--text); }
 
 /* The cover is centred in the space between the readout and the bottom player strip. */
 #player.art-view { --np-card-size: min(calc(100vw - 44px), 330px, calc(100dvh - var(--sat) - var(--sab) - 335px));
-  --np-strip-top: 235px; }
+  --np-strip-top: 235px; background:var(--bg); }
 #player.art-view .np-top { position: absolute; top: calc(var(--sat) + 4px); left: 22px; right: 22px; }
 #player.art-view .np-stage { position: absolute; top: calc((100dvh + var(--sat) + 100px - var(--sab) - var(--np-strip-top) - var(--np-card-size)) / 2);
   left: 22px; right: 22px; height: var(--np-card-size); }

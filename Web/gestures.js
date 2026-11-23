@@ -226,7 +226,8 @@
     const art=e.target.closest('.np-art');
     if(!art)return;
     const hidden=!!(window.coverIsHidden && window.coverIsHidden());
-    pinch={d0:gap(e.touches)||1,k:1,hidden,art,mode:null};
+    pinch={d0:gap(e.touches)||1,k:1,hidden,art,mode:null,
+      start:[...e.touches].map(t=>({x:t.clientX,y:t.clientY}))};
     if(!hidden && window.OrbitSlabRip) window.OrbitSlabRip.begin(current());
   },{passive:true});
   player.addEventListener('touchmove',e=>{
@@ -237,7 +238,13 @@
     if(p.hidden)return;
     if(p.k>1.035){
       p.mode='rip';
-      if(window.OrbitSlabRip)window.OrbitSlabRip.progress(p.k);
+      if(window.OrbitSlabRip){
+        const moves=[...e.touches].map((t,i)=>({x:t.clientX-p.start[i].x,y:t.clientY-p.start[i].y}));
+        const length=v=>Math.hypot(v.x,v.y);
+        const dominant=length(moves[1])>=length(moves[0])?moves[1]:moves[0];
+        const direction=length(dominant)>6?dominant:{x:e.touches[1].clientX-e.touches[0].clientX,y:e.touches[1].clientY-e.touches[0].clientY};
+        window.OrbitSlabRip.progress(p.k,direction);
+      }
     }else if(p.mode!=='rip'){
       p.mode='hide';
       p.art.style.transition='none';
