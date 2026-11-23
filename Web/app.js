@@ -1090,6 +1090,7 @@ function drawMini() {
 const popLyricsOn = () => { try { return localStorage.getItem('popLyrics') !== 'off'; } catch { return true; } };
 const setPopLyrics = on => { try { localStorage.setItem('popLyrics', on ? 'on' : 'off'); } catch { /* private mode */ } };
 let npView = 'art', seeking = false, lyricsLines = [], lyricsLine = -2;
+let lyricsRequest = 0, lyricsScrollPending = 0, lyricsLastScrollAt = -Infinity;
 const lyricsCache = new Map();   // track id -> lyrics (or null when there are none)
 function openPlayer() { if (!current()) return; $('#player').classList.add('open'); drawPlayer(true); if (window.stageIdle) window.stageIdle(); }
 function closePlayer() { $('#player').classList.remove('open'); if (window.stageIdle) window.stageIdle(); }
@@ -1109,7 +1110,7 @@ function drawPlayer(force) {
       <div class="np-views"><button data-view="lyrics" hidden>${icon('mic')}<span>Lyrics</span></button><button data-view="queue">${icon('queue')}<span>Queue</span></button></div>`;
     const seek = $('.np-seek', el);
     seek.oninput = () => { seeking = true; $('.np-pos', el).textContent = clock(seek.value / 1000 * P.duration); };
-    seek.onchange = () => { seeking = false; send('seek', { seconds: seek.value / 1000 * P.duration }); };
+    seek.onchange = () => { seeking = false; const seconds = seek.value / 1000 * P.duration; send('seek', { seconds }); if (npView === 'lyrics') { lyricsLine = -2; lightLyric(seconds, true); } };
     el.addEventListener('click', e => { const v = e.target.closest('[data-view]'); if (v) { npView = npView === v.dataset.view ? 'art' : v.dataset.view; el.dataset.track = ''; drawPlayer(); if (window.stageIdle) window.stageIdle(); } });
   }
   el.classList.toggle('art-view', npView === 'art');
@@ -1134,14 +1135,16 @@ function drawPlayer(force) {
       loadLyrics(t);
     } else {
       // the cover is a slab: a front (the art, with the signal bars along its bottom), a back, and four metal sides
+      const slab = window.OrbitSlabs.forTrack(t);
       const bars = `<div class="np-signal" aria-hidden="true">${Array.from({ length: 28 }, (_, i) => `<i style="--d:${((i * 37) % 11) * -90}ms;--s:${520 + (i * 53) % 460}ms;--m:${28 + (i * 29) % 58}%"></i>`).join('')}</div>`;
-      stage.innerHTML = `<div class="np-art"><div class="np-card"><i class="np-side s-r"></i><i class="np-side s-l"></i><i class="np-side s-t"></i><i class="np-side s-b"></i>
-        <div class="np-face np-front"><span class="np-inlay">${img(t.art, '', true)}${bars}</span><i class="np-screw"></i><i class="np-screw"></i><i class="np-screw"></i><i class="np-screw"></i></div>
-        <div class="np-face np-back"><span class="np-back-in">
+      stage.innerHTML = `<div class="np-art"><div class="np-card slab slab-${slab.id}" data-slab="${slab.id}" style="--slab-depth:${slab.depth}px;--slab-accent:${slab.accent};--slab-highlight:${slab.accent}"><i class="np-side s-r"></i><i class="np-side s-l"></i><i class="np-side s-t"></i><i class="np-side s-b"></i>
+        <div class="np-face np-front"><span class="slab-hardware" aria-hidden="true"></span><span class="slab-label"><strong>ORBIT / ${slab.number}</strong><span>${slab.name}</span></span><span class="np-inlay">${img(t.art, '', true)}${bars}</span><i class="np-screw"></i><i class="np-screw"></i><i class="np-screw"></i><i class="np-screw"></i></div>
+        <div class="np-face np-back"><span class="slab-hardware" aria-hidden="true"></span><span class="np-back-in"><span class="slab-id">O R B I T  /  ${slab.number}</span>
           <i class="np-grill" aria-hidden="true"></i>
           <b>${esc(t.title)}</b><em>${esc(artistLine(t))}</em>
           <span class="np-spec"><small>${esc(t.album || 'Single')}</small>${t.duration ? `<small>${clock(t.duration)}</small>` : ''}</span>
-          <i class="np-strip" aria-hidden="true"></i></span></div></div></div>
+          ${window.OrbitSlabs.trace(t)}
+          <i class="np-strip" aria-hidden="true"></i><span class="slab-foot"><span>ORBIT / AUDIO OBJECT</span><span>${slab.number} — 08</span></span></span></div></div></div>
         <button class="np-uncover" data-cmd="uncover">${icon('music')}<span>Show cover</span></button>`;
     }
     tintOf(t.art).then(c => { if (current() && current().id === t.id) el.style.setProperty('--tint', c || ''); });
@@ -1176,32 +1179,77 @@ async function lyricsButton(t) {
 }
 // Karaoke in the full player: synced lyrics follow the song; tap a line to jump there.
 async function loadLyrics(t) {
+  const request = ++lyricsRequest;
   lyricsLines = []; lyricsLine = -2;
   let ly = null, failed = false;
   if (lyricsCache.has(t.id)) ly = lyricsCache.get(t.id);
   else {
     try { ly = await call('lyrics', t); lyricsCache.set(t.id, ly); } catch { failed = true; }
   }
+  // View and track may have changed while the network request was running.
+  // An older response must never overwrite lyrics for the current song.
   const box = $('.np-lyrics');
-  if (!box || !current() || current().id !== t.id || npView !== 'lyrics') return;
-  lyricsLines = ly && ly.synced.length ? ly.synced : [];
+  if (request !== lyricsRequest || !box || !current() || current().id !== t.id || npView !== 'lyrics') return;
+  lyricsLines = ly && Array.isArray(ly.synced) && ly.synced.length
+    ? ly.synced.slice().filter(l => Number.isFinite(Number(l.t))).sort((x, y) => Number(x.t) - Number(y.t)) : [];
   if (failed) box.innerHTML = '<p class="hint">Couldn\'t reach the lyrics service.</p>';
   else if (!ly) box.innerHTML = '<p class="hint">No lyrics found for this song.</p>';
-  else if (ly.synced.length) box.innerHTML = ly.synced.map((l, k) => `<p class="ly" data-k="${k}">${l.text ? esc(l.text) : '♪'}</p>`).join('');
-  else box.innerHTML = ly.plain.map(l => `<p class="ly plain">${esc(l) || '&nbsp;'}</p>`).join('') + '<p class="hint">Not synced to the song.</p>';
-  box.onclick = e => { const p = e.target.closest('.ly[data-k]'); if (p) send('seek', { seconds: lyricsLines[+p.dataset.k].t }); };
-  lightLyric();
+  else if (lyricsLines.length) box.innerHTML = lyricsLines.map((l, k) => '<p class="ly" data-k="' + k + '">' + (l.text ? esc(l.text) : '♪') + '</p>').join('');
+  else box.innerHTML = (ly.plain || []).map(l => '<p class="ly plain">' + (esc(l) || '&nbsp;') + '</p>').join('') + '<p class="hint">Not synced to the song.</p>';
+  box.onclick = e => {
+    const p = e.target.closest('.ly[data-k]');
+    if (!p || !lyricsLines[+p.dataset.k]) return;
+    const seconds = Number(lyricsLines[+p.dataset.k].t);
+    send('seek', { seconds });
+    lightLyric(seconds, true);
+  };
+  // Scroll after the browser has laid out the lyrics; otherwise scrollHeight/
+  // offsetTop may still be zero and the tab stays at the beginning.
+  const sync = () => {
+    if (request !== lyricsRequest || !box.isConnected || box !== $('.np-lyrics')) return;
+    lightLyric(undefined, true);
+  };
+  sync();
+  requestAnimationFrame(() => requestAnimationFrame(sync));
 }
-function lightLyric() {
-  if (!lyricsLines.length) return;
-  let i = -1;
-  while (i + 1 < lyricsLines.length && lyricsLines[i + 1].t <= P.position + 0.25) i++;
-  if (i === lyricsLine) return;
+function lightLyric(position, immediate = false) {
+  if (!lyricsLines.length || npView !== 'lyrics') return;
+  const box = $('.np-lyrics');
+  if (!box) return;
+  const seconds = Number.isFinite(position) ? position : Number(P.position) || 0;
+  // Upper-bound search: starts at the song's real playhead on first entry,
+  // not at the first line, and continues to work for seeking backwards.
+  let lo = 0, hi = lyricsLines.length;
+  while (lo < hi) {
+    const m = (lo + hi) >>> 1;
+    if (Number(lyricsLines[m].t) <= seconds + .15) lo = m + 1;
+    else hi = m;
+  }
+  const i = lo - 1;
+  const changed = i !== lyricsLine;
   lyricsLine = i;
-  const box = $('.np-lyrics'); if (!box) return;
-  box.querySelectorAll('.ly').forEach((p, k) => { p.classList.toggle('past', k < i); p.classList.toggle('now', k === i); });
-  const p = box.querySelector(`.ly[data-k="${i}"]`);
-  if (p) box.scrollTo({ top: p.offsetTop - box.clientHeight / 2 + p.clientHeight / 2, behavior: 'smooth' });
+  if (changed || immediate) {
+    box.querySelectorAll('.ly[data-k]').forEach((p, k) => {
+      p.classList.toggle('past', k < i);
+      p.classList.toggle('now', k === i);
+      if (k === i) p.setAttribute('aria-current', 'true');
+      else p.removeAttribute('aria-current');
+    });
+  }
+  const line = box.querySelector('.ly[data-k="' + Math.max(0, i) + '"]');
+  if (!line) return;
+  const now = performance.now();
+  // The native audio clock may correct itself on entry/seek. Force the first
+  // alignment and large jumps, animate only ordinary sequential lyric moves.
+  const target = Math.max(0, line.offsetTop - box.offsetTop - (box.clientHeight - line.clientHeight) / 2);
+  const drift = Math.abs(box.scrollTop - target);
+  const needsAlignment = immediate || (changed && (drift > 10));
+  if (!needsAlignment && drift < 32) return;
+  if (!changed && !immediate && drift < 80) return;
+  const behavior = immediate || Math.abs(i - lyricsScrollPending) > 2 || now - lyricsLastScrollAt < 250 ? 'instant' : 'smooth';
+  lyricsScrollPending = i;
+  lyricsLastScrollAt = now;
+  box.scrollTo({ top: target, behavior });
 }
 
 // ---------------------------------------------------------------- taps
