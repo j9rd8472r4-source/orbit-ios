@@ -89,12 +89,18 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         }
         if AVPictureInPictureController.isPictureInPictureSupported() {
             pip = AVPictureInPictureController(playerLayer: view.surface.playerLayer)
-            pip?.canStartPictureInPictureAutomaticallyFromInline = true   // swipe home while watching -> picture in picture
+            // Swipe home while watching -> picture in picture. It's switched on only as you leave the app (below): left on, iOS
+            // also started it inside the app when the video left full screen, invisible, with a black box on the page.
+            pip?.canStartPictureInPictureAutomaticallyFromInline = false
             pip?.delegate = self
         }
         // Back in the app: picture in picture ends at once and the video snaps back into its place on the page (the
         // watch page's box, or the mini bar), never full screen. PiP is for while you're outside the app.
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.pip?.canStartPictureInPictureAutomaticallyFromInline = true   // leaving the app: now it may
+        }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.pip?.canStartPictureInPictureAutomaticallyFromInline = false   // back in the app: never by itself here
             guard let self, self.pipOn, let pip = self.pip, pip.isPictureInPictureActive else { return }
             self.returning = true
             pip.stopPictureInPicture()
@@ -307,9 +313,6 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
 
     private func setFullScreen(_ on: Bool) {
         if isPad { padFull = on; layout(animated: true); return }
-        // the turn moves the player around: iOS could take that for "leaving" and start picture in picture
-        pip?.canStartPictureInPictureAutomaticallyFromInline = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.pip?.canStartPictureInPictureAutomaticallyFromInline = true }
         guard let scene = web?.window?.windowScene, let web else { return }
         if on {
             allowLandscape(true)
