@@ -31,8 +31,8 @@ targets:
       path: Config/Info.plist                 # generated; kept outside Orbit/ so it isn't bundled twice
       properties:
         CFBundleDisplayName: Orbit
-        CFBundleShortVersionString: "1.4.5"   # shown in crash reports and Settings (was always 1.0: the generated plist ignored MARKETING_VERSION)
-        CFBundleVersion: "22"
+        CFBundleShortVersionString: "1.5.0"   # shown in crash reports and Settings (was always 1.0: the generated plist ignored MARKETING_VERSION)
+        CFBundleVersion: "23"
         UIBackgroundModes: [audio, fetch]     # keep playing with the screen locked; fetch: iOS background refresh for the PC link (Orbit/BackgroundSync.swift)
         BGTaskSchedulerPermittedIdentifiers: [app.orbit.sync]   # the one background task Orbit may register
         NSSupportsLiveActivities: true        # the Lock Screen / Dynamic Island activity (Orbit/LiveActivity.swift); Orbit only

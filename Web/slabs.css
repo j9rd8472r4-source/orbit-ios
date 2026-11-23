@@ -1,0 +1,72 @@
+/* ORBIT — eight physically distinct CSS 3D slab materials.
+   Face art and labels remain live per track, unlike the reference GLB demos.
+   Keep this after app.css so it intentionally overrides the legacy metal preset. */
+.np-card.slab { --t:var(--slab-depth,16px); --metal:#babec1; --material:#171b20; --slab-edge:#666; --slab-ink:#eee; --slab-highlight:var(--slab-accent,#ef3828); isolation:isolate; }
+.np-card.slab .np-face { border-radius:var(--slab-radius,3px); }
+.np-card.slab .np-front { background:var(--material); border:var(--slab-border,6px) solid var(--metal); box-shadow:inset 0 0 0 1px #ffffff70,0 16px 26px #000a; }
+.np-card.slab .np-inlay { inset:var(--slab-inset,3%); border-radius:var(--slab-inlay-radius,1px); box-shadow:0 0 0 1px #080b0b,inset 0 0 12px #0009; }
+.np-card.slab .np-inlay img { object-fit:cover; filter:contrast(1.03) saturate(1.08); }
+.np-card.slab .np-back { background:var(--material); border:var(--slab-border,6px) solid var(--metal); }
+.np-card.slab .np-back-in { inset:0; overflow:hidden; padding:11% 10%; background:var(--slab-back-bg,transparent); color:var(--slab-ink); }
+.np-card.slab .np-back-in b,.np-card.slab .np-back-in em,.np-card.slab .np-back-in small { color:var(--slab-ink); text-shadow:none; }
+.np-card.slab .np-back-in b { font-size:clamp(21px,6vw,32px); line-height:.93; overflow-wrap:anywhere; }
+.np-card.slab .np-back-in em { font-size:13px; opacity:.8; }
+.np-card.slab .np-back-in small { font-size:8px; opacity:.65; }
+.np-card.slab .np-side { background:var(--slab-side,linear-gradient(90deg,#444,#ddd 30%,#777 65%,#333)); box-shadow:0 0 calc(var(--glow,0)*13px) var(--slab-highlight); }
+.np-card.slab .np-side::after { background:var(--slab-highlight); opacity:calc(var(--glow,0)*.22); }
+.np-card.slab .np-strip { background:var(--slab-highlight); box-shadow:0 0 calc(6px + var(--glow,0)*14px) var(--slab-highlight); }
+.np-card.slab .np-screw { z-index:4; }
+.np-card.slab .slab-label { position:absolute; top:2.7%; left:8%; z-index:4; display:flex; gap:8px; font:700 7px/1.5 var(--mono); text-transform:uppercase; letter-spacing:.16em; color:var(--slab-label,#222); opacity:.72; pointer-events:none; }
+.np-card.slab .slab-label strong { font-weight:900; }
+.np-card.slab .np-back-in .slab-id { position:absolute; top:8%; left:9%; font:700 9px var(--mono); letter-spacing:.22em; color:var(--slab-ink); opacity:.55; }
+.np-card.slab .slab-foot { position:absolute; bottom:7%; left:10%; right:10%; display:flex; align-items:center; justify-content:space-between; border-top:1px solid currentColor; padding-top:8px; font:700 8px var(--mono); opacity:.5; letter-spacing:.12em; }
+.np-card.slab .slab-trace { display:block; width:85%; max-height:40px; margin:13px auto 0; color:var(--slab-highlight); opacity:.95; }
+.np-card.slab .np-grill { width:42%; max-height:24px; margin:0 0 12px; background:radial-gradient(circle,currentColor 1.15px,transparent 1.9px) 0 0/8px 7px; opacity:.27; box-shadow:none; }
+.np-card.slab .slab-hardware { pointer-events:none; position:absolute; z-index:3; inset:0; }
+.np-card.slab .slab-hardware::before,.np-card.slab .slab-hardware::after { content:""; position:absolute; pointer-events:none; }
+.np-card.slab .np-back .slab-hardware { z-index:0; }
+.np-card.slab .np-front::after { background:linear-gradient(115deg,#fff3,transparent 32%,transparent 61%,#fff2 76%,transparent); }
+.np-card.slab .np-front .np-signal i { background:var(--slab-highlight); }
+.np-card.slab .np-front .np-signal { bottom:4%; height:10%; }
+.np-card.slab .np-face,.np-card.slab .np-side { transition:box-shadow .18s; }
+.np-card.slab.slab-machined_aluminium { --metal:#aebfc5; --material:#c5cdd0; --slab-ink:#28373b; --slab-side:repeating-linear-gradient(90deg,#687b83 0 2px,#c4d3d6 3px 5px,#a7b6bd 6px 8px); --slab-border:8px; --slab-inset:4%; --slab-label:#193439; }
+.np-card.slab.slab-machined_aluminium .np-back-in { background:repeating-linear-gradient(0deg,#ffffff19 0 1px,transparent 1px 3px); }
+.np-card.slab.slab-black_steel { --metal:#292f36; --material:linear-gradient(140deg,#1b2229,#07090d 75%); --slab-ink:#f3f1ec; --slab-side:linear-gradient(90deg,#141820,#4a555f,#171b20 75%,#ec3025); --slab-label:#eee; --slab-border:9px; --slab-inset:4%; }
+.np-card.slab.slab-black_steel .slab-hardware::before { inset:3%; border:1px solid #ed2b23; box-shadow:0 0 8px #ed2b2344; }
+.np-card.slab.slab-black_steel .np-back-in b { text-align:left; align-self:stretch; font-size:clamp(27px,8vw,40px); }
+.np-card.slab.slab-black_steel .np-back .slab-hardware::after { width:23%; height:115%; top:-5%; right:15%; transform:skewX(-20deg); background:linear-gradient(#fc3e31,#ad1617); opacity:.85; }
+.np-card.slab.slab-black_steel .np-back-in { z-index:1; }
+.np-card.slab.slab-smoked_acrylic { --metal:#0e3138; --material:linear-gradient(145deg,#092127,#10242c 52%,#040d13); --slab-ink:#bdfcf1; --slab-side:linear-gradient(90deg,#095765,#26e4d0,#094855,#03232e); --slab-label:#97ffee; --slab-border:7px; --slab-inset:5%; }
+.np-card.slab.slab-smoked_acrylic .np-face { box-shadow:inset 0 0 0 2px #22e1dd70,0 0 14px #1deadd35; }
+.np-card.slab.slab-smoked_acrylic .slab-hardware::before { inset:2%; border:1px solid #24eddf90; box-shadow:0 0 15px #25e4d050,inset 0 0 12px #26e4d025; }
+.np-card.slab.slab-smoked_acrylic .np-back-in { background:repeating-linear-gradient(0deg,transparent 0 19px,#21b8af13 20px),repeating-linear-gradient(90deg,transparent 0 19px,#21b8af13 20px); }
+.np-card.slab.slab-smoked_acrylic .np-grill { border:1px solid #26e4d080; border-radius:50%; width:32%; aspect-ratio:1; background:repeating-radial-gradient(circle,#24d8cb 0 1px,transparent 2px 13px); }
+.np-card.slab.slab-layered_architecture { --metal:#9fa9ae; --material:#161a20; --slab-ink:#fff; --slab-side:repeating-linear-gradient(180deg,#e12b26 0 3px,#f3f3f3 3px 7px,#141921 7px 12px); --slab-border:10px; --slab-inset:5%; --slab-label:#fff; }
+.np-card.slab.slab-layered_architecture .np-face { outline:3px solid #ec3229; outline-offset:3px; }
+.np-card.slab.slab-layered_architecture .np-front .slab-hardware::after { background:#f33329; width:22%; height:36%; left:0; top:0; clip-path:polygon(0 0,100% 0,0 100%); }
+.np-card.slab.slab-layered_architecture .np-back .slab-hardware::before { inset:-15%; background:linear-gradient(126deg,transparent 30%,#f42b28 30% 45%,transparent 45% 57%,#b8c1c8 57% 67%,transparent 67%); }
+.np-card.slab.slab-layered_architecture .np-back-in { z-index:1; }
+.np-card.slab.slab-minidisc_cartridge { --metal:#bacdd1; --material:linear-gradient(125deg,#e0eeee,#9fb8bc); --slab-ink:#30474c; --slab-side:linear-gradient(90deg,#9db6ba,#e8f3f2,#6a969e); --slab-border:11px; --slab-inset:9%; --slab-label:#2a454c; --slab-radius:8px; }
+.np-card.slab.slab-minidisc_cartridge .np-front .slab-hardware::before { top:4%; left:5%; width:90%; height:11%; background:#3c555d; }
+.np-card.slab.slab-minidisc_cartridge .np-back .slab-hardware::before { top:19%; left:26%; width:48%; height:20%; border-radius:8px; border:2px solid #547a80; background:radial-gradient(circle at 30% 50%,#d0e8e7 0 9%,#385c63 10% 15%,transparent 16%),radial-gradient(circle at 70% 50%,#d0e8e7 0 9%,#385c63 10% 15%,transparent 16%),#91b5ba; opacity:.65; }
+.np-card.slab.slab-minidisc_cartridge .np-back-in { padding-top:28%; }
+.np-card.slab.slab-crt_instrument { --metal:#1c3029; --material:radial-gradient(ellipse at center,#092319,#060d0b 75%); --slab-ink:#8dff9c; --slab-side:linear-gradient(90deg,#0c1a14,#2c4638,#07110c); --slab-border:14px; --slab-inset:7%; --slab-label:#a6ffb0; --slab-inlay-radius:10px; }
+.np-card.slab.slab-crt_instrument .np-inlay { box-shadow:0 0 0 4px #182b23,inset 0 0 20px #000c; }
+.np-card.slab.slab-crt_instrument .np-inlay img { filter:saturate(.75) contrast(1.15); }
+.np-card.slab.slab-crt_instrument .np-back-in { background:repeating-linear-gradient(0deg,#0000 0 3px,#75c87916 3px 4px); }
+.np-card.slab.slab-crt_instrument .np-back-in b { font-family:var(--mono); font-size:clamp(18px,5vw,26px); font-weight:700; }
+.np-card.slab.slab-flight_case { --metal:#a6bfc3; --material:linear-gradient(#46535b,#26333b); --slab-ink:#e5eeec; --slab-side:repeating-linear-gradient(90deg,#34434c 0 3px,#869da2 4px 8px); --slab-border:10px; --slab-inset:7%; --slab-label:#fff; }
+.np-card.slab.slab-flight_case .slab-hardware::before { inset:0; background:linear-gradient(90deg,#e5f3f3 0 5%,transparent 5% 95%,#e5f3f3 95%),linear-gradient(#d2e3e3 0 5%,transparent 5% 95%,#d2e3e3 95%); opacity:.9; }
+.np-card.slab.slab-flight_case .slab-hardware::after { inset:4%; border:2px solid #a8c2c4; }
+.np-card.slab.slab-flight_case .np-back-in .slab-foot { font-size:7px; }
+.np-card.slab.slab-orbit_signature { --metal:#24272e; --material:#0b0d12; --slab-ink:#fff; --slab-side:repeating-linear-gradient(90deg,#f53020 0 4px,#501b1c 4px 7px,#15131a 7px 10px); --slab-border:8px; --slab-inset:5%; --slab-label:#fff; }
+.np-card.slab.slab-orbit_signature .np-face { outline:1px solid #f52f20; }
+.np-card.slab.slab-orbit_signature .np-front .slab-hardware::before { top:0; left:0; width:25%; height:40%; background:#f52f20; clip-path:polygon(0 0,100% 0,0 100%); }
+.np-card.slab.slab-orbit_signature .np-back .slab-hardware::after { width:30%; height:125%; top:-10%; right:15%; transform:skewX(-20deg); background:#f52f20; }
+.np-card.slab.slab-orbit_signature .np-back-in { z-index:1; }
+.np-card.slab.slab-orbit_signature .np-back-in b { align-self:stretch; text-align:left; font-size:clamp(28px,8vw,40px); }
+@media(prefers-reduced-motion:reduce) { .np-card.slab .np-face,.np-card.slab .np-side { transition:none!important; } }
+
+/* Text remains above decorative geometry on both sides. */
+.np-card.slab .np-back-in > :not(.slab-hardware) { position:relative; z-index:1; }
+.np-card.slab .np-back-in .slab-id,.np-card.slab .np-back-in .slab-foot { position:absolute; }
