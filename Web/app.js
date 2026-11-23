@@ -62,7 +62,6 @@ const I = {
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2"/>',
   stats: '<path d="M5 20V11M11 20V5M17 20v-7"/>',
   sort: '<path d="M8 5v14M8 19l-3-3M8 19l3-3M16 19V5M16 5l-3 3M16 5l3 3"/>',
-  grid: '<rect x="4" y="4" width="6.5" height="6.5"/><rect x="13.5" y="4" width="6.5" height="6.5"/><rect x="4" y="13.5" width="6.5" height="6.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5"/>',
   list: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   wave: '<path d="M2 12h3l2-7 3 14 3-11 2 8 2-4h5"/>',
   download: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',
@@ -393,6 +392,7 @@ function push(screen, destination = tab) {
 }
 function back() { const s = stacks[tab]; if (s.length > 1) { s.pop().el.remove(); show(); } }
 function switchTab(t) {
+  if (t !== 'library' && libPicked) { libPicked = null; if (libraryRedraw) libraryRedraw(); }   // leaving the Library ends Edit
   if (t === tab) { while (stacks[t].length > 1) stacks[t].pop().el.remove(); const top = stacks[t][0]; if (top) top.el.scrollTo({ top: 0, behavior: 'smooth' }); }
   tab = t;
   if (!stacks[t].length) push(ROOTS[t]);
@@ -555,18 +555,20 @@ function SearchScreen(body) {
   showRecent();
 }
 
-let libFilter = 'all', libGrid = false, libSort = 'recent';   // all | playlists | artists | albums
+let libFilter = 'all', libSort = 'recent';   // all | playlists | artists | albums
+// Edit: select several things at once (null when not selecting). Keys: liked, recent, pl:<id>, ar:<id>, al:<id>.
+let libPicked = null;
 function LibraryScreen(body) {
   const draw = async () => {
     await refreshLibrary();
     const [artists, albums] = await Promise.all([call('libraryArtists').catch(() => []), call('libraryAlbums').catch(() => [])]);
     // Every kind of thing in the library as one list: { kind, title, sub, art, attrs, round }
     const items = [
-      { kind: 'playlists', title: 'Liked songs', sub: `Playlist · ${plural(liked.size, 'song')}`, icon: 'heartOn', attrs: 'data-go="liked"', pin: 1 },
-      { kind: 'playlists', title: 'Recently played', sub: 'Playlist · automatic', icon: 'clock', attrs: 'data-go="recent"', pin: 1 },
-      ...playlists.map(p => { const html = plArt(p); return { kind: 'playlists', title: p.name, sub: `Playlist · ${plural(p.count, 'song')}`, html, icon: html ? null : 'queue', attrs: `data-go="playlist" data-arg="${p.id}"` }; }),
-      ...artists.map(a => ({ kind: 'artists', title: a.name, sub: 'Artist', art: a.art, round: true, attrs: `data-go="artist" data-arg="${esc(a.id)}"` })),
-      ...albums.map(a => ({ kind: 'albums', title: a.title, sub: `Album · ${a.artist || ''}`, art: a.art, attrs: `data-go="album" data-arg="${esc(a.id)}"` })),
+      { key: 'liked', kind: 'playlists', title: 'Liked songs', sub: `Playlist · ${plural(liked.size, 'song')}`, icon: 'heartOn', attrs: 'data-go="liked"', pin: 1 },
+      { key: 'recent', kind: 'playlists', title: 'Recently played', sub: 'Playlist · automatic', icon: 'clock', attrs: 'data-go="recent"', pin: 1 },
+      ...playlists.map(p => { const html = plArt(p); return { key: `pl:${p.id}`, kind: 'playlists', title: p.name, sub: `Playlist · ${plural(p.count, 'song')}`, html, icon: html ? null : 'queue', attrs: `data-go="playlist" data-arg="${p.id}"` }; }),
+      ...artists.map(a => ({ key: `ar:${a.id}`, kind: 'artists', title: a.name, sub: 'Artist', art: a.art, round: true, attrs: `data-go="artist" data-arg="${esc(a.id)}"` })),
+      ...albums.map(a => ({ key: `al:${a.id}`, kind: 'albums', title: a.title, sub: `Album · ${a.artist || ''}`, art: a.art, attrs: `data-go="album" data-arg="${esc(a.id)}"` })),
     ];
     let shown = items.filter(x => libFilter === 'all' || x.kind === libFilter);
     if (libSort === 'az') shown = [...shown].sort((a, b) => (b.pin || 0) - (a.pin || 0) || a.title.localeCompare(b.title));
@@ -574,13 +576,20 @@ function LibraryScreen(body) {
     body.innerHTML = `<div class="mhead"><div class="head"><h1 class="big">Your library</h1>
         <span class="head-btns"><button class="icon-btn" data-stats aria-label="Stats">${icon('stats')}</button><button class="icon-btn" data-new aria-label="Create">${icon('plus')}</button></span></div>
       <div class="chips" id="lib-chips">${[['all', 'All'], ['playlists', 'Playlists'], ['artists', 'Artists'], ['albums', 'Albums']].map(([k, l]) => `<button class="chip ${libFilter === k ? 'on' : ''}" data-lf="${k}">${l}</button>`).join('')}</div>
-      <div class="lib-bar"><button data-sort>${icon('sort')}<span>${libSort === 'az' ? 'A–Z' : 'Recent'}</span></button><button data-grid aria-label="Switch layout">${icon(libGrid ? 'list' : 'grid')}</button></div></div>
-      <div class="lib-list ${libGrid ? 'grid' : ''}">${shown.map(x => `<button class="lib" ${x.attrs}>${tile(x)}<span class="lib-t"><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></span></button>`).join('') || '<p class="hint">Nothing here yet.</p>'}</div>
+      <div class="lib-bar"><button data-sort>${icon('sort')}<span>${libSort === 'az' ? 'A–Z' : 'Recent'}</span></button><button class="lib-edit" data-edit>${libPicked ? 'Done' : 'Edit'}</button></div></div>
+      <div class="lib-list ${libPicked ? 'picking' : ''}">${shown.map(x => (libPicked
+        ? `<button class="lib ${libPicked.has(x.key) ? 'picked' : ''}" data-pick="${esc(x.key)}" aria-pressed="${libPicked.has(x.key)}"><i class="lib-check">${libPicked.has(x.key) ? icon('check') : ''}</i>${tile(x)}<span class="lib-t"><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></span></button>`
+        : `<button class="lib" ${x.attrs}>${tile(x)}<span class="lib-t"><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></span></button>`)).join('') || '<p class="hint">Nothing here yet.</p>'}</div>
+      ${libPicked ? pickBar(libPicked) : ''}
       ${pcPanel(await call('pcStatus'))}
       <button class="btn wide timings-btn" data-timings>Playback timings</button>`;
     $('#lib-chips', body).onclick = e => { const c = e.target.closest('[data-lf]'); if (c) { libFilter = c.dataset.lf; draw(); } };
     $('[data-sort]', body).onclick = () => { libSort = libSort === 'az' ? 'recent' : 'az'; draw(); };
-    $('[data-grid]', body).onclick = () => { libGrid = !libGrid; draw(); };
+    $('[data-edit]', body).onclick = () => { libPicked = libPicked ? null : new Set(); draw(); };
+    if (libPicked) {
+      $('.lib-list', body).onclick = e => { const b = e.target.closest('[data-pick]'); if (!b) return; const k = b.dataset.pick; libPicked.has(k) ? libPicked.delete(k) : libPicked.add(k); draw(); };
+      body.querySelectorAll('[data-pick-act]').forEach(b => { b.onclick = () => pickAction(b.dataset.pickAct, draw); });
+    }
     $('[data-stats]', body).onclick = () => go('stats');
     // The + sheet, like the desktop's New menu.
     $('[data-new]', body).onclick = () => sheet('<div class="sheet-title">Create</div>', [
@@ -597,6 +606,47 @@ function LibraryScreen(body) {
   pullToRefresh(screen, body, () => draw().catch(e => toast(e.message)));
   load(body, draw);
   libraryRedraw = () => load(body, draw);
+}
+// Edit in Library: what the selection can do. Add to queue works for anything; Download and Delete for your own playlists
+// (Liked songs, Recently played, artists and albums aren't yours to delete or download as a list).
+const pickedLists = picked => [...picked].filter(k => k.startsWith('pl:')).map(k => +k.slice(3));
+function pickBar(picked) {
+  const n = picked.size, lists = pickedLists(picked).length, allDown = lists && pickedLists(picked).every(id => offlinePl.includes(id));
+  return `<div class="lib-act"><span>${n ? `${n} selected` : 'Select items'}</span>
+    <button data-pick-act="queue" ${n ? '' : 'disabled'}>${icon('queue')}<b>Queue</b></button>
+    <button data-pick-act="${allDown ? 'undownload' : 'download'}" ${lists ? '' : 'disabled'}>${icon(allDown ? 'downloaded' : 'download')}<b>${allDown ? 'Remove' : 'Download'}</b></button>
+    <button class="danger" data-pick-act="delete" ${lists ? '' : 'disabled'}>${icon('close')}<b>Delete</b></button></div>`;
+}
+async function pickAction(act, redraw) {
+  const picked = libPicked; if (!picked || !picked.size) return;
+  const lists = pickedLists(picked);
+  try {
+    if (act === 'queue') {
+      const fetchers = { liked: () => call('likes'), recent: () => call('recent', 60) };
+      let songs = [];
+      for (const k of picked) {
+        const [kind, ...rest] = k.split(':'), id = rest.join(':');
+        const got = fetchers[k] ? await fetchers[k]() : kind === 'pl' ? (await call('playlist', +id)).tracks : kind === 'ar' ? (await call('artist', id)).songs : kind === 'al' ? (await call('album', id)).tracks : [];
+        songs = songs.concat(got || []);
+        if (songs.length >= 200) break;
+      }
+      songs.slice(0, 200).forEach(t => send('addToQueue', { track: t }));
+      toast(`Added ${plural(Math.min(200, songs.length), 'song')} to the queue`);
+    }
+    if (act === 'download' || act === 'undownload') {
+      for (const id of lists) await call('setPlaylistOffline', id, act === 'download');
+      await refreshOffline();
+      toast(act === 'download' ? `Downloading ${plural(lists.length, 'playlist')}` : 'Downloads removed');
+    }
+    if (act === 'delete') {
+      if (!await confirmBox(`Delete ${plural(lists.length, 'playlist')}?`, 'Their songs stay in your library.', 'Delete')) return;
+      for (const id of lists) await call('deletePlaylist', id);
+      await refreshLibrary();
+      toast(`Deleted ${plural(lists.length, 'playlist')}`);
+    }
+    libPicked = null;
+    redraw();
+  } catch (e) { toast(e.message); }
 }
 let libraryRedraw = null;
 window.addEventListener('orbit-synced', () => { refreshLibrary(); if (libraryRedraw && $('#tabs [data-tab="library"].on')) libraryRedraw(); });

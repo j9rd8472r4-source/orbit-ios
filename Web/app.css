@@ -168,12 +168,6 @@ html[data-audio="playing"] .eq i { animation: eq .8s ease-in-out infinite altern
 .lib-art.glyph { display: grid; place-items: center; background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 45%, #000)); color: var(--on-accent); }
 .lib-t b { display: block; font-weight: 700; }
 .lib-t small { display: block; color: var(--sub); font-size: 13.5px; }
-.lib-list.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 10px; padding: 4px 16px; }
-.lib-list.grid .lib { display: block; padding: 0; }
-.lib-list.grid .lib-art { width: 100%; height: auto; aspect-ratio: 1; margin-bottom: 6px; }
-.lib-list.grid .lib-art.round { border-radius: 50%; }
-.lib-list.grid .lib-t b { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lib-list.grid .lib-t small { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pc { display: flex; justify-content: space-between; gap: 10px; margin: 18px 16px 0; padding: 12px 0; border-top: 1px solid var(--line); color: var(--sub); }
 .pc code { font: 14px var(--mono); color: var(--text); }
 .pc-note { margin: 4px 16px 10px; }
@@ -512,3 +506,18 @@ button.np-a:not(:disabled):active { color: var(--text); }
 #player.cover-off .np-pop { font-size: 38px; color: var(--text); text-shadow: 0 0 24px color-mix(in srgb, var(--tint, var(--accent)) 70%, transparent), 0 2px 10px rgba(0, 0, 0, .9); }
 @keyframes lyric-pop { from { transform: translateY(-50%) scale(.6); } 60% { transform: translateY(-50%) scale(1.06); } to { transform: translateY(-50%) scale(1); } }
 @media (prefers-reduced-motion: reduce) {.np-pop.show { animation: none; }.np-art { transition: opacity .2s; } }
+
+/* ---------- Orbit 1.2.1: Library Edit (select several) ---------- */
+.lib-edit { font: 700 14px var(--sys); color: var(--text); padding: 6px 4px; }
+.lib-check { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border: 1.5px solid var(--sub); border-radius: 50%; color: var(--accent); }
+.lib.picked .lib-check { border: 0; }
+.lib-check svg { width: 24px; height: 24px; }
+.lib-list.picking { padding-bottom: 86px; }
+.lib-act { position: fixed; left: 10px; right: 10px; bottom: calc(var(--tabh) + var(--sab) + 10px); z-index: 6; display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 16px;
+  background: color-mix(in srgb, var(--panel-2) 94%, transparent); border: 1px solid var(--line); clip-path: var(--cut-s); backdrop-filter: blur(12px); }
+.lib-act span { flex: 1; font: 600 13px var(--sys); color: var(--sub); }
+.lib-act button { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 62px; padding: 4px 6px; color: var(--text); }
+.lib-act button svg { width: 20px; height: 20px; }
+.lib-act button b { font: 700 11px var(--sys); }
+.lib-act button.danger { color: var(--bad); }
+.lib-act button:disabled { opacity: .35; }
