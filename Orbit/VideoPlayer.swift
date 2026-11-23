@@ -63,6 +63,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         av.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         view.surface.playerLayer.player = av
         view.isHidden = true
+        view.tag = PageView.floatTag   // the page keeps it on top of itself (WebShell.swift PageView)
         view.onAction = { [weak self] in self?.handle($0) }
         view.miniTarget = { [weak self] in self?.miniRect() ?? .zero }
         av.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] _ in

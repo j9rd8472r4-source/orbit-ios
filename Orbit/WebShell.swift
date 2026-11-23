@@ -27,7 +27,7 @@ struct WebShell: UIViewRepresentable {
         config.setURLSchemeHandler(context.coordinator.scheme, forURLScheme: "orbit")
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []   // Home's muted previews start by themselves, like YouTube's
-        let web = WKWebView(frame: .zero, configuration: config)
+        let web = PageView(frame: .zero, configuration: config)
         web.isOpaque = false
         web.backgroundColor = UIColor(Color.appBg)
         web.scrollView.backgroundColor = UIColor(Color.appBg)
@@ -206,6 +206,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             config.mediaTypesRequiringUserActionForPlayback = []
             config.userContentController.add(self, name: "signalEmbed")
             let view = WKWebView(frame: watchRect, configuration: config)
+            view.tag = PageView.floatTag   // stays above the page (PageView)
             view.isOpaque = false
             view.backgroundColor = .black
             view.scrollView.isScrollEnabled = false
@@ -397,6 +398,23 @@ extension Bridge {
         if let d = (m["duration"] as? NSNumber)?.doubleValue, d.isFinite { e["duration"] = d }
         guard let data = try? JSONSerialization.data(withJSONObject: e), let json = String(data: data, encoding: .utf8) else { return }
         web?.evaluateJavaScript("window.orbitVideo && window.orbitVideo(\(json))", completionHandler: nil)
+    }
+}
+
+// The app's page. The native views laid over it (the video player, YouTube's player; tagged floatTag) always stay on top:
+// after an animated resize (turning the phone) WebKit puts its own page view back on top of everything, which buried a
+// playing video under the page's black video box (the "black box after full screen", 2.4-2.13). Re-raised whenever WebKit
+// adds or lays out a view, not on a timer.
+final class PageView: WKWebView {
+    static let floatTag = 0x5167_6e61
+    private func raiseFloats() { for v in subviews where v.tag == Self.floatTag { bringSubviewToFront(v) } }
+    override func didAddSubview(_ subview: UIView) {
+        super.didAddSubview(subview)
+        if subview.tag != Self.floatTag { raiseFloats() }
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        raiseFloats()
     }
 }
 
