@@ -159,7 +159,9 @@
     box.classList.remove('show');
     if (!text) return;
     void box.offsetWidth;   // restart the pop
-    box.textContent = text;
+    // each word its own span, popping in after the one before
+    const words = text.split(/\s+/);
+    box.innerHTML = words.map((w, k) => `<span class="w${k === words.length - 1 ? ' last' : ''}" style="--i:${k}">${esc(w)}</span>`).join(' ');
     box.classList.add('show');
     const next = lines[i + 1], hold = next ? Math.max(0.8, Math.min(5, next.t - lines[i].t - 0.35)) : 4;
     popTimer = setTimeout(() => box.classList.remove('show'), hold * 1000);
@@ -173,6 +175,23 @@
     player.classList.toggle('cover-off', coverHidden);
   };
   window.coverIsHidden = () => coverHidden;
+
+  // Idle: while playing, the controls fade after 4 s without a touch (the cover and title stay, like the old Stage), and
+  // "Show cover" (cover hidden) fades after 2 s. A tap brings the controls back first; with the controls up, a tap brings
+  // "Show cover" back. Paused: everything stays.
+  let quietTimer = 0, pillTimer = 0;
+  function idle() {
+    clearTimeout(quietTimer); clearTimeout(pillTimer);
+    if (!P.playing) { player.classList.remove('quiet', 'pill-off'); return; }
+    quietTimer = setTimeout(() => { if (P.playing) player.classList.add('quiet'); }, 4000);
+    pillTimer = setTimeout(() => player.classList.add('pill-off'), 2000);
+  }
+  player.addEventListener('pointerdown', () => {
+    if (player.classList.contains('quiet')) { player.classList.remove('quiet'); idle(); player.classList.add('pill-off'); return; }
+    player.classList.remove('pill-off'); idle();
+  }, { capture: true, passive: true });
+  let wasOn = null;
+  setInterval(() => { if (P.playing !== wasOn) { wasOn = P.playing; idle(); } }, 500);
 
   // app.js calls these: stageSync on every player update, stageMeta when the song changes.
   window.stageSync = () => { if (ensure()) { popLyrics(); start(); } };
