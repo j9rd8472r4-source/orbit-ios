@@ -65,16 +65,9 @@ const I = {
   grid: '<rect x="4" y="4" width="6.5" height="6.5"/><rect x="13.5" y="4" width="6.5" height="6.5"/><rect x="4" y="13.5" width="6.5" height="6.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5"/>',
   list: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   wave: '<path d="M2 12h3l2-7 3 14 3-11 2 8 2-4h5"/>',
-  video: '<rect x="3" y="5.5" width="18" height="13" rx="1"/><path d="M10 9.5v5l4.5-2.5z" fill="currentColor"/>',
-  shorts: '<path d="M10 3.5 5 7.5l3 2-2 3L3 14.5l5 2L6 20l8-3.5 5-4-3-2 2-3 3-2-5-2-3 2z"/><path d="m10 9 5 3-5 3z" fill="currentColor" stroke="none"/>',
-  bell: '<path d="M6 9a6 6 0 0 1 12 0v4l2 3H4l2-3zM10 19a2 2 0 0 0 4 0"/>',
-  person: '<circle cx="12" cy="8" r="3.5"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>',
-  comment: '<path d="M4 5h16v12H9l-5 3z"/><path d="M7 9h10M7 13h7"/>',
-  bookmark: '<path d="M6 4h12v17l-6-4-6 4z"/>',
-  pip: '<rect x="3" y="5" width="18" height="14" rx="1"/><rect x="11.5" y="11.5" width="7" height="5" fill="currentColor" stroke="none"/>',
-  share: '<path d="M14 4l6 5-6 5V10C8 10 5 13 4 19c0-9 4-13 10-13z"/>',
-  thumbup: '<path d="M7 10v11H3V10h4zm1 11h9a2 2 0 0 0 2-1.7l1.2-8A2 2 0 0 0 18.2 9H14l1-5a2 2 0 0 0-2-2L8 10z"/>',
-  thumbdown: '<path d="M7 14V3H3v11h4zm1-11h9a2 2 0 0 1 2 1.7l1.2 8a2 2 0 0 1-2 2.3H14l1 5a2 2 0 0 1-2 2L8 14z"/>',
+  download: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',
+  downloaded: '<circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="M12 7.5v8M8.5 12.5l3.5 3.5 3.5-3.5" stroke="var(--bg)" stroke-width="2.2"/>',
+  camera: '<path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   wifi: '<path d="M3 9a13 13 0 0 1 18 0M6 12.5a8.5 8.5 0 0 1 12 0M9 16a4 4 0 0 1 6 0"/><circle cx="12" cy="19" r="1" fill="currentColor"/>',
 };
 const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
@@ -191,9 +184,20 @@ function webPlayer(cmd, d) {
 }
 
 // ---------------------------------------------------------------- library (likes and playlists live on the PC)
-let liked = new Set(), playlists = [];
+let liked = new Set(), playlists = [], hiddenHome = new Set();
+// Songs kept on the phone (local.js offline, the app's Downloads.swift): rows show a mark; a new list redraws with it.
+let offlineIds = new Set(), offlinePl = [];
+const refreshOffline = () => call('offlineState').then(st => { offlineIds = new Set(st.ids); offlinePl = st.playlists; }).catch(() => {});
+window.addEventListener('orbit-offline', () => {
+  refreshOffline().then(() => document.querySelectorAll('.trow[data-id]').forEach(r => {
+    const s = r.querySelector('.meta .s'), on = offlineIds.has(r.dataset.id), mark = s && s.querySelector('.dl-mark');
+    if (s && on && !mark) s.insertAdjacentHTML('afterbegin', `<i class="dl-mark" aria-label="Downloaded">${icon('downloaded')}</i>`);
+    if (mark && !on) mark.remove();
+  }));
+});
 async function refreshLibrary() {
-  try { const [ids, lists] = await Promise.all([call('likedIds'), call('playlists')]); liked = new Set(ids); playlists = lists; } catch { /* shown where it matters */ }
+  try { const [ids, lists, hidden] = await Promise.all([call('likedIds'), call('playlists'), call('hiddenHome')]); liked = new Set(ids); playlists = lists; hiddenHome = new Set(hidden); } catch { /* shown where it matters */ }
+  await refreshOffline();
 }
 async function toggleLike(t) {
   const was = liked.has(t.id);
@@ -214,7 +218,7 @@ const fromRef = ref => { const [k, i] = String(ref).split(':'); const l = lists.
 // index, a remove button and a drag handle; gestures.js reorders by the handle)
 const trow = (t, list, i, opts = {}) => `<div class="trow${opts.grip || opts.qi != null ? ' has-grip' : ''}" data-id="${esc(t.id)}"${opts.qi != null ? ` data-qi="${opts.qi}"` : ''}>
   <button class="trow-main" data-play="${list}:${i}">${opts.number ? `<span class="num">${i + 1}</span>` : img(t.art, 'art')}
-    <span class="meta"><span class="t">${esc(t.title)}${t.explicit ? ' <b class="e">E</b>' : ''}</span><span class="s">${esc(artistLine(t))}</span></span>
+    <span class="meta"><span class="t">${esc(t.title)}${t.explicit ? ' <b class="e">E</b>' : ''}</span><span class="s">${offlineIds.has(t.id) ? `<i class="dl-mark" aria-label="Downloaded">${icon('downloaded')}</i>` : ''}${esc(artistLine(t))}</span></span>
     <span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span></button>
   ${opts.qi != null ? `<button class="more" data-remove="${opts.qi}" aria-label="Remove from queue">×</button>` : `<button class="more" data-menu="${list}:${i}" aria-label="More">${icon('more')}</button>`}
   ${opts.grip || opts.qi != null ? `<span class="grip" data-grip="${opts.qi != null ? opts.qi : i}" aria-hidden="true">${icon('list')}</span>` : ''}</div>`;
@@ -229,7 +233,7 @@ function warm(tracks) {
 const tlist = (tracks, ctx, opts) => { warm(tracks.slice(0, 8)); const k = reg(tracks, ctx); return tracks.map((t, i) => trow(t, k, i, opts)).join(''); };
 const card = (title, sub, art, attrs, round = false) => `<button class="card ${round ? 'round' : ''}" ${attrs}>${img(art)}<span class="ct">${esc(title)}</span>${sub ? `<span class="cs">${esc(sub)}</span>` : ''}</button>`;
 const shelf = (title, inner, kind = '') => (inner ? `<div class="shelf" data-kind="${esc(kind)}"><h2 class="sh">${esc(title)}</h2><div class="row-scroll">${inner}</div></div>` : '');
-const trackCards = tracks => { warm(tracks.slice(0, 6)); const k = reg(tracks); return tracks.map((t, i) => card(t.title, artistLine(t), t.art, `data-play="${k}:${i}"`)).join(''); };
+const trackCards = (tracks, ctx = {}) => { warm(tracks.slice(0, 6)); const k = reg(tracks, ctx); return tracks.map((t, i) => card(t.title, artistLine(t), t.art, `data-play="${k}:${i}"`)).join(''); };
 // A playlist's picture: your own (a photo, or a song's cover you picked), else like Spotify a 2x2 of the first four
 // different album covers (local.js artsOf, cached there), or the first cover when there are fewer than four.
 const coverOk = c => typeof c === 'string' && (/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(c) || !!safeImg(c));
@@ -307,7 +311,7 @@ function markPlaying() {
 }
 
 // ---------------------------------------------------------------- navigation: a stack of screens per tab
-const stacks = { home: [], search: [], video: [], library: [], vshorts: [], vsubs: [], vyou: [] };
+const stacks = { home: [], search: [], library: [] };
 let tab = 'home';
 function show() {
   for (const [k, stack] of Object.entries(stacks)) stack.forEach((s, i) => {
@@ -330,6 +334,44 @@ function hideHeaderOnScroll(screen, header) {
     lastY = y;
   }, { passive: true });
 }
+// Pull down at the top of a screen: only its content moves (the title and buttons stay put), by at most MAX px,
+// with the refresh mark in the gap. Let go past AT to refresh; a half pull eased back off does nothing.
+function pullToRefresh(screen, area, onRefresh) {
+  const MAX = 74, AT = 58;
+  const mark = document.createElement('div');
+  mark.className = 'pull'; mark.innerHTML = `<i>${icon('refresh')}</i>`;
+  area.before(mark);
+  let y0 = null, d = 0, busy = false;
+  const set = (px, anim) => {
+    area.style.transition = mark.style.transition = anim ? '' : 'none';
+    area.style.transform = px ? `translateY(${px}px)` : '';
+    mark.style.setProperty('--p', Math.min(1, px / AT).toFixed(3));
+    mark.classList.toggle('ready', px >= AT);
+  };
+  screen.addEventListener('touchstart', e => {
+    y0 = !busy && screen.scrollTop <= 0 ? e.touches[0].clientY : null; d = 0;
+  }, { passive: true });
+  screen.addEventListener('touchmove', e => {
+    if (y0 == null) return;
+    const dy = e.touches[0].clientY - y0;
+    if (!d && dy < -4) { y0 = null; return; }   // scrolling the feed, not pulling
+    if (!d && dy <= 0) return;                    // finger jitter before it goes anywhere
+    if (e.cancelable) e.preventDefault();         // no rubber band: the header stays where it is
+    const was = d;
+    d = Math.min(MAX, Math.max(0, dy) * 0.42);
+    if (was < AT && d >= AT && NATIVE) send('haptic', { style: 'light' });
+    set(d, false);
+  }, { passive: false });
+  const end = async () => {
+    if (y0 == null) return;
+    y0 = null;
+    if (d < AT) { set(0, true); return; }
+    busy = true; mark.classList.add('busy'); set(AT, true);
+    try { await onRefresh(); } finally { busy = false; mark.classList.remove('busy'); set(0, true); }
+  };
+  screen.addEventListener('touchend', end, { passive: true });
+  screen.addEventListener('touchcancel', end, { passive: true });
+}
 function push(screen, destination = tab) {
   const el = document.createElement('section');
   el.className = 'screen';
@@ -349,20 +391,15 @@ function push(screen, destination = tab) {
 }
 function back() { const s = stacks[tab]; if (s.length > 1) { s.pop().el.remove(); show(); } }
 function switchTab(t) {
-  if (t === 'create') { window.signalCreate && window.signalCreate(); return; }
   if (t === tab) { while (stacks[t].length > 1) stacks[t].pop().el.remove(); const top = stacks[t][0]; if (top) top.el.scrollTo({ top: 0, behavior: 'smooth' }); }
   tab = t;
   if (!stacks[t].length) push(ROOTS[t]);
-  else if (t === 'vyou' && stacks[t].length === 1) refreshVideoProfile();
   show();
 }
 function go(kind, arg, title) {
   closePlayer();
   const screen = { artist: ArtistScreen, album: AlbumScreen, chart: id => ListScreen(title || 'Chart', () => call('playlistTracks', id)), playlist: PlaylistScreen,
-    liked: () => ListScreen('Liked songs', () => call('likes')), recent: () => ListScreen('Recently played', () => call('recent', 60)), stats: () => StatsScreen,
-    // the Video tab (video.js)
-    watch: v => WatchScreen(v), vchannel: id => VChannelScreen(id), vresults: q => VResultsScreen(q), vhistory: () => VHistoryScreen,
-    vplaylist: id => VSignedListScreen(id), vplist: id => VPlaylistScreen(id), vsaved: () => VSavedScreen, vnotifications: () => VSignedListScreen('FEnotifications'), vsuball: () => VSubAllScreen, vtopic: name => VTopicScreen(name) }[kind];
+    liked: () => ListScreen('Liked songs', () => call('likes')), recent: () => ListScreen('Recently played', () => call('recent', 60)), stats: () => StatsScreen }[kind];
   if (screen) push(screen(arg));
 }
 
@@ -371,17 +408,20 @@ let homeFilter = 'all';   // all | music | mixes | news
 function HomeScreen(body) {
   const hour = new Date().getHours();
   const greeting = hour < 5 ? 'Still up' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-  const draw = (feed, recent) => {
-    const quick = recent.slice(0, 6), quickKey = reg(recent);
+  const draw = (feed, recentAll) => {
+    // songs you hid from Home (⋯ › Hide) stay off it: the quick grid, the shelves, everywhere on this screen
+    const recent = recentAll.filter(t => !hiddenHome.has(t.id));
+    if (feed) feed = { ...feed, shelves: feed.shelves.map(x => (x.kind === 'tracks' ? { ...x, items: (x.items || []).filter(t => !hiddenHome.has(t.id)) } : x)) };
+    const quick = recent.slice(0, 6), quickKey = reg(recent, { home: true });
     const spin = recent[0];
-    lastRecent = recent;
+    lastRecent = recentAll;
     body.innerHTML = `<div class="mhead"><div class="head home-head"><div><small class="kicker">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</small><h1 class="big">${greeting}</h1></div>
         <button class="icon-btn" data-refresh aria-label="Refresh">${icon('refresh')}</button></div>
       <div class="chips" id="home-chips">${[['all', 'All'], ['music', 'Music'], ['mixes', 'Mixes'], ['news', 'News']].map(([k, l]) => `<button class="chip ${homeFilter === k ? 'on' : ''}" data-filter="${k}">${l}</button>`).join('')}</div></div>
       ${quick.length ? `<div class="quick">${quick.map((t, i) => `<button class="q" data-play="${quickKey}:${i}"><span class="q-art">${img(t.art)}<i class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></i></span><span class="q-t">${esc(t.title)}</span></button>`).join('')}</div>` : ''}
       ${spin ? `<button class="spin-card ambient" ${ambient(spin.art)} data-play="${quickKey}:0"><span class="kicker">Pick up where you left off</span>
         <span class="sc-row">${img(spin.art, 'sc-art')}<span class="sc-meta"><b>${esc(spin.title)}</b><small>${esc(artistLine(spin))}</small></span><span class="sc-play">${icon('play')}</span></span></button>` : ''}
-      ${recent.length > 6 ? shelf('Jump back in', trackCards(recent.slice(6)), 'music') : ''}
+      ${recent.length > 6 ? shelf('Jump back in', trackCards(recent.slice(6), { home: true }), 'music') : ''}
       ${feed ? feed.shelves.map(homeShelf).join('') : skeleton()}`;
     if (spin) tintEl($('.spin-card', body), spin.art);
     applyHomeFilter();
@@ -413,7 +453,7 @@ function HomeScreen(body) {
 }
 function homeShelf(s) {
   const items = s.items || [];
-  if (s.kind === 'tracks') return shelf(s.title, trackCards(items), 'music');
+  if (s.kind === 'tracks') return shelf(s.title, trackCards(items, { home: true }), 'music');
   if (s.kind === 'mixes') return shelf(s.title, items.map(m => card(m.title, m.subtitle, m.art, `data-play="${reg(m.tracks || [])}:0" data-mix`)).join(''), 'mixes');
   if (s.kind === 'albums') return shelf(s.title, items.map(a => card(a.title, a.subtitle, a.art, `data-go="album" data-arg="${esc(a.id)}"`)).join(''), 'music');
   if (s.kind === 'playlists') return shelf(s.title, items.map(p => card(p.title, '', p.art, `data-go="chart" data-arg="${esc(p.id)}" data-title="${esc(p.title)}"`)).join(''), 'music');
@@ -544,7 +584,7 @@ function LibraryScreen(body) {
     $('[data-new]', body).onclick = () => sheet('<div class="sheet-title">Create</div>', [
       ['Playlist · build your own list of songs', 'playlist'],
       ...(current() ? [['Radio · similar songs to what\'s playing', 'radio']] : [])], async act => {
-      if (act === 'playlist') { const name = await ask('New playlist', ''); if (name) { await call('createPlaylist', name).catch(e => toast(e.message)); draw(); } }
+      if (act === 'playlist') newPlaylist();
       if (act === 'radio' && current()) send('radio', { track: current() });
     });
     pcActions(body, draw);
@@ -625,27 +665,131 @@ function PlaylistScreen(id) {
       const p = await call('playlist', id);
       if (!p || p.id == null) { body.innerHTML = '<p class="hint">This playlist was deleted.</p>'; return; }
       setTitle(p.name);
-      const art = safeImg(p.cover) || (p.arts || [])[0] || (p.tracks.find(t => safeImg(t.art)) || {}).art;
+      // the backdrop follows the cover you see: your picture, else the automatic one's first cover
+      const art = coverOk(p.cover) && !p.cover.startsWith('data:') ? p.cover : (p.arts || [])[0] || (p.tracks.find(t => safeImg(t.art)) || {}).art;
       const redraw = () => load(body, draw);
+      const down = offlinePl.includes(p.id), have = p.tracks.filter(t => offlineIds.has(t.id)).length;
       body.innerHTML = `<div class="hero flat ambient" ${ambient(art)}><button class="icon-btn hero-more" data-pl-menu aria-label="Playlist options">${icon('more')}</button>
-          <button class="pl-hero-art" data-pl-cover aria-label="Playlist cover">${plArt(p) || `<span class="pl-empty">${icon('queue')}</span>`}</button>
-          <span class="kicker">Playlist · ${plural(p.tracks.length, 'song')}</span><h1 class="title left">${esc(p.name)}</h1>${p.tracks.length ? playButtons(p.tracks) : ''}</div>
-        ${p.tracks.length ? tlist(p.tracks, { playlistId: id, refresh: () => load(body, draw), redraw: () => draw().catch(e => toast(e.message)) }, { grip: true }) : '<p class="hint">No songs yet. Use ⋯ › Add to playlist on any song.</p>'}`;
-      tintEl($('.hero', body), art);
+          <button class="pl-hero-art" data-pl-cover aria-label="Playlist cover">${plArt(p) || `<span class="pl-empty">${icon('camera')}<small>Add a cover</small></span>`}</button>
+          <span class="kicker">Playlist · ${plural(p.tracks.length, 'song')}</span><h1 class="title left">${esc(p.name)}</h1>
+          ${p.tracks.length ? `<div class="actions">${playButtons(p.tracks).replace(/^<div class="actions">|<\/div>$/g, '')}
+            <button class="btn dl-btn ${down ? 'on' : ''}" data-pl-dl aria-pressed="${down}">${icon(down ? 'downloaded' : 'download')}<span>${down ? (have < p.tracks.length ? `${have}/${p.tracks.length}` : 'Downloaded') : 'Download'}</span></button></div>` : ''}</div>
+        ${p.tracks.length ? `<button class="add-row" data-pl-add>${icon('plus')}<span>Add songs</span></button>
+          ${tlist(p.tracks, { playlistId: id, refresh: () => load(body, draw), redraw: () => draw().catch(e => toast(e.message)) }, { grip: true })}`
+          : `<div class="pl-start"><b>Let's start building your playlist</b><button class="btn primary" data-pl-add>Add to this playlist</button></div>`}`;
+      if (art) tintEl($('.hero', body), art);
       $('[data-pl-cover]', body).onclick = () => playlistCoverMenu(p, redraw);
-      $('[data-pl-menu]', body).onclick = () => sheet(`<div class="sheet-title">${esc(p.name)}</div>`, [['Rename', 'rename'], ['Change cover…', 'cover'], ...(p.cover ? [['Use automatic cover', 'auto']] : []), ['Delete playlist', 'delete', 'danger']], async act => {
+      body.querySelectorAll('[data-pl-add]').forEach(b => { b.onclick = () => push(AddSongsScreen(id, redraw)); });
+      const dl = $('[data-pl-dl]', body); if (dl) dl.onclick = () => setPlaylistDownload(id, !down).then(redraw);
+      $('[data-pl-menu]', body).onclick = () => sheet(`<div class="sheet-title">${esc(p.name)}</div>`, [['Add songs', 'add'], ['Rename', 'rename'], ['Change cover…', 'cover'], ...(p.cover ? [['Use automatic cover', 'auto']] : []), downloadItem(p.id), ['Delete playlist', 'delete', 'danger']], async act => {
+        if (act === 'add') push(AddSongsScreen(id, redraw));
         if (act === 'cover') playlistCoverMenu(p, redraw);
         if (act === 'auto') setPlaylistCover(p.id, null, redraw);
-        if (act === 'rename') { const name = await ask('Rename playlist', p.name); if (name) { await call('renamePlaylist', id, name).catch(e => toast(e.message)); load(body, draw); } }
-        if (act === 'delete' && await confirmBox('Delete this playlist?', 'The songs stay in your library.', 'Delete')) { await call('deletePlaylist', id).catch(e => toast(e.message)); back(); if (libraryRedraw) libraryRedraw(); }
+        if (act === 'download' || act === 'undownload') setPlaylistDownload(id, act === 'download').then(redraw);
+        if (act === 'rename' && await renamePlaylist(id, p.name)) redraw();
+        if (act === 'delete' && await deletePlaylist(id)) back();
       });
     };
     load(body, draw);
+    window.addEventListener('orbit-offline', () => { if (body.isConnected && $('[data-pl-dl]', body)) draw().catch(() => {}); });
   };
 }
 
-// A playlist's cover: a photo (shrunk to a 600 px JPEG square here, so the library stays small), one of its songs'
-// covers, or back to automatic. Choosing your own turns the automatic collage off for that playlist until you go back.
+// ---- playlists: making, renaming, deleting, downloading (also from the hold menu in gestures.js)
+// Making one, like Spotify: a full-screen "Give your playlist a name" with a suggested name, then its empty page with
+// "Add to this playlist". tracks: songs to put in it straight away (⋯ › Add to playlist › New playlist), staying where you are.
+function newPlaylist(tracks = []) {
+  return new Promise(resolve => {
+    const el = $('#sheet');
+    sheetSeq++;
+    const n = playlists.length + 1;
+    el.innerHTML = `<form class="namer"><b>Give your playlist a name</b><input value="My playlist #${n}" maxlength="100" autocapitalize="sentences" enterkeyhint="done">
+      <div><button type="button" class="btn" data-no>Cancel</button><button class="btn primary">Create</button></div></form>`;
+    el.hidden = false; el.classList.add('open', 'full');
+    const input = $('input', el);
+    setTimeout(() => { input.focus(); input.select(); }, 60);
+    const done = id => { el.classList.remove('open', 'full'); el.hidden = true; resolve(id); };
+    el.onclick = e => { if (e.target.closest('[data-no]')) done(null); };
+    $('form', el).onsubmit = async e => {
+      e.preventDefault();
+      const name = input.value.trim() || `My playlist #${n}`;
+      try {
+        const id = await call('createPlaylist', name);
+        for (const t of tracks) await call('addToPlaylist', id, t);
+        await refreshLibrary(); if (libraryRedraw) libraryRedraw();
+        done(id);
+        if (!tracks.length) go('playlist', id);
+      } catch (err) { toast(err.message); done(null); }
+    };
+  });
+}
+async function renamePlaylist(id, name) {
+  const next = await ask('Rename playlist', name);
+  if (!next || next === name) return false;
+  try { await call('renamePlaylist', id, next); await refreshLibrary(); if (libraryRedraw) libraryRedraw(); return true; } catch (e) { toast(e.message); return false; }
+}
+async function deletePlaylist(id) {
+  if (!await confirmBox('Delete this playlist?', 'Its songs stay in your library.', 'Delete')) return false;
+  try { await call('deletePlaylist', id); await refreshLibrary(); if (libraryRedraw) libraryRedraw(); toast('Playlist deleted'); return true; } catch (e) { toast(e.message); return false; }
+}
+const downloadItem = id => (offlinePl.includes(+id) ? ['Remove download', 'undownload'] : ['Download', 'download']);
+async function setPlaylistDownload(id, on) {
+  if (!NATIVE && on) toast('Downloads work in the iPhone app');
+  try { await call('setPlaylistOffline', id, on); await refreshOffline(); toast(on ? 'Downloading: plays without internet once done' : 'Download removed'); } catch (e) { toast(e.message); }
+}
+
+// Add songs (a playlist's "Add to this playlist"), like Spotify's: search, or pick from suggestions made from what's in
+// it (else what you play and like). Each row's + adds it at once and turns into a tick; the playlist redraws on the way back.
+function AddSongsScreen(id, onDone) {
+  return (body, setTitle) => {
+    setTitle('Add songs');
+    const added = new Set();
+    let inList = new Set();
+    body.innerHTML = `<div class="hero flat"><h1 class="title left">Add songs</h1>
+      <form class="searchbox" autocomplete="off">${icon('search')}<input type="search" placeholder="Search for songs" enterkeyhint="search" autocorrect="off" autocapitalize="off" spellcheck="false"></form></div>
+      <div class="add-list"></div>`;
+    const out = $('.add-list', body), input = $('input', body);
+    const row = (t, k, i) => `<div class="trow add" data-id="${esc(t.id)}"><button class="trow-main" data-play="${k}:${i}">${img(t.art, 'art')}
+      <span class="meta"><span class="t">${esc(t.title)}</span><span class="s">${esc(artistLine(t))}</span></span></button>
+      <button class="add-btn ${inList.has(t.id) || added.has(t.id) ? 'on' : ''}" data-add="${k}:${i}" aria-label="Add to playlist">${icon(inList.has(t.id) || added.has(t.id) ? 'check' : 'plus')}</button></div>`;
+    const show = (title, tracks) => { const k = reg(tracks); out.innerHTML = tracks.length ? `<h2 class="sh">${esc(title)}</h2>${tracks.map((t, i) => row(t, k, i)).join('')}` : '<p class="hint">Nothing found.</p>'; markPlaying(); };
+    const suggestions = async () => {
+      const p = await call('playlist', id);
+      inList = new Set(p.tracks.map(t => t.id));
+      const seed = p.tracks[p.tracks.length - 1];
+      let list = seed ? await call('radio', seed.id).catch(() => []) : [];
+      if (list.length < 10) list = [...list, ...await call('recent', 40).catch(() => []), ...await call('likes').catch(() => [])];
+      const seen = new Set();
+      show('Recommended', list.filter(t => t && !inList.has(t.id) && !seen.has(t.id) && seen.add(t.id)).slice(0, 30));
+    };
+    out.addEventListener('click', async e => {
+      const b = e.target.closest('[data-add]'); if (!b) return;
+      e.stopPropagation();
+      const r = fromRef(b.dataset.add); if (!r || !r.track || b.classList.contains('on')) return;
+      b.classList.add('on'); b.innerHTML = icon('check'); added.add(r.track.id);
+      try { await call('addToPlaylist', id, r.track); refreshLibrary(); toast(`Added ${r.track.title}`); }
+      catch (err) { b.classList.remove('on'); b.innerHTML = icon('plus'); added.delete(r.track.id); toast(err.message); }
+    }, true);
+    let seq = 0, timer = 0;
+    const run = async q => {
+      const my = ++seq;
+      if (!q) return suggestions().catch(err => { out.innerHTML = errBox(err.message); });
+      out.innerHTML = spinner;
+      try { const r = await call('searchSmart', q, 'songs', false, false); if (my === seq) show('Songs', r.songs || []); }
+      catch (err) { if (my === seq) out.innerHTML = errBox(err.message); }
+    };
+    input.oninput = () => { clearTimeout(timer); timer = setTimeout(() => run(input.value.trim()), 260); };
+    $('form', body).onsubmit = e => { e.preventDefault(); input.blur(); run(input.value.trim()); };
+    out.innerHTML = spinner;
+    run('');
+    // leaving: the playlist page shows what was added
+    const screen = body.closest('.screen');
+    new MutationObserver((_, obs) => { if (!screen.isConnected) { obs.disconnect(); if (added.size && onDone) onDone(); } }).observe($('#screens'), { childList: true });
+  };
+}
+
+// A playlist's cover: a photo you frame yourself (drag to move, pinch or the slider to zoom; saved as a 600 px JPEG
+// square, so the library stays small), one of its songs' covers, or back to automatic.
 function playlistCoverMenu(p, done) {
   const choices = [...new Map(p.tracks.filter(t => safeImg(t.art)).map(t => [t.albumId || t.art.split('#')[0], t.art])).values()].slice(0, 12);
   sheet(`<div class="sheet-title">Playlist cover<small>${p.cover ? 'Your own picture' : 'Automatic: made from its songs'}</small></div>`,
@@ -661,7 +805,7 @@ function playlistCoverMenu(p, done) {
 function setPlaylistCover(id, cover, done) {
   call('setPlaylistCover', id, cover).then(() => { toast(cover ? 'Cover updated' : 'Automatic cover'); refreshLibrary(); done(); if (libraryRedraw) libraryRedraw(); }).catch(e => toast(e.message));
 }
-// The photo picker (iOS hands the page a JPEG); centre-cropped to a square. Runs inside the tap, as iOS requires.
+// The photo picker (iOS hands the page the picture), then the cropper. Runs inside the tap, as iOS requires.
 function pickCoverPhoto(id, done) {
   const input = document.createElement('input');
   input.type = 'file'; input.accept = 'image/*'; input.hidden = true;
@@ -670,22 +814,57 @@ function pickCoverPhoto(id, done) {
     const f = input.files && input.files[0];
     input.remove();
     if (!f) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const im = new Image();
-      im.onload = () => {
-        const S = 600, side = Math.min(im.naturalWidth, im.naturalHeight), c = document.createElement('canvas');
-        c.width = c.height = S;
-        c.getContext('2d').drawImage(im, (im.naturalWidth - side) / 2, (im.naturalHeight - side) / 2, side, side, 0, 0, S, S);
-        setPlaylistCover(id, c.toDataURL('image/jpeg', 0.85), done);
-      };
-      im.onerror = () => toast("That picture couldn't be opened.");
-      im.src = reader.result;
-    };
-    reader.onerror = () => toast("That picture couldn't be opened.");
-    reader.readAsDataURL(f);
+    const url = URL.createObjectURL(f), im = new Image();
+    im.onload = () => cropCover(im, data => { URL.revokeObjectURL(url); if (data) setPlaylistCover(id, data, done); });
+    im.onerror = () => { URL.revokeObjectURL(url); toast("That picture couldn't be opened."); };
+    im.src = url;
   };
   input.click();
+}
+// The cropper: the photo under a square frame. One finger moves it, two fingers (or the slider) zoom; it always covers
+// the frame. done(jpegDataUrl) on Use, done(null) on Cancel.
+function cropCover(im, done) {
+  const el = $('#sheet');
+  sheetSeq++;
+  el.innerHTML = `<div class="cropper"><div class="crop-top"><button class="btn" data-no>Cancel</button><b>Move and scale</b><button class="btn primary" data-use>Use</button></div>
+    <div class="crop-frame"><img alt=""></div><input class="crop-zoom" type="range" min="100" max="400" value="100" aria-label="Zoom"></div>`;
+  el.hidden = false; el.classList.add('open', 'full');
+  const frame = $('.crop-frame', el), pic = $('img', frame), zoom = $('.crop-zoom', el);
+  pic.src = im.src;
+  const F = () => frame.clientWidth;
+  const W = im.naturalWidth, H = im.naturalHeight, base = () => F() / Math.min(W, H);   // scale at which the short side fills the frame
+  let z = 1, x = 0, y = 0;   // zoom (1 = fills), offset of the picture's centre from the frame's centre, in frame px
+  const clamp = () => {
+    const s = base() * z, mx = Math.max(0, (W * s - F()) / 2), my = Math.max(0, (H * s - F()) / 2);
+    x = Math.max(-mx, Math.min(mx, x)); y = Math.max(-my, Math.min(my, y));
+  };
+  const paint = () => { clamp(); const s = base() * z; pic.style.width = `${W * s}px`; pic.style.height = `${H * s}px`; pic.style.transform = `translate(${x - W * s / 2}px, ${y - H * s / 2}px)`; zoom.value = Math.round(z * 100); };
+  requestAnimationFrame(paint);
+  let t0 = null;
+  const pts = e => [...e.touches].map(t => [t.clientX, t.clientY]);
+  frame.addEventListener('touchstart', e => { e.preventDefault(); const p = pts(e); t0 = { p, x, y, z, d: p.length > 1 ? Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) : 0 }; }, { passive: false });
+  frame.addEventListener('touchmove', e => {
+    e.preventDefault(); if (!t0) return;
+    const p = pts(e);
+    if (p.length > 1 && t0.d) { z = Math.max(1, Math.min(4, t0.z * Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) / t0.d)); }
+    else if (p.length === 1 && t0.p.length === 1) { x = t0.x + p[0][0] - t0.p[0][0]; y = t0.y + p[0][1] - t0.p[0][1]; }
+    paint();
+  }, { passive: false });
+  frame.addEventListener('touchend', e => { const p = pts(e); t0 = p.length ? { p, x, y, z, d: 0 } : null; });
+  // mouse (the laptop preview): drag to move
+  frame.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') return; const s = { px: e.clientX, py: e.clientY, x, y };
+    const mv = ev => { x = s.x + ev.clientX - s.px; y = s.y + ev.clientY - s.py; paint(); }, upp = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', upp); };
+    addEventListener('pointermove', mv); addEventListener('pointerup', upp); });
+  zoom.oninput = () => { z = zoom.value / 100; paint(); };
+  const close = v => { el.classList.remove('open', 'full'); el.hidden = true; done(v); };
+  el.onclick = e => {
+    if (e.target.closest('[data-no]')) return close(null);
+    if (!e.target.closest('[data-use]')) return;
+    const S = 600, s = base() * z, side = F() / s, c = document.createElement('canvas');   // the frame, in picture pixels
+    c.width = c.height = S;
+    c.getContext('2d').drawImage(im, W / 2 - x / s - side / 2, H / 2 - y / s - side / 2, side, side, 0, 0, S, S);
+    close(c.toDataURL('image/jpeg', 0.85));
+  };
 }
 
 // Playback timings (Library): how long each song took from your tap to sound, measured by the player on this phone
@@ -695,7 +874,7 @@ window.orbitPlaybackTimings = list => {
   const played = list.filter(t => t.outcome === 'playing' && t.playingMs != null);
   const rank = (xs, p) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.round(p * (s.length - 1)))]; };
   const sec = ms => (ms == null ? '–' : `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} s`);
-  const VIA = { warm: 'Opened ahead', net: 'Fetched on tap', retry: 'After a retry' };
+  const VIA = { offline: 'From the phone', warm: 'Opened ahead', net: 'Fetched on tap', retry: 'After a retry' };
   const lines = Object.keys(VIA).map(via => {
     const xs = played.filter(t => t.via === via).map(t => t.playingMs);
     return xs.length ? `<p><b>${VIA[via]}</b> · typical ${sec(rank(xs, 0.5))} · slowest 1 in 20 ${sec(rank(xs, 0.95))} <small>(${xs.length})</small></p>` : '';
@@ -716,8 +895,8 @@ function dial(byHour) {
     const a0 = h / 24 * Math.PI * 2 - Math.PI / 2 + 0.015, a1 = (h + 1) / 24 * Math.PI * 2 - Math.PI / 2 - 0.015, rr = r0 + 4 + (r1 - r0 - 4) * n / max;
     return `<path class="dw ${h === peak ? 'peak' : ''} ${n ? '' : 'none'}" style="--d:${h * 20}ms" d="M ${pt(r0, a0)} L ${pt(rr, a0)} A ${rr} ${rr} 0 0 1 ${pt(rr, a1)} L ${pt(r0, a1)} A ${r0} ${r0} 0 0 0 ${pt(r0, a0)} Z"/>`;
   };
-  const tick = h => { const t = h / 24 * Math.PI * 2 - Math.PI / 2; return `<text class="dl" x="${c + (r1 + 13) * Math.cos(t)}" y="${c + (r1 + 13) * Math.sin(t) + 3}">${label(h)}</text>`; };
-  return `<svg viewBox="-12 -12 ${S + 24} ${S + 24}" class="dial" role="img" aria-label="Plays by hour of the day">${byHour.map(wedge).join('')}
+  const tick = h => { const t = h / 24 * Math.PI * 2 - Math.PI / 2; return `<text class="dl" x="${c + (r1 + 18) * Math.cos(t)}" y="${c + (r1 + 18) * Math.sin(t) + 4.5}">${label(h)}</text>`; };
+  return `<svg viewBox="-24 -24 ${S + 48} ${S + 48}" class="dial" role="img" aria-label="Plays by hour of the day">${byHour.map(wedge).join('')}
     <circle cx="${c}" cy="${c}" r="${r0 - 5}" class="dface"/><text x="${c}" y="${c + 2}" class="dbig">${label(peak)}</text><text x="${c}" y="${c + 19}" class="dsm">PEAK HOUR</text>${[0, 6, 12, 18].map(tick).join('')}</svg>`;
 }
 function StatsScreen(body, setTitle) {
@@ -744,34 +923,38 @@ function StatsScreen(body, setTitle) {
   load(body, draw);
 }
 
-const ROOTS = { home: HomeScreen, search: SearchScreen, video: b => VideoScreen(b), library: LibraryScreen,
-  vshorts: b => VShortsScreen(b), vsubs: b => VSubsScreen(b), vyou: b => VYouScreen(b) };
+const ROOTS = { home: HomeScreen, search: SearchScreen, library: LibraryScreen };
 
 // ---------------------------------------------------------------- song menu, sheets, prompts
 function songMenu(ref) {
   const r = fromRef(ref); if (!r || !r.track) return;
   const t = r.track, artist = (t.artists || []).find(a => a && a.id);
-  const items = [['Play next', 'next'], ['Add to queue', 'queue'], [liked.has(t.id) ? 'Remove from Liked songs' : 'Like', 'like'],
-    ...(playlists.length ? [['Add to playlist…', 'addto']] : []), ['Song radio', 'radio'],
+  // Reordering is the drag handle; radio is the Create (+) sheet in Library. Hide: only on Home.
+  const items = [['Add to queue', 'queue'], [liked.has(t.id) ? 'Remove from Liked songs' : 'Like', 'like'],
+    ['Add to playlist…', 'addto'],
     ...(artist ? [['Go to artist', 'artist']] : []), ...(t.albumId ? [['Go to album', 'album']] : []),
     ...(r.ctx.query ? [['Not this version', 'wrong']] : []),
-    ...(r.ctx.playlistId ? [...(r.i > 0 ? [['Move up', 'up']] : []), ...(r.i < r.tracks.length - 1 ? [['Move down', 'down']] : []), ['Remove from this playlist', 'remove', 'danger']] : [])];
+    ...(r.ctx.home ? [['Hide from Home', 'hide']] : []),
+    ...(r.ctx.playlistId ? [['Remove from this playlist', 'remove', 'danger']] : [])];
   sheet(`<div class="sheet-head">${img(t.art)}<span><b>${esc(t.title)}</b><small>${esc(artistLine(t))}</small></span></div>`, items, async act => {
-    if (act === 'next') { send('playNext', { track: t }); toast('Playing next'); }
     if (act === 'queue') { send('addToQueue', { track: t }); toast('Added to queue'); }
     if (act === 'like') toggleLike(t);
-    if (act === 'radio') send('radio', { track: t });
     if (act === 'artist') go('artist', artist.id);
     if (act === 'album') go('album', t.albumId);
-    if (act === 'addto') sheet('<div class="sheet-title">Add to playlist</div>', playlists.map(p => [p.name, String(p.id)]), async pid => {
+    if (act === 'addto') sheet('<div class="sheet-title">Add to playlist</div>', [['New playlist…', 'new'], ...playlists.map(p => [p.name, String(p.id)])], async pid => {
       if (!pid) return;
+      if (pid === 'new') { const id = await newPlaylist([t]); if (id != null) toast('Added to your new playlist'); return; }
       try { await call('addToPlaylist', +pid, t); toast(`Added to ${playlists.find(p => String(p.id) === pid).name}`); refreshLibrary(); } catch (e) { toast(e.message); }
     });
+    if (act === 'hide') {
+      hiddenHome.add(t.id); call('hideOnHome', t.id, true).catch(() => {});
+      document.querySelectorAll('#screens .screen').forEach(sc => sc.querySelectorAll(`.quick [data-play], .shelf [data-play]`).forEach(b => { const x = fromRef(b.dataset.play); if (x && x.track && x.track.id === t.id) b.remove(); }));
+      toast('Hidden from Home', 'Undo', () => { hiddenHome.delete(t.id); call('hideOnHome', t.id, false).catch(() => {}); });
+    }
     if (act === 'wrong') {
       call('searchWrong', r.ctx.query, t.id, true).catch(() => {});
       toast(`Shown lower for “${r.ctx.query}”`, 'Undo', () => call('searchWrong', r.ctx.query, t.id, false).catch(() => {}));
     }
-    if (act === 'up' || act === 'down') { try { await call('movePlaylistTrack', r.ctx.playlistId, r.i, r.i + (act === 'up' ? -1 : 1)); (r.ctx.redraw || r.ctx.refresh)(); } catch (e) { toast(e.message); } }
     if (act === 'remove') { try { await call('removeFromPlaylist', r.ctx.playlistId, t.id); r.ctx.refresh && r.ctx.refresh(); refreshLibrary(); } catch (e) { toast(e.message); } }
   });
 }
@@ -781,7 +964,7 @@ function songMenu(ref) {
 let sheetSeq = 0;
 function sheet(headHtml, items, onPick, cls = '') {
   const el = $('#sheet'), mine = ++sheetSeq;
-  el.innerHTML = `<div class="sheet-card ${cls}">${headHtml}${items.map(([label, key, style]) => `<button class="sheet-item ${style || ''}" data-key="${esc(key)}">${esc(label)}</button>`).join('')}${cls === 'vmenu' ? '' : '<button class="sheet-item cancel" data-key="">Cancel</button>'}</div>`;
+  el.innerHTML = `<div class="sheet-card ${cls}">${headHtml}${items.map(([label, key, style]) => `<button class="sheet-item ${style || ''}" data-key="${esc(key)}">${esc(label)}</button>`).join('')}<button class="sheet-item cancel" data-key="">Cancel</button></div>`;
   el.hidden = false;
   requestAnimationFrame(() => el.classList.add('open'));
   el.onclick = e => {
@@ -843,12 +1026,12 @@ function drawPlayer(force) {
     el.dataset.built = '1';
     el.innerHTML = `<div class="np-top"><button data-cmd="close" aria-label="Close">${icon('down')}</button><span class="np-label">Now playing</span><button data-cmd="np-more" aria-label="More">${icon('more')}</button></div>
       <div class="np-stage"></div>
-      <div class="np-info"><span><b class="np-t"></b><small class="np-a"></small></span><button class="np-like" data-cmd="like" aria-label="Like"></button></div>
+      <div class="np-info"><span><b class="np-t"></b><button class="np-a" data-cmd="np-artist"></button></span><button class="np-like" data-cmd="like" aria-label="Like"></button></div>
       <input class="np-seek" type="range" min="0" max="1000" value="0" aria-label="Position">
       <div class="np-times"><span class="np-pos"></span><span class="np-msg"></span><span class="np-dur"></span></div>
       <div class="np-ctl"><button data-cmd="shuffle" class="np-shuffle" aria-label="Shuffle">${icon('shuffle')}</button><button data-cmd="previous" aria-label="Previous">${icon('prev')}</button>
         <button data-cmd="toggle" class="np-play" aria-label="Play or pause"></button><button data-cmd="next" aria-label="Next">${icon('next')}</button><button data-cmd="repeat" class="np-repeat" aria-label="Repeat"></button></div>
-      <div class="np-views"><button data-view="lyrics">${icon('mic')}<span>Lyrics</span></button><button data-view="queue">${icon('queue')}<span>Queue</span></button><button data-cmd="stage">${icon('wave')}<span>Stage</span></button></div>`;
+      <div class="np-views"><button data-view="lyrics" hidden>${icon('mic')}<span>Lyrics</span></button><button data-view="queue">${icon('queue')}<span>Queue</span></button><button data-cmd="stage">${icon('wave')}<span>Stage</span></button></div>`;
     const seek = $('.np-seek', el);
     seek.oninput = () => { seeking = true; $('.np-pos', el).textContent = clock(seek.value / 1000 * P.duration); };
     seek.onchange = () => { seeking = false; send('seek', { seconds: seek.value / 1000 * P.duration }); };
@@ -862,6 +1045,8 @@ function drawPlayer(force) {
     $('.np-t', el).textContent = t.title;
     if (window.stageMeta) window.stageMeta();
     $('.np-a', el).textContent = artistLine(t);
+    $('.np-a', el).disabled = !(t.artists || []).some(a => a && a.id);
+    lyricsButton(t);
     const stage = $('.np-stage', el);
     if (npView === 'queue') {
       const up = P.queue.map((x, i) => [x, i]).slice(P.index + 1);
@@ -894,6 +1079,17 @@ function drawPlayer(force) {
   markPlaying();
 }
 
+// The Lyrics button shows only for songs that have lyrics (looked up when the song changes, kept per song). A song
+// whose lookup failed (offline) shows no button either; it's asked again next time it plays.
+async function lyricsButton(t) {
+  const b = $('#player [data-view="lyrics"]'); if (!b) return;
+  let ly = lyricsCache.get(t.id);
+  if (ly === undefined) { b.hidden = true; try { ly = await call('lyrics', t); lyricsCache.set(t.id, ly); } catch { ly = null; } }
+  if (!current() || current().id !== t.id) return;
+  const has = !!(ly && ((ly.synced && ly.synced.length) || (ly.plain && ly.plain.some(Boolean))));
+  b.hidden = !has;
+  if (!has && npView === 'lyrics') { npView = 'art'; $('#player').dataset.track = ''; drawPlayer(); }
+}
 // Karaoke in the full player: synced lyrics follow the song; tap a line to jump there.
 async function loadLyrics(t) {
   lyricsLines = []; lyricsLine = -2;
@@ -950,6 +1146,7 @@ document.addEventListener('click', e => {
     if (d.cmd === 'stage') return window.openStage && window.openStage();
     if (d.cmd === 'like') return current() && toggleLike(current());
     if (d.cmd === 'np-more') { const k = reg([current()]); return songMenu(`${k}:0`); }
+    if (d.cmd === 'np-artist') { const a = current() && (current().artists || []).find(x => x && x.id); return a ? go('artist', a.id) : null; }
     return send(d.cmd);
   }
   return null;
@@ -975,22 +1172,11 @@ function start() {
     const tick = () => { $('.sb-time').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M/i, ''); };
     tick(); setInterval(tick, 15000);
   }
-  // The standalone video app (Signal: ios/sync-web.js adds mode.js, which sets window.VIDEO_ONLY) shows only the Video tab.
-  if (window.VIDEO_ONLY) {
-    document.documentElement.classList.add('video-only');
-    $('#tabs').innerHTML = [['video', 'Home', 'home'], ['vshorts', 'Shorts', 'shorts'], ['create', 'Create', 'plus'], ['vyou', 'You', 'person']]
-      .map(([k, label, glyph]) => `<button data-tab="${k}" aria-label="${label}">${icon(glyph)}</button>`).join('');
-    switchTab('video');
-    push(ROOTS.vyou, 'vyou');
-  }
-  else {
-    $('#tabs').innerHTML = [['home', 'Home'], ['search', 'Search'], ['video', 'Video'], ['library', 'Library']].map(([k, l]) => `<button data-tab="${k}">${icon(k)}<span>${l}</span></button>`).join('');
-    switchTab('home');
-  }
+  $('#tabs').innerHTML = [['home', 'Home'], ['search', 'Search'], ['library', 'Library']].map(([k, l]) => `<button data-tab="${k}">${icon(k)}<span>${l}</span></button>`).join('');
+  switchTab('home');
   refreshLibrary();
   if (NATIVE) send('ready');
 }
-// video.js is loaded after this file. Signal opens the Video screen immediately, so
-// wait until all deferred page scripts have defined their screens before navigating.
+// stage.js and gestures.js load after this file: start once the page has them all.
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
 else start();

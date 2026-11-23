@@ -363,6 +363,14 @@ final class Player: ObservableObject {
         loadStarted = Date()
         loadArtwork(track)
         updateNowPlaying()
+        // Kept on the phone (Downloads.swift): plays from the file, with or without internet.
+        if let file = Downloads.shared.file(for: track.id) {
+            beginTiming(my, track, via: "offline")
+            if warm?.id == track.id { dropWarm() }
+            start(AVPlayerItem(url: file), track, my)
+            prefetchUpcoming()
+            return
+        }
         // Already opened and buffered on the second player (the song after the last one): no network wait at all.
         if let w = warm, w.id == track.id {
             beginTiming(my, track, via: retry ? "retry" : "warm")
@@ -478,6 +486,7 @@ final class Player: ObservableObject {
         guard let next = nextUp else { return dropWarm() }
         if warm?.id == next.id { return }
         dropWarm()
+        if Downloads.shared.file(for: next.id) != nil { return }   // kept on the phone: starts at once anyway
         let id = next.id
         Task { [weak self] in
             guard let self else { return }

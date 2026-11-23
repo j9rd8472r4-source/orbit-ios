@@ -6,7 +6,8 @@ A standalone music app: it works anywhere, with no PC. It searches and streams Y
 
 - **Native (this repo):** a full-screen web view, audio through AVPlayer (background audio, lock screen and headphone controls, now-playing artwork), the library file (`Library.json` in the app's storage), and the network relay the page uses (`orbit://app/net`: requests made natively, so the browser's cross-site rules don't apply).
 - **Screens and backend (bundled in `Web/`):** copied from `orbit-app/phone/` in the desktop project by `node ios/sync-web.js`. `local.js` is the phone's backend (library, history, Home feed, search, sync); `yt.js` talks to YouTube Music; `core-*.js` are the desktop's own search ranking, stats, news and lyrics code.
-- **Video tab:** YouTube without ads (guest). Screens in `Web/video.js`; videos play natively (`Orbit/VideoPlayer.swift`) with picture in picture and screen-off playback. Only a full-screen video can turn sideways.
+- **No video (Orbit 1.0):** the Video tab moved out into Signal, which has its own copy of the screens (`orbit-app/signal/`). The native video code (`VideoPlayer.swift`, `GoogleSignIn.swift`) is still compiled into every target because Signal and Videos share the `Orbit/` folder; Orbit's page never calls it.
+- **Offline songs (Orbit 1.0):** `Orbit/Downloads.swift` keeps one file per song id (Application Support/Offline). Every played song is kept (oldest-played removed once `app.config.js` `offline.autoMB` is used); songs of downloaded playlists are always kept. `Player.swift` plays a kept file before asking for a stream; the page (`local.js` offline) decides what to keep.
 - **Laptop preview:** desktop Orbit › Settings › iPhone › **Open iPhone preview** runs the same screens and backend at the phone's exact size, so changes can be tried without sideloading.
 
 Screen changes now need a rebuild: `node ios/sync-web.js`, commit, push, then sideload the new `.ipa`. Try them in the laptop preview first.
@@ -21,7 +22,7 @@ After the first code it reconnects by itself: the phone remembers all the PC's a
 
 ## The Videos app (second app)
 
-A simple, YouTube-style video app (videos only, iPhone and iPad), built from the same Swift code with the `VIDEOS` switch (`project.yml` target **Videos**, bundle id `app.videos.simple`). Screens: `Videos/Web` (copied from `orbit-app/phone-videos/` plus `phone/yt.js` and `phone/local.js` by `sync-web.js`). Icon: `Videos/make-icon.js`. The cloud build makes **Videos.ipa** (artifact **Videos-ipa**) next to Orbit.ipa.
+A simple, YouTube-style video app (videos only, iPhone and iPad), built from the same Swift code with the `VIDEOS` switch (`project.yml` target **Videos**, bundle id `app.videos.simple`). Screens: `Videos/Web` (copied from `orbit-app/phone-videos/` plus `signal/yt.js` and `signal/local.js` by `sync-web.js`). Icon: `Videos/make-icon.js`. The cloud build makes **Videos.ipa** (artifact **Videos-ipa**) next to Orbit.ipa.
 
 ## The Signal app (third app)
 
@@ -31,7 +32,7 @@ The workflow reads the Signal version from the built app and names its file `Sig
 
 Current source version is Signal 1.38 (build 43), with the O2A Home wordmark, blue subscription dots, HD-first thumbnails, quicker previews, a preloaded You tab and the native Counter Orbit buffering indicator.
 
-The shared video app in the styled look: Orbit's video screens (`Signal/Web`, made by `sync-web.js`, which adds `mode.js`), target **Signal**, bundle id `app.signal.videos`. The native account handler is built only with the `SIGNAL` switch. Cookies are used for signed-in browsing and subscriptions; streams remain anonymous. Icon: `node Videos/make-icon.js signal`. Artifact **Signal-ipa**.
+The shared video app in the styled look: its own screens in `orbit-app/signal/` (copied to `Signal/Web` by `sync-web.js`, which adds `mode.js`), target **Signal**, bundle id `app.signal.videos`. The native account handler is built only with the `SIGNAL` switch. Cookies are used for signed-in browsing and subscriptions; streams remain anonymous. Icon: `node Videos/make-icon.js signal`. Artifact **Signal-ipa**.
 
 Signal's icon choices: `node Signal/make-icons.js` draws them (Signal/Assets.xcassets/<Name>.appiconset, previews in Signal/icons); the build includes them as alternate icons and You › App icon switches.
 
@@ -61,7 +62,7 @@ Every push to `main` builds an unsigned `Orbit.ipa` on a cloud Mac (`.github/wor
 
 ## Gestures and the Live Activity
 
-Gestures live in `orbit-app/phone/gestures.js` (music screens; Signal keeps its simple edge swipe). Every gesture also has a button. The Orbit Live Activity (iOS 16.2+; buttons on iOS 17+) sits beside the native Now Playing controls, which iOS keeps for itself: the Lock Screen media player, Control Center and AirPods controls can't be restyled, only fed (title, artist, cover, progress). Turn the activity off in iOS Settings › Orbit › Live Activities. iOS only lets an app start one while it is open, so it appears when you start music in Orbit and then follows it in the background.
+Gestures live in `orbit-app/phone/gestures.js` (Signal has its own copy in `orbit-app/signal/`). Every gesture also has a button. The Orbit Live Activity (iOS 16.2+; buttons on iOS 17+) sits beside the native Now Playing controls, which iOS keeps for itself: the Lock Screen media player, Control Center and AirPods controls can't be restyled, only fed (title, artist, cover, progress). Turn the activity off in iOS Settings › Orbit › Live Activities. iOS only lets an app start one while it is open, so it appears when you start music in Orbit and then follows it in the background.
 
 ## Limits
 

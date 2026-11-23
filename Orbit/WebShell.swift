@@ -47,6 +47,8 @@ struct WebShell: UIViewRepresentable {
         web.navigationDelegate = context.coordinator   // (only to recover if iOS stops the page: see webViewWebContentProcessDidTerminate)
         context.coordinator.web = web
         backend.web = web
+        Downloads.shared.backend = backend
+        Downloads.shared.onChange = { [weak coordinator = context.coordinator] in coordinator?.sendOffline() }
         web.load(URLRequest(url: URL(string: "orbit://app/index.html")!))
         return web
     }
@@ -104,6 +106,13 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     // (Web/local.js), and a change of network means YouTube can be asked again.
     private let path = NWPathMonitor()
     private var netKind = ""
+    // Which songs are on the phone, and how much space they take: window.orbitOffline({ ids, bytes }).
+    func sendOffline() {
+        let d = Downloads.shared
+        guard let data = try? JSONSerialization.data(withJSONObject: ["ids": d.ids, "bytes": d.bytes] as [String: Any]),
+              let json = String(data: data, encoding: .utf8) else { return }
+        web?.evaluateJavaScript("window.orbitOffline && window.orbitOffline(\(json))", completionHandler: nil)
+    }
     private func sendNet() { if !netKind.isEmpty { web?.evaluateJavaScript("window.orbitNet && window.orbitNet({ kind: '\(netKind)' })", completionHandler: nil) } }
     static let embedBase = URL(string: "https://\(Bundle.main.bundleIdentifier ?? "app.signal.videos")/")!
 
@@ -129,7 +138,11 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         guard let body = message.body as? [String: Any], let cmd = body["cmd"] as? String else { return }
         let int = { (key: String) -> Int? in (body[key] as? NSNumber)?.intValue }
         switch cmd {
-        case "ready": sentQueue = "\u{0}"; pushState(); sendNet()
+        case "ready": sentQueue = "\u{0}"; pushState(); sendNet(); sendOffline()
+        // Songs to keep on the phone (Downloads.swift; the page's local.js decides which).
+        case "offline":
+            Downloads.shared.update(want: decode([Track].self, body["want"]) ?? [], kept: body["kept"] as? [String],
+                                    autoMB: (body["autoMB"] as? NSNumber)?.doubleValue, parallel: int("parallel"))
         case "save": if let data = body["data"] as? String { Library.save(data) }
         case "play": if let tracks = decode([Track].self, body["tracks"]) { video.close(); player.play(tracks, at: int("index") ?? 0) }
         case "toggle": if !player.isPlaying { video.close() }; player.toggle()   // music starting ends a video

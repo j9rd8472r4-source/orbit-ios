@@ -1,5 +1,5 @@
 'use strict';
-// Gestures for Orbit's music screens (loaded after app.js and video.js; uses their globals: P, send, current, npView,
+// Gestures for Orbit's music screens (loaded after app.js; uses their globals: P, send, current, npView,
 // drawPlayer, stacks, tab, back, songMenu, sheet, toast, fromRef, pullToRefresh…).
 //  - full player: drag down anywhere to minimise (it follows the finger, snaps back if you don't go far enough), swipe the
 //    cover sideways for next/previous, swipe up for the queue, pull the queue or lyrics down to go back to the cover
@@ -11,7 +11,6 @@
 // One drag at a time: a recognizer claims a touch once it has moved AXIS px in a direction it wants, and owns it until
 // the finger lifts, so scrolling, seeking, skipping and closing never fight. Every gesture also has a button (close, ⋯,
 // next, Queue, ×, Move up/down), so VoiceOver and tap-only use lose nothing. Reduce Motion: finishes jump, no glide.
-// Signal (VIDEO_ONLY) keeps its own simple edge swipe; nothing else here runs there.
 (() => {
   const AXIS = 10;      // px a finger moves before a drag picks its direction
   const FLICK = 0.5;    // px/ms: a release this fast finishes the gesture even if it was short
@@ -80,19 +79,6 @@
     el.addEventListener('touchcancel', up, { passive: true });
   }
 
-  // ------------------------------------------------------------ Signal: the plain edge swipe it always had
-  if (window.VIDEO_ONLY) {
-    let t = null;
-    document.addEventListener('touchstart', e => { const p = e.touches[0]; t = { x: p.clientX, y: p.clientY, edge: p.clientX < EDGE }; }, { passive: true });
-    document.addEventListener('touchend', e => {
-      if (!t) return;
-      const p = e.changedTouches[0], dx = p.clientX - t.x, dy = p.clientY - t.y;
-      if (t.edge && dx > 70 && Math.abs(dy) < 60) back();
-      t = null;
-    }, { passive: true });
-    return;
-  }
-
   // ------------------------------------------------------------ hold for a menu
   let hold = null, held = false, liftedAt = 0;
   function cancelHold() { if (hold) { clearTimeout(hold.t); hold = null; } }
@@ -133,17 +119,20 @@
     const f = fetchers[d.go];
     if (!f) return null;
     const title = (el.querySelector('.ct, .lib-t b, b') || {}).textContent || '';
-    return () => collectionMenu(title, () => f(d.arg), () => go(d.go, d.go === 'playlist' ? +d.arg : d.arg, d.title));
+    return () => collectionMenu(title, () => f(d.arg), d.go === 'playlist' ? +d.arg : null);
   }
-  function collectionMenu(title, fetchTracks, open) {
-    sheet(`<div class="sheet-title">${esc(title)}</div>`, [['Play', 'play'], ['Shuffle', 'shuffle'], ['Add to queue', 'queue'], ...(open ? [['Open', 'open']] : [])], async act => {
+  // Held album, artist, mix or playlist: a tap already opens or plays it, so the menu has only what a tap can't do.
+  // Your own playlists (playlistId) also rename, download and delete here.
+  function collectionMenu(title, fetchTracks, playlistId = null) {
+    const mine = playlistId != null;
+    sheet(`<div class="sheet-title">${esc(title)}</div>`, [['Add to queue', 'queue'], ...(mine ? [['Rename', 'rename'], downloadItem(playlistId), ['Delete playlist', 'delete', 'danger']] : [])], async act => {
       if (!act) return;
-      if (act === 'open') { open(); return; }
+      if (act === 'rename') return renamePlaylist(playlistId, title);
+      if (act === 'delete') return deletePlaylist(playlistId);
+      if (act === 'download' || act === 'undownload') return setPlaylistDownload(playlistId, act === 'download');
       try {
         const tracks = (await fetchTracks()) || [];
         if (!tracks.length) { toast('Nothing to play here yet.'); return; }
-        if (act === 'play') play(tracks, 0);
-        if (act === 'shuffle') { if (!P.shuffle) send('shuffle'); play(tracks, Math.floor(Math.random() * tracks.length)); }
         if (act === 'queue') { const some = tracks.slice(0, 100); some.forEach(t => send('addToQueue', { track: t })); toast(`Added ${plural(some.length, 'song')} to the queue`); }
       } catch (e) { toast(e.message); }
     });
@@ -282,13 +271,10 @@
       const s = stacks[tab];
       if (x > EDGE || s.length < 2 || openNow() || !$('#sheet').hidden) return null;
       const top = s[s.length - 1];
-      // the watch page and Shorts move the native video with them: those keep the one-shot swipe
-      if (top.el.matches('.watch-screen, .shorts-screen') || document.documentElement.classList.contains('watching')) return { legacy: true };
       return { top, under: s[s.length - 2] };
     },
     accept: (c, axis, dx) => axis === 'x' && dx > 0,
     move(c, dx) {
-      if (c.legacy) return;
       const w = innerWidth, d = Math.max(0, dx), u = c.under.el;
       if (!c.shown) {
         c.shown = true;
@@ -302,7 +288,6 @@
       u.style.filter = `brightness(${0.6 + 0.4 * d / w})`;
     },
     end(c, dx, dy, vx) {
-      if (c.legacy) { if (dx > 70) back(); return; }
       if (!c.shown) return;
       const w = innerWidth, done = dx > w * 0.33 || vx > FLICK, u = c.under.el;
       const ms = glide(c.top.el, done ? `translateX(${w}px)` : '', vx);
