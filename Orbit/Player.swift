@@ -95,10 +95,21 @@ final class Player: ObservableObject {
         return Array(queue[(i + 1)...])
     }
 
+    // Every start of Orbit's sound goes through here: the audio session becomes active (taking over from other apps) only now.
+    // (Each time: after a call or another app took the sound, the session has to be taken back.)
+    private func startAudio() {
+        try? AVAudioSession.sharedInstance().setActive(true)
+        av.play()
+    }
+
     init(backend: Backend) {
         self.backend = backend
+        // The category only. Activating the session is what stops other apps' audio, so it waits for Orbit's first sound
+        // (startAudio): opening Orbit while a podcast or another app plays leaves it playing.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        #if SIGNAL || VIDEOS
+        try? AVAudioSession.sharedInstance().setActive(true)   // the video apps keep their behaviour (unchanged)
+        #endif
         timings = Self.loadTimings()
         av.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] time in
             self?.tick(time)
@@ -122,7 +133,7 @@ final class Player: ObservableObject {
                   let opts = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt,
                   AVAudioSession.InterruptionOptions(rawValue: opts).contains(.shouldResume),
                   self.wantPlay, self.video?.active != true, self.av.currentItem != nil else { return }
-            self.av.play()
+            self.startAudio()
         }
         registerRemoteCommands()
         // The Live Activity's buttons (OrbitActivity.swift); like the page's play button, music starting ends a video.
@@ -252,12 +263,12 @@ final class Player: ObservableObject {
         wantPlay = true
         if isLoading {
             isPlaying = true
-            if av.currentItem != nil { av.play() }
+            if av.currentItem != nil { startAudio() }
             updateNowPlaying()
         } else if av.currentItem == nil {
             load()
         } else {
-            av.play()
+            startAudio()
         }
     }
 
@@ -304,7 +315,7 @@ final class Player: ObservableObject {
             historyPending = current
             loadStarted = Date()
             seek(0)
-            if wantPlay { av.play() }
+            if wantPlay { startAudio() }
         } else {
             advance(auto: true)
         }
@@ -447,7 +458,7 @@ final class Player: ObservableObject {
             }
         }
         av.replaceCurrentItem(with: item)
-        if wantPlay { av.play() }
+        if wantPlay { startAudio() }
         // Existing cached copy: begin feature extraction only after playback
         // has been handed to the native player. Never stall song start.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in

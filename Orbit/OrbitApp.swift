@@ -17,13 +17,18 @@ struct OrbitApp: App {
 
     var body: some Scene {
         WindowGroup {
-            WebShell(player: player, backend: backend)
-                .ignoresSafeArea()
-                .background(Color.appBg.ignoresSafeArea())
-                #if !VIDEOS
-                .preferredColorScheme(.dark)   // Orbit is always dark; Videos follows the device
+            ZStack {
+                WebShell(player: player, backend: backend)
+                    .ignoresSafeArea()
+                    .background(Color.appBg.ignoresSafeArea())
+                    #if !VIDEOS
+                    .preferredColorScheme(.dark)   // Orbit is always dark; Videos follows the device
+                    #endif
+                    .tint(Color.orbitAccent)
+                #if !SIGNAL && !VIDEOS
+                LaunchGate()   // Orbit's launch screen until the page's first screen is drawn (LaunchSplash.swift)
                 #endif
-                .tint(Color.orbitAccent)
+            }
         }
     }
 }

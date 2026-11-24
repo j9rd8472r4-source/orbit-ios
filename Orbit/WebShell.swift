@@ -208,6 +208,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         let int = { (key: String) -> Int? in (body[key] as? NSNumber)?.intValue }
         switch cmd {
         case "ready": sentQueue = "\u{0}"; pushState(); sendNet(); sendOffline(); sendSyncLog()
+        #if !SIGNAL && !VIDEOS
+        case "shown": LaunchSplash.shared.pageShown()   // the first screen is drawn: the launch screen can go
+        #endif
         // Songs to keep on the phone (Downloads.swift; the page's local.js decides which).
         case "offline":
             Downloads.shared.update(want: decode([Track].self, body["want"]) ?? [], kept: body["kept"] as? [String],
@@ -514,6 +517,9 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         #if SIGNAL
         if url.path == "/signed" { return signed(task, url) }
         #endif
+        #if !SIGNAL && !VIDEOS
+        if url.path == "/spotify" { return spotify(task, url) }
+        #endif
         let name = url.path == "/" || url.path.isEmpty ? "index.html" : String(url.path.dropFirst())
         guard name.range(of: #"^[A-Za-z0-9_-]+\.[a-z]+$"#, options: .regularExpression) != nil,
               let file = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "Web"),
@@ -552,6 +558,24 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
             } catch {
                 let data = (try? JSONSerialization.data(withJSONObject: ["error": error.localizedDescription])) ?? Data("{}".utf8)
                 self.reply(task, 401, "application/json", data)
+            }
+        }
+    }
+    #endif
+
+    #if !SIGNAL && !VIDEOS
+    // Import from Spotify (Spotify.swift): the page asks, the app signs in and reads; tokens never reach the page.
+    private func spotify(_ task: WKURLSchemeTask, _ url: URL) {
+        var params = [String: String]()
+        for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] { params[item.name] = String((item.value ?? "").prefix(200)) }
+        let kind = params["kind"] ?? ""
+        Task { @MainActor in
+            do {
+                let answer = try await Spotify.handle(kind, params)
+                self.reply(task, 200, "application/json", try JSONSerialization.data(withJSONObject: answer))
+            } catch {
+                let data = (try? JSONSerialization.data(withJSONObject: ["error": error.localizedDescription])) ?? Data("{}".utf8)
+                self.reply(task, 400, "application/json", data)
             }
         }
     }

@@ -249,6 +249,14 @@
 
   // ---- Home: the PC's main/home.js, phone-sized
   let homeInflight = null;
+  // The iPhone app's Spotify requests (orbit://app/spotify, WebShell.swift); the preview has no Spotify.
+  async function spotify(kind, extra = {}) {
+    if (!NATIVE) throw new Error('Spotify import works in the iPhone app.');
+    const r = await fetch(`orbit://app/spotify?${new URLSearchParams({ kind, ...extra })}`);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || "Spotify didn't answer.");
+    return j;
+  }
   const configP = fetch('phone-config.json').then(r => r.json()).catch(() => ({ home: { chartCountry: 'ZZ', refreshMinutes: 20, tasteArtists: 8, mixes: 3, newFromArtistsMax: 12, trendingMax: 14, trendingChart: 'Daily Top', news: { feeds: [], perFeed: 8, max: 14 } }, shelfTitles: {} }));
   const uniqueBy = (list, key) => { const seen = new Set(); return list.filter(x => { const k = key(x); if (seen.has(k)) return false; seen.add(k); return true; }); };
   async function buildHome() {
@@ -363,6 +371,19 @@
       else if (okCover(cover)) p.cover = cover;
       else throw new Error("That picture can't be used.");
       save();
+    },
+    // Import from Spotify (app.js spotifyImport; the iPhone app signs in and reads, Spotify.swift).
+    spotifyClient: async () => D.spotifyClient || ((await configP).spotify || {}).clientId || '',
+    setSpotifyClient(id) { id = String(id || '').trim(); if (/^[0-9a-f]{32}$/i.test(id)) { D.spotifyClient = id; save(); return true; } return false; },
+    spotifyStatus: () => spotify('status'),
+    spotifySignIn: client => spotify('signin', { client: String(client || '') }),
+    spotifySignOut: () => spotify('signout'),
+    spotifyPlaylists: () => spotify('playlists').then(j => j.playlists || []),
+    spotifyTracks: id => spotify('tracks', { id: String(id) }).then(j => j.tracks || []),
+    // One imported song -> the same song on YouTube Music (core matcher), or null. Searches are cached like any other.
+    async matchTrack(t) {
+      const artists = (t.artists || []).map(String), q = `${t.title} ${artists[0] || ''}`.trim();
+      return window.OrbitCore.matcher.pickSongMatch({ title: String(t.title || ''), artists, duration: +t.duration || 0 }, await provider.songs(q));
     },
     createPlaylist(name) { const p = { id: D.nextId++, name: String(name).slice(0, 100) || 'New playlist', at: Date.now(), tracks: [] }; D.playlists.push(p); save(); return p.id; },
     renamePlaylist(id, name) { const p = playlistById(id); if (p) { p.name = String(name).slice(0, 100); save(); } },

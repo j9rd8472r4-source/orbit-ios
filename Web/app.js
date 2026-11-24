@@ -83,7 +83,7 @@ async function call(name, ...args) {
   return data;
 }
 // Search answers can be stale by the time they arrive (you kept typing): their pictures are fetched only once shown.
-const NO_PRELOAD = new Set(['searchSmart', 'searchLocal', 'prefetch', 'prepare']);
+const NO_PRELOAD = new Set(['searchSmart', 'searchLocal', 'prefetch', 'prepare', 'matchTrack', 'spotifyTracks', 'spotifyPlaylists']);
 
 // No blank covers: every picture in an answer is fetched into the cache at once (6 at a time), and lazy images start immediately.
 const artSeen = new Set(), artQ = []; let artBusy = 0;
@@ -434,6 +434,9 @@ function go(kind, arg, title) {
 }
 
 // ---------------------------------------------------------------- screens
+// The iPhone app's launch screen (LaunchSplash.swift) stays until Home has been drawn and painted once.
+let shownSent = false;
+function markShown() { if (shownSent || !NATIVE) return; shownSent = true; requestAnimationFrame(() => requestAnimationFrame(() => send('shown'))); }
 let homeFilter = 'all';   // all | music | mixes | news
 function HomeScreen(body) {
   const hour = new Date().getHours();
@@ -455,6 +458,7 @@ function HomeScreen(body) {
       ${feed ? feed.shelves.map(homeShelf).join('') : skeleton()}`;
     if (spin) tintEl($('.spin-card', body), spin.art);
     applyHomeFilter();
+    if (feed) markShown(); else setTimeout(markShown, 700);   // the launch screen waits briefly for the shelves
     $('[data-refresh]', body).onclick = () => { toast('Refreshing…'); call('homeFeedRefresh', true).then(f => draw(f, recent)).catch(e => toast(e.message)); };
     $('#home-chips', body).onclick = e => {
       const c = e.target.closest('[data-filter]'); if (!c) return;
@@ -622,8 +626,10 @@ function LibraryScreen(body) {
     // The + sheet, like the desktop's New menu.
     $('[data-new]', body).onclick = () => sheet('<div class="sheet-title">Create</div>', [
       ['Playlist · build your own list of songs', 'playlist'],
+      ['Import from Spotify · bring your playlists over', 'spotify'],
       ...(current() ? [['Radio · similar songs to what\'s playing', 'radio']] : [])], async act => {
       if (act === 'playlist') newPlaylist();
+      if (act === 'spotify') spotifyImport();
       if (act === 'radio' && current()) send('radio', { track: current() });
     });
     pcActions(body, draw);
@@ -817,6 +823,62 @@ async function newPlaylist(tracks = []) {
     if (!tracks.length) go('playlist', id);
     return id;
   } catch (err) { toast(err.message); return null; }
+}
+// Import from Spotify (Library › Create): sign in once (the iPhone app does it in Apple's sign-in sheet, Spotify.swift),
+// pick a playlist (or all), and each song is found on YouTube Music: the same song by title, artist and length
+// (core matcher). An Orbit playlist is made from what was found; Spotify itself is only read, never changed.
+async function spotifyImport() {
+  if (!NATIVE) return toast('Spotify import works in the iPhone app');
+  let st = await call('spotifyStatus').catch(() => ({ signedIn: false }));
+  if (!st.signedIn) {
+    let client = await call('spotifyClient').catch(() => '');
+    if (!client) {
+      // Spotify only lets an app read playlists through a Client ID; Orbit has none of its own, so it's made once.
+      const pick = await new Promise(done => sheet(`<div class="sheet-title">Connect Spotify<small>Spotify lets apps read your playlists through a free “app” of your own. Once, in any browser:<br>
+        1. developer.spotify.com/dashboard › Create app (any name)<br>2. Redirect URI: <b>orbit-spotify://callback</b><br>3. Tick Web API, save, and copy its Client ID</small></div>`,
+        [['Paste the Client ID', 'paste'], ['Open Spotify for Developers', 'open']], done));
+      if (pick === 'open') return send('open', { url: 'https://developer.spotify.com/dashboard' });
+      if (pick !== 'paste') return;
+      const typed = await nameScreen('Spotify Client ID', '', 'Connect');
+      if (!typed) return;
+      if (!(await call('setSpotifyClient', typed))) return toast("That isn't a Client ID (32 letters and numbers)");
+      client = typed.trim();
+    }
+    try { st = await call('spotifySignIn', client); } catch (e) { return toast(e.message); }
+  }
+  let lists;
+  try { lists = (await call('spotifyPlaylists')).filter(p => p.count > 0); } catch (e) { return toast(e.message); }
+  if (!lists.length) return toast('No playlists with songs on that Spotify account');
+  sheet(`<div class="sheet-title">Import from Spotify<small>Signed in as ${esc(st.name || 'you')}. Each song is matched on YouTube Music.</small></div>`,
+    [...lists.map(p => [`${p.name} · ${plural(p.count, 'song')}`, p.id]), ...(lists.length > 1 ? [['Import all', '*']] : []), ['Sign out of Spotify', 'out', 'danger']],
+    async key => {
+      if (!key) return;
+      if (key === 'out') { await call('spotifySignOut').catch(() => {}); return toast('Signed out of Spotify'); }
+      for (const p of key === '*' ? lists : lists.filter(x => x.id === key)) await importSpotifyPlaylist(p);
+    }, 'tall');
+}
+async function importSpotifyPlaylist(p) {
+  let tracks;
+  try { tracks = await call('spotifyTracks', p.id); } catch (e) { return toast(`${p.name}: ${e.message}`); }
+  const found = new Array(tracks.length).fill(null);
+  let next = 0, done = 0;
+  // three songs at a time; the toast counts up so a long playlist visibly moves
+  const worker = async () => {
+    while (next < tracks.length) {
+      const i = next++;
+      found[i] = await call('matchTrack', tracks[i]).catch(() => null);
+      if (++done % 5 === 0 || done === tracks.length) toast(`Importing ${p.name}: ${done}/${tracks.length}`);
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  const seen = new Set(), songs = found.filter(t => t && !seen.has(t.id) && seen.add(t.id));
+  if (!songs.length) return toast(`${p.name}: none of its songs were found on YouTube Music`);
+  try {
+    const id = await call('createPlaylist', p.id === 'liked' ? 'Liked on Spotify' : p.name);
+    for (const t of songs) await call('addToPlaylist', id, t);
+    await refreshLibrary(); if (libraryRedraw) libraryRedraw();
+    toast(`${p.name}: ${songs.length} of ${tracks.length} songs`, 'Open', () => go('playlist', id));
+  } catch (e) { toast(e.message); }
 }
 async function renamePlaylist(id, name) {
   const next = await nameScreen('Rename your playlist', name, 'Save');
