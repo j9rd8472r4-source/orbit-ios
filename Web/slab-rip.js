@@ -1,128 +1,117 @@
 'use strict';
-// Two-finger outward tear: split a copy of the CURRENT 3D shell into two
-// angular physical fragments; uncover a live rendering of the NEXT shell.
-// This changes visual style only. Audio, track identity and playback time stay put.
+// Changing a slab's design: the slab itself spins like a coin. Spreading two fingers turns it towards edge-on (its thick
+// side wall showing); let go past a little way, or flick, and it spins on: at edge-on the design changes, and it lands
+// facing you in the new design with a small overshoot. Not far enough: it springs back.
+// No copies, overlays, clip paths or blur (the old tear made a dozen extra layers per gesture and WebKit on iPhone left
+// stale ones on screen): only the card's `rotate`/`scale` properties change, which combine with the finger-turn
+// transform (gestures.js) instead of replacing it. Style only: audio, track and playback position are never touched.
 (function () {
-  let active=null;
-  const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
-  const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const track=()=>typeof current==='function'?current():null;
-  const engine=()=>window.OrbitSlabs;
-  // Each design has its own faces, so a style change repaints both (slabs.js keeps the song's data on the card).
+  let active = null;
+  const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+  const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const track = () => (typeof current === 'function' ? current() : null);
+  const engine = () => window.OrbitSlabs;
+  const cardEl = () => document.querySelector('#player .np-art > .np-card');
+  const buzz = style => { try { window.webkit.messageHandlers.orbit.postMessage({ cmd: 'haptic', style }); } catch (_) {} };
+  const set = (a, deg, sc) => { a.angle = deg; a.card.style.rotate = 'y ' + deg.toFixed(2) + 'deg'; a.card.style.scale = sc.toFixed(4); };
+  const dip = deg => 1 - 0.05 * Math.sin(Math.abs(deg) * Math.PI / 180);   // a little smaller edge-on, as if lifted
+
   function applyStyle(card, style) {
-    if(!card||!style||!engine())return;
-    engine().paint(card,style);
-    card.dataset.auto='0';
+    if (!card || !style || !engine()) return;
+    engine().paint(card, style);
+    card.dataset.auto = '0';
   }
   function clean() {
-    const a=active;if(!a)return;
-    active=null;
-    if(a.raf)cancelAnimationFrame(a.raf);
-    if(a.overlay)a.overlay.remove();
-    if(a.art){a.art.classList.remove('slab-ripping');a.art.style.removeProperty('--rip');}
+    const a = active; if (!a) return;
+    active = null;
+    cancelAnimationFrame(a.raf);
+    a.card.style.rotate = ''; a.card.style.scale = '';
+    a.card.classList.remove('slab-spinning');
   }
-  function begin(song) {
+  // The new design goes on at edge-on (or at once if the spin is cut short).
+  function swap(a) {
+    if (a.swapped) return;
+    a.swapped = true;
+    engine().paint(a.card, a.to);
+    a.card.dataset.auto = '0';
+    if (a.save) { const t = track(); if (t && engine().key(t) === a.trackId) engine().setOverride(t, a.to.id); }
+    buzz('medium');
+  }
+  // A spin still running when the next one starts lands at once, so quick repeats never lose a change.
+  function settle() {
+    const a = active; if (!a) return;
+    if (a.committed) swap(a);
     clean();
-    const art=document.querySelector('#player .np-art');
-    const card=art&&art.querySelector(':scope > .np-card');
-    if(!art||!card||!song||!engine())return false;
-    const id=engine().key(song);
-    active={trackId:id,art,card,
-      from:engine().byId.get(card.dataset.slab)||engine().forTrack(song),
-      to:engine().next(song,1,card.dataset.slab),progress:0,overlay:null,raf:0,prepared:false,committed:false};
+  }
+  function begin(song, opts = {}) {
+    settle();
+    const card = cardEl();
+    if (!card || !song || !engine()) return false;
+    const from = engine().byId.get(card.dataset.slab) || engine().forTrack(song);
+    active = { card, trackId: engine().key(song), from, to: opts.to || engine().next(song, 1, from.id), save: opts.save !== false,
+      angle: 0, peak: 0, raf: 0, committed: false, swapped: false };
+    card.classList.add('slab-spinning');
     return true;
   }
-  function prepare() {
-    const a=active;
-    if(!a||a.prepared||!a.card.isConnected)return false;
-    a.prepared=true;
-    const overlay=document.createElement('div');
-    overlay.className='slab-rip-overlay';
-    overlay.setAttribute('aria-hidden','true');
-    for(const side of ['left','right']){
-      const fragment=document.createElement('div');
-      fragment.className='slab-rip-fragment slab-rip-'+side;
-      // The whole slab must be copied inside each clipped fragment so the
-      // cover, metal rim, corner screws and sidewalls stay registered.
-      const copy=a.card.cloneNode(true);
-      copy.classList.add('slab-rip-replica');
-      copy.removeAttribute('id');
-      copy.style.transform='none';
-      copy.style.transition='none';
-      copy.style.animation='none';
-      fragment.append(copy);
-      overlay.append(fragment);
-    }
-    const spark=document.createElement('i');
-    spark.className='slab-rip-spark';
-    overlay.append(spark);
-    // The pieces live in .np-art's 3D scene: without this lift the slab's own front face (depth/2 forward) is
-    // drawn over them and only the seam glow shows (what WebKit did). Same tilt as the slab, just in front of it.
-    overlay.style.transform=(a.card.style.transform||'')+' translateZ('+(Math.max(a.from.depth||0,a.to.depth||0)/2+2)+'px)';
-    a.art.append(overlay);
-    a.overlay=overlay;
-    a.art.classList.add('slab-ripping');
-    // New material already exists physically UNDER the two pieces.
-    applyStyle(a.card,a.to);
-    paint(a,0);
-    return true;
-  }
-  function paint(a,p) {
-    if(!a||!a.overlay)return;
-    a.progress=clamp(p,0,1.35);
-    a.art.style.setProperty('--rip',a.progress.toFixed(4));
-  }
+  // Fingers apart by spreadPx: turn up to 72° (it only changes design once released).
   function progress(spreadPx) {
-    const a=active;
-    if(!a)return false;
-    if(!track()||engine().key(track())!==a.trackId){clean();return false;}
-    const px=Number(spreadPx)||0;
-    if(!a.prepared&&px<=9)return false;
-    if(!a.prepared && !prepare())return false;
-    paint(a,clamp((px-9)/52,0,1));
+    const a = active; if (!a || a.committed) return false;
+    if (!track() || engine().key(track()) !== a.trackId) { clean(); return false; }
+    const px = Number(spreadPx) || 0;
+    a.peak = Math.max(a.peak, px);
+    const p = clamp((px - 6) / 70, 0, 1), deg = 72 * (1 - (1 - p) * (1 - p));
+    cancelAnimationFrame(a.raf);
+    set(a, deg, dip(deg));
     return true;
   }
-  function animate(to,ms,done) {
-    const a=active;if(!a)return;
-    if(a.raf)cancelAnimationFrame(a.raf);
-    if(reduced()){paint(a,to);done();return;}
-    const from=a.progress,start=performance.now();
-    function frame(now){
-      if(a!==active)return;
-      const t=clamp((now-start)/ms,0,1),ease=1-(1-t)**3;
-      paint(a,from+(to-from)*ease);
-      if(t<1)a.raf=requestAnimationFrame(frame);
-      else{a.raf=0;done();}
-    }
-    a.raf=requestAnimationFrame(frame);
+  function animate(a, from, to, ms, ease, done) {
+    cancelAnimationFrame(a.raf);
+    const start = performance.now();
+    const frame = now => {
+      if (active !== a) return;
+      const k = clamp((now - start) / ms, 0, 1), deg = from + (to - from) * ease(k);
+      set(a, deg, dip(deg));
+      if (k < 1) a.raf = requestAnimationFrame(frame); else { a.raf = 0; done(); }
+    };
+    a.raf = requestAnimationFrame(frame);
   }
-  function finish() {
-    const a=active;
-    if(!a||!a.prepared||!track()||engine().key(track())!==a.trackId){clean();return false;}
-    if(a.progress<.34){cancel();return false;}
-    a.committed=true;
-    engine().setOverride(track(),a.to.id);
-    animate(1.3,330,()=>{
-      if(active!==a)return;
-      clean();
-      const card=document.querySelector('#player .np-art > .np-card');
-      if(card){card.classList.add('slab-entering');setTimeout(()=>card.classList.remove('slab-entering'),500);}
+  const easeIn = k => k * k;
+  const springOut = k => 1 - Math.exp(-6.5 * k) * Math.cos(9 * k);   // lands with one small overshoot
+  const easeOut = k => 1 - Math.pow(1 - k, 3);
+  // Let go: spin through to the new design, or spring back. velocity is the pinch's scale per second (UIKit).
+  function finish(velocity = 0) {
+    const a = active; if (!a) return false;
+    if (!track() || engine().key(track()) !== a.trackId) { clean(); return false; }
+    const far = a.angle >= 22, flick = Number(velocity) >= 0.9 && a.peak >= 8;
+    if (!far && !flick) { cancel(); return false; }
+    a.committed = true;
+    if (reduced()) { swap(a); clean(); return true; }
+    const left = Math.max(0, 90 - a.angle);
+    animate(a, a.angle, 90, 70 + left * 1.6, easeIn, () => {
+      swap(a);
+      animate(a, -90, 0, 480, springOut, () => { if (active === a) clean(); });
     });
     return true;
   }
   function cancel() {
-    const a=active;if(!a)return;
-    if(!a.prepared){clean();return;}
-    animate(0,180,()=>{if(active===a){applyStyle(a.card,a.from);clean();}});
+    const a = active; if (!a) return;
+    if (a.committed) return;
+    if (a.angle < 0.5 || reduced()) { clean(); return; }
+    animate(a, a.angle, 0, 220, easeOut, () => { if (active === a) clean(); });
   }
-  // A deliberate one-tap fallback. This runs the SAME rip animation and
-  // per-song persistence as the native two-finger gesture. A tap works even if
-  // WKWebView suppresses a gesture under Accessibility or OS multitouch.
+  // The RIP / NEXT button and Next slab design: the same spin, start to finish.
   function cycle() {
-    const song=track();
-    if(!song||!begin(song)||!prepare())return false;
-    animate(.76,220,()=>{if(active)finish();});
-    return true;
+    const song = track();
+    if (!song || !begin(song)) return false;
+    active.peak = 99;   // a deliberate tap: always goes through, from face-on
+    return finish(2);
   }
-  window.OrbitSlabRip=Object.freeze({begin,progress,finish,cancel,clear:clean,applyStyle,cycle});
+  // An automatic change (the song's analysis arrived): the same spin, not saved as your choice.
+  function spinTo(style) {
+    const song = track();
+    if (!song || !style || !begin(song, { to: style, save: false })) return false;
+    active.peak = 99;   // a deliberate tap: always goes through, from face-on
+    return finish(2);
+  }
+  window.OrbitSlabRip = Object.freeze({ begin, progress, finish, cancel, clear: settle, applyStyle, cycle, spinTo });
 })();

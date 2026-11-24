@@ -260,7 +260,8 @@
   // WebKit can suppress the second DOM touch even with touch-action:none, so
   // on iPhone UIKit owns the scale; DOM touch remains the desktop/PWA fallback.
   let nativePinch = null;
-  window.orbitNativePinch = (phase, scale, x, y) => {
+  // velocity: UIKit's pinch scale per second (WebShell.swift), so a quick flick counts even with little travel.
+  window.orbitNativePinch = (phase, scale, x, y, velocity) => {
     const rip = window.OrbitSlabRip;
     if (!rip) return false;
     if (phase === 'begin') {
@@ -275,7 +276,7 @@
         : onCover(point,art,90);
       if (!hit) return false;
       nativePinch = {hidden, spread:0, art, mode:null};
-      haptic();   // recognised: felt at once, before any tear shows
+      haptic();   // recognised: felt at once, before the slab turns
       if (!hidden) rip.begin(current());
       dragEnded = Date.now();
       return true;
@@ -304,10 +305,10 @@
       if (p.hidden && p.spread>25) {
         window.coverShown(true);
         haptic();
-      } else if (!p.hidden && p.spread>=30) {
+      } else if (!p.hidden && p.mode!=='hide' && p.spread>0) {
+        // the spin decides: far enough or flicked, it changes design (and buzzes at edge-on); otherwise springs back
         rip.progress(p.spread);
-        if (rip.finish()) haptic('medium');
-        else rip.cancel();
+        rip.finish(Number(velocity) || 0);
       } else if (!p.hidden && p.spread<=-35) {
         rip.cancel();
         window.coverShown(false);
@@ -355,7 +356,9 @@
     if (e.cancelable) e.preventDefault();
     const ts = p.start.map(start => [...e.touches].find(t => t.identifier === start.id));
     if (ts.some(t => !t)) return;
-    p.d = gap(ts);
+    const now = performance.now(), d = gap(ts);
+    if (p.t) p.v = ((d - p.d) / p.d0) / Math.max(0.008, (now - p.t) / 1000);   // scale per second, like UIKit's
+    p.d = d; p.t = now;
     p.spread = p.d - p.d0; // physical px, not a ratio (works for wide initial pinches)
     if (p.hidden) return;
     if (p.spread > 9 || p.mode === 'rip') {
@@ -383,10 +386,8 @@
     if (cancelled) {
       if (window.OrbitSlabRip) window.OrbitSlabRip.cancel();
     } else if (p.mode === 'rip') {
-      // ~30 px separation is intentional even with fingers originally near
-      // opposite edges. 1.26x scale required too much hand travel.
-      if (p.spread >= 30 && window.OrbitSlabRip && window.OrbitSlabRip.finish()) haptic('medium');
-      else if (window.OrbitSlabRip) window.OrbitSlabRip.cancel();
+      // the spin decides (distance or a flick), as on iPhone
+      if (window.OrbitSlabRip) window.OrbitSlabRip.finish(p.v || 0);
     } else {
       if (window.OrbitSlabRip) window.OrbitSlabRip.cancel();
       if (p.hidden && p.spread > 25) { window.coverShown(true); haptic(); }

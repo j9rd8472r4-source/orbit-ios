@@ -227,44 +227,15 @@ html[data-audio="playing"] .np-card.slab.slab-minidisc_cartridge .sb-reel { anim
 #player .np-card.slab.flipside .np-front { visibility:hidden; }
 /* The component contains a visible physical spine for oblique viewing. */
 #player .np-card.slab .np-side { border:1px solid #ffffff26; background-clip:padding-box; }
-/* A split outer shell flies apart, revealing the new complete slab beneath.
-   Never filter/isolate/opacity-transform .np-card itself: preserve 3D depth. */
-#player .np-art.slab-ripping { isolation:auto; }
-#player .np-art.slab-ripping > .np-card { visibility:visible; }
-#player .slab-rip-overlay { position:absolute; inset:0; z-index:10;
-  pointer-events:none; perspective:950px; transform-style:flat; }
-#player .slab-rip-fragment { position:absolute; inset:0; overflow:hidden;
-  will-change:transform,opacity; transform-origin:50% 50%; }
-#player .slab-rip-fragment .np-card { position:absolute!important; inset:0;
-  width:100%!important; height:100%; transform:none!important;
-  transition:none!important; animation:none!important;
-  pointer-events:none; box-shadow:none!important; }
-#player .slab-rip-fragment .np-face { box-shadow:none!important; }
-/* The irregular seam is shared by both halves, without any transparent crack
-   before the fingers begin to separate. */
-#player .slab-rip-left { clip-path:polygon(
-  0 0,52% 0,48% 11%,53% 22%,47% 34%,54% 47%,48% 59%,52% 71%,46% 85%,51% 100%,0 100%);
-  transform:translate3d(calc(var(--rip,0) * -93px),calc(var(--rip,0) * -10px),calc(var(--rip,0) * 30px))
-  rotate(calc(var(--rip,0) * -9deg)) rotateY(calc(var(--rip,0) * -12deg));
-  opacity:clamp(0,calc(1 - var(--rip,0)),1); }
-#player .slab-rip-right { clip-path:polygon(
-  52% 0,100% 0,100% 100%,51% 100%,46% 85%,52% 71%,48% 59%,54% 47%,47% 34%,53% 22%,48% 11%);
-  transform:translate3d(calc(var(--rip,0) * 93px),calc(var(--rip,0) * 12px),calc(var(--rip,0) * 30px))
-  rotate(calc(var(--rip,0) * 9deg)) rotateY(calc(var(--rip,0) * 12deg));
-  opacity:clamp(0,calc(1 - var(--rip,0)),1); }
-#player .slab-rip-spark { position:absolute; inset:0; width:100%; opacity:var(--rip,0);
-  background:linear-gradient(90deg,transparent 46%,var(--slab-accent,#f32) 49%,#fff8 50%,var(--slab-accent,#f32) 51%,transparent 54%);
-  filter:blur(9px); transform:translateZ(36px); pointer-events:none; }
-#player .np-card.slab-entering { animation:slab-assemble .44s cubic-bezier(.18,1.3,.35,1); }
-@keyframes slab-assemble { 0% { transform:scale(.94) rotateY(-6deg); } 65% { transform:scale(1.015) rotateY(1deg); } 100% { transform:scale(1); } }
-@media(prefers-reduced-motion:reduce) {
-  #player .slab-rip-fragment { will-change:auto; }
-  #player .np-card.slab-entering { animation:none; }
-}
+/* Changing design (slab-rip.js): the slab spins like a coin on its own rotate/scale properties. While it turns, its
+   side walls catch the light so the thickness reads at edge-on. Opacity only; no extra layers. */
+#player .np-card.slab.slab-spinning .np-side::after { opacity:.55; }
 
-/* Position the tear layer exactly over the face, not over the full player. */
+/* The fade under the controls (stage.js makes it; Pulsar's canvas no longer paints it). Above the canvas, below
+   everything else; only its opacity follows idle. */
+#player > .np-fade { position:absolute; left:0; right:0; bottom:0; z-index:0; pointer-events:none; }
+
 #player .np-art { position:relative; width:fit-content; margin-inline:auto; }
-#player .slab-rip-overlay { inset:0; border-radius:var(--slab-radius,3px); }
 
 #player .np-bg { background:#070707; }
 #player.art-view .np-stage { isolation:auto; }

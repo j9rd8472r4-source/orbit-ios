@@ -130,8 +130,9 @@ window.orbitVibe = reading => {
     // research pack: an automatic default may give way to the analysed design once, never back and forth
     const picked = window.OrbitSlabs.selection(t);
     if (card.dataset.auto === '1' && picked.selectionSource !== 'fallback' && picked.slabId !== card.dataset.slab) {
-      style = window.OrbitSlabs.byId.get(picked.slabId); card.dataset.auto = '0';
-      card.classList.add('slab-entering'); setTimeout(() => card.classList.remove('slab-entering'), 500);
+      card.dataset.auto = '0';
+      if (window.OrbitSlabRip && window.OrbitSlabRip.spinTo(window.OrbitSlabs.byId.get(picked.slabId))) return window.stageSync && window.stageSync();
+      style = window.OrbitSlabs.byId.get(picked.slabId);
     }
     window.OrbitSlabs.paint(card, style);
   }
@@ -1045,11 +1046,8 @@ function songMenu(ref) {
     if (act === 'slabNext') {
       const shown=current() && current().id===t.id && $('#player .np-art > .np-card');
       const next=window.OrbitSlabs.next(t,1,shown && shown.dataset.slab);
-      window.OrbitSlabs.setOverride(t,next.id);
-      if(current() && current().id===t.id) {
-        const card=$('#player .np-art > .np-card');
-        if(card && window.OrbitSlabRip) window.OrbitSlabRip.applyStyle(card,next);
-      }
+      // on screen: the same spin as the RIP button (it saves the choice); otherwise just save it
+      if(!(shown && window.OrbitSlabRip && window.OrbitSlabRip.cycle())) window.OrbitSlabs.setOverride(t,next.id);
       toast(next.name);
     }
     if (act === 'slabAuto') {
@@ -1190,7 +1188,7 @@ function drawPlayer(force) {
       // the faces themselves are drawn by slabs.js (one design per slab); the tear repaints them the same way
       stage.innerHTML = `<div class="np-art"><div class="np-card slab" data-auto="${window.OrbitSlabs.override(t) ? 0 : 1}"><i class="np-side s-r"></i><i class="np-side s-l"></i><i class="np-side s-t"></i><i class="np-side s-b"></i>
         <div class="np-face np-front"></div><div class="np-face np-back"></div></div></div>
-        <button class="slab-switch" data-cmd="slab-switch" aria-label="Rip to next slab style"><i aria-hidden="true">⟫</i><span>RIP / NEXT</span></button>
+        <button class="slab-switch" data-cmd="slab-switch" aria-label="Next slab design"><i aria-hidden="true">⟳</i><span>NEXT SLAB</span></button>
         <button class="np-uncover" data-cmd="uncover">${icon('music')}<span>Show cover</span></button>`;
       window.OrbitSlabs.paint($('.np-card', stage), slab, slabData(t, bars));
     }

@@ -8,6 +8,7 @@
 (function () {
   const player = document.getElementById('player');
   let raf = 0, last = 0, t = 0, energy = 0, hist = [], wasPlaying = false, cw = 0, ch = 0, dpr = 1, cv = null, g = null;
+  let fadeEl = null, fadeKey = '', fadeOp = -1;
   let lastBeatN = -1, flash = 0, line = 0.45, lineKick = 0, sparks = [], phase = 0, slabFlash = 0, glowOut = -1;
   let popLine = -2, popTimer = 0, coverHidden = false, glowHue = 0, qk = 0;
   try { coverHidden = localStorage.getItem('coverHidden') === '1'; } catch { /* private mode */ }
@@ -25,7 +26,10 @@
   // redrawn on every song change): put them back whenever they're missing.
   function ensure() {
     if (!player.dataset.built) return false;
-    if (!cv || !cv.isConnected) { cv = document.createElement('canvas'); cv.className = 'np-bg'; cv.setAttribute('aria-hidden', 'true'); player.prepend(cv); g = cv.getContext('2d'); size(); }
+    // alpha:false: an opaque canvas (it is painted edge to edge every frame), so it is never composited as see-through.
+    if (!cv || !cv.isConnected) { cv = document.createElement('canvas'); cv.className = 'np-bg'; cv.setAttribute('aria-hidden', 'true'); player.prepend(cv); g = cv.getContext('2d', { alpha: false }); size(); }
+    // The fade under the controls is a page element, not canvas paint (see the end of pulsar()).
+    if (!fadeEl || !fadeEl.isConnected) { fadeEl = document.createElement('div'); fadeEl.className = 'np-fade'; fadeEl.setAttribute('aria-hidden', 'true'); cv.after(fadeEl); fadeKey = ''; fadeOp = -1; }
     const stage = player.querySelector('.np-stage');
     if (stage && !stage.querySelector('.np-pop')) { const p = document.createElement('div'); p.className = 'np-pop'; p.setAttribute('aria-live', 'off'); stage.append(p); popLine = -2; }
     player.classList.toggle('cover-off', coverHidden);
@@ -70,11 +74,14 @@
     const drift = 0.57 + 0.12 * Math.sin(t * 0.21 + songHash() % 7) + 0.07 * Math.sin(t * 0.57);
     lineKick += (0 - lineKick) * (1 - Math.exp(-dt * 3.2));
     line += (Math.min(0.95, drift + lineKick * energy) - line) * (1 - Math.exp(-dt * 9));
-    const c1 = rgbOf(colour()), cb = rgbOf(bone()), cx = cw / 2;
+    const c1 = rgbOf(colour()), cb = rgbOf(bone());
     // Pulsar runs behind the cover and the idle player details.
-    const st = player.querySelector('.np-stage'), r = st ? st.getBoundingClientRect() : { top: ch * 0.1, bottom: ch * 0.62 };
+    // measured from the player's own top: the canvas moves with the player while it slides open, closed or is dragged
+    const py = player.getBoundingClientRect().top;
+    const st = player.querySelector('.np-stage'), sr = st && st.getBoundingClientRect();
+    const r = sr ? { top: sr.top - py, bottom: sr.bottom - py } : { top: ch * 0.1, bottom: ch * 0.62 };
     // runs on under the song's name (the text has a shadow), fading out only just above the play controls
-    const ctl = player.querySelector('.np-seek'), cr = ctl ? ctl.getBoundingClientRect() : { top: r.bottom + 120 };
+    const ctl = player.querySelector('.np-seek'), cr = ctl ? { top: ctl.getBoundingClientRect().top - py } : { top: r.bottom + 120 };
     const ir = { top: cr.top - 60 };
     // Extend the visual field into the large empty area above the cover.
     // Keep the top readout legible and let the ridges travel BEHIND artwork.
@@ -89,16 +96,15 @@
     for (let k = 0; k < hist.length; k++) {
       const pos = hist.length - 1 - k, depth = pos / LINES;
       if (depth > 1) continue;
-      const u = 1 - depth, persp = 1;   // every ridge full width (narrowing towards the top looked worse)
+      const u = 1 - depth;   // every ridge full width (narrowing towards the top looked worse)
       const base = top + span * (1 - Math.pow(depth, 0.85)), amp = (span / LINES) * 6 * (0.6 + 0.7 * u), row = hist[k];
       g.beginPath();
       for (let i = 0; i < PTS; i++) {
-        const x = cx + (i / (PTS - 1) - 0.5) * cw * 1.08 * persp, y = base - row[i] * amp;
+        const x = (i / (PTS - 1)) * cw, y = Math.max(0, base - row[i] * amp);   // edge to edge, never outside the canvas
         i ? g.lineTo(x, y) : g.moveTo(x, y);
         if (pos === 0 && (!crest || y < crest[1])) crest = [x, y];
       }
-      const edgeR = cx + 0.54 * cw * persp, edgeL = cx - 0.54 * cw * persp;
-      g.lineTo(edgeR, ch); g.lineTo(edgeL, ch); g.closePath();
+      g.lineTo(cw, ch); g.lineTo(0, ch); g.closePath();
       g.fillStyle = 'rgba(7,7,7,.94)'; g.fill();                       // each ridge hides the ones behind it
       const lit = depth <= line, glow = Math.max(0, 1 - Math.abs(depth - line) * LINES / 2.5);
       const col = lit ? mix(c1, cb, Math.max(0, depth / Math.max(line, 0.01) - 0.55) * 0.6)
@@ -116,17 +122,25 @@
       p.vy += 160 * dt; p.x += p.vx * dt; p.y += p.vy * dt;
       const r = 1.2 + 2.8 * p.life, h = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 3);
       h.addColorStop(0, rgba(cb, 0.9 * p.life)); h.addColorStop(0.4, rgba(c1, 0.5 * p.life)); h.addColorStop(1, rgba(c1, 0));
-      g.fillStyle = h; g.fillRect(p.x - r * 3, p.y - r * 3, r * 6, r * 6);
+      // kept inside the canvas: no fill ever reaches past its edges (see the fade below)
+      const x0 = Math.max(0, p.x - r * 3), y0 = Math.max(0, p.y - r * 3), x1 = Math.min(cw, p.x + r * 3), y1 = Math.min(ch, p.y + r * 3);
+      if (x1 > x0 && y1 > y0) { g.fillStyle = h; g.fillRect(x0, y0, x1 - x0, y1 - y0); }
     }
     g.globalCompositeOperation = 'source-over';
     // The ridge field now starts higher, and the fade only protects controls,
     // not the entire area beneath the cover.
-    const f0 = Math.max(top + 90, ir.top + 10), fade = g.createLinearGradient(0, f0, 0, Math.max(f0 + 1, front + 28));
-    fade.addColorStop(0, 'rgba(7,7,7,0)'); fade.addColorStop(0.6, 'rgba(7,7,7,.8)'); fade.addColorStop(1, 'rgba(7,7,7,1)');
-    g.save(); g.globalAlpha = 1 - qk;
-    g.fillStyle = fade; g.fillRect(0, f0, cw, front + 6 - f0);
-    g.fillStyle = '#070707'; g.fillRect(0, Math.max(front + 28,f0 + 1), cw, ch);
-    g.restore();
+    // The fade under the controls. It was canvas paint, a near-black rectangle drawn on past the canvas's bottom edge,
+    // and on iPhone exactly that region showed as a flat white block below the front ridge (screen recordings: the
+    // white's top edge was always the front ridge, and only while this fill was showing). Now it is a page element
+    // whose shape changes only when the layout does and whose opacity follows idle; the canvas draws only in bounds.
+    if (fadeEl) {
+      const f0 = Math.round(Math.max(top + 90, ir.top + 10)), solid = Math.max(1, Math.round(frontNormal + 28 - f0));
+      const k = f0 + ',' + solid;
+      if (k !== fadeKey) { fadeKey = k; fadeEl.style.top = f0 + 'px';
+        fadeEl.style.background = `linear-gradient(rgba(7,7,7,0) 0px, rgba(7,7,7,.8) ${Math.round(solid * 0.6)}px, #070707 ${solid}px)`; }
+      const op = Math.round((1 - qk) * 50) / 50;
+      if (op !== fadeOp) { fadeOp = op; fadeEl.style.opacity = String(op); }
+    }
   }
 
   // Audio labels come only from a measured or manually corrected vibe record.

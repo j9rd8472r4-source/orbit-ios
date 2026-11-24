@@ -139,7 +139,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         let point = recognizer.location(in: web)
         // All numeric values originate in UIKit, not from a web string.
         let scale = recognizer.scale.isFinite ? min(4.0, max(0.1, recognizer.scale)) : 1.0
-        let js = "window.orbitNativePinch && window.orbitNativePinch('\(phase)',\(scale),\(point.x),\(point.y))"
+        // Velocity (scale per second) lets a quick flick change the slab even when the fingers barely moved.
+        let velocity = recognizer.velocity.isFinite ? min(40.0, max(-40.0, recognizer.velocity)) : 0
+        let js = "window.orbitNativePinch && window.orbitNativePinch('\(phase)',\(scale),\(point.x),\(point.y),\(velocity))"
         web.evaluateJavaScript(js, completionHandler: nil)
     }
     private lazy var video = VideoPlayer(music: player)
