@@ -8,20 +8,11 @@
   const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
   const track=()=>typeof current==='function'?current():null;
   const engine=()=>window.OrbitSlabs;
+  // Each design has its own faces, so a style change repaints both (slabs.js keeps the song's data on the card).
   function applyStyle(card, style) {
     if(!card||!style||!engine())return;
-    for(const s of engine().styles)card.classList.remove('slab-'+s.id);
-    card.classList.add('slab','slab-'+style.id);
-    card.dataset.slab=style.id;
-    card.style.setProperty('--slab-depth',style.depth+'px');
-    card.style.setProperty('--slab-accent',style.accent);
-    card.style.setProperty('--slab-highlight',style.accent);
-    const label=card.querySelector('.slab-label');
-    if(label)label.innerHTML='<strong>ORBIT / '+style.number+'</strong><span>'+style.name+'</span>';
-    const serial=card.querySelector('.slab-id');
-    if(serial)serial.textContent='O R B I T  /  '+style.number;
-    const last=card.querySelector('.slab-foot span:last-child');
-    if(last)last.textContent=style.number+' — 08';
+    engine().paint(card,style);
+    card.dataset.auto='0';
   }
   function clean() {
     const a=active;if(!a)return;
@@ -38,7 +29,7 @@
     const id=engine().key(song);
     active={trackId:id,art,card,
       from:engine().byId.get(card.dataset.slab)||engine().forTrack(song),
-      to:engine().next(song),progress:0,overlay:null,raf:0,prepared:false,committed:false};
+      to:engine().next(song,1,card.dataset.slab),progress:0,overlay:null,raf:0,prepared:false,committed:false};
     return true;
   }
   function prepare() {

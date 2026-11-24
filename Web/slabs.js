@@ -3,23 +3,29 @@
 // NEVER guess BPM or emotion from cover, ID, genre, or cosmetic animations.
 (function () {
   const styles = Object.freeze([
-    { id:'machined_aluminium', name:'Machined Aluminium', number:'01', accent:'#db892f', depth:14,
-      prefer:{brightness:.80,spaciousness:.60,energy:.55,tension:.20}, tags:['hopeful','uplifting','clear'] },
-    { id:'black_steel', name:'Black Steel', number:'02', accent:'#ed2b23', depth:17,
-      prefer:{energy:.85,punch:.90,bass:.75,tension:.75}, tags:['heavy','defiant','gritty'] },
-    { id:'smoked_acrylic', name:'Smoked Acrylic', number:'03', accent:'#26e4d0', depth:19,
-      prefer:{spaciousness:.90,dreaminess:.90,energy:.30,punch:.20}, tags:['dreamy','airy','hypnotic'] },
-    { id:'layered_architecture', name:'Layered Architecture', number:'04', accent:'#eb2a22', depth:24,
-      prefer:{density:.80,spaciousness:.60,tension:.65,energy:.70}, tags:['cinematic','dramatic','lush'] },
-    { id:'minidisc_cartridge', name:'MiniDisc Cartridge', number:'05', accent:'#358e97', depth:15,
-      prefer:{nostalgia:.80,groove:.75,electronic:.65,tension:.20}, tags:['retro','playful','groovy'] },
-    { id:'crt_instrument', name:'CRT Instrument', number:'06', accent:'#49ef4d', depth:23,
-      prefer:{electronic:.90,tension:.55,brightness:.35,energy:.45}, tags:['nocturnal','minimal','electronic'] },
-    { id:'flight_case', name:'Flight Case', number:'07', accent:'#dba441', depth:21,
-      prefer:{energy:.80,punch:.80,warmth:.70,acoustic:.55}, tags:['raw','live','driving'] },
-    { id:'orbit_signature', name:'Orbit Signature', number:'08', accent:'#f52f20', depth:19,
-      prefer:{}, tags:[] }
+    // prefer: the research pack's target axes (slab_vibe_profiles.json); axes the analyser doesn't measure are ignored.
+    // light: how the edge light answers the music: base level, beat peak, decay per second (higher = snappier).
+    { id:'machined_aluminium', name:'Machined Aluminium', number:'01', accent:'#db892f', depth:14, label:'ORBIT / AUDIO 01',
+      prefer:{brightness:.80,spaciousness:.60,energy:.55,tension:.20}, tags:['hopeful','uplifting','clear'], light:{base:.3,peak:.55,decay:6} },
+    { id:'black_steel', name:'Black Steel', number:'02', accent:'#ed2b23', depth:17, label:'ORBIT / 02',
+      prefer:{energy:.85,punch:.90,bass:.75,tension:.75}, tags:['heavy','defiant','gritty'], light:{base:.12,peak:.95,decay:10} },
+    { id:'smoked_acrylic', name:'Smoked Acrylic', number:'03', accent:'#26e4d0', depth:19, label:'ORBIT / OPTICAL OBJECT',
+      prefer:{spaciousness:.90,dreaminess:.90,energy:.30,punch:.20}, tags:['dreamy','airy','hypnotic'], light:{base:.45,peak:.35,decay:2.2} },
+    { id:'layered_architecture', name:'Layered Architecture', number:'04', accent:'#eb2a22', depth:24, label:'LAYER / 04',
+      prefer:{density:.80,spaciousness:.60,tension:.65,energy:.70}, tags:['cinematic','dramatic','lush'], light:{base:.25,peak:.6,decay:3.5} },
+    // groove/energy/brightness added to MiniDisc's targets: with no measured axis it could never be picked automatically.
+    { id:'minidisc_cartridge', name:'MiniDisc Cartridge', number:'05', accent:'#358e97', depth:15, label:'MINI DISC / ORBIT',
+      prefer:{nostalgia:.80,groove:.75,electronic:.65,tension:.20,energy:.55,brightness:.6}, tags:['retro','playful','groovy'], light:{base:.25,peak:.5,decay:7} },
+    { id:'crt_instrument', name:'CRT Instrument', number:'06', accent:'#49ef4d', depth:23, label:'ORBIT / CRT-06',
+      prefer:{electronic:.90,tension:.55,brightness:.35,energy:.45}, tags:['nocturnal','minimal','electronic'], light:{base:.3,peak:.4,decay:5} },
+    { id:'flight_case', name:'Flight Case', number:'07', accent:'#dba441', depth:21, label:'ORBIT / TOUR HARDWARE',
+      prefer:{energy:.80,punch:.80,warmth:.70,acoustic:.55}, tags:['raw','live','driving'], light:{base:.2,peak:.8,decay:9} },
+    { id:'orbit_signature', name:'Orbit Signature', number:'08', accent:'#f52f20', depth:19, label:'ORBIT // OBJECT 08',
+      prefer:{}, tags:[], light:{base:.25,peak:.45,decay:5} }
   ]);
+  // Tunables from app.config.js (slabs), via phone-config.json; these defaults apply until it arrives.
+  const tune = { auto:true, minScore:.80, minMargin:.045, glow:1 };
+  try { fetch('phone-config.json').then(r=>r.json()).then(c=>{ if(c && c.slabs) Object.assign(tune,c.slabs); }).catch(()=>{}); } catch (_) {}
   const byId = new Map(styles.map(s => [s.id, s]));
   const prefix = 'orbit.slab.record.v2.';
   const manualPrefix = 'orbit.slab.manual.v2.';
@@ -105,6 +111,7 @@
       selectionConfidence:1,reasonAxes:['user choice'],runnerUp:null,profileVersion:1};
     const r=passedRecord||record(track), fallback={slabId:'orbit_signature',
       selectionSource:'fallback',selectionConfidence:0,reasonAxes:[],runnerUp:null,profileVersion:1};
+    if (!tune.auto) return fallback;
     if (!r || !['phone_pcm','pc_pcm','phone_preview','manual'].includes(r.source) ||
         r.analyzedSeconds<8 || r.confidence<.42) return fallback;
     const values=r.measured||{};
@@ -129,14 +136,15 @@
     if(!candidates.length)return fallback;
     const best=candidates[0],second=candidates[1]||{score:0,id:null};
     // Uncalibrated initial thresholds: prefer abstaining to forcing a wrong vibe.
-    if(best.score<.80 || best.score-second.score<.045)return fallback;
+    if(best.score<tune.minScore || best.score-second.score<tune.minMargin)return fallback;
     return {slabId:best.id,selectionSource:r.source,
       selectionConfidence:Math.min(r.confidence,Math.max(0,(best.score-.65)*3)),
       runnerUp:second.id,reasonAxes:best.reasonAxes,profileVersion:1};
   }
   function forTrack(track) { return byId.get(selection(track).slabId)||byId.get('orbit_signature'); }
-  function next(track, direction=1) {
-    const current=forTrack(track),i=styles.findIndex(s=>s.id===current.id);
+  // The design after the one on screen (fromId), or after the song's own pick.
+  function next(track, direction=1, fromId) {
+    const current=byId.get(fromId)||forTrack(track),i=styles.findIndex(s=>s.id===current.id);
     return styles[(i + (direction>=0?1:styles.length-1)) % styles.length];
   }
   function readout(track) {
@@ -160,6 +168,78 @@
     return {title:pinned && pinned.slabId ? 'YOUR SLAB' : 'NO AUDIO READ YET',
       sub:'VISUALS ARE DECORATIVE',source:'fallback'};
   }
+  // Measured tempo only (VibeAnalyzer): the number when the beat is clear, "≈" when fairly clear, else nothing.
+  function tempo(track) {
+    const m=(record(track)||{}).measured||{}, c=typeof m.tempoBpm==='number' ? m.tempoConfidence||0 : 0;
+    return c>=.4 ? {bpm:m.tempoBpm,confident:c>=.75} : null;
+  }
+  function tempoText(track) {
+    const t=tempo(track); if(!t)return '';
+    return (t.confident?'':'≈')+String(Math.round(t.bpm)).padStart(3,'0')+' BPM';
+  }
+  // Measured loudness 0-1 for the light, or null.
+  function energy(track) { const m=(record(track)||{}).measured||{}; return typeof m.energy==='number' ? m.energy : null; }
+  function serial(track) {   // a catalogue-style number from the recording's ID: decoration, not data
+    let h=5381; for(const c of key(track)) h=(h*33+c.charCodeAt(0))>>>0;
+    return String(h%1000000).padStart(6,'0');
+  }
+  // The eight faces. d: already-escaped strings {art, bars, title, artist, album, dur, bpm, serial, trace}.
+  const join=(parts,sep)=>parts.filter(Boolean).map(x=>'<span>'+x+'</span>').join(sep);
+  const backs={
+    machined_aluminium:d=>`<header><span>ORBIT / RECORD OBJECT</span><span>0-${d.serial} / ${d.n}</span></header>
+      <div class="sb-mid"><b>${d.title}</b><em>${d.artist}</em></div>
+      <div class="sb-meter">${d.trace}</div>
+      <footer>${join([d.bpm,d.dur,d.album],'<i>•</i>')}</footer>`,
+    black_steel:d=>`<i class="sb-stripe"></i><header><span>ORBIT / BLACK STEEL</span></header>
+      <div class="sb-mid"><b>${d.title}</b><i class="np-strip"></i>${d.trace}</div>
+      <footer>${join([d.artist,d.album,d.bpm],'<i>/</i>')}</footer>`,
+    smoked_acrylic:d=>`<header><span>ORBIT / ACRYLIC / 03</span></header>
+      <div class="sb-rings"><i></i><i></i><i class="sb-arc"></i><div><b>${d.title}</b><em>${join([d.artist,d.bpm],' / ')}</em></div></div>
+      <i class="np-strip"></i>`,
+    layered_architecture:d=>`<i class="sb-x1"></i><i class="sb-x2"></i>
+      <div class="sb-mid"><b>${d.title}</b><em>${d.artist}</em><small>LAYERED AUDIO / 04</small></div>
+      <footer>${join(['OBJ/'+d.serial,d.album],' / ')}</footer>`,
+    minidisc_cartridge:d=>`<header><span>ORBIT // MD-05</span></header>
+      <div class="sb-window"><i class="sb-reel"></i><i class="sb-reel"></i></div>
+      <div class="sb-mid"><b>${d.title}</b><em>${join([d.artist,d.album],' / ')}</em></div>`,
+    crt_instrument:d=>`<div class="sb-screen"><header><span>PLAYBACK SYS / ORBIT</span></header>
+      <b>${d.title}</b>${d.trace}
+      <footer><span>${d.artist}</span>${d.bpm?'<span>BPM:'+d.bpm.replace(' BPM','')+'</span>':''}</footer>
+      <small>TAPE ${d.serial.slice(-3)} / ${d.dur||'--:--'}</small></div>`,
+    flight_case:d=>`<div class="sb-tag"><span>${d.artist} / ${d.serial}</span><b>${d.title}</b></div>
+      <div class="sb-blocks"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <strong>HANDLE WITH VOLUME</strong><small>${join([d.bpm,d.dur,'INSTRUMENT CASE'],' / ')}</small>
+      <i class="sb-barcode"></i>`,
+    orbit_signature:d=>`<i class="sb-stripe"></i><i class="sb-ticks"></i><header><span>O R B I T</span></header>
+      <div class="sb-mid"><b>${d.title}</b>${d.trace}</div>
+      <footer>${join([d.artist,d.bpm,'08'],' / ')}</footer>`
+  };
+  function faces(style, d) {
+    const len=String(d.title||'').replace(/&[a-z#0-9]+;/g,'x').length;
+    const n={...d,n:style.number,trace:d.trace||''};
+    return {
+      front:`<span class="sf-deco" aria-hidden="true"></span><span class="sf-label">${style.label}</span>
+        <span class="np-inlay">${d.art}${d.bars}</span>
+        <i class="np-screw"></i><i class="np-screw"></i><i class="np-screw"></i><i class="np-screw"></i>
+        <i class="sf-cap"></i><i class="sf-cap"></i><i class="sf-cap"></i><i class="sf-cap"></i>`,
+      back:`<span class="np-back-in sb" data-len="${len>30?'xl':len>16?'l':'s'}">${backs[style.id](n)}</span>`
+    };
+  }
+  // Puts a style on a card: the class, depth, accent and both faces. The data stays on the card for repaints.
+  function paint(card, style, data) {
+    if(!card||!style)return;
+    data=data||card._slabData; if(!data)return;
+    card._slabData=data;
+    for(const s of styles)card.classList.remove('slab-'+s.id);
+    card.classList.add('slab','slab-'+style.id);
+    card.dataset.slab=style.id;
+    card.style.setProperty('--slab-depth',style.depth+'px');
+    card.style.setProperty('--slab-accent',style.accent);
+    card.style.setProperty('--slab-highlight',style.accent);
+    const f=faces(style,data), front=card.querySelector('.np-front'), back=card.querySelector('.np-back');
+    if(front)front.innerHTML=f.front;
+    if(back)back.innerHTML=f.back;
+  }
   function trace(track) {
     // Decorative pattern. Never label it real audio.
     const text=key(track);let h=2166136261;
@@ -174,5 +254,5 @@
   }
   // Quick switch is a per-recording manual override, not an album-wide theme.
   window.OrbitSlabs=Object.freeze({styles,byId,key,record,override,setOverride,setManualTags,
-    takeReading,selection,forTrack,next,readout,trace});
+    takeReading,selection,forTrack,next,readout,trace,tempo,tempoText,energy,serial,faces,paint,tune});
 })();

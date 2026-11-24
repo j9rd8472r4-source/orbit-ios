@@ -2,13 +2,13 @@
 // Pulsar, always behind the full player (Orbit 1.2: the Stage is no longer a separate screen, and Ribbons and Warp are
 // gone). It also shows each synced lyric line as it is sung ("pop-up lyrics": over the cover, or floating in Pulsar
 // when the cover is hidden), and keeps the cover's shown/hidden state (gestures.js pinches it away and back).
-// Honest note: on the phone the audio plays natively (AVPlayer), so the page can't hear it. Pulsar runs from a simulated
-// spectrum with a steady pulse per song (starting and stopping with the music); the readout says "PULSE ~N BPM" and
-// "READS AS" comes from the cover's colour and that pulse, not from analysing the sound as the desktop does.
+// Honest note: on the phone the audio plays natively (AVPlayer), so the page can't hear it live. Pulsar's spectrum is
+// simulated; its pulse uses the tempo VibeAnalyzer measured from the downloaded file when there is one, otherwise a
+// decorative steady pulse. The readout shows only measured descriptions (slabs.js readout), never the decoration.
 (function () {
   const player = document.getElementById('player');
   let raf = 0, last = 0, t = 0, energy = 0, hist = [], wasPlaying = false, cw = 0, ch = 0, dpr = 1, cv = null, g = null;
-  let lastBeatN = -1, flash = 0, line = 0.45, lineKick = 0, sparks = [];
+  let lastBeatN = -1, flash = 0, line = 0.45, lineKick = 0, sparks = [], phase = 0, slabFlash = 0, glowOut = -1;
   let popLine = -2, popTimer = 0, coverHidden = false, glowHue = 0, qk = 0;
   try { coverHidden = localStorage.getItem('coverHidden') === '1'; } catch { /* private mode */ }
 
@@ -38,7 +38,11 @@
   }
 
   // Simulated spectrum: smooth drifting bands, bigger in the middle, a beat kick in the low bands.
-  const beatPhase = () => t * visualPulse() / 60;
+  // The pulse follows the song's measured tempo when VibeAnalyzer found one (halved above 150 so a 70/140 doubt never
+  // flashes twice as fast); otherwise the steady decorative pulse. The phase accumulates, so a new reading never jumps.
+  const pulseBpm = () => { const s = current(), m = s && window.OrbitSlabs && window.OrbitSlabs.tempo(s);
+    if (!m) return visualPulse(); let b = m.bpm; while (b > 150) b /= 2; return b; };
+  const beatPhase = () => phase;
   const beatAt = () => Math.pow(Math.max(0, Math.cos(beatPhase() * Math.PI * 2)), 8);
   const band = (i, n, beat) => {
     const u = i / (n - 1), env = Math.pow(Math.sin(Math.PI * (0.08 + 0.84 * u)), 1.4);
@@ -144,17 +148,22 @@
     raf = requestAnimationFrame(frame);
     const dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now;
     if (now - frame.drawn < 20) return;   // about 45 fps: smooth without draining the battery
-    frame.drawn = now; t += dt;
+    frame.drawn = now; t += dt; phase += dt * pulseBpm() / 60;
     qk += ((player.classList.contains('quiet') && P.playing ? 1 : 0) - qk) * (1 - Math.exp(-dt * 3.5));
     const target = P.playing ? 1 : 0;
     energy += (target - energy) * (1 - Math.exp(-dt * (target ? 5 : 16)));
     const n = Math.floor(beatPhase() + 0.5);
-    if (n !== lastBeatN) { lastBeatN = n; if (P.playing) { flash = 1; lineKick = 0.35 + (n % 4 === 0 ? 0.2 : 0); if (n % 4 === 0) glowHue = (glowHue + 17) % 360; } }
+    if (n !== lastBeatN) { lastBeatN = n; if (P.playing) { flash = 1; slabFlash = 1; lineKick = 0.35 + (n % 4 === 0 ? 0.2 : 0); if (n % 4 === 0) glowHue = (glowHue + 17) % 360; } }
     // the slab's sides glow on the beat, in a colour that moves on every bar (from the cover's own hue)
     const card = player.querySelector('.np-art > .np-card');
     if (card) {
 
-      card.style.setProperty('--glow', (0.25 + 0.75 * flash * energy).toFixed(3));
+      // Each slab's own light (slabs.js: base, beat peak, decay), louder songs brighter when loudness was measured.
+      const S = window.OrbitSlabs, st = S && S.byId.get(card.dataset.slab), L = (st && st.light) || { base: .25, peak: .75, decay: 6 };
+      const loud = S && current() ? S.energy(current()) : null, level = loud == null ? .75 : .55 + .45 * loud;
+      slabFlash *= Math.exp(-dt * L.decay);
+      const glow = Math.min(1, (L.base + L.peak * slabFlash * energy * level) * (S ? S.tune.glow : 1));
+      if (Math.abs(glow - glowOut) > .01) { glowOut = glow; card.style.setProperty('--glow', glow.toFixed(3)); }   // only real changes restyle the card
       card.style.setProperty('--glowc', card.style.getPropertyValue('--slab-highlight') || colour());
     }
     flash *= Math.exp(-dt * 6);

@@ -123,10 +123,28 @@ window.orbitState = s => setPlayer(s);
    confidence-gated selection can use the saved reading. */
 window.orbitVibe = reading => {
   if(!window.OrbitSlabs || !window.OrbitSlabs.takeReading(reading)) return;
+  const t = current(), card = document.querySelector('#player .np-art > .np-card');
+  if (t && card && card._slabData && window.OrbitSlabs.key(t) === reading.trackId) {
+    card._slabData = { ...card._slabData, bpm: window.OrbitSlabs.tempoText(t) };
+    let style = window.OrbitSlabs.byId.get(card.dataset.slab);
+    // research pack: an automatic default may give way to the analysed design once, never back and forth
+    const picked = window.OrbitSlabs.selection(t);
+    if (card.dataset.auto === '1' && picked.selectionSource !== 'fallback' && picked.slabId !== card.dataset.slab) {
+      style = window.OrbitSlabs.byId.get(picked.slabId); card.dataset.auto = '0';
+      card.classList.add('slab-entering'); setTimeout(() => card.classList.remove('slab-entering'), 500);
+    }
+    window.OrbitSlabs.paint(card, style);
+  }
   if(window.stageSync) window.stageSync();
 };
 
 const current = () => P.queue[P.index] || null;
+// What the slab's faces show: the real song (escaped here), the measured tempo if any, a decorative trace.
+function slabData(t, bars) {
+  const S = window.OrbitSlabs;
+  return { art: img(t.art, '', true), bars, title: esc(t.title), artist: esc(artistLine(t)), album: esc(t.album || 'Single'),
+    dur: t.duration ? clock(t.duration) : '', bpm: S.tempoText(t), serial: S.serial(t), trace: S.trace(t) };
+}
 const send = NATIVE ? (cmd, data = {}) => window.webkit.messageHandlers.orbit.postMessage({ cmd, ...data }) : (cmd, data = {}) => webPlayer(cmd, data);
 const play = (tracks, index = 0) => { if (tracks && tracks.length) send('play', { tracks, index }); };
 
@@ -1025,7 +1043,8 @@ function songMenu(ref) {
     if (act === 'like') toggleLike(t);
     if (act === 'pop') { setPopLyrics(!popLyricsOn()); toast(popLyricsOn() ? 'Pop-up lyrics on' : 'Pop-up lyrics off'); }
     if (act === 'slabNext') {
-      const next=window.OrbitSlabs.next(t);
+      const shown=current() && current().id===t.id && $('#player .np-art > .np-card');
+      const next=window.OrbitSlabs.next(t,1,shown && shown.dataset.slab);
       window.OrbitSlabs.setOverride(t,next.id);
       if(current() && current().id===t.id) {
         const card=$('#player .np-art > .np-card');
@@ -1038,7 +1057,7 @@ function songMenu(ref) {
       const selected=window.OrbitSlabs.forTrack(t);
       if(current() && current().id===t.id) {
         const card=$('#player .np-art > .np-card');
-        if(card && window.OrbitSlabRip)window.OrbitSlabRip.applyStyle(card,selected);
+        if(card && window.OrbitSlabRip){window.OrbitSlabRip.applyStyle(card,selected);card.dataset.auto='1';}
       }
       toast('Automatic slab: '+selected.name);
     }
@@ -1168,16 +1187,12 @@ function drawPlayer(force) {
       // the cover is a slab: a front (the art, with the signal bars along its bottom), a back, and four metal sides
       const slab = window.OrbitSlabs.forTrack(t);
       const bars = `<div class="np-signal" aria-hidden="true">${Array.from({ length: 28 }, (_, i) => `<i style="--d:${((i * 37) % 11) * -90}ms;--s:${520 + (i * 53) % 460}ms;--m:${28 + (i * 29) % 58}%"></i>`).join('')}</div>`;
-      stage.innerHTML = `<div class="np-art"><div class="np-card slab slab-${slab.id}" data-slab="${slab.id}" style="--slab-depth:${slab.depth}px;--slab-accent:${slab.accent};--slab-highlight:${slab.accent}"><i class="np-side s-r"></i><i class="np-side s-l"></i><i class="np-side s-t"></i><i class="np-side s-b"></i>
-        <div class="np-face np-front"><span class="slab-hardware" aria-hidden="true"></span><span class="slab-label"><strong>ORBIT / ${slab.number}</strong><span>${slab.name}</span></span><span class="np-inlay">${img(t.art, '', true)}${bars}</span><i class="np-screw"></i><i class="np-screw"></i><i class="np-screw"></i><i class="np-screw"></i></div>
-        <div class="np-face np-back"><span class="slab-hardware" aria-hidden="true"></span><span class="np-back-in"><span class="slab-id">O R B I T  /  ${slab.number}</span>
-          <i class="np-grill" aria-hidden="true"></i>
-          <b>${esc(t.title)}</b><em>${esc(artistLine(t))}</em>
-          <span class="np-spec"><small>${esc(t.album || 'Single')}</small>${t.duration ? `<small>${clock(t.duration)}</small>` : ''}</span>
-          ${window.OrbitSlabs.trace(t)}
-          <i class="np-strip" aria-hidden="true"></i><span class="slab-foot"><span>ORBIT / AUDIO OBJECT</span><span>${slab.number} — 08</span></span></span></div></div></div>
+      // the faces themselves are drawn by slabs.js (one design per slab); the tear repaints them the same way
+      stage.innerHTML = `<div class="np-art"><div class="np-card slab" data-auto="${window.OrbitSlabs.override(t) ? 0 : 1}"><i class="np-side s-r"></i><i class="np-side s-l"></i><i class="np-side s-t"></i><i class="np-side s-b"></i>
+        <div class="np-face np-front"></div><div class="np-face np-back"></div></div></div>
         <button class="slab-switch" data-cmd="slab-switch" aria-label="Rip to next slab style"><i aria-hidden="true">⟫</i><span>RIP / NEXT</span></button>
         <button class="np-uncover" data-cmd="uncover">${icon('music')}<span>Show cover</span></button>`;
+      window.OrbitSlabs.paint($('.np-card', stage), slab, slabData(t, bars));
     }
     tintOf(t.art).then(c => { if (current() && current().id === t.id) el.style.setProperty('--tint', c || ''); });
     document.querySelectorAll('.np-views button').forEach(b => b.classList.toggle('on', b.dataset.view === npView));

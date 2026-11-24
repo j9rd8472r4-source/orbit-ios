@@ -120,6 +120,8 @@ enum VibeAnalyzer {
             } else { confidence *= 0.8 }
             measured["tempoBpm"] = t.bpm
             measured["tempoConfidence"] = confidence
+            // Groove: how regularly the beat repeats (the same autocorrelation peak), only when both halves agree.
+            if confidence >= 0.4 { measured["groove"] = Self.clamp((t.peak - 0.08) / 0.3) }
         }
         var tags:[[String:Any]]=[]
         if bass >= 0.77 { tags.append(["id":"bass-forward","probability":0.68,"evidence":"phone_pcm"]) }
