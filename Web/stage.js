@@ -241,16 +241,28 @@
         { duration: 580, easing: 'cubic-bezier(.22, .8, .2, 1)' });
     });
   }
+  // Idle in the cover view and in Lyrics (not in Queue: that's a list you're using).
+  const idleView = () => npView === 'art' || npView === 'lyrics';
   function idle() {
     clearTimeout(quietTimer); clearTimeout(pillTimer);
-    if (!P.playing || npView !== 'art' || !player.classList.contains('open')) { setQuiet(false); player.classList.remove('pill-off'); return; }
-    quietTimer = setTimeout(() => { if (P.playing && npView === 'art' && player.classList.contains('open')) setQuiet(true); }, 4000);
+    if (!P.playing || !idleView() || !player.classList.contains('open')) { setQuiet(false); player.classList.remove('pill-off'); return; }
+    quietTimer = setTimeout(() => { if (P.playing && idleView() && player.classList.contains('open')) setQuiet(true); }, 4000);
     pillTimer = setTimeout(() => player.classList.add('pill-off'), 2000);
   }
-  player.addEventListener('pointerdown', () => {
+  // Touching the cover itself (turning it, pinching it away or back, changing its design) is playing with the cover,
+  // not asking for the controls: idle stays as it is. So does every finger of a gesture that began on it.
+  const down = new Set(); let onCoverGesture = false;
+  const coverTouch = e => !!(e.target && e.target.closest && (e.target.closest('.np-art') || (coverHidden && e.target.closest('.np-stage'))));
+  player.addEventListener('pointerdown', e => {
+    if (!down.size) onCoverGesture = npView === 'art' && coverTouch(e);
+    down.add(e.pointerId);
+    if (onCoverGesture) return;
     if (player.classList.contains('quiet')) { setQuiet(false); idle(); player.classList.add('pill-off'); return; }
     player.classList.remove('pill-off'); idle();
   }, { capture: true, passive: true });
+  const lift = e => { down.delete(e.pointerId); if (!down.size && onCoverGesture) { onCoverGesture = false; if (!player.classList.contains('quiet')) idle(); } };
+  player.addEventListener('pointerup', lift, { capture: true, passive: true });
+  player.addEventListener('pointercancel', lift, { capture: true, passive: true });
   let wasOn = null;
   setInterval(() => { if (P.playing !== wasOn) { wasOn = P.playing; idle(); } }, 500);
   window.stageIdle = idle;

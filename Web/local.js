@@ -217,7 +217,26 @@
       try { localStorage.setItem(SKEY, JSON.stringify(Object.fromEntries(keep))); } catch { /* full or private */ }
     }, 1500);
   }
-  const streamFor = async t => (await cachedStream(t.id, () => yt.resolve(t.id))).url;
+  // A music video can run past its song (skits, an outro, silence: a 2:30 song showing 4:59). Like the desktop
+  // (core/resolver.js), the official audio of the same song plays instead when there is one, and its real length goes
+  // with the address for the player ("#orbit-duration=", Player.swift split). Looked up once per video.
+  const officialFor = new Map();
+  async function officialOf(t) {
+    if (!t || t.kind !== 'video') return null;
+    if (officialFor.has(t.id)) return officialFor.get(t.id);
+    let found = null;
+    try {
+      const names = (t.artists || []).map(a => a && a.name).filter(Boolean).join(' ');
+      found = window.OrbitCore.matcher.pickOfficial(t, await provider.songs(`${t.title} ${names}`.trim()));
+    } catch { /* no lookup: the video itself plays */ }
+    officialFor.set(t.id, found);
+    return found;
+  }
+  const streamFor = async t => {
+    const o = await officialOf(t), id = o ? o.id : t.id;
+    const url = (await cachedStream(id, () => yt.resolve(id))).url;
+    return o && o.duration > 0 ? `${url}#orbit-duration=${o.duration}` : url;
+  };
   // ---- News pictures: only really high-resolution ones (like the PC: at least minImageWidth wide). Tries the feed's
   // picture at full size, then the article's own preview picture; none big enough = a text row, never a blurry photo.
   const probe = (url, minW) => new Promise(res => {
@@ -458,7 +477,7 @@
     // The next songs' audio addresses, fetched ahead so a tap starts at once (a few at a time, the first at once).
     prefetch(tracks) { speculate((tracks || []).slice(0, 8)); return null; },
     // The player couldn't play this address (expired, or tied to another network): the next try fetches a new one.
-    forgetStream(id) { streams.delete(String(id)); keepStreams(); return null; },
+    forgetStream(id) { const o = officialFor.get(String(id)); streams.delete(String(id)); if (o) streams.delete(o.id); keepStreams(); return null; },
 
     // ---- the optional PC link
     // error: only when it needs you (a changed code) or nothing has synced for a day; a PC that's off is normal.

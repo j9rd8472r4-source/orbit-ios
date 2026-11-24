@@ -13,7 +13,8 @@
   const engine = () => window.OrbitSlabs;
   const cardEl = () => document.querySelector('#player .np-art > .np-card');
   const buzz = style => { try { window.webkit.messageHandlers.orbit.postMessage({ cmd: 'haptic', style }); } catch (_) {} };
-  const set = (a, deg, sc) => { a.angle = deg; a.card.style.rotate = 'y ' + deg.toFixed(2) + 'deg'; a.card.style.scale = sc.toFixed(4); };
+  const set = (a, deg, sc) => { a.angle = deg; a.card.style.rotate = 'y ' + deg.toFixed(2) + 'deg'; a.card.style.scale = sc.toFixed(4);
+    engine().light(a.card, a.card._rx || 0, (a.card._ry || 0) + deg, false); };   // the light follows the spin
   const dip = deg => 1 - 0.05 * Math.sin(Math.abs(deg) * Math.PI / 180);   // a little smaller edge-on, as if lifted
 
   function applyStyle(card, style) {
@@ -26,6 +27,7 @@
     active = null;
     cancelAnimationFrame(a.raf);
     a.card.style.rotate = ''; a.card.style.scale = '';
+    engine().light(a.card, a.card._rx || 0, a.card._ry || 0);
     a.card.classList.remove('slab-spinning');
   }
   // The new design goes on at edge-on (or at once if the spin is cut short).

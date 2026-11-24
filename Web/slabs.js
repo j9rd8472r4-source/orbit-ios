@@ -5,22 +5,22 @@
   const styles = Object.freeze([
     // prefer: the research pack's target axes (slab_vibe_profiles.json); axes the analyser doesn't measure are ignored.
     // light: how the edge light answers the music: base level, beat peak, decay per second (higher = snappier).
-    { id:'machined_aluminium', name:'Machined Aluminium', number:'01', accent:'#db892f', depth:14, label:'ORBIT / AUDIO 01',
+    { id:'machined_aluminium', name:'Machined Aluminium', number:'01', accent:'#db892f', depth:33, label:'ORBIT / AUDIO 01',
       prefer:{brightness:.80,spaciousness:.60,energy:.55,tension:.20}, tags:['hopeful','uplifting','clear'], light:{base:.3,peak:.55,decay:6} },
-    { id:'black_steel', name:'Black Steel', number:'02', accent:'#ed2b23', depth:17, label:'ORBIT / 02',
+    { id:'black_steel', name:'Black Steel', number:'02', accent:'#ed2b23', depth:39, label:'ORBIT / 02',
       prefer:{energy:.85,punch:.90,bass:.75,tension:.75}, tags:['heavy','defiant','gritty'], light:{base:.12,peak:.95,decay:10} },
-    { id:'smoked_acrylic', name:'Smoked Acrylic', number:'03', accent:'#26e4d0', depth:19, label:'ORBIT / OPTICAL OBJECT',
+    { id:'smoked_acrylic', name:'Smoked Acrylic', number:'03', accent:'#26e4d0', depth:44, label:'ORBIT / OPTICAL OBJECT',
       prefer:{spaciousness:.90,dreaminess:.90,energy:.30,punch:.20}, tags:['dreamy','airy','hypnotic'], light:{base:.45,peak:.35,decay:2.2} },
-    { id:'layered_architecture', name:'Layered Architecture', number:'04', accent:'#eb2a22', depth:24, label:'LAYER / 04',
+    { id:'layered_architecture', name:'Layered Architecture', number:'04', accent:'#eb2a22', depth:57, label:'LAYER / 04',
       prefer:{density:.80,spaciousness:.60,tension:.65,energy:.70}, tags:['cinematic','dramatic','lush'], light:{base:.25,peak:.6,decay:3.5} },
     // groove/energy/brightness added to MiniDisc's targets: with no measured axis it could never be picked automatically.
-    { id:'minidisc_cartridge', name:'MiniDisc Cartridge', number:'05', accent:'#358e97', depth:15, label:'MINI DISC / ORBIT',
+    { id:'minidisc_cartridge', name:'MiniDisc Cartridge', number:'05', accent:'#358e97', depth:38, label:'MINI DISC / ORBIT',
       prefer:{nostalgia:.80,groove:.75,electronic:.65,tension:.20,energy:.55,brightness:.6}, tags:['retro','playful','groovy'], light:{base:.25,peak:.5,decay:7} },
-    { id:'crt_instrument', name:'CRT Instrument', number:'06', accent:'#49ef4d', depth:23, label:'ORBIT / CRT-06',
+    { id:'crt_instrument', name:'CRT Instrument', number:'06', accent:'#49ef4d', depth:58, label:'ORBIT / CRT-06',
       prefer:{electronic:.90,tension:.55,brightness:.35,energy:.45}, tags:['nocturnal','minimal','electronic'], light:{base:.3,peak:.4,decay:5} },
-    { id:'flight_case', name:'Flight Case', number:'07', accent:'#dba441', depth:21, label:'ORBIT / TOUR HARDWARE',
+    { id:'flight_case', name:'Flight Case', number:'07', accent:'#dba441', depth:47, label:'ORBIT / TOUR HARDWARE',
       prefer:{energy:.80,punch:.80,warmth:.70,acoustic:.55}, tags:['raw','live','driving'], light:{base:.2,peak:.8,decay:9} },
-    { id:'orbit_signature', name:'Orbit Signature', number:'08', accent:'#f52f20', depth:19, label:'ORBIT // OBJECT 08',
+    { id:'orbit_signature', name:'Orbit Signature', number:'08', accent:'#f52f20', depth:46, label:'ORBIT // OBJECT 08',
       prefer:{}, tags:[], light:{base:.25,peak:.45,decay:5} }
   ]);
   // Tunables from app.config.js (slabs), via phone-config.json; these defaults apply until it arrives.
@@ -176,6 +176,27 @@
     return {title:pinned && pinned.slabId ? 'YOUR SLAB' : 'NO AUDIO READ YET',
       sub:'VISUALS ARE DECORATIVE',source:'fallback'};
   }
+  // Light from the upper left, a little in front of the screen. As the slab turns (rx, ry: its CSS rotateX/rotateY),
+  // the glare slides over the face and each side wall brightens or darkens with the angle it faces, so it reads as a
+  // lit object, not a picture. A handful of CSS variables, written only when they change; no layers come or go.
+  const L=[-0.45,-0.55,0.70], H=[-0.245,-0.299,0.924];
+  const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+  function light(card, rx, ry, keep=true) {
+    if(!card)return;
+    if(keep){card._rx=rx;card._ry=ry;}
+    const r=Math.PI/180, sa=Math.sin(rx*r), ca=Math.cos(rx*r), sb=Math.sin(ry*r), cb=Math.cos(ry*r);
+    // the face's normal and the four walls' normals after rotateX(rx) rotateY(ry) (CSS axes: y down, z to you)
+    const front=[sb,-cb*sa,cb*ca], right=[cb,sb*sa,-sb*ca], top=[0,-ca,-sa];
+    const v={};
+    const glare=(n,p)=>{ const spec=Math.pow(Math.max(0,dot(n,H)),18);
+      v['--'+p+'gx']=(28-n[0]*140).toFixed(0)+'%'; v['--'+p+'gy']=(18-n[1]*140).toFixed(0)+'%'; v['--'+p+'gi']=(.07+.5*spec).toFixed(2); };
+    glare(front,''); glare(front.map(x=>-x),'b');
+    const wall=n=>(.42+.85*Math.max(0,dot(n,L))).toFixed(2);
+    v['--s-r']=wall(right); v['--s-l']=wall(right.map(x=>-x)); v['--s-t']=wall(top); v['--s-b']=wall(top.map(x=>-x));
+    const last=card._light||{};
+    for(const k in v) if(last[k]!==v[k]) card.style.setProperty(k,v[k]);
+    card._light=v;
+  }
   // Measured tempo only (VibeAnalyzer): the number when the beat is clear, "≈" when fairly clear, else nothing.
   function tempo(track) {
     const m=(record(track)||{}).measured||{}, c=typeof m.tempoBpm==='number' ? m.tempoConfidence||0 : 0;
@@ -247,6 +268,7 @@
     const f=faces(style,data), front=card.querySelector('.np-front'), back=card.querySelector('.np-back');
     if(front)front.innerHTML=f.front;
     if(back)back.innerHTML=f.back;
+    light(card,card._rx||0,card._ry||0);
   }
   function trace(track) {
     // Decorative pattern. Never label it real audio.
@@ -262,5 +284,5 @@
   }
   // Quick switch is a per-recording manual override, not an album-wide theme.
   window.OrbitSlabs=Object.freeze({styles,byId,key,record,override,setOverride,setManualTags,
-    takeReading,selection,forTrack,next,readout,trace,tempo,tempoText,energy,serial,faces,paint,tune,setTune});
+    takeReading,selection,forTrack,next,readout,trace,tempo,tempoText,energy,serial,faces,paint,tune,setTune,light});
 })();

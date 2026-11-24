@@ -206,7 +206,7 @@
     const card = () => $('.np-card', player);
     // Which face points at you is worked out here (the faces' blend effects make WebKit ignore backface-visibility).
     const facingBack = () => Math.cos(ry * Math.PI / 180) * Math.cos(rx * Math.PI / 180) < 0;
-    const apply = (side = true) => { const c = card(); if (!c) return; c.style.transform = `rotateX(${rx}deg) rotateY(${ry}deg)`; if (side) c.classList.toggle('flipside', facingBack()); };
+    const apply = (side = true) => { const c = card(); if (!c) return; c.style.transform = `rotateX(${rx}deg) rotateY(${ry}deg)`; if (window.OrbitSlabs) window.OrbitSlabs.light(c, rx, ry); if (side) c.classList.toggle('flipside', facingBack()); };
     function run() {
       cancelAnimationFrame(raf);
       let last = performance.now();

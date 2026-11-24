@@ -23,6 +23,27 @@
 .np-card.slab .np-side { background:var(--slab-side,linear-gradient(90deg,#444,#ddd 30%,#777 65%,#333)); }
 .np-card.slab .np-side::after { background:var(--hi); opacity:calc(var(--glow,0) * .5); }
 
+/* Real light (slabs.js light): a glare that slides over the face as the slab turns, walls lit by the angle they face,
+   and a faint grain so no face is a perfectly flat colour. */
+.np-card.slab .np-front::after { background:radial-gradient(85% 70% at var(--gx,28%) var(--gy,18%),rgba(255,255,255,var(--gi,.1)),rgba(255,255,255,0) 62%),
+  linear-gradient(118deg,#ffffff14,#fff0 34%,#fff0 70%,#ffffff0a); }
+.np-card.slab .np-back::after { content:''; position:absolute; inset:0; z-index:8; pointer-events:none; border-radius:inherit;
+  background:radial-gradient(85% 70% at var(--bgx,28%) var(--bgy,18%),rgba(255,255,255,var(--bgi,.1)),rgba(255,255,255,0) 62%); }
+.np-card.slab .np-face::before { content:''; display:block; position:absolute; inset:0; z-index:7; pointer-events:none; opacity:.5;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .09 0'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E"); }
+#player .np-card.slab .s-r { filter:brightness(var(--s-r,.8)); }
+#player .np-card.slab .s-l { filter:brightness(var(--s-l,.7)); }
+#player .np-card.slab .s-t { filter:brightness(var(--s-t,1.1)); }
+#player .np-card.slab .s-b { filter:brightness(var(--s-b,.5)); }
+/* resting in space: a slow float, and its soft shadow on the "floor" below growing and fading as it rises */
+#player.art-view .np-art { animation:slab-float 7s ease-in-out infinite; }
+@keyframes slab-float { 50% { translate:0 -7px; } }
+#player .np-floor { position:absolute; left:50%; bottom:-34px; width:min(76%,260px); height:30px; translate:-50% 0; pointer-events:none;
+  background:radial-gradient(closest-side,rgba(0,0,0,.62),rgba(0,0,0,0)); animation:slab-floor 7s ease-in-out infinite; }
+@keyframes slab-floor { 50% { scale:.86; opacity:.7; } }
+#player.cover-off .np-floor, #player:not(.art-view) .np-floor { display:none; }
+@media(prefers-reduced-motion:reduce) { #player.art-view .np-art, #player .np-floor { animation:none; } }
+
 /* the back: one layout per design, all live text */
 .np-card.slab .np-back { box-shadow:var(--bevel,inset 0 0 0 1px #ffffff2e); }
 .np-card.slab .np-back-in.sb { position:absolute; inset:0; display:block; gap:0; padding:0; overflow:hidden; text-align:left; background:none; color:var(--ink,#f3f1ec); }

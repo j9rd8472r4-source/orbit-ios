@@ -1292,7 +1292,7 @@ function drawPlayer(force) {
     el.addEventListener('click', e => { const v = e.target.closest('[data-view]'); if (v) { npView = npView === v.dataset.view ? 'art' : v.dataset.view; el.dataset.track = ''; drawPlayer(); if (window.stageIdle) window.stageIdle(); } });
   }
   el.classList.toggle('art-view', npView === 'art');
-  const key = `${t.id}|${npView}|${P.queue.length}|${P.index}|${npView === 'queue' ? P.queue.slice(P.index + 1).map(x => x.id).join(',') : ''}`;
+  const key = `${t.id}|${npView}|${P.queue.length}|${P.index}|${npView === 'queue' ? P.repeat + P.queue.slice(P.index + 1).map(x => x.id).join(',') : ''}`;
   const changed = el.dataset.track !== key;
   if (changed) {
     el.dataset.track = key;
@@ -1306,7 +1306,14 @@ function drawPlayer(force) {
     if (npView === 'queue') {
       const up = P.queue.map((x, i) => [x, i]).slice(P.index + 1);
       const k = reg(P.queue), kept = $('.np-list', stage) ? $('.np-list', stage).scrollTop : 0;
-      stage.innerHTML = `<div class="np-list"><h3>Now playing</h3>${trow(t, k, P.index)}${up.length ? `<h3>Up next</h3>${up.map(([x, i]) => trow(x, k, i, { qi: i })).join('')}` : '<p class="hint">Nothing queued. Songs like this one play next.</p>'}</div>`;
+      // Where your list ends, and what happens then (like Spotify): the list again (repeat), this song (repeat one), or
+      // similar songs (repeat off: Player.swift autoplay marks them "autoplay").
+      const firstAuto = up.findIndex(([x]) => x.source === 'autoplay');
+      const then = P.repeat === 'all' ? 'then your list plays again' : P.repeat === 'one' ? 'this song repeats' : 'then similar songs keep playing';
+      const endMark = `<div class="q-end"><b>End of your list</b><small>${then}</small></div>`;
+      const rows = up.map(([x, i], n) => (n === firstAuto ? `${endMark}<h3>Similar songs</h3>` : '') + trow(x, k, i, { qi: i })).join('');
+      stage.innerHTML = `<div class="np-list"><h3>Now playing</h3>${trow(t, k, P.index)}${up.length ? `<h3>Up next</h3>${rows}${firstAuto < 0 ? endMark : ''}` : endMark}</div>`;
+
       $('.np-list', stage).scrollTop = kept;
     } else if (npView === 'lyrics') {
       stage.innerHTML = `<div class="np-lyrics">${spinner}</div>`;
@@ -1316,7 +1323,7 @@ function drawPlayer(force) {
       const slab = window.OrbitSlabs.forTrack(t);
       const bars = `<div class="np-signal" aria-hidden="true">${Array.from({ length: 28 }, (_, i) => `<i style="--d:${((i * 37) % 11) * -90}ms;--s:${520 + (i * 53) % 460}ms;--m:${28 + (i * 29) % 58}%"></i>`).join('')}</div>`;
       // the faces themselves are drawn by slabs.js (one design per slab); the tear repaints them the same way
-      stage.innerHTML = `<div class="np-art"><div class="np-card slab" data-auto="${window.OrbitSlabs.override(t) ? 0 : 1}"><i class="np-side s-r"></i><i class="np-side s-l"></i><i class="np-side s-t"></i><i class="np-side s-b"></i>
+      stage.innerHTML = `<i class="np-floor" aria-hidden="true"></i><div class="np-art"><div class="np-card slab" data-auto="${window.OrbitSlabs.override(t) ? 0 : 1}"><i class="np-side s-r"></i><i class="np-side s-l"></i><i class="np-side s-t"></i><i class="np-side s-b"></i>
         <div class="np-face np-front"></div><div class="np-face np-back"></div></div></div>
         <button class="slab-switch" data-cmd="slab-switch" aria-label="Next slab design"><i aria-hidden="true">⟳</i><span>NEXT SLAB</span></button>
         <button class="np-uncover" data-cmd="uncover">${icon('music')}<span>Show cover</span></button>`;

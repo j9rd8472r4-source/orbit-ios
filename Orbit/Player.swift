@@ -82,7 +82,7 @@ final class Player: ObservableObject {
         p.automaticallyWaitsToMinimizeStalling = false
         return p
     }()
-    private var warm: (id: String, item: AVPlayerItem)?
+    private var warm: (id: String, item: AVPlayerItem, length: Double?)?
     private var warmStatus: NSKeyValueObservation?
     private var warmTask: DispatchWorkItem?
 
@@ -299,7 +299,7 @@ final class Player: ObservableObject {
         guard let i = index else { return }
         if i + 1 < queue.count { index = i + 1; load() }
         else if repeatMode == .all, !queue.isEmpty { index = 0; load() }
-        else if auto { autoplay() }
+        else { autoplay() }   // like Spotify: repeat off, the list done (or Next on its last song) -> similar songs
     }
 
     // The song ended (the stream's end, its trimmed end, or the clock past the catalogue length). Acted on once per
@@ -323,27 +323,33 @@ final class Player: ObservableObject {
 
     // End of the queue: keep going with similar songs, like the desktop's autoplay. Usually already fetched while the
     // last song played (prepareRadio), so the next one starts at once, often from the warm player.
+    // Songs it adds are marked (source "autoplay") so the queue can show where your list ended. If this song's radio is
+    // only songs already in the list (or was used before), a few other songs of the list seed it instead: it never just
+    // stops.
     private func autoplay() {
         guard let seed = current else { return }
         let session = queueSession
-        let take: ([Track]) -> Void = { [weak self] more in
-            guard let self, self.queueSession == session, self.current?.id == seed.id, let i = self.index else { return }
+        let take: ([Track], String) -> Bool = { [weak self] more, from in
+            guard let self, self.queueSession == session, self.current?.id == seed.id, let i = self.index else { return true }
             let known = Set(self.queue.map { $0.id })
             let fresh = more.filter { !known.contains($0.id) }
-            guard !fresh.isEmpty else { return }
-            self.radioSeeds.insert(seed.id)   // only once it actually worked
+            guard !fresh.isEmpty else { return false }
+            self.radioSeeds.insert(from)   // only once it actually worked
             self.pendingRadio = nil
-            self.queue.append(contentsOf: fresh)
+            self.queue.append(contentsOf: fresh.map { var t = $0; t.source = "autoplay"; return t })
             self.index = i + 1
             self.load()
+            return true
         }
-        if let p = pendingRadio, p.seed == seed.id, p.session == session { return take(p.tracks) }
-        guard !radioSeeds.contains(seed.id) else { return }
+        if let p = pendingRadio, p.seed == seed.id, p.session == session, take(p.tracks, seed.id) { return }
+        let seeds = ([seed] + queue.reversed().filter { $0.id != seed.id }.prefix(4)).filter { !radioSeeds.contains($0.id) }
         Task { [weak self] in
             guard let self else { return }
-            let raw = try? await self.backend.call("radio", [seed.id])
-            let more = self.backend.decode(raw, as: [Track].self) ?? []
-            await MainActor.run { take(more) }
+            for s in seeds {
+                let raw = try? await self.backend.call("radio", [s.id])
+                let more = self.backend.decode(raw, as: [Track].self) ?? []
+                if await MainActor.run(body: { take(more, s.id) }) { return }
+            }
         }
     }
 
@@ -414,7 +420,7 @@ final class Player: ObservableObject {
             warmPlayer.replaceCurrentItem(with: nil)
             // A new item on the already-opened asset: an AVPlayerItem can't move between players (iOS aborts if the old
             // player still holds it), but the asset keeps what it loaded, so it still starts quickly.
-            start(AVPlayerItem(asset: w.item.asset), track, my)
+            start(AVPlayerItem(asset: w.item.asset), withLength(w.length, track), my)
             prefetchUpcoming()
             return
         }
@@ -423,17 +429,35 @@ final class Player: ObservableObject {
             guard let self else { return }
             do {
                 let address = try await self.backend.call("prepare", [Backend.json(track)]) as? String
-                guard let address, let url = URL(string: address) else { throw BackendError.message("Bad stream address.") }
+                let (url, length) = Self.split(address ?? "")
+                guard let url else { throw BackendError.message("Bad stream address.") }
                 await MainActor.run {
                     guard self.attempt == my else { return }
                     self.markTiming(my) { $0.resolveMs = self.msSinceStart() }
-                    self.start(AVPlayerItem(url: url), track, my)
+                    self.start(AVPlayerItem(url: url), self.withLength(length, track), my)
                 }
             } catch {
                 await MainActor.run { if self.attempt == my { self.failed(error.localizedDescription, my) } }
             }
         }
         prefetchUpcoming()
+    }
+
+    // The page may give the song's real length with its address ("#orbit-duration=150": a music video swapped for the
+    // official audio of the same song, local.js streamFor). The address without it, and the length.
+    static func split(_ address: String) -> (URL?, Double?) {
+        guard let r = address.range(of: "#orbit-duration=") else { return (URL(string: address), nil) }
+        let length = Double(address[r.upperBound...]).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        return (URL(string: String(address[..<r.lowerBound])), length)
+    }
+    // That length becomes the song's own (the time shown, the lock screen, and where the song ends).
+    private func withLength(_ length: Double?, _ track: Track) -> Track {
+        guard let length else { return track }
+        var t = track
+        t.duration = length
+        if let i = index, queue.indices.contains(i), queue[i].id == track.id { queue[i].duration = length }
+        duration = length
+        return t
     }
 
     private func start(_ item: AVPlayerItem, _ track: Track, _ my: Int) {
@@ -531,12 +555,14 @@ final class Player: ObservableObject {
         let id = next.id
         Task { [weak self] in
             guard let self else { return }
-            guard let address = try? await self.backend.call("prepare", [Backend.json(next)]) as? String, let url = URL(string: address) else { return }
+            guard let address = try? await self.backend.call("prepare", [Backend.json(next)]) as? String else { return }
+            let (found, length) = Self.split(address)
+            guard let url = found else { return }
             await MainActor.run {
                 guard self.nextUp?.id == id, self.warm == nil, self.current?.id != id else { return }
                 let item = AVPlayerItem(url: url)
                 item.preferredForwardBufferDuration = 12
-                self.warm = (id, item)
+                self.warm = (id, item, length)
                 self.warmPlayer.replaceCurrentItem(with: item)
                 self.warmStatus = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
                     guard item.status == .readyToPlay else { return }
