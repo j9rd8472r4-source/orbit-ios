@@ -12,9 +12,9 @@
 .np-card.slab .np-back-in b { font-size:clamp(21px,6vw,32px); line-height:.93; overflow-wrap:anywhere; }
 .np-card.slab .np-back-in em { font-size:13px; opacity:.8; }
 .np-card.slab .np-back-in small { font-size:8px; opacity:.65; }
-.np-card.slab .np-side { background:var(--slab-side,linear-gradient(90deg,#444,#ddd 30%,#777 65%,#333)); box-shadow:0 0 calc(var(--glow,0)*13px) var(--slab-highlight); }
-.np-card.slab .np-side::after { background:var(--slab-highlight); opacity:calc(var(--glow,0)*.22); }
-.np-card.slab .np-strip { background:var(--slab-highlight); box-shadow:0 0 calc(6px + var(--glow,0)*14px) var(--slab-highlight); }
+.np-card.slab .np-side { background:var(--slab-side,linear-gradient(90deg,#444,#ddd 30%,#777 65%,#333)); }
+.np-card.slab .np-side::after { background:var(--slab-highlight); opacity:calc(var(--glow,0)*.45); }
+.np-card.slab .np-strip { background:var(--slab-highlight); box-shadow:0 0 12px var(--slab-highlight); }
 .np-card.slab .np-screw { z-index:4; }
 .np-card.slab .slab-label { position:absolute; top:7%; left:8%; z-index:6; display:flex; gap:8px; max-width:84%;
   padding:4px 6px; background:#090909d9; border:1px solid #ffffff55; border-radius:2px;
@@ -97,7 +97,7 @@
 #player .np-art.slab-ripping { isolation:auto; }
 #player .np-art.slab-ripping > .np-card { visibility:visible; }
 #player .slab-rip-overlay { position:absolute; inset:0; z-index:10;
-  pointer-events:none; perspective:950px; transform-style:preserve-3d; }
+  pointer-events:none; perspective:950px; transform-style:flat; }
 #player .slab-rip-fragment { position:absolute; inset:0; overflow:hidden;
   will-change:transform,opacity; transform-origin:50% 50%; }
 #player .slab-rip-fragment .np-card { position:absolute!important; inset:0;

@@ -274,7 +274,7 @@
         ? onCover(point, $('.np-stage',player), 80)
         : onCover(point,art,90);
       if (!hit) return false;
-      nativePinch = {hidden, spread:0};
+      nativePinch = {hidden, spread:0, art, mode:null};
       haptic();   // recognised: felt at once, before any tear shows
       if (!hidden) rip.begin(current());
       dragEnded = Date.now();
@@ -285,10 +285,19 @@
     const value = Number(scale);
     if (Number.isFinite(value)) {
       p.spread = Math.max(-170,Math.min(270,(value-1)*205));
-      if (phase==='move' && !p.hidden && p.spread>7) rip.progress(p.spread);
+      if (phase==='move' && !p.hidden) {
+        if (p.mode!=='hide' && (p.spread>7 || p.mode==='rip')) { p.mode='rip'; rip.progress(p.spread); }
+        else if (p.mode!=='rip' && p.spread<-8) {
+          // Pinching in: the slab shrinks and fades under the fingers, then end() hides it (or springs back).
+          p.mode='hide'; p.art.style.transition='none';
+          p.art.style.transform='scale('+Math.max(.45,1+p.spread/190)+')';
+          p.art.style.opacity=String(Math.max(.35,1+p.spread/260));
+        }
+      }
     }
     if (phase==='move') return true;
     nativePinch=null;
+    p.art.style.transition=p.art.style.transform=p.art.style.opacity='';
     if (phase==='cancel') {
       if (!p.hidden) rip.cancel();
     } else if (phase==='end') {

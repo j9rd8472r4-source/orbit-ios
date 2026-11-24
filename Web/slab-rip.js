@@ -65,6 +65,9 @@
     const spark=document.createElement('i');
     spark.className='slab-rip-spark';
     overlay.append(spark);
+    // The pieces live in .np-art's 3D scene: without this lift the slab's own front face (depth/2 forward) is
+    // drawn over them and only the seam glow shows (what WebKit did). Same tilt as the slab, just in front of it.
+    overlay.style.transform=(a.card.style.transform||'')+' translateZ('+(Math.max(a.from.depth||0,a.to.depth||0)/2+2)+'px)';
     a.art.append(overlay);
     a.overlay=overlay;
     a.art.classList.add('slab-ripping');

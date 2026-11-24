@@ -132,6 +132,7 @@
     g.font='700 10px -apple-system,"Segoe UI",sans-serif';
     g.textBaseline='middle';
     g.fillStyle=rgba(rgbOf(colour()),.85);g.fillText(info.title.slice(0,48),34,y);
+    if(!info.sub)return;
     g.fillStyle='rgba(236,230,214,.55)';g.fillText(info.sub.slice(0,48),34,y+15);
     g.beginPath();g.arc(25,y+15,3,0,Math.PI*2);
     g.fillStyle=rgba(rgbOf(colour()),.25+.55*flash);g.fill();

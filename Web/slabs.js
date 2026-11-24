@@ -152,8 +152,9 @@
         if(m.energy<=.30)terms.push('GENTLE');
         if(m.brightness>=.72)terms.push('BRIGHT TEXTURE');
       }
-      const bpm=typeof m.tempoBpm==='number' && m.tempoConfidence>=.75
-        ? Math.round(m.tempoBpm)+' BPM' : 'TEMPO UNVERIFIED';
+      // Measured tempo only: exact when the beat is clear, approximate when fairly clear, otherwise no line at all.
+      const c=typeof m.tempoBpm==='number' ? m.tempoConfidence||0 : 0;
+      const bpm=c>=.75 ? Math.round(m.tempoBpm)+' BPM' : c>=.4 ? '≈ '+Math.round(m.tempoBpm)+' BPM' : '';
       return {title:terms.slice(0,3).join(' · ')||'AUDIO ANALYSIS',sub:bpm,source:r.source};
     }
     return {title:pinned && pinned.slabId ? 'YOUR SLAB' : 'NO AUDIO READ YET',

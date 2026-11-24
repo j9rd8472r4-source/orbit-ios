@@ -37,6 +37,10 @@ enum VibeAnalyzer {
         var bassWindows: [Double] = []
         var crossingWindows: [Double] = []
         var processed = 0
+        // 23 ms hops for the tempo: full-band and bass energy per hop.
+        let hop = 256
+        var hopFrames = 0, hopFull = 0.0, hopBass = 0.0
+        var hopEnergy: [Double] = [], hopBassEnergy: [Double] = []
         let limit = Int(sampleRate * 30)
         func pushWindow() {
             guard frames > 0 else { return }
@@ -66,6 +70,12 @@ enum VibeAnalyzer {
                 bassSquare += lowpass * lowpass
                 if (x >= 0) != (previous >= 0) { crossings += 1 }
                 previous = x
+                hopFull += x * x; hopBass += lowpass * lowpass; hopFrames += 1
+                if hopFrames == hop {
+                    hopEnergy.append(log(1 + 1000 * hopFull / Double(hop)))
+                    hopBassEnergy.append(log(1 + 1000 * hopBass / Double(hop)))
+                    hopFrames = 0; hopFull = 0; hopBass = 0
+                }
                 frames += 1; processed += 1
                 if frames == perWindow { pushWindow() }
             }
@@ -93,6 +103,24 @@ enum VibeAnalyzer {
         let brightness = Self.clamp((zcr - 0.02) / 0.20)
         let punch = Self.clamp(avgFlux / 0.24)
         let density = Self.clamp(onsetDensity / 0.52)
+        var measured: [String: Any] = ["energy":energy, "punch":punch, "bass":bass, "brightness":brightness, "density":density]
+        // Onsets: rises in full-band plus bass loudness between hops.
+        var onsets: [Double] = [0]
+        for i in 1..<max(1, hopEnergy.count) {
+            onsets.append(max(0, hopEnergy[i] - hopEnergy[i-1]) + max(0, hopBassEnergy[i] - hopBassEnergy[i-1]))
+        }
+        let fps = sampleRate / Double(hop)
+        if let t = Self.tempo(onsets, fps: fps) {
+            // How strongly the beat repeats, and both halves of the excerpt must find the same tempo.
+            var confidence = Self.clamp((t.peak - 0.08) / 0.22)
+            if seconds >= 16 {
+                let h = onsets.count / 2
+                let a = Self.tempo(Array(onsets[..<h]), fps: fps), b = Self.tempo(Array(onsets[h...]), fps: fps)
+                if !(a != nil && b != nil && abs(a!.bpm - b!.bpm) <= 0.04 * t.bpm && abs(a!.bpm - t.bpm) <= 0.04 * t.bpm) { confidence *= 0.55 }
+            } else { confidence *= 0.8 }
+            measured["tempoBpm"] = t.bpm
+            measured["tempoConfidence"] = confidence
+        }
         var tags:[[String:Any]]=[]
         if bass >= 0.77 { tags.append(["id":"bass-forward","probability":0.68,"evidence":"phone_pcm"]) }
         if punch >= 0.77 { tags.append(["id":"percussive","probability":0.68,"evidence":"phone_pcm"]) }
@@ -102,16 +130,43 @@ enum VibeAnalyzer {
             "schemaVersion":1,
             "trackId":trackId,
             "source":"phone_pcm",
-            "analyzerVersion":"offline-pcm-dsp-1",
+            "analyzerVersion":"offline-pcm-dsp-2",
             "analyzedSeconds":seconds,
             "coverage":1.0,
             "confidence": min(0.75, 0.48 + (seconds / 30) * 0.27),
-            "measured":[
-                "energy":energy, "punch":punch,
-                "bass":bass, "brightness":brightness,
-                "density":density
-            ],
+            "measured":measured,
             "tags":tags
         ]
+    }
+
+    // Tempo from the autocorrelation of the onset envelope, searched between 70 and 190 BPM with a preference
+    // for ~120. Prototyped and checked against synthetic beats (70-174 BPM, swing, pure noise) before porting.
+    static func tempo(_ onset: [Double], fps: Double) -> (bpm: Double, peak: Double)? {
+        let n = onset.count
+        guard n > 120 else { return nil }
+        let m = onset.reduce(0, +) / Double(n)
+        let o = onset.map { $0 - m }
+        let r0 = o.reduce(0) { $0 + $1 * $1 } / Double(n)
+        guard r0 > 1e-12 else { return nil }
+        func ac(_ lag: Int) -> Double {
+            guard lag >= 1, lag < n else { return 0 }
+            var s = 0.0
+            for i in 0..<(n - lag) { s += o[i] * o[i + lag] }
+            return s / Double(n - lag) / r0
+        }
+        let lo = Int(60 * fps / 190), hi = Int((60 * fps / 70).rounded(.up))
+        guard hi < n else { return nil }
+        var best = lo, bestScore = -Double.infinity
+        for lag in lo...hi {
+            let bpm = 60 * fps / Double(lag)
+            let score = ac(lag) * exp(-0.5 * pow(log2(bpm / 120), 2))
+            if score > bestScore { bestScore = score; best = lag }
+        }
+        // A slow pick whose double tempo also repeats strongly is the double tempo (kick on 1 and 3).
+        let half = Int((Double(best) / 2).rounded())
+        if 60 * fps / Double(best) < 85, ac(half) >= 0.5 * ac(best) { best = half }
+        let a = ac(best - 1), b = ac(best), c = ac(best + 1), d = a - 2 * b + c
+        let shift = d < 0 ? max(-0.5, min(0.5, 0.5 * (a - c) / d)) : 0
+        return (60 * fps / (Double(best) + shift), b)
     }
 }
