@@ -598,6 +598,7 @@ function videoLayout() {
     document.body.insertAdjacentHTML('beforeend', '<div id="vwatch-slot" aria-hidden="true"></div><div id="vmini-slot"><span></span></div>');
     ws = $('#vwatch-slot'); ms = $('#vmini-slot');
     ms.onclick = () => window.orbitVideo({ event: 'expand' });   // the preview's stand-in (the app draws its own bar here)
+    if (NATIVE) ms.style.visibility = 'hidden';   // the app's card is the mini player, and you can move it elsewhere
   }
   const top = stacks[tab] && stacks[tab][stacks[tab].length - 1];
   const html = document.documentElement;
