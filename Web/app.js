@@ -62,7 +62,7 @@ const I = {
   check: '<circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="m8 12.2 2.7 2.7L16.2 9.4" stroke="var(--bg)" stroke-width="2.2"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2"/>',
   stats: '<path d="M5 20V11M11 20V5M17 20v-7"/>',
-  gear: '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.9 1.9M16.6 16.6l1.9 1.9M5.5 18.5l1.9-1.9M16.6 7.4l1.9-1.9"/>',
+  gear: '<path stroke-linejoin="round" d="M19.15 9.43 L21.75 9.77 L21.75 14.23 L19.15 14.57 L18.88 15.24 L20.47 17.32 L17.32 20.47 L15.24 18.88 L14.57 19.15 L14.23 21.75 L9.77 21.75 L9.43 19.15 L8.76 18.88 L6.68 20.47 L3.53 17.32 L5.12 15.24 L4.85 14.57 L2.25 14.23 L2.25 9.77 L4.85 9.43 L5.12 8.76 L3.53 6.68 L6.68 3.53 L8.76 5.12 L9.43 4.85 L9.77 2.25 L14.23 2.25 L14.57 4.85 L15.24 5.12 L17.32 3.53 L20.47 6.68 L18.88 8.76Z"/><circle cx="12" cy="12" r="3.3"/>',
   sort: '<path d="M8 5v14M8 19l-3-3M8 19l3-3M16 19V5M16 5l-3 3M16 5l3 3"/>',
   list: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   wave: '<path d="M2 12h3l2-7 3 14 3-11 2 8 2-4h5"/>',
@@ -864,15 +864,20 @@ async function spotifyImport() {
 // Everything: every playlist (with its cover) and Liked Songs, one after another.
 async function spotifyImportAll(lists) {
   if (!lists) { if (!(await spotifyConnect())) return; lists = await spotifyLists(); if (!lists.length) return; }
-  let songs = 0;
-  for (let i = 0; i < lists.length; i++) songs += await importSpotifyPlaylist(lists[i], `${i + 1}/${lists.length} `);
-  toast(`Spotify import done: ${plural(lists.length, 'list')}, ${plural(songs, 'song')} found`);
+  let songs = 0, ok = 0; const failed = [];
+  for (let i = 0; i < lists.length; i++) {
+    const r = await importSpotifyPlaylist(lists[i], `${i + 1}/${lists.length} `);
+    if (r.error) failed.push(`${lists[i].id === 'liked' ? 'Liked Songs' : lists[i].name}: ${r.error}`); else { ok++; songs += r.found; }
+  }
+  if (!failed.length) return toast(`Spotify import done: ${plural(ok, 'list')}, ${plural(songs, 'song')} found`);
+  toast(`Imported ${plural(ok, 'list')}; ${failed.length} couldn't be: ${failed[0]}`, 'Details', () =>
+    sheet(`<div class="sheet-title">Not imported<small>${failed.map(esc).join('<br>')}</small></div>`, [['OK', 'ok']], () => {}));
 }
-// One playlist (or Liked Songs). Returns how many songs were found.
+// One playlist (or Liked Songs). Returns { found } or { error }.
 async function importSpotifyPlaylist(p, step = '') {
   const label = p.id === 'liked' ? 'Liked Songs' : p.name;
   let tracks;
-  try { tracks = await call('spotifyTracks', p.id); } catch (e) { toast(`${label}: ${e.message}`); return 0; }
+  try { tracks = await call('spotifyTracks', p.id); } catch (e) { if (!step) toast(`${label}: ${e.message}`); return { error: e.message }; }
   const found = new Array(tracks.length).fill(null);
   let next = 0, done = 0;
   // three songs at a time; the toast counts up so a long playlist visibly moves
@@ -885,7 +890,7 @@ async function importSpotifyPlaylist(p, step = '') {
   };
   await Promise.all([worker(), worker(), worker()]);
   const seen = new Set(), songs = found.filter(t => t && !seen.has(t.id) && seen.add(t.id));
-  if (!songs.length) { toast(`${label}: none of its songs were found on YouTube Music`); return 0; }
+  if (!songs.length) { if (!step) toast(`${label}: none of its songs were found on YouTube Music`); return { error: tracks.length ? 'none of its songs were found on YouTube Music' : 'Spotify gave no songs for it' }; }
   try {
     if (p.id === 'liked') {
       const added = await call('addLikes', songs);
@@ -896,8 +901,8 @@ async function importSpotifyPlaylist(p, step = '') {
       await refreshLibrary(); if (libraryRedraw) libraryRedraw();
       if (!step) toast(`${p.name}: ${songs.length} of ${tracks.length} songs`, 'Open', () => go('playlist', id));
     }
-  } catch (e) { toast(e.message); return 0; }
-  return songs.length;
+  } catch (e) { if (!step) toast(e.message); return { error: e.message }; }
+  return { found: songs.length };
 }
 
 // Settings (the gear in Library): Spotify, Now playing, your PC, about.

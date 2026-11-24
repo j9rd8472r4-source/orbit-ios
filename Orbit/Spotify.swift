@@ -98,10 +98,14 @@ enum Spotify {
     }
 
     private static func tracks(_ id: String) async throws -> [[String: Any]] {
-        let first: String
-        if id == "liked" { first = "https://api.spotify.com/v1/me/tracks?limit=50" }
-        else if id.range(of: #"^[A-Za-z0-9]{22}$"#, options: .regularExpression) != nil { first = "https://api.spotify.com/v1/playlists/\(id)/tracks?limit=100" }
-        else { throw BackendError.message("Invalid playlist.") }
+        if id == "liked" { return try await songs(from: "https://api.spotify.com/v1/me/tracks?limit=50") }
+        guard id.range(of: #"^[A-Za-z0-9]{22}$"#, options: .regularExpression) != nil else { throw BackendError.message("Invalid playlist.") }
+        // Spotify moved a playlist's songs to /items (2025-26); apps made since get errors from the old /tracks. Both, newest first.
+        if let found = try? await songs(from: "https://api.spotify.com/v1/playlists/\(id)/items?limit=100"), !found.isEmpty { return found }
+        return try await songs(from: "https://api.spotify.com/v1/playlists/\(id)/tracks?limit=100")
+    }
+
+    private static func songs(from first: String) async throws -> [[String: Any]] {
         var out: [[String: Any]] = [], next: String? = first
         while let url = next, out.count < 5000 {
             let j = try await get(url)
