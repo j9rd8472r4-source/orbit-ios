@@ -643,3 +643,20 @@ button.np-a:not(:disabled):active { color: var(--text); }
   margin: 0; font-size: 10px; opacity: .7; }
 #player .np-info, #player .np-seek, #player .np-times, #player .np-ctl { transition: opacity .5s, transform .5s; }
 #player .np-t, #player .np-a, #player .np-ctl button, #player .np-ctl svg, #player .np-like { transition: font-size .5s, width .5s, height .5s, opacity .5s; }
+
+/* ---------- Orbit 1.8: Settings (the gear in Library) ---------- */
+.set-sec { margin: 0 16px 22px; }
+.set-sec .sh { margin: 0 0 8px; padding: 0; }
+.set-note { margin: 0 0 10px; font: 400 13px/1.45 var(--sys); color: var(--sub); }
+.set-row { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 54px; padding: 10px 14px; margin-bottom: 6px; text-align: left;
+  background: color-mix(in srgb, var(--text) 7%, transparent); clip-path: var(--cut-s); color: var(--text); }
+.set-row:active { background: color-mix(in srgb, var(--text) 14%, transparent); }
+.set-row > span { flex: 1; min-width: 0; }
+.set-row b { display: block; font: 700 15px var(--sys); }
+.set-row small { display: block; margin-top: 2px; font: 400 12px/1.35 var(--sys); color: var(--sub); }
+.set-row.danger b { color: var(--bad); }
+.switch { flex: none; position: relative; width: 46px; height: 26px; border-radius: 13px; background: color-mix(in srgb, var(--text) 22%, transparent); transition: background .2s; }
+.switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--text); transition: transform .2s; }
+.switch.on { background: var(--accent); }
+.switch.on::after { transform: translateX(20px); }
+.set-sec .pc-panel, .set-sec .pc { margin-left: 0; margin-right: 0; }

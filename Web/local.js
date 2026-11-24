@@ -380,6 +380,25 @@
     spotifySignOut: () => spotify('signout'),
     spotifyPlaylists: () => spotify('playlists').then(j => j.playlists || []),
     spotifyTracks: id => spotify('tracks', { id: String(id) }).then(j => j.tracks || []),
+    // Spotify's Liked Songs go into Liked songs (newest first, as on Spotify); songs already liked stay where they are.
+    addLikes(tracks) {
+      const have = new Set(D.likes.map(l => l.t.id)), now = Date.now();
+      const add = (tracks || []).filter(t => t && t.id && !have.has(t.id) && have.add(t.id));
+      D.likes.unshift(...add.map((t, i) => ({ t: slim(t), at: now - i })));
+      if (add.length) save();
+      return add.length;
+    },
+    // A Spotify playlist as an Orbit playlist, with its cover. Importing it again updates the same playlist (by
+    // Spotify ID) instead of making a second one.
+    importPlaylist(spotifyId, name, cover, tracks) {
+      let p = D.playlists.find(x => x.spotifyId && x.spotifyId === String(spotifyId));
+      if (!p) { p = { id: D.nextId++, name: '', at: Date.now(), tracks: [], spotifyId: String(spotifyId) }; D.playlists.push(p); }
+      p.name = String(name || 'Playlist').slice(0, 100);
+      p.tracks = (tracks || []).filter(t => t && t.id).map(slim);
+      if (okCover(cover)) p.cover = cover;
+      save();
+      return p.id;
+    },
     // One imported song -> the same song on YouTube Music (core matcher), or null. Searches are cached like any other.
     async matchTrack(t) {
       const artists = (t.artists || []).map(String), q = `${t.title} ${artists[0] || ''}`.trim();

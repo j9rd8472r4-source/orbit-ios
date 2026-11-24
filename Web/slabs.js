@@ -25,7 +25,15 @@
   ]);
   // Tunables from app.config.js (slabs), via phone-config.json; these defaults apply until it arrives.
   const tune = { auto:true, minScore:.80, minMargin:.045, glow:1 };
-  try { fetch('phone-config.json').then(r=>r.json()).then(c=>{ if(c && c.slabs) Object.assign(tune,c.slabs); }).catch(()=>{}); } catch (_) {}
+  // Your choices in Settings (auto, glow) win over app.config.js; kept on this phone.
+  const mine = () => { try { return JSON.parse(localStorage.getItem('orbit.slabs.mine')||'{}')||{}; } catch (_) { return {}; } };
+  Object.assign(tune, mine());
+  try { fetch('phone-config.json').then(r=>r.json()).then(c=>{ if(c && c.slabs) Object.assign(tune,c.slabs,mine()); }).catch(()=>{}); } catch (_) {}
+  function setTune(k, v) {
+    if (!['auto','glow'].includes(k)) return;
+    tune[k]=v; const m=mine(); m[k]=v;
+    try { localStorage.setItem('orbit.slabs.mine',JSON.stringify(m)); } catch (_) {}
+  }
   const byId = new Map(styles.map(s => [s.id, s]));
   const prefix = 'orbit.slab.record.v2.';
   const manualPrefix = 'orbit.slab.manual.v2.';
@@ -254,5 +262,5 @@
   }
   // Quick switch is a per-recording manual override, not an album-wide theme.
   window.OrbitSlabs=Object.freeze({styles,byId,key,record,override,setOverride,setManualTags,
-    takeReading,selection,forTrack,next,readout,trace,tempo,tempoText,energy,serial,faces,paint,tune});
+    takeReading,selection,forTrack,next,readout,trace,tempo,tempoText,energy,serial,faces,paint,tune,setTune});
 })();

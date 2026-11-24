@@ -62,6 +62,7 @@ const I = {
   check: '<circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="m8 12.2 2.7 2.7L16.2 9.4" stroke="var(--bg)" stroke-width="2.2"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2"/>',
   stats: '<path d="M5 20V11M11 20V5M17 20v-7"/>',
+  gear: '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.9 1.9M16.6 16.6l1.9 1.9M5.5 18.5l1.9-1.9M16.6 7.4l1.9-1.9"/>',
   sort: '<path d="M8 5v14M8 19l-3-3M8 19l3-3M16 19V5M16 5l-3 3M16 5l3 3"/>',
   list: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   wave: '<path d="M2 12h3l2-7 3 14 3-11 2 8 2-4h5"/>',
@@ -429,7 +430,7 @@ function switchTab(t) {
 function go(kind, arg, title) {
   closePlayer();
   const screen = { artist: ArtistScreen, album: AlbumScreen, chart: id => ListScreen(title || 'Chart', () => call('playlistTracks', id)), playlist: PlaylistScreen,
-    liked: () => ListScreen('Liked songs', () => call('likes')), recent: () => ListScreen('Recently played', () => call('recent', 60)), stats: () => StatsScreen }[kind];
+    liked: () => ListScreen('Liked songs', () => call('likes')), recent: () => ListScreen('Recently played', () => call('recent', 60)), stats: () => StatsScreen, settings: () => SettingsScreen }[kind];
   if (screen) push(screen(arg));
 }
 
@@ -606,15 +607,13 @@ function LibraryScreen(body) {
     if (libSort === 'az') shown = [...shown].sort((a, b) => (b.pin || 0) - (a.pin || 0) || a.title.localeCompare(b.title));
     const tile = x => `<span class="lib-art ${x.round ? 'round' : ''} ${x.icon ? 'glyph' : ''} ${x.html ? 'pl' : ''}">${x.html || (x.icon ? icon(x.icon) : img(x.art))}</span>`;
     body.innerHTML = `<div class="mhead"><div class="head"><h1 class="big">Your library</h1>
-        <span class="head-btns"><button class="icon-btn" data-stats aria-label="Stats">${icon('stats')}</button><button class="icon-btn" data-new aria-label="Create">${icon('plus')}</button></span></div>
+        <span class="head-btns"><button class="icon-btn" data-settings aria-label="Settings">${icon('gear')}</button><button class="icon-btn" data-stats aria-label="Stats">${icon('stats')}</button><button class="icon-btn" data-new aria-label="Create">${icon('plus')}</button></span></div>
       <div class="chips" id="lib-chips">${[['all', 'All'], ['playlists', 'Playlists'], ['artists', 'Artists'], ['albums', 'Albums']].map(([k, l]) => `<button class="chip ${libFilter === k ? 'on' : ''}" data-lf="${k}">${l}</button>`).join('')}</div>
       <div class="lib-bar"><button data-sort>${icon('sort')}<span>${libSort === 'az' ? 'A–Z' : 'Recent'}</span></button><button class="lib-edit" data-edit>${libPicked ? 'Done' : 'Edit'}</button></div></div>
       <div class="lib-list ${libPicked ? 'picking' : ''}">${shown.map(x => (libPicked
         ? `<button class="lib ${libPicked.has(x.key) ? 'picked' : ''}" data-pick="${esc(x.key)}" aria-pressed="${libPicked.has(x.key)}"><i class="lib-check">${libPicked.has(x.key) ? icon('check') : ''}</i>${tile(x)}<span class="lib-t"><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></span></button>`
         : `<button class="lib" ${x.attrs}>${tile(x)}<span class="lib-t"><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></span></button>`)).join('') || '<p class="hint">Nothing here yet.</p>'}</div>
-      ${libPicked ? pickBar(libPicked) : ''}
-      ${pcPanel(await call('pcStatus'))}
-      <button class="btn wide timings-btn" data-timings>Playback timings</button>`;
+      ${libPicked ? pickBar(libPicked) : ''}`;
     $('#lib-chips', body).onclick = e => { const c = e.target.closest('[data-lf]'); if (c) { libFilter = c.dataset.lf; draw(); } };
     $('[data-sort]', body).onclick = () => { libSort = libSort === 'az' ? 'recent' : 'az'; draw(); };
     $('[data-edit]', body).onclick = () => { libPicked = libPicked ? null : new Set(); draw(); };
@@ -623,6 +622,7 @@ function LibraryScreen(body) {
       body.querySelectorAll('[data-pick-act]').forEach(b => { b.onclick = () => pickAction(b.dataset.pickAct, draw); });
     }
     $('[data-stats]', body).onclick = () => go('stats');
+    $('[data-settings]', body).onclick = () => go('settings');
     // The + sheet, like the desktop's New menu.
     $('[data-new]', body).onclick = () => sheet('<div class="sheet-title">Create</div>', [
       ['Playlist · build your own list of songs', 'playlist'],
@@ -632,8 +632,6 @@ function LibraryScreen(body) {
       if (act === 'spotify') spotifyImport();
       if (act === 'radio' && current()) send('radio', { track: current() });
     });
-    pcActions(body, draw);
-    $('[data-timings]', body).onclick = () => (NATIVE ? send('playbackTimings') : toast('Measured in the iPhone app'));
   };
   const screen = body.closest('.screen');
   hideHeaderOnScroll(screen, '.mhead');
@@ -824,42 +822,57 @@ async function newPlaylist(tracks = []) {
     return id;
   } catch (err) { toast(err.message); return null; }
 }
-// Import from Spotify (Library › Create): sign in once (the iPhone app does it in Apple's sign-in sheet, Spotify.swift),
-// pick a playlist (or all), and each song is found on YouTube Music: the same song by title, artist and length
-// (core matcher). An Orbit playlist is made from what was found; Spotify itself is only read, never changed.
-async function spotifyImport() {
-  if (!NATIVE) return toast('Spotify import works in the iPhone app');
-  let st = await call('spotifyStatus').catch(() => ({ signedIn: false }));
-  if (!st.signedIn) {
-    let client = await call('spotifyClient').catch(() => '');
-    if (!client) {
-      // Spotify only lets an app read playlists through a Client ID; Orbit has none of its own, so it's made once.
-      const pick = await new Promise(done => sheet(`<div class="sheet-title">Connect Spotify<small>Spotify lets apps read your playlists through a free “app” of your own. Once, in any browser:<br>
-        1. developer.spotify.com/dashboard › Create app (any name)<br>2. Redirect URI: <b>orbit-spotify://callback</b><br>3. Tick Web API, save, and copy its Client ID</small></div>`,
-        [['Paste the Client ID', 'paste'], ['Open Spotify for Developers', 'open']], done));
-      if (pick === 'open') return send('open', { url: 'https://developer.spotify.com/dashboard' });
-      if (pick !== 'paste') return;
-      const typed = await nameScreen('Spotify Client ID', '', 'Connect');
-      if (!typed) return;
-      if (!(await call('setSpotifyClient', typed))) return toast("That isn't a Client ID (32 letters and numbers)");
-      client = typed.trim();
-    }
-    try { st = await call('spotifySignIn', client); } catch (e) { return toast(e.message); }
+// Import from Spotify (Settings, or Library › Create): sign in once (the iPhone app does it in Apple's sign-in sheet,
+// Spotify.swift); each song is found on YouTube Music, the same song by title, artist and length (core matcher).
+// Playlists come over with their covers (importing again updates them); Liked Songs go into Liked songs.
+// Spotify itself is only read, never changed.
+async function spotifyConnect() {
+  if (!NATIVE) { toast('Spotify import works in the iPhone app'); return null; }
+  const st = await call('spotifyStatus').catch(() => ({ signedIn: false }));
+  if (st.signedIn) return st;
+  let client = await call('spotifyClient').catch(() => '');
+  if (!client) {
+    // Spotify only lets an app read playlists through a Client ID (app.config.js spotify); asked for if it's missing.
+    const pick = await new Promise(done => sheet(`<div class="sheet-title">Connect Spotify<small>Spotify lets apps read your playlists through a free “app” of your own. Once, in any browser:<br>
+      1. developer.spotify.com/dashboard › Create app (any name)<br>2. Redirect URI: <b>orbit-spotify://callback</b><br>3. Tick Web API, save, and copy its Client ID</small></div>`,
+      [['Paste the Client ID', 'paste'], ['Open Spotify for Developers', 'open']], done));
+    if (pick === 'open') { send('open', { url: 'https://developer.spotify.com/dashboard' }); return null; }
+    if (pick !== 'paste') return null;
+    const typed = await nameScreen('Spotify Client ID', '', 'Connect');
+    if (!typed) return null;
+    if (!(await call('setSpotifyClient', typed))) { toast("That isn't a Client ID (32 letters and numbers)"); return null; }
+    client = typed.trim();
   }
-  let lists;
-  try { lists = (await call('spotifyPlaylists')).filter(p => p.count > 0); } catch (e) { return toast(e.message); }
-  if (!lists.length) return toast('No playlists with songs on that Spotify account');
+  try { return await call('spotifySignIn', client); } catch (e) { toast(e.message); return null; }
+}
+async function spotifyLists() {
+  try { const lists = (await call('spotifyPlaylists')).filter(p => p.count > 0); if (!lists.length) toast('No playlists with songs on that Spotify account'); return lists; }
+  catch (e) { toast(e.message); return []; }
+}
+async function spotifyImport() {
+  const st = await spotifyConnect(); if (!st) return;
+  const lists = await spotifyLists(); if (!lists.length) return;
   sheet(`<div class="sheet-title">Import from Spotify<small>Signed in as ${esc(st.name || 'you')}. Each song is matched on YouTube Music.</small></div>`,
-    [...lists.map(p => [`${p.name} · ${plural(p.count, 'song')}`, p.id]), ...(lists.length > 1 ? [['Import all', '*']] : []), ['Sign out of Spotify', 'out', 'danger']],
+    [['Import everything', '*'], ...lists.map(p => [`${p.id === 'liked' ? 'Liked Songs → your Liked songs' : p.name} · ${plural(p.count, 'song')}`, p.id]), ['Sign out of Spotify', 'out', 'danger']],
     async key => {
       if (!key) return;
       if (key === 'out') { await call('spotifySignOut').catch(() => {}); return toast('Signed out of Spotify'); }
-      for (const p of key === '*' ? lists : lists.filter(x => x.id === key)) await importSpotifyPlaylist(p);
+      if (key === '*') return spotifyImportAll(lists);
+      const p = lists.find(x => x.id === key); if (p) await importSpotifyPlaylist(p);
     }, 'tall');
 }
-async function importSpotifyPlaylist(p) {
+// Everything: every playlist (with its cover) and Liked Songs, one after another.
+async function spotifyImportAll(lists) {
+  if (!lists) { if (!(await spotifyConnect())) return; lists = await spotifyLists(); if (!lists.length) return; }
+  let songs = 0;
+  for (let i = 0; i < lists.length; i++) songs += await importSpotifyPlaylist(lists[i], `${i + 1}/${lists.length} `);
+  toast(`Spotify import done: ${plural(lists.length, 'list')}, ${plural(songs, 'song')} found`);
+}
+// One playlist (or Liked Songs). Returns how many songs were found.
+async function importSpotifyPlaylist(p, step = '') {
+  const label = p.id === 'liked' ? 'Liked Songs' : p.name;
   let tracks;
-  try { tracks = await call('spotifyTracks', p.id); } catch (e) { return toast(`${p.name}: ${e.message}`); }
+  try { tracks = await call('spotifyTracks', p.id); } catch (e) { toast(`${label}: ${e.message}`); return 0; }
   const found = new Array(tracks.length).fill(null);
   let next = 0, done = 0;
   // three songs at a time; the toast counts up so a long playlist visibly moves
@@ -867,18 +880,68 @@ async function importSpotifyPlaylist(p) {
     while (next < tracks.length) {
       const i = next++;
       found[i] = await call('matchTrack', tracks[i]).catch(() => null);
-      if (++done % 5 === 0 || done === tracks.length) toast(`Importing ${p.name}: ${done}/${tracks.length}`);
+      if (++done % 5 === 0 || done === tracks.length) toast(`${step}${label}: ${done}/${tracks.length}`);
     }
   };
   await Promise.all([worker(), worker(), worker()]);
   const seen = new Set(), songs = found.filter(t => t && !seen.has(t.id) && seen.add(t.id));
-  if (!songs.length) return toast(`${p.name}: none of its songs were found on YouTube Music`);
+  if (!songs.length) { toast(`${label}: none of its songs were found on YouTube Music`); return 0; }
   try {
-    const id = await call('createPlaylist', p.id === 'liked' ? 'Liked on Spotify' : p.name);
-    for (const t of songs) await call('addToPlaylist', id, t);
-    await refreshLibrary(); if (libraryRedraw) libraryRedraw();
-    toast(`${p.name}: ${songs.length} of ${tracks.length} songs`, 'Open', () => go('playlist', id));
-  } catch (e) { toast(e.message); }
+    if (p.id === 'liked') {
+      const added = await call('addLikes', songs);
+      await refreshLibrary(); if (libraryRedraw) libraryRedraw();
+      if (!step) toast(`Liked songs: ${plural(added, 'song')} added (${songs.length} of ${tracks.length} found)`, 'Open', () => go('liked'));
+    } else {
+      const id = await call('importPlaylist', p.id, p.name, p.image || '', songs);
+      await refreshLibrary(); if (libraryRedraw) libraryRedraw();
+      if (!step) toast(`${p.name}: ${songs.length} of ${tracks.length} songs`, 'Open', () => go('playlist', id));
+    }
+  } catch (e) { toast(e.message); return 0; }
+  return songs.length;
+}
+
+// Settings (the gear in Library): Spotify, Now playing, your PC, about.
+function SettingsScreen(body, setTitle) {
+  setTitle('Settings');
+  const row = (attr, label, sub = '', cls = '') => `<button class="set-row ${cls}" ${attr}><span><b>${esc(label)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>`;
+  const sw = (key, on, label, sub) => `<button class="set-row" data-sw="${key}" role="switch" aria-checked="${on}"><span><b>${esc(label)}</b><small>${esc(sub)}</small></span><i class="switch${on ? ' on' : ''}" aria-hidden="true"></i></button>`;
+  const draw = async () => {
+    const sp = NATIVE ? await call('spotifyStatus').catch(() => ({ signedIn: false })) : null;
+    const T = window.OrbitSlabs ? window.OrbitSlabs.tune : { auto: true, glow: 1 };
+    body.innerHTML = `<div class="hero flat"><h1 class="title left">Settings</h1></div>
+      <section class="set-sec"><h2 class="sh">Spotify</h2>
+        <p class="set-note">${!sp ? 'Spotify import works in the iPhone app.' : sp.signedIn ? `Signed in as ${esc(sp.name || 'you')}.` : 'Bring your Spotify playlists (with their covers) and Liked Songs into Orbit. Each song is matched on YouTube Music.'}</p>
+        ${sp && sp.signedIn ? row('data-sp="all"', 'Import everything', 'Every playlist, and Liked Songs into your Liked songs. Again later: playlists update, nothing doubles.')
+          + row('data-sp="pick"', 'Choose what to import…') + row('data-sp="out"', 'Sign out of Spotify', '', 'danger')
+          : row('data-sp="in"', 'Connect Spotify', 'Sign in to import')}
+      </section>
+      <section class="set-sec"><h2 class="sh">Now playing</h2>
+        ${sw('pop', popLyricsOn(), 'Pop-up lyrics', 'The line being sung, over the cover')}
+        ${sw('auto', T.auto !== false, 'Automatic slab design', "Picked from the song's sound. A design you choose for a song always wins.")}
+        ${sw('glow', (T.glow == null ? 1 : T.glow) > 0, 'Beat light', "The slab's edges light up with the music")}
+      </section>
+      <section class="set-sec">${pcPanel(await call('pcStatus'))}</section>
+      <section class="set-sec"><h2 class="sh">About</h2>
+        ${row('data-timings', 'Playback timings', 'How long songs took to start, measured on this phone')}
+        <p class="set-note">Orbit for iPhone. Works on its own; a linked PC is optional.</p></section>`;
+    body.querySelectorAll('[data-sw]').forEach(b => { b.onclick = () => {
+      const k = b.dataset.sw, on = b.getAttribute('aria-checked') !== 'true';
+      if (k === 'pop') setPopLyrics(on);
+      if (k === 'auto' && window.OrbitSlabs) window.OrbitSlabs.setTune('auto', on);
+      if (k === 'glow' && window.OrbitSlabs) window.OrbitSlabs.setTune('glow', on ? 1 : 0);
+      b.setAttribute('aria-checked', on); $('.switch', b).classList.toggle('on', on);
+    }; });
+    body.querySelectorAll('[data-sp]').forEach(b => { b.onclick = async () => {
+      const k = b.dataset.sp;
+      if (k === 'in') { if (await spotifyConnect()) draw(); }
+      if (k === 'all') spotifyImportAll();
+      if (k === 'pick') spotifyImport();
+      if (k === 'out') { await call('spotifySignOut').catch(() => {}); toast('Signed out of Spotify'); draw(); }
+    }; });
+    pcActions(body, draw);
+    $('[data-timings]', body).onclick = () => (NATIVE ? send('playbackTimings') : toast('Measured in the iPhone app'));
+  };
+  load(body, draw);
 }
 async function renamePlaylist(id, name) {
   const next = await nameScreen('Rename your playlist', name, 'Save');
