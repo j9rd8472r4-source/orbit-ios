@@ -116,6 +116,42 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
 
+  # "Umbra": the user's own web browser (port of the Windows Umbra v0.1). Its own code (Umbra/), its own bundle id.
+  Umbra:
+    type: application
+    platform: iOS
+    sources:
+      - Umbra
+    settings:
+      base:
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        PRODUCT_BUNDLE_IDENTIFIER: app.umbra.browser
+        TARGETED_DEVICE_FAMILY: "1,2"          # iPhone and iPad
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: Config/Umbra-Info.plist
+      properties:
+        CFBundleDisplayName: Umbra
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIRequiresFullScreen: true
+        UIUserInterfaceStyle: Dark
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true          # plain http sites still open
+        UIFileSharingEnabled: true              # downloads show in Files › On My iPhone › Umbra
+        LSSupportsOpeningDocumentsInPlace: true
+        NSCameraUsageDescription: Websites can ask to use the camera (for example video calls or photo uploads).
+        NSMicrophoneUsageDescription: Websites can ask to use the microphone (for example video calls).
+        NSPhotoLibraryUsageDescription: Websites can ask you to choose photos to upload.
+        NSPhotoLibraryAddUsageDescription: Save images from websites to your photos.
+        NSLocationWhenInUseUsageDescription: Websites can ask for your location (for example maps).
+
   # Home-screen widgets (small, medium, large) and the Live Activity (Lock Screen, Dynamic Island): what's playing, in Orbit's style. Reads what the app shares (Shared/).
   OrbitWidget:
     type: app-extension
