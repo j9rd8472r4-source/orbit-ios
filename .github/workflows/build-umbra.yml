@@ -1,0 +1,52 @@
+# Builds an UNSIGNED Umbra-<version>.ipa (the Umbra browser) on a free cloud Mac. Sideloadly signs it with your Apple ID when you install it.
+name: Build Umbra
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'claude/**']
+    paths: ['Umbra/**', 'project.yml', '.github/workflows/build-umbra.yml']
+
+permissions:
+  contents: write   # to attach the IPA to a release
+
+jobs:
+  build:
+    runs-on: macos-latest   # standard runner: free on public repos
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        run: xcodegen generate
+
+      - name: Build Umbra for iPhone (unsigned)
+        run: >
+          xcodebuild -project Orbit.xcodeproj -scheme Umbra -configuration Release
+          -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build
+          CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+
+      - name: Package Umbra-<version>.ipa
+        run: |
+          rm -rf Payload && mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Umbra.app Payload/
+          V=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Payload/Umbra.app/Info.plist)
+          zip -qry "Umbra-$V.ipa" Payload
+          echo "UMBRA_V=$V" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Umbra-${{ env.UMBRA_V }}-ipa
+          path: Umbra-${{ env.UMBRA_V }}.ipa
+
+      # Also attach the IPA to a pre-release (tag umbra-v<version>), so it can be downloaded directly
+      # (on a phone too) without unzipping an Actions artifact. Re-running replaces the file.
+      - name: Publish to release umbra-v<version>
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="umbra-v$UMBRA_V"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --target "$GITHUB_SHA" --title "Umbra $UMBRA_V (unsigned IPA for Sideloadly)" --notes "Unsigned build of the Umbra browser for iPhone. Install with Sideloadly."
+          gh release upload "$TAG" "Umbra-$UMBRA_V.ipa" --clobber
