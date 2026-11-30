@@ -1329,3 +1329,14 @@ img.pl-art { object-fit: cover; }
 .video-only .wactions > button, .video-only .wlike { border-radius: 10px; }
 .video-only .wsub { border-radius: 18px; }
 .video-only .wsub.on { border-radius: 18px; }
+
+/* Signal 2.20: a comment section's loading placeholder (avatar, name, two lines), and nothing in a panel scrolls sideways */
+.sk-comment { display: grid; grid-template-columns: 36px 1fr; gap: 12px; padding: 12px 0; }
+.sk-comment i { width: 36px; height: 36px; border-radius: 50%; }
+.sk-comment div { display: grid; gap: 8px; min-width: 0; }
+.sk-comment b { height: 12px; width: 92%; border-radius: 6px; } .sk-comment b.name { width: 34%; height: 11px; } .sk-comment b.short { width: 58%; }
+.vpanel-body, .vc-list { overflow-x: hidden; overscroll-behavior-x: none; touch-action: pan-y; max-width: 100%; }
+/* Signal 2.20: Save shaded once saved (watch page pill, card actions, Shorts side) */
+[data-vaction="save"].on { color: var(--accent); }
+[data-vaction="save"].on svg { fill: currentColor; }
+.video-only .wactions [data-vaction="save"].on { background: color-mix(in srgb, var(--accent) 16%, transparent); }

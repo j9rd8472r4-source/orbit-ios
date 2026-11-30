@@ -258,7 +258,10 @@ document.addEventListener('error', e => {
 }, true);
 const errBox = msg => `<div class="err">${icon('wifi')}<p>${esc(msg)}</p><button class="btn" data-retry>Try again</button></div>`;
 // Loading placeholders: shimmering shapes in the layout's own proportions (instead of a spinner).
-const skeleton = (kind = 'rows') => kind === 'hero'
+const skeleton = (kind = 'rows') => kind === 'comments'
+  // a comment section loading (Signal 2.20): an avatar, a name and two lines of text per comment, never wider than the panel
+  ? '<div class="sk-comment"><i class="sk"></i><div><b class="sk name"></b><b class="sk"></b><b class="sk short"></b></div></div>'.repeat(7)
+  : kind === 'hero'
   ? '<div class="sk-hero"><i class="sk"></i><b class="sk"></b><b class="sk short"></b></div>' + '<div class="sk-row"><i class="sk"></i><b class="sk"></b></div>'.repeat(5)
   : '<div class="sk-shelf">' + '<i class="sk"></i>'.repeat(3) + '</div>' + '<div class="sk-row"><i class="sk"></i><b class="sk"></b></div>'.repeat(6);
 const spinner = skeleton();

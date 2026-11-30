@@ -8,6 +8,19 @@ const vmeta = v => [v.channel, v.views, v.ago].filter(Boolean).join(' · ');
 // Original titles, always: YouTube translates titles into the app's language, so every title is drawn marked with its
 // video (data-vt) and swapped for the creator's own wording (local.js vTitles: looked up once per video, kept).
 const ORIG = new Map();   // id -> original title
+// Saved on this phone (Signal 2.20): every Save button of a saved video is filled in and coloured, wherever it's drawn.
+const SAVED = new Set();
+if (window.VIDEO_ONLY) call('vSaved').then(list => { (list || []).forEach(v => SAVED.add(v.id)); markSaved(); }).catch(() => {});
+function markSaved(root = document) {
+  root.querySelectorAll('[data-vaction="save"][data-vref]').forEach(b => {
+    const v = fromRef(b.dataset.vref)?.track;
+    if (v) b.classList.toggle('on', SAVED.has(v.id));
+  });
+}
+function showSaved(id, on) {
+  if (on) SAVED.add(id); else SAVED.delete(id);
+  markSaved();
+}
 const vtitle = v => `<span data-vt="${esc(v.id)}">${esc(ORIG.get(v.id) || v.title)}</span>`;
 // 2.17: a title is looked up only when its card comes on screen (or near it), not for every card drawn: a Home of 150 cards
 // used to send 150 lookups to YouTube at once. Titles already known are swapped straight away.
@@ -37,7 +50,7 @@ async function fixTitles() {
   }
   for (const e of els) { const t = ORIG.get(e.dataset.vt); if (t && e.textContent !== t) e.textContent = t; }
 }
-new MutationObserver(() => { clearTimeout(vtTimer); vtTimer = setTimeout(() => { watchTitles(); markLoaded(); }, 120); }).observe(document.documentElement, { childList: true, subtree: true });
+new MutationObserver(() => { clearTimeout(vtTimer); vtTimer = setTimeout(() => { watchTitles(); markLoaded(); markSaved(); }, 120); }).observe(document.documentElement, { childList: true, subtree: true });
 
 // Loading, hidden like YouTube does (placeholder until the redesign): pictures fade in over a softly pulsing box once
 // they've loaded, and at launch a wordmark with a red line covers the first load until Home has videos (6 s at most).
@@ -166,7 +179,7 @@ function closePanel() {
 async function showVideoComments(v, opts = {}) {
   const fetchC = opts.fetch || (tok => call('vComments', v.id, tok));
   const signedIn = !!(await call('vAccount').catch(() => null));
-  const body = openPanel(esc(opts.title || 'Comments'), `<div class="vc-sorts"><button class="on" data-csort="Top">Top</button>${opts.fetch ? '' : '<button data-csort="Timed">Timed</button>'}<button data-csort="Newest">Newest</button></div><div class="vc-list">${skeleton()}</div>`,
+  const body = openPanel(esc(opts.title || 'Comments'), `<div class="vc-sorts"><button class="on" data-csort="Top">Top</button>${opts.fetch ? '' : '<button data-csort="Timed">Timed</button>'}<button data-csort="Newest">Newest</button></div><div class="vc-list">${skeleton('comments')}</div>`,
     `<div class="vc-replying" hidden><span></span><button data-cnoreply aria-label="Cancel reply">×</button></div>
      <form class="vc-compose" autocomplete="off"><input placeholder="${signedIn ? 'Add a comment…' : 'Sign in to comment'}" maxlength="10000" enterkeyhint="send"><button>Post</button></form>`);
   const panel = $('#vpanel'), list = $('.vc-list', body), input = $('.vc-compose input', panel), replying = $('.vc-replying', panel);
@@ -229,7 +242,7 @@ async function showVideoComments(v, opts = {}) {
     if (sort) timed = false;
     if (sort && sorts[sort.dataset.csort]) {
       panel.querySelectorAll('[data-csort]').forEach(b => b.classList.toggle('on', b === sort));
-      start = sorts[sort.dataset.csort]; more = null; list.innerHTML = skeleton(); body.scrollTop = 0; return page();
+      start = sorts[sort.dataset.csort]; more = null; list.innerHTML = skeleton('comments'); body.scrollTop = 0; return page();
     }
     if (e.target.closest('[data-cnoreply]')) return setReply(null);
     const el = e.target.closest('[data-cid]'); if (!el) return null;
@@ -342,7 +355,13 @@ async function videoAction(button) {
   switch (button.dataset.vaction) {
   case 'comments': return showVideoComments(v);
   case 'share': return send('share', { videoId: v.id });
-  case 'save': buzz(); return toast((await call('vToggleSaved', v)) ? 'Saved on this phone' : 'Removed from saved videos');
+  case 'save': {
+    // Signal 2.20: the bookmark fills in at once (every Save button for this video), like YouTube's
+    buzz(); showSaved(v.id, !SAVED.has(v.id));
+    const on = await call('vToggleSaved', v).catch(() => SAVED.has(v.id) ? false : true);
+    showSaved(v.id, on);
+    return toast(on ? 'Saved on this phone' : 'Removed from saved videos');
+  }
   case 'rate': case 'like': return rateVideo(v, 'like');
   case 'dislike': return rateVideo(v, 'dislike');
   case 'more': return videoMenu(button.dataset.vref);
@@ -355,7 +374,7 @@ let VS = null;
 let nextVideoGeneration = 0;
 let vAutoOn = true;
 call('vSettings').then(s => { vAutoOn = s.autoplay; }).catch(() => {});
-async function playVideo(v, { replace = false, queue = null, fromBack = false, auto = false, retried = false } = {}) {
+async function playVideo(v, { replace = false, queue = null, fromBack = false, auto = false, retried = false, preparedEmbed = null } = {}) {
   if (!v || !v.id) return;
   stopPreview();
   closePanel();
@@ -377,8 +396,9 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
   else { const s = stacks[tab]; s.pop().el.remove(); push(WatchScreen(v)); }
   videoLayout();
   if (!NATIVE) return toast('Videos play in the iPhone app.');
+  loadSegments(playback);
   try {
-    const r = await call('vPlay', v, { auto });
+    const r = preparedEmbed || await call('vPlay', v, { auto, continued: retried });
     if (VS !== playback) return;
     refreshHomeSubDots();
     if (r.embed) return openEmbed(playback, r);
@@ -389,16 +409,16 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
       // scrub previews (YouTube's storyboard frames): the app fetches the sheets now, so dragging shows frames at once
       if (VS && VS.v.id === v.id && r.storyboard) send('videoStoryboard', { id: v.id, ...r.storyboard });
   } catch (e) {
-    if (VS === playback) showProblem(e.message, PROBLEM_ACTION[e.kind] || 'youtube', v.id);
+    if (VS === playback) { playback.failed = true; showProblem(e.message, PROBLEM_ACTION[e.kind] || 'youtube', v.id); }
   }
 }
 // The start check, 12 s after a tap with nothing playing (a black box and no message, 2.8 and before):
 // - Signal's player: its stream address is dropped and the video starts once more with a fresh one (an address from
 //   another network, or an expired one, plays black instead of failing)
-// - YouTube's player after a refusal: Signal's player gets one more try (the refusal may be over by now)
+// - YouTube's player: reload the embed once, without another stream lookup.
 // Once per tap, never in a loop; after that, or in the YouTube's player you chose, it says so with a way out.
 function stuck(playback) {
-  if (VS !== playback || playback.started || (playback.embed && (playback.embed.said || playback.embed.blocked))) return;
+  if (VS !== playback || playback.started || playback.failed || (playback.embed && (playback.embed.said || playback.embed.blocked))) return;
   call('vCount', 'slowStart').catch(() => {});
   const v = playback.v, again = () => { if (VS === playback) playVideo(v, { replace: true, queue: playback.queue, retried: true }); };
   if (!playback.retried) {
@@ -426,6 +446,22 @@ function showProblem(message, action, id) {
   if (id) return toast(message, 'Open on YouTube', () => openOnYouTube(id));
   return toast(message);
 }
+// Sponsor segments (Signal 2.20, SponsorBlock via local.js vSegments): asked once per video you open, in parallel with its
+// start; the player skips them itself (VideoPlayer.swift skipSegment, or in YouTube's player's page) and says so here.
+function loadSegments(playback) {
+  call('vSegments', playback.v.id).then(list => {
+    if (VS !== playback || !list || !list.length) return;
+    playback.segments = list;
+    send('videoSegments', { id: playback.v.id, segments: list });
+  }).catch(() => {});
+}
+const SEGMENT_NAMES = { sponsor: 'sponsor', selfpromo: 'self-promotion', interaction: 'subscribe reminder' };
+function segmentSkipped(e) {
+  if (!VS || VS.v.id !== e.id || !(e.to > e.from)) return;
+  call('vSkipped').catch(() => {});
+  const embed = !!VS.embed;
+  toast(`Skipped ${SEGMENT_NAMES[e.category] || 'sponsor'}`, 'Undo', () => send('videoSeek', { seconds: e.from, embed }));
+}
 function openEmbed(playback, r) {
   playback.embed = { why: r.why, said: false, start: r.start || 0 };
   document.documentElement.classList.remove('vnative-on');
@@ -448,6 +484,8 @@ function embedEvent(e) {
     // 2.18: no message when a refusal moved it to YouTube's player: it just plays (You › Player has the counts)
   }
   if (e.state === 'ended' && vAutoOn) playNextVideo(true);   // the same autoplay rules as Signal's player (taste.js guard)
+  if (e.state === 'ready' && p.segments) send('videoSegments', { id: p.v.id, segments: p.segments });   // its page is new: tell it again
+  if (e.state === 'skipped') segmentSkipped(e);
   if (e.state === 'blocked') { p.embed.blocked = true; toast('Tap the video to start it'); }
   if (e.state === 'error') {
     call('vCount', 'youtubeFailed').catch(() => {});
@@ -506,15 +544,20 @@ window.orbitVideo = e => {
   // (Home isn't redrawn here any more: the feed reshuffled under you every time a video closed)
   if (e.event === 'closed' && (!VS || VS.v.id === e.id)) { document.documentElement.classList.remove('shorts-live'); VS = null; closePanel(); videoLayout(); refreshBars(); }
   if (e.event === 'error') {
+    if (!VS || VS.v.id !== e.id || VS.embed || VS.failed) return;
+    VS.failed = true;
     if (e.id) call('forgetStream', e.id).catch(() => {});   // its address may be the problem: the next try asks again
-    call('vCount', 'signalFailed').catch(() => {});
-    showProblem(e.message || "This video couldn't play.", 'retry', e.id);
+    call('vCount', (e.afterStart ?? VS.started) ? 'nativeInterrupted' : 'nativeStartFailed').catch(() => {});
+    if (e.mediaForbidden) call('vCount', 'mediaForbidden').catch(() => {});
+    showProblem(e.message || "This video couldn't play.", e.mediaForbidden ? 'youtube' : 'retry', e.id);
   }
-  if (e.event === 'started' && VS && !VS.short && VS.v.id === e.id && !VS.started && VS.tapped != null) {
+  if (e.event === 'started' && VS && !VS.short && VS.v.id === e.id && !VS.timingRecorded && VS.tapped != null) {
     VS.started = true;
+    VS.timingRecorded = true;
     call('vTiming', Math.round(performance.now() - VS.tapped)).catch(() => {});
   }
   if (e.event === 'embed') embedEvent(e);
+  if (e.event === 'skipped') segmentSkipped(e);
   // The player's own Autoplay switch, and the full-screen buttons the page carries out.
   if (e.event === 'autoplay') {
     vAutoOn = !!e.on;
@@ -532,7 +575,7 @@ window.orbitVideo = e => {
     const v = VS.v;
     if (e.action === 'comments') showVideoComments(v);
     if (e.action === 'chapters') showChapters(v);
-    if (e.action === 'save') call('vToggleSaved', v).then(on => toast(on ? 'Saved on this phone' : 'Removed from saved videos')).catch(err => toast(err.message));
+    if (e.action === 'save') call('vToggleSaved', v).then(on => { showSaved(v.id, on); toast(on ? 'Saved on this phone' : 'Removed from saved videos'); }).catch(err => toast(err.message));
     if (e.action === 'rate') rateVideo(v, 'like');
     if (e.action === 'dislike') rateVideo(v, 'dislike');
     if (e.action === 'upNext') { const n = $('.screen:not([hidden]) .wnext'); if (n) n.scrollIntoView({ behavior: 'smooth' }); }
@@ -638,6 +681,7 @@ function videoLayout() {
   const onWatch = !!(VS && top && $(`.watch[data-vid="${VS.v.id}"]`, top.el));
   html.classList.toggle('watching', !!(top && $('.watch', top.el)));
   html.classList.toggle('vmini-on', !!VS && !onWatch);
+  try { if (html.classList.contains('vmini-on')) stopPreview(); else if (!VS) schedulePreview(); } catch {}   // previews only with no mini player
   if (VS) $('span', ms).textContent = VS.v.title;
   const tabs = $('#tabs').getBoundingClientRect();
   ms.style.top = `${Math.round((tabs.height ? tabs.top : innerHeight) - (window.VIDEO_ONLY ? ms.offsetHeight + 10 : 72))}px`;
@@ -1203,20 +1247,21 @@ function VShortsScreen(body) {
   draw();
 }
 async function playShort(v, el) {
-  VS = { v, short: el, related: [], queue: [], back: [] };
+  const playback = VS = { v, generation: ++nextVideoGeneration, short: el, related: [], queue: [], back: [] };
   videoLayout();
   if (!NATIVE) return;
   try {
     const r = await call('vPlay', v, { short: true });
+    if (VS !== playback) return;
     refreshHomeSubDots();
     // Shorts swipe in Signal's player only; in YouTube's player a Short opens on its own watch page
     // refused (or held): the Short opens on its own watch page in YouTube's player straight away (2.18; was a message)
-    if (r.embed && r.why !== 'chosen') return playVideo(v);
-    if (r.embed) return toast("Shorts swipe in Signal's player. Watch this one in YouTube's player?", 'Watch', () => playVideo(v));
-    if (VS && VS.v.id === v.id) send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel || 'Shorts', art: `https://i.ytimg.com/vi/${v.id}/oar2.jpg` }, url: r.url, start: 0, live: false });
+    if (r.embed && r.why !== 'chosen') return playVideo(v, { preparedEmbed: r });
+    if (r.embed) return toast("Shorts swipe in Signal's player. Watch this one in YouTube's player?", 'Watch', () => playVideo(v, { preparedEmbed: r }));
+    send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel || 'Shorts', art: `https://i.ytimg.com/vi/${v.id}/oar2.jpg` }, generation: playback.generation, url: r.url, start: 0, live: false });
     // the poster goes once the video is really playing (the app says so); 3 s at most if that word never comes
     setTimeout(() => { if (el.isConnected) el.classList.add('started'); }, 3000);
-  } catch (e) { showProblem(e.message, PROBLEM_ACTION[e.kind] || 'youtube', v.id); }
+  } catch (e) { if (VS === playback) showProblem(e.message, PROBLEM_ACTION[e.kind] || 'youtube', v.id); }
 }
 
 function VSignedListScreen(id) {
@@ -1261,17 +1306,23 @@ const PLAYER_ABOUT = {
   signal: "Signal's player, with picture in picture, background audio and scrub previews. If YouTube refuses it, videos open in YouTube's player on that network for 30 minutes (1 hour, then 2, if the same network refuses again within 6 hours), so YouTube isn't asked again and again.",
   youtubeWifi: "YouTube's player on Wi-Fi, where Signal never asks for a stream, so the bot check can't refuse it there; Signal's player on mobile data. On Wi-Fi: YouTube's controls and ads, no picture in picture or background audio.",
   signalOnly: "Signal's player every time. Only a video YouTube refuses opens in YouTube's player.",
-  youtube: "YouTube's own player: never refused by YouTube's bot check. Its controls and ads; no picture in picture, background audio or scrub previews. Shorts open on a watch page.",
+  youtube: "YouTube's own player. Signal doesn't request a separate stream. YouTube's controls and ads; no picture in picture, background audio or scrub previews. Shorts open on a watch page.",
 };
 async function playerPanel(redraw) {
-  const [S, st] = await Promise.all([call('vSettings').catch(() => ({})), call('vPlaybackStats').catch(() => null)]);
+  const [S, st, sponsors] = await Promise.all([call('vSettings').catch(() => ({})), call('vPlaybackStats').catch(() => null), call('vSponsorsOn').catch(() => true)]);
   const time = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const avg = st && st.started ? ` Started in ${(st.startMs / st.started / 1000).toFixed(1)} s on average (${st.started} plays).` : '';
-  const problems = st ? [st.signalFailed && `${st.signalFailed} failed after starting`, st.slowStart && `${st.slowStart} took over 15 s to start`, st.age && `${st.age} age-restricted`, st.unavailable && `${st.unavailable} unavailable`, st.network && `${st.network} couldn't reach YouTube`, st.youtubeFailed && `${st.youtubeFailed} didn't play in YouTube's player`].filter(Boolean) : [];
-  const counts = st ? `Last 7 days on this phone: ${st.signal} in Signal's player, ${st.youtube} in YouTube's player, ${st.refused} refused by YouTube${st.refused ? ` (${st.refusedWifi} on Wi-Fi)` : ''}.${avg}${problems.length ? ` Problems: ${problems.join('; ')}.` : ''}` : '';
+  const problems = st ? [st.missingFormat && `${st.missingFormat} missing Signal's video format`, st.rateLimited && `${st.rateLimited} rate limited`, st.nativeStartFailed && `${st.nativeStartFailed} failed to start in Signal`, st.nativeInterrupted && `${st.nativeInterrupted} stopped during playback`, st.mediaForbidden && `${st.mediaForbidden} media requests were denied (403)`, st.signalFailed && `${st.signalFailed} earlier native failures`, st.slowStart && `${st.slowStart} exceeded the start check`, st.age && `${st.age} age-restricted`, st.unavailable && `${st.unavailable} unavailable`, st.network && `${st.network} couldn't reach YouTube`, st.youtubeFailed && `${st.youtubeFailed} didn't play in YouTube's player`].filter(Boolean) : [];
+  const counts = st ? `Last 7 days on this phone: ${st.videoOpens} video opens, ${st.videoLookups} Signal video lookups, ${st.refused} bot-check refusals${st.refused ? ` (${st.refusedWifi} on Wi-Fi)` : ''}, ${st.heldOpens} opens used the fallback timer. ${st.youtube} started in YouTube's player.${avg}${problems.length ? ` Other results: ${problems.join('; ')}.` : ''}` : '';
   const sent = st ? `Requests to YouTube in those 7 days: ${st.reqStreams || 0} stream lookups (${st.reqPreviews || 0} of them for previews), ${st.reqPages || 0} page loads, ${st.reqTitles || 0} original-title lookups, ${st.reqFeeds || 0} subscription feeds.` : '';
-  const held = st && st.heldUntil ? `<p class="hint vplayer-held">YouTube refused Signal's player on this network: videos open in YouTube's player until ${time(st.heldUntil)} or until you change network. <button data-vretry>Try Signal's player now</button></p>` : '';
-  const panel = openPanel('Player', `<div class="vplayer-choices" role="radiogroup">${Object.keys(PLAYER_NAMES).map(k => `<button role="radio" aria-checked="${k === S.player}" class="${k === S.player ? 'on' : ''}" data-vpmode="${k}"><b>${PLAYER_NAMES[k]}${k === 'signal' ? ' <em>default</em>' : ''}</b><small>${PLAYER_ABOUT[k]}</small></button>`).join('')}</div>${held}<p class="hint">${counts}</p>${sent ? `<p class="hint">${sent}</p>` : ''}`);
+  const held = st && st.heldUntil ? `<p class="hint vplayer-held">Signal's fallback timer runs until ${time(st.heldUntil)}. Videos use YouTube's player in the meantime. <button data-vretry>Try Signal's player now</button></p>` : '';
+  const panel = openPanel('Player', `<div class="vplayer-choices" role="radiogroup">${Object.keys(PLAYER_NAMES).map(k => `<button role="radio" aria-checked="${k === S.player}" class="${k === S.player ? 'on' : ''}" data-vpmode="${k}"><b>${PLAYER_NAMES[k]}${k === 'signal' ? ' <em>default</em>' : ''}</b><small>${PLAYER_ABOUT[k]}</small></button>`).join('')}</div>${held}<button class="vlink vswitch ${sponsors ? 'on' : ''}" data-vsponsors role="switch" aria-checked="${!!sponsors}">${icon('next')}<span>Skip sponsor segments<small>Sponsor reads, self-promotion and subscribe reminders other viewers marked (SponsorBlock). One lookup per video you open.${st && st.reqSegments ? ` ${st.reqSegments} lookups, ${st.sponsorSkips || 0} skips in the last 7 days.` : ''}</small></span><i class="vtoggle"></i></button><p class="hint">${counts}</p>${sent ? `<p class="hint">${sent}</p>` : ''}`);
+  $('[data-vsponsors]', panel).onclick = e => {
+    const b = e.currentTarget, on = !b.classList.contains('on');
+    b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); buzz();
+    call('setVSponsors', on).catch(err => toast(err.message));
+    if (NATIVE && VS) { if (on) loadSegments(VS); else send('videoSegments', { id: VS.v.id, segments: [] }); }
+  };
   panel.querySelectorAll('[data-vpmode]').forEach(b => { b.onclick = async () => {
     const mode = await call('setVPlayer', b.dataset.vpmode).catch(() => S.player);
     panel.querySelectorAll('[data-vpmode]').forEach(x => { const on = x.dataset.vpmode === mode; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
@@ -1279,7 +1330,11 @@ async function playerPanel(redraw) {
     buzz(); redraw();
   }; });
   const retry = $('[data-vretry]', panel);
-  if (retry) retry.onclick = async () => { await call('vClearHold').catch(() => {}); retry.parentElement.remove(); toast("Signal's player will be tried on the next video"); };
+  if (retry) {
+    const note = retry.parentElement;
+    setTimeout(() => note.remove(), Math.max(0, st.heldUntil - Date.now()));
+    retry.onclick = async () => { await call('vClearHold').catch(() => {}); note.remove(); toast("Signal's player will be tried on the next video"); };
+  }
 }
 let refreshVideoProfile = () => {};
 function VYouScreen(body) {
@@ -1637,7 +1692,7 @@ function videoMenu(ref) {
     if ((act === 'next' || act === 'last') && !(VS && !VS.short)) return playVideo(v);
     if (act === 'next') { VS.queue.unshift(v); toast('Playing next'); }
     if (act === 'last') { VS.queue.push(v); toast('Added to the end of the queue'); }
-    if (act === 'save') toast((await call('vToggleSaved', v)) ? 'Saved on this phone' : 'Removed from saved videos');
+    if (act === 'save') { const on = await call('vToggleSaved', v); showSaved(v.id, on); toast(on ? 'Saved on this phone' : 'Removed from saved videos'); }
     if (act === 'share') send('share', { videoId: v.id });
     if (act === 'channel') go('vchannel', v.channelId);
     if (act === 'nope' || act === 'nochannel') {
@@ -1701,8 +1756,10 @@ function schedulePreview() {
 function pickPreview() {
   const html = document.documentElement;
   const top = stacks[tab] && stacks[tab][stacks[tab].length - 1];
-  // not while a video is open on its page, a Short is playing, a panel or menu is up, or the app is in the background
-  if (!top || html.classList.contains('watching') || html.classList.contains('shorts-live') || document.hidden || ($('#vpanel') && $('#vpanel').classList.contains('open')) || !$('#sheet').hidden) return stopPreview();
+  // not while a video is open on its page or in the mini player (Signal 2.20: a second, muted video on Home kept iOS from
+  // taking the mini player into picture in picture as you left the app), a Short is playing, a panel or menu is up, or
+  // the app is in the background
+  if (!top || html.classList.contains('watching') || html.classList.contains('vmini-on') || html.classList.contains('shorts-live') || document.hidden || ($('#vpanel') && $('#vpanel').classList.contains('open')) || !$('#sheet').hidden) return stopPreview();
   // the card whose picture is most on screen, its middle in the middle of the screen (most of it need only be visible)
   const header = $('.vhead', top.el);
   const topEdge = Math.max(0, header?.getBoundingClientRect().bottom || 0);

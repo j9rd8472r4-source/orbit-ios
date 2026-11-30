@@ -275,6 +275,17 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             const states = { '-1': 'unstarted', 0: 'ended', 1: 'playing', 2: 'paused', 3: 'buffering', 5: 'cued' };
             let player, timer;
             const where = state => post({ state, position: player.getCurrentTime(), duration: player.getDuration() });
+            // Signal 2.20: sponsor segments (SponsorBlock, sent by the app once known): each is skipped once, the page says so
+            let segments = [];
+            window.signalSegments = list => { segments = list.map(s => ({ ...s, done: false })); };
+            window.signalSeek = t => { if (player && player.seekTo) player.seekTo(t, true); };
+            setInterval(() => {
+              if (!player || !player.getCurrentTime || player.getPlayerState() !== 1) return;
+              const t = player.getCurrentTime(), s = segments.find(s => !s.done && t >= s.from && t < s.to - 0.5);
+              if (!s) return;
+              s.done = true; player.seekTo(s.to, true);
+              post({ state: 'skipped', from: s.from, to: s.to, category: s.category });
+            }, 500);
             function onYouTubeIframeAPIReady() {
               player = new YT.Player('p', { videoId: '\(id)', playerVars: { playsinline: 1, rel: 0, autoplay: 1, start: \(start), origin: location.origin },
                 events: {
@@ -339,7 +350,25 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             }
             video.showMore(Array(sections))
         case "videoToggle": video.toggle()
-        case "videoSeek": if let s = (body["seconds"] as? NSNumber)?.doubleValue { video.remote(.seek(s)) }
+        case "videoSeek":
+            guard let s = (body["seconds"] as? NSNumber)?.doubleValue, s.isFinite, s >= 0 else { break }
+            if let embed, body["embed"] as? Bool == true { embed.evaluateJavaScript("window.signalSeek && signalSeek(\(s))", completionHandler: nil) }
+            else { video.remote(.seek(s)) }
+        // Sponsor segments for a video (Signal 2.20; Web/local.js vSegments, from SponsorBlock): Signal's player skips them
+        // itself (also in picture in picture, with the page asleep); YouTube's player gets them in its own page.
+        case "videoSegments":
+            guard let id = body["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { break }
+            let list = (body["segments"] as? [[String: Any]] ?? []).prefix(40).compactMap { m -> VideoPlayer.Segment? in
+                let n = { (k: String) in (m[k] as? NSNumber)?.doubleValue }
+                guard let from = n("from"), let to = n("to"), from.isFinite, to.isFinite, from >= 0, to - from >= 1 else { return nil }
+                let c = m["category"] as? String ?? "sponsor"
+                return VideoPlayer.Segment(from: from, to: to, category: c.range(of: #"^[a-z_]{1,20}$"#, options: .regularExpression) != nil ? c : "sponsor")
+            }
+            video.setSegments(id, Array(list))
+            let rows: [[String: Any]] = list.map { ["from": $0.from, "to": $0.to, "category": $0.category] }
+            if let embed, embedVideo.id == id, let data = try? JSONSerialization.data(withJSONObject: rows), let json = String(data: data, encoding: .utf8) {
+                embed.evaluateJavaScript("window.signalSegments && signalSegments(\(json))", completionHandler: nil)
+            }
         case "shuffle": player.toggleShuffle()
         case "repeat": player.cycleRepeat()
         #if SIGNAL
@@ -451,6 +480,11 @@ extension Bridge {
         if let c = (m["code"] as? NSNumber)?.intValue { e["code"] = c }
         if let p = (m["position"] as? NSNumber)?.doubleValue, p.isFinite { e["position"] = p }
         if let d = (m["duration"] as? NSNumber)?.doubleValue, d.isFinite { e["duration"] = d }
+        if state == "skipped" {
+            if let f = (m["from"] as? NSNumber)?.doubleValue, f.isFinite { e["from"] = f }
+            if let t = (m["to"] as? NSNumber)?.doubleValue, t.isFinite { e["to"] = t }
+            if let c = m["category"] as? String, c.range(of: #"^[a-z_]{1,20}$"#, options: .regularExpression) != nil { e["category"] = c }
+        }
         guard let data = try? JSONSerialization.data(withJSONObject: e), let json = String(data: data, encoding: .utf8) else { return }
         web?.evaluateJavaScript("window.orbitVideo && window.orbitVideo(\(json))", completionHandler: nil)
     }

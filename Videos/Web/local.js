@@ -40,7 +40,7 @@
     if (!window.VIDEO_ONLY) return;
     const u = String(url);
     const kind = u === 'signed' ? 'reqPages' : /youtubei\/v1\/player/.test(u) ? 'reqStreams' : /youtube\.com\/oembed/.test(u) ? 'reqTitles'
-      : /youtube\.com\/feeds\//.test(u) ? 'reqFeeds' : /youtube\.com\//.test(u) ? 'reqPages' : null;
+      : /youtube\.com\/feeds\//.test(u) ? 'reqFeeds' : /youtube\.com\//.test(u) ? 'reqPages' : /^https:\/\/sponsor\.ajay\.app\//.test(u) ? 'reqSegments' : null;
     if (kind) try { bump(kind); } catch { /* counts are best effort (the library may not be loaded yet) */ }
   }
   // Who's signed in: asked once and remembered for 5 minutes (every like, subscribe, watch page and comments load used to
@@ -90,6 +90,34 @@
     if (memo.size > 400) memo.delete(memo.keys().next().value);   // going back to a screen reuses its answers
     return p;
   };
+  // Sponsor segments (vSegments): the kinds skipped, and the lookups already made
+  const SEGMENT_KINDS = ['sponsor', 'selfpromo', 'interaction'];
+  const segCache = new Map();
+  // SponsorBlock's answer -> [{ from, to, category }] for this video: the hash lookup answers for every video sharing the
+  // prefix (only this one's are kept); skip segments of a known kind, at least a second long, in order, overlaps merged.
+  function parseSegments(body, id) {
+    const rows = Array.isArray(body) ? body : [];
+    const mine = rows.some(r => r && r.videoID) ? rows.filter(r => r && r.videoID === id).flatMap(r => r.segments || []) : rows;
+    const list = mine.filter(s => s && Array.isArray(s.segment) && SEGMENT_KINDS.includes(s.category) && (s.actionType || 'skip') === 'skip')
+      .map(s => ({ from: +s.segment[0], to: +s.segment[1], category: s.category }))
+      .filter(s => isFinite(s.from) && isFinite(s.to) && s.from >= 0 && s.to - s.from >= 1)
+      .sort((a, b) => a.from - b.from);
+    const out = [];
+    for (const s of list) {
+      const last = out[out.length - 1];
+      if (last && s.from <= last.to + 0.5) { last.to = Math.max(last.to, s.to); continue; }
+      out.push({ ...s });
+    }
+    return out.slice(0, 40);
+  }
+  async function sha256Prefix(id) {
+    try {
+      const c = window.crypto || (typeof crypto !== 'undefined' ? crypto : null);
+      if (!c || !c.subtle) return '';
+      const h = new Uint8Array(await c.subtle.digest('SHA-256', new TextEncoder().encode(id)));
+      return Array.from(h.slice(0, 2), b => b.toString(16).padStart(2, '0')).join('');
+    } catch { return ''; }
+  }
   const signedHistory = () => remember('signal:history', 2 * 60e3, () => signedPage('FEhistory').then(page => page.videos));
 
   // ---- library (shapes as main/db.js)
@@ -255,16 +283,21 @@
   // The network kind from the app (WebShell.swift: wifi | cell | other). A different kind = a different connection, so
   // a remembered refusal no longer applies.
   let netKind = '';
+  let videoNetworkEpoch = 0;
   window.orbitNet = e => {
     const kind = String((e && e.kind) || '');
     // a stream address from the last network may not play on this one: the next video asks again
-    if (netKind && kind !== netKind) for (const k of [...streams.keys()]) if (k.startsWith('v:')) streams.delete(k);
+    if (netKind && kind && kind !== netKind) {
+      videoNetworkEpoch++;
+      for (const k of streams.keys()) if (k.startsWith('v:')) streams.delete(k);
+    }
     netKind = kind;
     if (D.vRefused && D.vRefused.net && netKind && D.vRefused.net !== netKind) { D.vRefused = null; save(); }
   };
   // Playback counts, on this phone only (no titles or ids): what played where, and how often YouTube refused. You > Player.
   const COUNTS = ['signal', 'refused', 'refusedWifi', 'youtube', 'youtubeFailed', 'opened', 'started', 'startMs', 'signalFailed', 'slowStart', 'age', 'unavailable', 'network',
-    'reqStreams', 'reqPreviews', 'reqPages', 'reqTitles', 'reqFeeds'];
+    'videoOpens', 'heldOpens', 'videoLookups', 'missingFormat', 'rateLimited', 'mediaForbidden', 'nativeStartFailed', 'nativeInterrupted',
+    'reqStreams', 'reqPreviews', 'reqPages', 'reqTitles', 'reqFeeds', 'reqSegments', 'sponsorSkips'];
   const dayKey = (t = Date.now()) => new Date(t).toISOString().slice(0, 10);
   function bump(name, by = 1) {
     if (!COUNTS.includes(name)) return;
@@ -273,8 +306,10 @@
     for (const old of Object.keys(s).sort().slice(0, -14)) delete s[old];   // two weeks
     save();
   }
-  const refused = () => {
-    bump('refused'); if (netKind === 'wifi') bump('refusedWifi');
+  const refused = (epoch, requestNet) => {
+    bump('refused'); if ((requestNet || netKind) === 'wifi') bump('refusedWifi');
+    // A response from Wi-Fi can arrive after a switch to mobile data (or vice versa).
+    if (epoch !== videoNetworkEpoch || holding()) return;
     const n = refusalsHere() + 1;
     D.vRefusals = [...(Array.isArray(D.vRefusals) ? D.vRefusals : []).filter(r => r && Date.now() - r.at < REFUSAL_WINDOW), { at: Date.now(), net: netKind }].slice(-10);
     D.vRefused = { at: Date.now(), net: netKind, n }; save();
@@ -291,10 +326,21 @@
     if (e.bot) return problem(BLOCKED, 'refused');
     if (e.age) return problem('This video is age-restricted. Open it in YouTube.', 'age');
     if (e.network) return problem("Couldn't reach YouTube. Check your connection.", 'network');
+    if (e.missingFormat) return problem(e.message, 'missingFormat');
+    if (e.rateLimited) return problem(e.message, 'rateLimited');
     return problem(e.message || "This video can't play.", 'unavailable');
   };
-  const failStream = e => { const p = explainStream(e); if (p.kind === 'refused') refused(); throw p; };
-  const videoStream = id => cachedStream(`v:${id}`, () => yt.vstream(id).catch(failStream));
+  async function resolveVideo(id) {
+    const epoch = videoNetworkEpoch, requestNet = netKind;
+    bump('videoLookups');
+    try { return await yt.vstream(id); } catch (e) {
+      const p = explainStream(e);
+      if (p.kind === 'refused') refused(epoch, requestNet);
+      else if (p.kind === 'rateLimited' || p.kind === 'missingFormat') bump(p.kind);
+      throw p;
+    }
+  }
+  const videoStream = id => cachedStream(`v:${id}`, () => resolveVideo(id));
   // Previews and warm-ups ("quiet" fetches) are capped at 10 per 10 minutes (20 until 2.17): YouTube's bot check watches how many stream
   // requests one connection makes, and a few real plays are all a viewer needs. Pressing play is never capped. None at all
   // while videos open in YouTube's player.
@@ -305,7 +351,7 @@
     const now = Date.now(), spent = (Array.isArray(D.vQuiet) ? D.vQuiet : []).filter(t => now - t < 10 * 60e3);
     if (spent.length >= QUIET_MAX) { D.vQuiet = spent; return Promise.reject(problem('quiet budget spent', 'quiet')); }
     D.vQuiet = [...spent, now]; bump('reqPreviews'); save();
-    return yt.vstream(id).catch(failStream);
+    return resolveVideo(id);
   });
 
   // ---- videos (the Video tab): subscriptions, watch history with resume points, and a feed made from them on the phone
@@ -704,6 +750,32 @@
     vPostComments: (detail, token) => remember(`vpostc:${detail}:${token || ''}`, 60e3, () => yt.vpostComments(String(detail || ''), token || null)),
     // Home's muted preview of the card you stop on: just the stream (not added to your history, unlike vPlay)
     async vPreview(id) { const s = await quietStream(String(id)); return s.live ? null : { url: s.url, duration: s.duration || null }; },
+    // Sponsor segments (Signal 2.20): the parts of a video its viewers marked as a sponsor read, self-promotion or a
+    // like/subscribe reminder, from SponsorBlock's public database (sponsor.ajay.app, not YouTube). One request per video
+    // you open (never for previews or Shorts), remembered for 12 hours; asked by the first 4 characters of the video id's
+    // SHA-256 (SponsorBlock's private lookup: the server never learns which video). Off in You › Player = no request.
+    async vSegments(id) {
+      id = String(id || '');
+      if (!/^[A-Za-z0-9_-]{11}$/.test(id) || D.vSponsors === false) return [];
+      const hit = segCache.get(id);
+      if (hit && Date.now() - hit.at < 12 * 3600e3) return hit.list;
+      const cats = encodeURIComponent(JSON.stringify(SEGMENT_KINDS));
+      const prefix = await sha256Prefix(id);
+      const url = prefix ? `https://sponsor.ajay.app/api/skipSegments/${prefix}?categories=${cats}&actionType=skip`
+        : `https://sponsor.ajay.app/api/skipSegments?videoID=${id}&categories=${cats}&actionType=skip`;
+      let list = [];
+      try {
+        const r = await net(url, { timeout: 8 });
+        if (r.ok) list = parseSegments(await r.json(), id);
+        else if (r.status !== 404) throw new Error(String(r.status));   // 404: nobody marked anything in it
+      } catch { return []; }   // a failed lookup isn't remembered: the next open asks again
+      segCache.set(id, { at: Date.now(), list });
+      if (segCache.size > 200) segCache.delete(segCache.keys().next().value);
+      return list;
+    },
+    setVSponsors(on) { D.vSponsors = !!on; save(); return D.vSponsors; },
+    vSponsorsOn: () => D.vSponsors !== false,
+    vSkipped() { bump('sponsorSkips'); },
     // Blue dots on Subscriptions: channels with a video you haven't seen (per channel: the video ids seen; see yt.js newUploads).
     async vSubDots(videos) {
       const watched = new Set((D.watched || []).map(w => w.v.id));
@@ -776,6 +848,7 @@
     // Starting a video: its stream address and where to start; it goes to the top of your history.
     async vPlay(v, how = {}) {
       v = vslim(v);
+      if (!how.continued) bump('videoOpens');
       if (T) {
         // the video before it, left within 10 s of real playing (it did play: a failed load or a stall has no progress)
         const before = [...playing.values()].pop();
@@ -787,8 +860,10 @@
       }
       // YouTube's player (chosen, or held after a refusal): no stream request at all. A fresh refusal also lands here.
       let s = null, why = playerMode() === 'youtube' || wifiEmbed() ? 'chosen' : holding() ? 'held' : '';
+      if (why === 'held' && !how.continued) bump('heldOpens');
       if (!why) try { s = await videoStream(v.id); } catch (e) {
         if (e.kind === 'refused') why = 'refused';
+        else if (e.kind === 'missingFormat' || e.kind === 'rateLimited') why = e.kind;
         else { bump(e.kind); throw e; }   // an age gate, unavailable or a failed connection: the page says what to do
       }
       const old = watchedOf(v.id);

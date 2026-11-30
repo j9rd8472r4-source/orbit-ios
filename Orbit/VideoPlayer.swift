@@ -76,6 +76,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     private var speed: Float = 1
     private var artwork: MPMediaItemArtwork?
     private var endObserver: NSObjectProtocol?
+    private var failureObserver: NSObjectProtocol?
+    private var failureReported = false
     private var statusObserver: NSKeyValueObservation?
     private var rateObserver: NSKeyValueObservation?
     private var lastReport = Date.distantPast
@@ -97,6 +99,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             // player was already "playing" never sent it (the page then restarted it after 12 s)
             if !self.startedReported, self.active, self.position > 0.3, self.av.timeControlStatus == .playing { self.startedReported = true; self.report("started") }
             if Date().timeIntervalSince(self.lastReport) >= 5 { self.report("progress") }
+            self.skipSegment()
         }
         rateObserver = av.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
             DispatchQueue.main.async {
@@ -166,6 +169,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     func play(_ info: Info, url: URL, start: Double, live: Bool) {
         if active, self.info?.id != info.id { report("progress") }   // the one being replaced keeps its resume point
         startedReported = false
+        failureReported = false
+        skipped = []   // a new start: its sponsor segments are skipped again
         music.pause()
         active = true
         seekSequence += 1
@@ -193,6 +198,11 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             self.view.showControls(true)
             self.report("ended")
         }
+        if let old = failureObserver { NotificationCenter.default.removeObserver(old) }
+        failureObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self, weak item] _ in
+            guard let item else { return }
+            self?.failed(item)
+        }
         statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             DispatchQueue.main.async {
                 guard let self, self.av.currentItem === item else { return }
@@ -202,8 +212,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
                     self.av.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600)) { [weak self] _ in
                         DispatchQueue.main.async { if let self, self.av.currentItem === item, self.startWhenReady { self.startWhenReady = false; self.av.rate = self.speed } }
                     }
-                } else if item.status == .failed {
-                    if self.usedHDFirst, let url = self.currentURL, let info = self.info {
+                } else if item.status == .failed, !self.failureReported {
+                    if self.usedHDFirst, !self.startedReported, !self.mediaForbidden(item), let url = self.currentURL, let info = self.info {
                         // the reordered stream list failed: once more from YouTube's own address, at the same spot
                         let at = self.position
                         self.airPlayOverride = true
@@ -211,7 +221,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
                         self.airPlayOverride = false
                         return
                     }
-                    self.failed(item.error?.localizedDescription ?? "This video couldn't play.")
+                    self.failed(item)
                 }
             }
         }
@@ -248,6 +258,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     // Where the page wants the video: at the top of the watch page, as the mini bar, or out of sight.
     func setLayout(_ mode: Mode, rect: CGRect) {
         pageKnowsLayout = true
+        if mode == .mini, self.mode == .watch { startMiniBottomRight() }
         self.mode = mode
         if mode != .watch { padFull = false; if fullController != nil { finishFull() } }
         if rect.width > 10, rect.height > 10 { self.rect = rect }
@@ -263,6 +274,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         seeking = false; scrubbing = false; chaseTarget = nil
         view.setBuffering(false)
         pip?.stopPictureInPicture()
+        if let observer = failureObserver { NotificationCenter.default.removeObserver(observer); failureObserver = nil }
         av.pause()
         av.replaceCurrentItem(with: nil)
         info = nil
@@ -295,7 +307,10 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         // In picture in picture the box on the watch page stays, with a PiP mark (and the small window flies back into it).
         let pipBox = pipOn && mode == .watch && pageKnowsLayout
         view.setPip(pipBox)
-        guard active, mode != .hidden || !pageKnowsLayout, !pipOn || pipBox else { placeBehind(web, false); view.isHidden = true; return }
+        // Signal 2.20: leaving the app from the mini player (Home tab etc.), its video stays where it is while iOS takes it
+        // into picture in picture; hiding it right then could end the PiP before it began.
+        let pipAway = pipOn && mode == .mini && UIApplication.shared.applicationState != .active
+        guard active, mode != .hidden || !pageKnowsLayout, !pipOn || pipBox || pipAway else { placeBehind(web, false); view.isHidden = true; return }
         if mode == .short, pageKnowsLayout {
             placeBehind(web, true)
             view.isHidden = false
@@ -407,6 +422,16 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         return nil
         #endif
     }
+    // Signal 2.20: going down from the watch page, the mini player always starts at the bottom right (at the width you
+    // last gave it). Moving it afterwards still works; the next pull-down starts bottom right again.
+    private func startMiniBottomRight() {
+        #if SIGNAL
+        lastMini = .zero
+        guard let p = miniPlace, !(p.right && p.bottom) else { return }
+        miniPlace = (true, true, p.width)
+        UserDefaults.standard.set([1.0, 1.0, Double(p.width)], forKey: "videoMiniPlace")
+        #endif
+    }
     private func miniMoved(_ r: CGRect) {
         guard let web else { return }
         let b = web.bounds
@@ -477,6 +502,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
                 // Commit at once: from wherever it is now (mid-drag included) it springs straight into the mini player;
                 // the page follows. Nothing can pull it back up to the top first.
                 mode = .mini
+                startMiniBottomRight()
                 rect = miniRect()
                 layout(animated: true)
                 report("minimise")
@@ -505,6 +531,24 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     }
 
     // Chapters (from the page's watch data), kept by video so they may arrive before or after the video itself.
+    // Sponsor segments (Signal 2.20, from SponsorBlock via the page): each is skipped once as the video reaches it, from
+    // the player's own clock, so it also works in picture in picture with the page asleep. The page offers Undo.
+    struct Segment { let from: Double; let to: Double; let category: String }
+    private var segmentsFor: (id: String, list: [Segment]) = ("", [])
+    private var skipped = Set<Int>()
+    func setSegments(_ id: String, _ list: [Segment]) {
+        if segmentsFor.id != id { skipped = [] }
+        segmentsFor = (id, list.sorted { $0.from < $1.from })
+    }
+    private func skipSegment() {
+        guard let info, segmentsFor.id == info.id, !scrubbing, !seeking, av.timeControlStatus == .playing else { return }
+        let t = position, list = segmentsFor.list
+        guard let i = list.indices.first(where: { !skipped.contains($0) && t >= list[$0].from && t < list[$0].to - 0.5 }) else { return }
+        let s = list[i]
+        skipped.insert(i)
+        seek(to: CMTime(seconds: min(s.to, max(0, duration - 0.5)), preferredTimescale: 600), exact: true, resume: true)
+        report("skipped", extra: ["from": s.from, "to": s.to, "category": s.category])
+    }
     private var chaptersFor: (id: String, list: [(String, Double)]) = ("", [])
     func setChapters(_ id: String, _ list: [(String, Double)]) {
         chaptersFor = (id, list)
@@ -776,8 +820,17 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     }
 
     // The page shows the problem with what to do about it (Web/video.js showProblem): Try again, or Open on YouTube.
-    private func failed(_ message: String) {
-        report("error", message: message)
+    private func mediaForbidden(_ item: AVPlayerItem) -> Bool {
+        item.errorLog()?.events.last?.errorStatusCode == 403
+    }
+
+    private func failed(_ item: AVPlayerItem) {
+        guard active, av.currentItem === item, !failureReported else { return }
+        failureReported = true
+        let denied = mediaForbidden(item)
+        let message = denied ? "YouTube declined this video stream." : "This video couldn't play."
+        // The AVPlayer log can contain signed URLs and response headers. Only report a boolean.
+        report("error", message: message, extra: ["mediaForbidden": denied, "afterStart": startedReported])
     }
 
     private func updateNowPlaying() {
