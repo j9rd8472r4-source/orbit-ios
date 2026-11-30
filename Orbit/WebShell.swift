@@ -301,6 +301,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             web.addSubview(view)
             embed = view
         case "videoClose": video.close(); closeEmbed()
+        case "videoAutoplay": video.autoplay = body["on"] as? Bool ?? true   // the page's More › Autoplay (2.21)
         case "videoChapters":
             guard let id = body["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { break }
             let list = (body["chapters"] as? [[String: Any]] ?? []).prefix(100).compactMap { c -> (String, Double)? in

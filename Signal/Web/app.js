@@ -75,6 +75,12 @@ const I = {
   share: '<path d="M14 4l6 5-6 5V10C8 10 5 13 4 19c0-9 4-13 10-13z"/>',
   thumbup: '<path d="M7 10v11H3V10h4zm1 11h9a2 2 0 0 0 2-1.7l1.2-8A2 2 0 0 0 18.2 9H14l1-5a2 2 0 0 0-2-2L8 10z"/>',
   thumbdown: '<path d="M7 14V3H3v11h4zm1-11h9a2 2 0 0 1 2 1.7l1.2 8a2 2 0 0 1-2 2.3H14l1 5a2 2 0 0 1-2 2L8 14z"/>',
+  // Signal 2.21: the watch page's outline icons (like, dislike, share), drawn for the icon row
+  likeO: '<path d="M7.5 10.5V20H4.8A1.8 1.8 0 0 1 3 18.2v-5.9a1.8 1.8 0 0 1 1.8-1.8zm0 0 3.9-7.2a2.3 2.3 0 0 1 2.9 2.6l-.6 3.6h5a2 2 0 0 1 2 2.3l-1.1 6.4A2.8 2.8 0 0 1 16.8 20H7.5"/>',
+  dislikeO: '<g transform="matrix(1 0 0 -1 0 24)"><path d="M7.5 10.5V20H4.8A1.8 1.8 0 0 1 3 18.2v-5.9a1.8 1.8 0 0 1 1.8-1.8zm0 0 3.9-7.2a2.3 2.3 0 0 1 2.9 2.6l-.6 3.6h5a2 2 0 0 1 2 2.3l-1.1 6.4A2.8 2.8 0 0 1 16.8 20H7.5"/></g>',
+  shareO: '<path d="M13.5 4.5 21 11.6l-7.5 7.1v-4c-5 0-8.2 1.4-10.5 5 .7-5.6 3.6-10.3 10.5-11.2z"/>',
+  bookmarkO: '<path d="M6.5 3.5h11v17L12 16.6l-5.5 3.9z"/>',
+  star: '<path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" fill="currentColor" stroke="none"/>',
   wifi: '<path d="M3 9a13 13 0 0 1 18 0M6 12.5a8.5 8.5 0 0 1 12 0M9 16a4 4 0 0 1 6 0"/><circle cx="12" cy="19" r="1" fill="currentColor"/>',
 };
 const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
@@ -258,7 +264,15 @@ document.addEventListener('error', e => {
 }, true);
 const errBox = msg => `<div class="err">${icon('wifi')}<p>${esc(msg)}</p><button class="btn" data-retry>Try again</button></div>`;
 // Loading placeholders: shimmering shapes in the layout's own proportions (instead of a spinner).
-const skeleton = (kind = 'rows') => kind === 'comments'
+// Signal 2.21: placeholders shaped like what they stand in for. Video screens get video cards (a 16:9 picture, the
+// channel's picture and two lines), channel lists get video rows, the watch page its channel row, actions and comments
+// card first; the square shelf and list rows were music's (Orbit) and stood in for videos wrongly.
+const SK_VCARD = '<div class="sk-vcard"><i class="sk"></i><div><span class="sk av"></span><div><b class="sk"></b><b class="sk short"></b></div></div></div>';
+const SK_VROW = '<div class="sk-vrow"><i class="sk"></i><div><b class="sk"></b><b class="sk mid"></b><b class="sk short"></b></div></div>';
+const skeleton = (kind = window.VIDEO_ONLY ? 'vcards' : 'rows') => kind === 'vcards' ? `<div class="sk-video">${SK_VCARD.repeat(3)}</div>`
+  : kind === 'vrows' ? `<div class="sk-video">${SK_VROW.repeat(7)}</div>`
+  : kind === 'watch' ? `<div class="sk-video sk-watch"><div class="sk-wrow"><span class="sk av"></span><b class="sk pill"></b><span class="sk-wicons">${'<span class="sk dot"></span>'.repeat(5)}</span></div><div class="sk sk-wcomments"></div>${SK_VCARD.repeat(2)}</div>`
+  : kind === 'comments'
   // a comment section loading (Signal 2.20): an avatar, a name and two lines of text per comment, never wider than the panel
   ? '<div class="sk-comment"><i class="sk"></i><div><b class="sk name"></b><b class="sk"></b><b class="sk short"></b></div></div>'.repeat(7)
   : kind === 'hero'

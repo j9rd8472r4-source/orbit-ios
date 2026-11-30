@@ -1340,3 +1340,60 @@ img.pl-art { object-fit: cover; }
 [data-vaction="save"].on { color: var(--accent); }
 [data-vaction="save"].on svg { fill: currentColor; }
 .video-only .wactions [data-vaction="save"].on { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+
+/* Signal 2.21: a members-only video says so on its thumbnail, before you tap it */
+.vmembers { position: absolute; left: 8px; top: 8px; z-index: 1; display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px 3px 6px; border-radius: 7px; background: rgba(0, 0, 0, .78); color: #fff; font: 600 11.5px var(--sys, system-ui); letter-spacing: .01em; }
+.vmembers svg { width: 12px; height: 12px; color: #2ba640; }
+.previewing .vthumb > .vmembers { opacity: 0; }
+
+/* Signal 2.21: a way down from a watch page Signal's player isn't on (YouTube's player, a blocked, members-only or failed
+   video): a chevron at the top left of the picture, like the player's own. Over YouTube's player nothing may sit on the
+   video, so there it gets a bar of its own above the video, and the video moves down by that bar. */
+.wdown { position: fixed; top: calc(var(--sat) + 6px); left: 6px; z-index: 4; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: #fff; background: rgba(0, 0, 0, .35); }
+.wdown svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.2; }
+.vnative-on .wdown, .vpeek .wdown { display: none; }
+.vembed-on .wtopbar { height: calc(var(--sat) + 48px); }
+.vembed-on .wdown { top: calc(var(--sat) + 2px); background: none; }
+.vembed-on #vwatch-slot, .vembed-on .wposter { top: calc(var(--sat) + 48px); }
+.vembed-on .screen.watch-screen .body { padding-top: calc(var(--sat) + 48px + var(--wcol) * 0.5625) !important; }
+.vembed-on.watching #vpanel { top: calc(var(--sat) + 48px + var(--wcol) * 0.5625); }
+
+/* Signal 2.21: placeholders in the shapes of what they stand in for (app.js skeleton) */
+.sk-video { overflow: hidden; max-width: 100%; }
+.sk-vcard { margin: 0 0 18px; }
+.sk-vcard > i { width: 100%; aspect-ratio: 16 / 9; border-radius: var(--r-m, 14px); }
+.sk-vcard > div { display: grid; grid-template-columns: 36px 1fr; gap: 12px; padding: 12px 14px 0; }
+.sk-vcard .av, .sk-wrow .av { width: 36px; height: 36px; border-radius: 50%; }
+.sk-vcard > div > div { display: grid; gap: 8px; align-content: start; padding-top: 2px; }
+.sk-video b { height: 13px; width: 88%; border-radius: 6px; }
+.sk-video b.mid { width: 64%; height: 11px; } .sk-video b.short { width: 46%; height: 11px; }
+.sk-vrow { display: grid; grid-template-columns: 168px 1fr; gap: 12px; padding: 6px 16px; }
+.sk-vrow > i { width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; }
+.sk-vrow > div { display: grid; gap: 8px; align-content: start; padding-top: 3px; min-width: 0; }
+.sk-watch .sk-vcard { margin: 0 14px 16px; }
+.sk-wrow { display: flex; align-items: center; gap: 10px; padding: 2px 14px 14px; }
+.sk-wrow .pill { width: 96px; height: 36px; border-radius: 18px; }
+.sk-wicons { display: flex; gap: 12px; margin-left: auto; }
+.sk-wicons .dot { width: 26px; height: 26px; border-radius: 50%; }
+.sk-wcomments { height: 92px; margin: 0 14px 16px; border-radius: var(--r-m, 14px); }
+
+/* Signal 2.21: the watch page in the layout of the user's reference: channel picture and Subscribe on the left, the
+   actions as plain icons on the right; the comments card with a "Comment…" field */
+.wrow { display: flex; align-items: center; gap: 10px; padding: 2px 14px 12px; }
+.wrow-ch { flex: none; }
+.wrow-ch .vav { width: 38px; height: 38px; }
+.video-only .wrow .wsub { padding: 9px 18px; border-radius: 20px; font: 700 15px var(--sys); }
+.wicons { display: flex; align-items: center; justify-content: space-between; flex: 1; min-width: 0; max-width: 236px; margin-left: auto; }
+.wicons button { display: grid; place-items: center; width: 40px; height: 40px; color: var(--text); }
+.wicons svg { width: 25px; height: 25px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
+.wicons [data-vaction="more"] svg { stroke: none; fill: currentColor; }
+.wicons button.on { color: var(--accent); }
+.wicons button.on svg { fill: currentColor; }
+.video-only .wcomments-card { padding: 14px 16px 16px; }
+.wcomments-card > span:first-child b { font-size: 17px; }
+.wcomments-card > span:first-child small { font-size: 15px; }
+.wcomment-field { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.wcomment-field .wme { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 50%; background: #8e44ad; color: #fff; font: 600 15px var(--sys); }
+.wcomment-field > span:last-child { flex: 1; padding: 9px 16px; border-radius: 20px; background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--sub); font-size: 15px; }
+@media (max-width: 360px) { .wicons button { width: 34px; } .wicons svg { width: 22px; height: 22px; } }
+.video-only .wmeta { white-space: pre-wrap; }

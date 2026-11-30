@@ -78,7 +78,8 @@ if (window.VIDEO_ONLY) {
 // Counts as YouTube writes them: 9.7K, 1.2M.
 const compact = n => (n == null ? '' : new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(n));
 const vtime = s => (s == null ? '' : s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}` : clock(s));
-const badge = v => (v.live ? '<span class="vbadge live">LIVE</span>' : v.duration ? `<span class="vbadge">${vtime(v.duration)}</span>` : '');
+const badge = v => (v.members ? `<span class="vmembers">${icon('star')}Members only</span>` : '')
+  + (v.live ? '<span class="vbadge live">LIVE</span>' : v.duration ? `<span class="vbadge">${vtime(v.duration)}</span>` : '');
 const bar = v => (v.pos && v.dur ? `<i class="vbar" style="--p:${Math.min(100, Math.round(v.pos / v.dur * 100))}%"></i>` : '');
 // The channel's initial under its picture: if the picture can't load (app.js removes it), the initial is still there.
 const avatarImg = (u, name) => `<span class="vav">${esc((typeof name === 'string' ? name : '?').trim().charAt(0).toUpperCase())}${safeImg(u) ? `<img src="${esc(safeImg(u))}" alt="" loading="lazy">` : ''}</span>`;
@@ -525,7 +526,8 @@ window.orbitVideo = e => {
   if (e.event === 'ended' && vAutoOn && VS?.v.id === e.id) playNextVideo(true);
   if (e.event === 'next' && VS?.v.id === e.id) { if (VS.short) { const n = VS.short.nextElementSibling; if (n) n.scrollIntoView({ behavior: 'smooth' }); } else playNextVideo(); }
   if (e.event === 'previous' && VS && VS.back.length) playVideo(VS.back[VS.back.length - 1], { replace: true, fromBack: true });
-  if (e.event === 'minimise') { closePanel(); leaveWatch(); }
+  // a video that failed in Signal's player: going down closes it (a mini player with nothing in it helps no one)
+  if (e.event === 'minimise') { closePanel(); if (VS && VS.failed && !VS.short) closeWatch(); else leaveWatch(); }
   // picture in picture (you left the app): the watch page stays, its video box shows a PiP mark; coming back, the app
   // ends PiP and the video snaps straight back into that box
   if (e.event === 'pip') { document.documentElement.classList.toggle('pip-on', !!e.on); if (e.on) closePanel(); }
@@ -615,6 +617,33 @@ async function sendMoreVideos() {
 
 // Leaving the watch page (minimise, picture in picture): it slides down and fades while the video drops into its corner,
 // instead of vanishing.
+// 2.21: the page's own way down from a watch page Signal's player isn't on (YouTube's player, a blocked or members-only
+// video, one that failed): the chevron (and a pull down on the picture) leaves the watch page. YouTube's player can't
+// go small (it stops when it leaves its page, and it isn't allowed smaller than 200 px), so it stops here.
+function closeWatch() {
+  const top = stacks[tab][stacks[tab].length - 1];
+  if (!top || !$('.watch', top.el)) return;
+  const nativeOn = document.documentElement.classList.contains('vnative-on') && VS && !VS.embed && !VS.failed;
+  if (nativeOn) return leaveWatch();   // Signal's player is playing: it minimises as usual
+  if (VS && !VS.short) { VS = null; send('videoClose'); document.documentElement.classList.remove('vnative-on', 'vembed-on', 'pip-on'); }
+  closePanel();
+  leaveWatch();
+}
+document.addEventListener('click', e => {
+  if (!e.target.closest || !e.target.closest('[data-wdown]')) return;
+  e.stopPropagation(); e.preventDefault(); closeWatch();
+}, true);
+{
+  // pull the picture (or the bar above YouTube's player) down: the same as the chevron
+  let from = null;
+  document.addEventListener('touchstart', e => { const t = e.target.closest && e.target.closest('.wposter, .wdown'); from = t ? { y: e.touches[0].clientY, x: e.touches[0].clientX } : null; }, { passive: true });
+  document.addEventListener('touchend', e => {
+    if (!from) return;
+    const t = e.changedTouches[0], dy = t.clientY - from.y, dx = Math.abs(t.clientX - from.x);
+    from = null;
+    if (dy > 70 && dx < dy * 0.6) closeWatch();
+  }, { passive: true });
+}
 function leaveWatch() {
   const top = stacks[tab][stacks[tab].length - 1];
   if (!top || !$('.watch', top.el) || top.el.classList.contains('leaving')) return;
@@ -680,6 +709,8 @@ function videoLayout() {
   if (!VS) html.classList.remove('vnative-on');
   const onWatch = !!(VS && top && $(`.watch[data-vid="${VS.v.id}"]`, top.el));
   html.classList.toggle('watching', !!(top && $('.watch', top.el)));
+  // 2.21: YouTube's player on the watch page: a bar above it carries the way down (nothing may cover YouTube's player)
+  html.classList.toggle('vembed-on', !!(VS && VS.embed && onWatch));
   html.classList.toggle('vmini-on', !!VS && !onWatch);
   try { if (html.classList.contains('vmini-on')) stopPreview(); else if (!VS) schedulePreview(); } catch {}   // previews only with no mini player
   if (VS) $('span', ms).textContent = VS.v.title;
@@ -1445,11 +1476,11 @@ function WatchScreen(v) {
     const isCurrent = () => body.isConnected && VS === playback;
     screen.classList.add('watch-screen');
     setGlow(screen, v.id);
-    const poster = `<div class="wtopbar"></div><button class="wposter" data-vreplay aria-label="Play">${img(v.art)}<span class="vplay">${icon('play')}</span><span class="wpip">${icon('pip')}<small>Playing in picture in picture</small></span></button>`;
+    const poster = `<div class="wtopbar"></div><button class="wposter" data-vreplay aria-label="Play">${img(v.art)}<span class="vplay">${icon('play')}</span><span class="wpip">${icon('pip')}<small>Playing in picture in picture</small></span></button><button class="wdown" data-wdown aria-label="Close the video">${icon('down')}</button>`;
     const head = (t, meta) => `<button class="whead" data-wdesc><h1 class="wtitle" data-vt="${esc(v.id)}">${esc(ORIG.get(v.id) || t)}</h1><span class="wmeta">${esc(meta)} <b>...more</b></span></button>`;
     // What the tapped card already knows shows at once; the rest fills in.
     const fill = async () => {
-      body.innerHTML = `<div class="watch" data-vid="${esc(v.id)}">${poster}${head(v.title, [v.views, v.ago].filter(Boolean).join('  '))}${skeleton()}</div>`;
+      body.innerHTML = `<div class="watch" data-vid="${esc(v.id)}">${poster}${head(v.title, [v.views, v.ago].filter(Boolean).join('  '))}${skeleton(window.VIDEO_ONLY ? 'watch' : undefined)}</div>`;
       let w;
       try { w = await call('vWatch', v.id); } catch (e) { if (isCurrent()) { body.innerHTML = `<div class="watch" data-vid="${esc(v.id)}">${poster}${head(v.title, '')}${errBox(e.message)}</div>`; $('[data-retry]', body).onclick = fill; } return; }
       if (!isCurrent()) return;
@@ -1466,6 +1497,24 @@ function WatchScreen(v) {
       if (!isCurrent()) return;
       const me = { ...v, ...w, art: v.art }, watchRef = `${reg([me])}:0`;
       const pill = (act, glyph, label) => `<button data-vaction="${act}" data-vref="${watchRef}">${icon(glyph)}<span>${label}</span></button>`;
+      if (window.VIDEO_ONLY) {
+        // Signal 2.21, the layout from the user's screenshots: the title; the channel's handle, likes, views and age on one
+        // line; the channel's picture and Subscribe on the left of one row with the actions as icons on the right; the
+        // comments card with a "Comment…" field.
+        const likesOn = w.likeStatus === 'LIKE', dislikesOn = w.likeStatus === 'DISLIKE';
+        const ib = (act, glyph, label, on = false) => `<button class="${on ? 'on' : ''}" data-vaction="${act}" data-vref="${watchRef}" aria-label="${label}">${icon(glyph)}</button>`;
+        const metaLine = [w.handle || w.channel, w.likes && /\d/.test(w.likes) ? `${w.likes} likes` : '', (w.shortViews || w.views || '').replace(/(\d)\s*K\b/, '$1k'), w.ago || w.date].filter(Boolean).join('  ');
+        body.innerHTML = `<div class="watch" data-vid="${esc(v.id)}">${poster}
+        ${head(w.title || v.title, metaLine)}
+        <div class="wrow">${w.channelId ? `<button class="wrow-ch" data-go="vchannel" data-arg="${esc(w.channelId)}" aria-label="${esc(w.channel)}">${avatarImg(w.channelArt, w.channel)}</button>
+          <button class="wsub ${subbed ? 'on' : ''}" data-vsub>${subbed ? 'Subscribed' : 'Subscribe'}</button>` : ''}
+          <span class="wicons">${ib('like', 'likeO', 'Like', likesOn)}${ib('dislike', 'dislikeO', 'Dislike', dislikesOn)}${ib('share', 'shareO', 'Share')}${ib('save', 'bookmarkO', 'Save')}${ib('more', 'more', 'More')}</span></div>
+        <button class="wcomments wcomments-card" data-vaction="comments" data-vref="${watchRef}"><span><b>Comments</b><small>${esc((w.commentsCount || '').replace(/\s*Comments?$/i, ''))}</small></span>
+          <span class="wcomment-field"><span class="vav wme">?</span><span>Comment…</span></span></button>
+        <div class="wnext">${vlist(w.related) || '<p class="hint">Nothing suggested.</p>'}</div></div>`;
+        call('vAccount').then(a => { const me = $('.wme', body); if (me && a && a.name) me.textContent = a.name.trim().charAt(0).toUpperCase(); else if (me) me.textContent = ''; }).catch(() => {});
+        markSaved(body);
+      } else
       body.innerHTML = `<div class="watch" data-vid="${esc(v.id)}">${poster}
         ${head(w.title || v.title, [w.shortViews || w.views, w.ago || w.date].filter(Boolean).join('  '))}
         ${w.channelId ? `<div class="wchannel"><button class="wchannel-main" data-go="vchannel" data-arg="${esc(w.channelId)}">${avatarImg(w.channelArt, w.channel)}<b>${esc(w.channel)}</b><small>${esc((w.subs || '').replace(/\s*subscribers?$/i, ''))}</small></button>
@@ -1553,7 +1602,7 @@ function VChannelScreen(id) {
     let sortCtx = null;
     const listTab = async (latest, sorts, order = 'Latest', what = 'videos') => {
       sortCtx = { latest, sorts, what };
-      out.innerHTML = `<div class="ch-sorts">${['Latest', 'Popular', 'Oldest'].filter(s => s === 'Latest' || sorts[s]).map(s => `<button class="${s === order ? 'on' : ''}" data-chsort="${s}">${s}</button>`).join('')}</div><div class="ch-list">${skeleton()}</div>`;
+      out.innerHTML = `<div class="ch-sorts">${['Latest', 'Popular', 'Oldest'].filter(s => s === 'Latest' || sorts[s]).map(s => `<button class="${s === order ? 'on' : ''}" data-chsort="${s}">${s}</button>`).join('')}</div><div class="ch-list">${skeleton(window.VIDEO_ONLY ? 'vrows' : undefined)}</div>`;
       try {
         const list = order === 'Latest' ? latest : await call('vChannelSorted', id, sorts[order]);
         vrowOwn = true; $('.ch-list', out).innerHTML = vlist(list, vrow) || `<p class="hint">No ${what}.</p>`; vrowOwn = false;
@@ -1567,7 +1616,20 @@ function VChannelScreen(id) {
         if (!vNoShorts) r.shortShelves.forEach(s => parts.splice(Math.min(1, parts.length), 0, shortsRail(s.shorts, 'ch-rail')));
         out.innerHTML = parts.join('') || '<p class="hint">Nothing on this channel’s Home yet.</p>';
       },
-      Videos: () => listTab(c.videos, c.sorts || {}),
+      // 2.21: no Popular / Oldest chips came with the channel (an answer without them): the Videos tab is asked once
+      // more on its own before showing Latest alone
+      Videos: async () => {
+        let sorts = c.sorts || {};
+        if (!sorts.Popular && !sorts.Oldest && !c.sortsAsked && (c.videos || []).length >= 2) {
+          c.sortsAsked = true;
+          out.innerHTML = `<div class="ch-list">${skeleton(window.VIDEO_ONLY ? 'vrows' : undefined)}</div>`;
+          const r = await call('vChannelTab', id, paramsOf('Videos') || 'EgZ2aWRlb3PyBgQKAjoA').catch(() => null);
+          if (r && r.sorts && (r.sorts.Popular || r.sorts.Oldest)) c.sorts = sorts = r.sorts;
+          if (r && r.videos && r.videos.length > (c.videos || []).length) c.videos = r.videos;
+          if (!$('[data-chtab="Videos"].on', body)) return;   // another tab was opened meanwhile
+        }
+        return listTab(c.videos, sorts);
+      },
       Shorts: async () => {
         const r = await call('vChannelTab', id, paramsOf('Shorts'));
         out.innerHTML = r.shorts.length ? `<div class="ch-shorts">${vlist(r.shorts, (v, ref) => `<button class="vshort-tile" data-vshort="${ref}" data-vid="${esc(v.id)}">${img(v.art)}<span>${vtitle(v)}</span>${v.views ? `<em>${esc(v.views)}</em>` : ''}</button>`)}</div>` : '<p class="hint">No Shorts.</p>';
@@ -1685,6 +1747,8 @@ function videoMenu(ref) {
     ['Not interested', 'nope'], ...(v.channelId ? [["Don't recommend channel", 'nochannel']] : []),
     ...(v.pos != null || v.at ? [['Remove from history', 'forget', 'danger']] : []),
     ['Open in YouTube', 'yt'], ['Report', 'report']];
+  // 2.21: the watch page's More also holds Autoplay (its pill gave way to the icon row; Signal's player has its own switch)
+  if (window.VIDEO_ONLY && VS && VS.v.id === v.id && !VS.short) items.unshift([`Autoplay: ${vAutoOn ? 'on' : 'off'}`, 'autoplay']);
   buzz('medium');
   sheet(`<div class="sheet-title">${vtitle(v)}${v.channel ? `<small>${esc(v.channel)}</small>` : ''}</div>`, items, async act => {
     const card = document.querySelector(`[data-video="${ref}"], [data-vshort="${ref}"]`);
@@ -1694,6 +1758,7 @@ function videoMenu(ref) {
     if (act === 'last') { VS.queue.push(v); toast('Added to the end of the queue'); }
     if (act === 'save') { const on = await call('vToggleSaved', v); showSaved(v.id, on); toast(on ? 'Saved on this phone' : 'Removed from saved videos'); }
     if (act === 'share') send('share', { videoId: v.id });
+    if (act === 'autoplay') { window.orbitVideo({ event: 'autoplay', on: !vAutoOn }); if (NATIVE) send('videoAutoplay', { on: vAutoOn }); toast(vAutoOn ? 'Autoplay is on' : 'Autoplay is off'); }
     if (act === 'channel') go('vchannel', v.channelId);
     if (act === 'nope' || act === 'nochannel') {
       const ch = act === 'nochannel' ? v.channelId : null;

@@ -511,6 +511,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         case .expand: report("expand")
         case .close: close()
         case .settings: settings()
+        case .captions: captionMenu()   // 2.21: the CC button on the player
         case .autoplay:
             autoplay.toggle()
             report("autoplay", extra: ["on": autoplay])
@@ -870,8 +871,10 @@ final class PlayerSurface: UIView {
 // A button with Signal's cut corner (bottom right), on a dark see-through backing: the pills on the video.
 final class CutButton: UIButton {
     var cut: CGFloat = 8
+    var round = false   // Signal 2.21: a capsule (the player's pills and the Autoplay switch) instead of the cut corner
     override func layoutSubviews() {
         super.layoutSubviews()
+        if round { layer.mask = nil; layer.cornerRadius = bounds.height / 2; return }
         let b = bounds, c = min(cut, b.height / 2), p = UIBezierPath()
         p.move(to: .zero); p.addLine(to: CGPoint(x: b.maxX, y: 0)); p.addLine(to: CGPoint(x: b.maxX, y: b.maxY - c))
         p.addLine(to: CGPoint(x: b.maxX - c, y: b.maxY)); p.addLine(to: CGPoint(x: 0, y: b.maxY)); p.close()
@@ -948,7 +951,7 @@ private final class CounterOrbitView: UIView {
 
 final class VideoView: UIView, UIGestureRecognizerDelegate {
     enum Style { case inline, full, mini, short }
-    enum Action { case toggle, seekBy(Double), seekTo(Double), scrub(Double), hold(Bool), dragProgress(Double), previous, next, fullScreen, minimise, expand, close, settings, autoplay, share, comments, save, rate, dislike, upNext, pick(String), chapters, miniMoved(CGRect) }
+    enum Action { case toggle, seekBy(Double), seekTo(Double), scrub(Double), hold(Bool), dragProgress(Double), previous, next, fullScreen, minimise, expand, close, settings, autoplay, share, comments, save, rate, dislike, upNext, pick(String), chapters, miniMoved(CGRect), captions }
 
     var onAction: ((Action) -> Void)?
     var style: Style = .inline { didSet { if style != oldValue { styleChanged() } } }
@@ -990,6 +993,8 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     private let autoplay = CutButton(type: .system)
     private let route = AVRoutePickerView()
     private let gear = VideoView.icon("gearshape.fill", 18)
+    private let cc = VideoView.icon("captions.bubble", 18)   // 2.21: subtitles, beside the gear
+    private let knob = UIImageView()                         // 2.21: the Autoplay switch's knob (play on, pause off)
     private let prev = VideoView.icon("backward.end.fill", 20), playPause = VideoView.icon("pause.fill", 30), nextButton = VideoView.icon("forward.end.fill", 20)
     private let timePill = CutButton(type: .custom)
     private let chapterPill = CutButton(type: .system)   // the chapter you're in, like YouTube's "Introduction ›"
@@ -1053,13 +1058,17 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
         titleLabel.textColor = Self.bone; titleLabel.font = Self.display(21); titleLabel.lineBreakMode = .byTruncatingTail
         channelLabel.textColor = Self.bone.withAlphaComponent(0.7); channelLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        autoplay.backgroundColor = UIColor.white.withAlphaComponent(0.2); autoplay.tintColor = .white; autoplay.cut = 6
-        autoplay.setImage(UIImage(systemName: "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .black)), for: .normal)
+        // Autoplay: a switch (a capsule with a round knob that carries play when on, pause when off), like YouTube's
+        autoplay.backgroundColor = UIColor.white.withAlphaComponent(0.3); autoplay.round = true
+        knob.backgroundColor = .white; knob.tintColor = .black; knob.contentMode = .center; knob.isUserInteractionEnabled = false
+        knob.clipsToBounds = true
+        autoplay.addSubview(knob)
+        fullButton.backgroundColor = UIColor.black.withAlphaComponent(0.45)
         route.tintColor = .white; route.activeTintColor = Self.red; route.prioritizesVideoDevices = true
         for b in [prev, playPause, nextButton] { b.backgroundColor = UIColor.black.withAlphaComponent(0.45) }
         timePill.backgroundColor = UIColor.black.withAlphaComponent(0.55); timePill.isUserInteractionEnabled = false
         timePill.titleLabel?.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .bold); timePill.setTitleColor(.white, for: .normal)
-        timePill.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+        timePill.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12); timePill.round = true
         actions.backgroundColor = UIColor.black.withAlphaComponent(0.55)
         for (b, _) in actionButtons { actions.addSubview(b) }
         moreVideos.backgroundColor = UIColor.black.withAlphaComponent(0.55); moreVideos.tintColor = .white
@@ -1067,12 +1076,12 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         moreVideos.setImage(UIImage(systemName: "rectangle.stack.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .bold)), for: .normal)
         chapterPill.backgroundColor = UIColor.black.withAlphaComponent(0.55); chapterPill.tintColor = .white; chapterPill.isHidden = true
         chapterPill.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .semibold); chapterPill.titleLabel?.lineBreakMode = .byTruncatingTail
-        chapterPill.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+        chapterPill.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12); chapterPill.round = true
         unlock.backgroundColor = UIColor.black.withAlphaComponent(0.65); unlock.tintColor = .white; unlock.isHidden = true
         unlock.setTitle("  Tap to unlock", for: .normal); unlock.titleLabel?.font = .systemFont(ofSize: 14, weight: .bold)
         unlock.setImage(UIImage(systemName: "lock.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold)), for: .normal)
         unlock.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
-        for v in [minimise, titleLabel, channelLabel, autoplay, route, gear, prev, playPause, nextButton, timePill, chapterPill, fullButton, actions, moreVideos] as [UIView] { chrome.addSubview(v) }
+        for v in [minimise, titleLabel, channelLabel, autoplay, route, cc, gear, prev, playPause, nextButton, timePill, chapterPill, fullButton, actions, moreVideos] as [UIView] { chrome.addSubview(v) }
         addSubview(chrome)
         // The bar sits outside the controls: on the watch page it stays as a thin line (chapter gaps and all) when they
         // hide, and you can drag it any time; full screen it hides with them.
@@ -1108,7 +1117,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
         let tap = { (b: UIButton, a: Action, keep: Bool) in b.addAction(UIAction { [weak self] _ in self?.onAction?(a); if keep { self?.keepShowing() } }, for: .touchUpInside) }
         tap(minimise, .minimise, false); tap(gear, .settings, true); tap(prev, .previous, true); tap(playPause, .toggle, true); tap(nextButton, .next, true)
-        tap(fullButton, .fullScreen, true); tap(autoplay, .autoplay, true); tap(moreVideos, .upNext, false); tap(miniPlay, .toggle, false); tap(miniClose, .close, false)
+        tap(fullButton, .fullScreen, true); tap(autoplay, .autoplay, true); tap(cc, .captions, true); tap(moreVideos, .upNext, false); tap(miniPlay, .toggle, false); tap(miniClose, .close, false)
         for (b, a) in actionButtons { tap(b, a, true) }
         scrubber.onSeek = { [weak self] s in self?.onAction?(.seekTo(s)); self?.keepShowing() }
         scrubber.onScrub = { [weak self] s in
@@ -1119,7 +1128,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             self.showChapter(at: s)   // the chapter you're dragging through, at once
         }
         for (v, label) in [(minimise, "Minimise"), (gear, "Settings"), (prev, "Previous"), (playPause, "Play or pause"), (nextButton, "Next video"), (fullButton, "Full screen"),
-                           (autoplay, "Autoplay"), (moreVideos, "More videos"), (miniPlay, "Play or pause"), (miniClose, "Close video")] as [(UIView, String)] { v.accessibilityLabel = label }
+                           (autoplay, "Autoplay"), (cc, "Subtitles"), (moreVideos, "More videos"), (miniPlay, "Play or pause"), (miniClose, "Close video")] as [(UIView, String)] { v.accessibilityLabel = label }
         for ((b, _), label) in zip(actionButtons, ["Like", "Dislike", "Comments", "Save", "Share", "More"]) { b.accessibilityLabel = label }
 
         let double = UITapGestureRecognizer(target: self, action: #selector(doubleTap(_:)))
@@ -1148,7 +1157,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     // Autoplay on: a red pill, like YouTube's switch.
     func setAutoplay(_ on: Bool) {
         autoplayOn = on
-        autoplay.backgroundColor = on ? Self.red : UIColor.white.withAlphaComponent(0.22)
+        autoplay.backgroundColor = UIColor.white.withAlphaComponent(on ? 0.42 : 0.24)
+        knob.image = UIImage(systemName: on ? "play.fill" : "pause.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .black))
+        setNeedsLayout()
         autoplay.accessibilityValue = on ? "On" : "Off"
     }
 
@@ -1445,7 +1456,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     private func updateControlGlyphs() {
         guard controlScale != appliedControlScale else { return }
         appliedControlScale = controlScale
-        let buttons: [(UIButton, CGFloat)] = [(minimise, 20), (autoplay, 11), (gear, 18), (prev, 20), (nextButton, 20),
+        let buttons: [(UIButton, CGFloat)] = [(minimise, 20), (gear, 18), (cc, 18), (prev, 20), (nextButton, 20),
                                              (miniClose, 18), (fullButton, 17)] + actionButtons.map { ($0.0, 19) }
         for (button, size) in buttons {
             button.setPreferredSymbolConfiguration(.init(pointSize: size * controlScale, weight: .bold), forImageIn: .normal)
@@ -1531,8 +1542,12 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         // top row
         minimise.frame = CGRect(x: side - 8, y: top, width: 44, height: 44)
         gear.frame = CGRect(x: right - 40, y: top, width: 44, height: 44)
-        route.frame = CGRect(x: gear.frame.minX - 42, y: top, width: 44, height: 44)
-        autoplay.frame = CGRect(x: route.frame.minX - 46, y: top + 10, width: 40, height: 24)
+        cc.frame = CGRect(x: gear.frame.minX - 46, y: top, width: 44, height: 44)
+        route.frame = CGRect(x: cc.frame.minX - 46, y: top, width: 44, height: 44)
+        autoplay.frame = CGRect(x: route.frame.minX - 56, y: top + 9, width: 50, height: 26)
+        let k = autoplay.bounds.height - 2   // the knob: on the right when on, left when off
+        knob.frame = CGRect(x: autoplayOn ? autoplay.bounds.width - k - 1 : 1, y: 1, width: k, height: k)
+        knob.layer.cornerRadius = k / 2
         titleLabel.frame = CGRect(x: minimise.frame.maxX + 6, y: top + 2, width: autoplay.frame.minX - minimise.frame.maxX - 18, height: 24)
         channelLabel.frame = CGRect(x: titleLabel.frame.minX, y: titleLabel.frame.maxY, width: titleLabel.frame.width, height: 18)
         // middle
@@ -1543,6 +1558,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         prev.frame = CGRect(x: playPause.frame.minX - gap - small, y: b.midY - small / 2, width: small, height: small)
         nextButton.frame = CGRect(x: playPause.frame.maxX + gap, y: b.midY - small / 2, width: small, height: small)
         for v in [playPause, prev, nextButton] { v.layer.cornerRadius = v.bounds.width / 2 }
+        fullButton.layer.cornerRadius = fullButton.bounds.width / 2
         // bottom
         if full {
             let barH: CGFloat = 46, bottom = b.height - max(16, inset.bottom)
@@ -1558,9 +1574,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             fullButton.frame = CGRect(x: right - 40, y: scrubber.frame.minY - 42, width: 44, height: 44)
         } else {
             scrubber.frame = CGRect(x: 0, y: b.height - 28, width: b.width, height: 28)   // a touch anywhere along it grabs it
-            timePill.frame = CGRect(x: side, y: b.height - 56, width: timePill.intrinsicContentSize.width, height: 26)
-            chapterPill.frame = CGRect(x: timePill.frame.maxX + 6, y: timePill.frame.minY, width: min(chapterPill.intrinsicContentSize.width, right - timePill.frame.maxX - 56), height: 26)
-            fullButton.frame = CGRect(x: right - 36, y: b.height - 64, width: 44, height: 44)
+            timePill.frame = CGRect(x: side, y: b.height - 60, width: timePill.intrinsicContentSize.width, height: 30)
+            chapterPill.frame = CGRect(x: timePill.frame.maxX + 6, y: timePill.frame.minY, width: min(chapterPill.intrinsicContentSize.width, right - timePill.frame.maxX - 60), height: 30)
+            fullButton.frame = CGRect(x: right - 38, y: b.height - 66, width: 44, height: 44)
         }
         scrubber.edge = !full
     }

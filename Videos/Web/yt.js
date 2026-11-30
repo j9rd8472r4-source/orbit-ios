@@ -19,6 +19,19 @@
 
   // ---- reading the answers: they are deeply nested "renderers"; these pull out what Orbit needs, tolerating missing parts
   const all = (o, key, out = []) => { if (o && typeof o === 'object') { if (key in o) out.push(o[key]); for (const v of Object.values(o)) all(v, key, out); } return out; };
+  // A channel list's Latest / Popular / Oldest chips: each carries the token for its order. YouTube sends them as
+  // chipViewModel (text a string or { content }) or the older chipCloudChipRenderer ({ simpleText } / runs); the chip
+  // that's already selected may have no token. Signal 2.21: only chipViewModel was read, so on some answers (the older
+  // shape) a channel's Videos tab showed Latest alone.
+  const sortsIn = j => {
+    const out = {};
+    for (const c of [...all(j, 'chipViewModel'), ...all(j, 'chipCloudChipRenderer')]) {
+      const t = (typeof c.text === 'string' ? c.text : text(c.text) || (c.text && c.text.content) || '').trim();
+      const tok = (all(c, 'continuationCommand')[0] || {}).token;
+      if (/^(Latest|Popular|Oldest)$/.test(t) && tok && !out[t]) out[t] = tok;
+    }
+    return out;
+  };
   const text = x => {
     if (typeof x === 'string') return x;
     if (!x || typeof x !== 'object') return '';
@@ -103,12 +116,15 @@
   };
   const uniq = l => [...new Map(l.filter(Boolean).map(x => [x.id, x])).values()];
   const isShort = o => JSON.stringify(o.navigationEndpoint || {}).includes('reelWatchEndpoint');
+  // Members-only videos (Signal 2.21): YouTube marks them with a "Members only" badge (style BADGE_STYLE_TYPE_MEMBERS_ONLY);
+  // "Members first" ones are members-only for now too. The card says so before you tap it.
+  const MEMBERS = /MEMBERS_ONLY|Members only|Members first/i;
   function fromRenderer(v) {
     if (!v || !VIDEO_ID.test(v.videoId || '') || isShort(v)) return null;
     const run = ((v.longBylineText || v.ownerText || v.shortBylineText || {}).runs || [])[0] || {}, ch = ((run.navigationEndpoint || {}).browseEndpoint || {}).browseId;
     const badges = JSON.stringify(v.badges || []) + JSON.stringify(v.thumbnailOverlays || []);
     return { id: v.videoId, title: text(v.title), channel: run.text || '', channelId: CHANNEL_ID.test(ch || '') ? ch : null, channelArt: avatar(v.channelThumbnailSupportedRenderers || v.channelThumbnail),
-      art: frame(v.videoId, v.thumbnail), duration: secs(text(v.lengthText)), views: text(v.shortViewCountText) || text(v.viewCountText), ago: text(v.publishedTimeText), live: /LIVE/.test(badges) && !v.lengthText };
+      art: frame(v.videoId, v.thumbnail), duration: secs(text(v.lengthText)), views: text(v.shortViewCountText) || text(v.viewCountText), ago: text(v.publishedTimeText), live: /LIVE/.test(badges) && !v.lengthText, members: MEMBERS.test(badges) };
   }
   function fromLockup(l) {
     if (!l || l.contentType !== 'LOCKUP_CONTENT_TYPE_VIDEO' || !VIDEO_ID.test(l.contentId || '')) return null;
@@ -118,7 +134,8 @@
     const badge = all(l.contentImage || {}, 'thumbnailBadgeViewModel').map(b => b.text).filter(Boolean);
     const dur = badge.map(secs).find(x => x != null);
     return { id: l.contentId, title: (m.title || {}).content || '', channel: rows.length > 1 ? rows[0][0] || '' : '', channelId: ch || null, channelArt: avatar(m.image),
-      art: frame(l.contentId, l.contentImage), duration: dur ?? null, views: flat.find(t => /views?$|watching|^[\d.,]+[KMB]?$/.test(t)) || '', ago: flat.find(t => /ago$|^Streamed|^Premiere/.test(t)) || '', live: badge.some(b => /LIVE/i.test(b)) };
+      art: frame(l.contentId, l.contentImage), duration: dur ?? null, views: flat.find(t => /views?$|watching|^[\d.,]+[KMB]?$/.test(t)) || '', ago: flat.find(t => /ago$|^Streamed|^Premiere/.test(t)) || '', live: badge.some(b => /LIVE/i.test(b)),
+      members: MEMBERS.test(JSON.stringify([all(l, 'badgeViewModel'), all(l, 'thumbnailBadgeViewModel'), all(l, 'metadataBadgeRenderer')])) };
   }
   const videosIn = j => all(j, 'videoRenderer').concat(all(j, 'playlistVideoRenderer')).map(fromRenderer).concat(all(j, 'lockupViewModel').map(fromLockup)).filter(Boolean);
   // The "load more" token at the end of a list (Up next, comments): YouTube's continuation.
@@ -246,6 +263,7 @@
     return {
       id, title: text(p.title), views: text(vc.viewCount) || text(vc.shortViewCount), shortViews: text(vc.shortViewCount), date: text(p.dateText), ago: text(p.relativeDateText),
       channel: text(o.title), channelId: CHANNEL_ID.test(chId || '') ? chId : null, channelArt: avatar(o.thumbnail), subs: text(o.subscriberCountText),
+          handle: (String(all(o, 'canonicalBaseUrl')[0] || '').match(/^\/(@[\w.\-]{1,60})$/) || [])[1] || '',
           description, art: frameBig(id), related: uniq(videosIn(side).filter(v => v.id !== id)), relatedMore: moreToken(side), likes,
       commentsCount: text((all(j, 'commentsEntryPointHeaderRenderer')[0] || {}).commentCount), commentsToken: commentsToken(j),
       likeStatus: all(j, 'likeStatusEntity').map(e => e && e.likeStatus).find(Boolean) || 'INDIFFERENT',
@@ -491,7 +509,7 @@
         const banner = (all(h.banner || {}, 'sources')[0] || []).slice(-1)[0];
         const videos = uniq(videosIn(j)).map(v => ({ ...v, channel: v.channel || name, channelId: id }));
         // Latest / Popular / Oldest: each chip carries the token for its order
-        const sorts = Object.fromEntries(all(j, 'chipViewModel').map(c => [c.text, (all(c, 'continuationCommand')[0] || {}).token]).filter(([t, tok]) => /^(Latest|Popular|Oldest)$/.test(t) && tok));
+        const sorts = sortsIn(j);
         const about = ((all(h, 'descriptionPreviewViewModel')[0] || {}).description || {}).content || '';
         // every tab the channel has (Home, Videos, Shorts, Live, Playlists, Posts …), each with its own browse params
         const tabs = all(j, 'tabRenderer').map(t => ({ title: t.title, params: decodeURIComponent(((t.endpoint || {}).browseEndpoint || {}).params || '') })).filter(t => t.title && t.params);
@@ -507,7 +525,7 @@
       async vchannelTab(id, params) {
         if (!CHANNEL_ID.test(id) || !/^[\w%=-]{4,200}$/.test(String(params))) throw new Error('bad channel tab');
         const j = await vapi('browse', { browseId: id, params: String(params) });
-        const sorts = Object.fromEntries(all(j, 'chipViewModel').map(c => [c.text, (all(c, 'continuationCommand')[0] || {}).token]).filter(([t, tok]) => /^(Latest|Popular|Oldest)$/.test(t) && tok));
+        const sorts = sortsIn(j);
         const shelves = all(j, 'shelfRenderer').map(s => ({
           title: text(s.title),
           videos: uniq(videosIn(s)),
@@ -580,6 +598,6 @@
     const expire = +(/\/expire\/(\d+)/.exec(sd.hlsManifestUrl) || [])[1] || Math.floor(Date.now() / 1000) + 3600;
     return { url: sd.hlsManifestUrl, expire, duration: +d.lengthSeconds || null, live: !!d.isLive, storyboard: storyboardOf(j) };
   }
-  const out = { createYT, newUploads, diversify, moreToken, streamOf, upgradeVideoThumbnail, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
+  const out = { createYT, newUploads, diversify, moreToken, streamOf, upgradeVideoThumbnail, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { sortsIn, descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitYT = out;
 })(typeof window !== 'undefined' ? window : globalThis);
