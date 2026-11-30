@@ -162,7 +162,11 @@
   // from one channel in the first 12 (Home) / 8 (Up next), and on Home one "something new" pick around place 6 (a
   // reasonably good card from a channel you don't know, the same one for the same seed). Nothing is dropped: the
   // whole list comes back, reordered.
-  const SHOWN_PENALTY = .3, SHUFFLE = .08;
+  // SEEN_ON_REFRESH (2.17): on a refresh, each time a card was really seen in the last day (ctx.exposed: id -> [times,
+  // last], from local.js) costs it .15, at most .45, on top of the research's E; SHOWN_PENALTY still applies to the last
+  // top eight. The research's own rule: "manual refresh varies the session seed once and penalises only actual prior
+  // exposures". Without it a refresh only re-sorted the cards you had just looked at.
+  const SHOWN_PENALTY = .3, SHUFFLE = .08, SEEN_ON_REFRESH = .15, SEEN_ON_REFRESH_MAX = .45;
   function rank(surface, videos, ctx) {
     const list = (videos || []).filter(v => v && v.id);
     if (list.length < 2 || !ctx || !ctx.profile) return list;
@@ -172,10 +176,12 @@
     // Home, refreshed: what topped the last feed (ctx.shown) steps back, and a small shuffle (ctx.seed changes with each
     // refresh) lets close cards trade places, so the top isn't the same few videos every time. Clearly better ones stay up.
     const shown = home && ctx.shown instanceof Set ? ctx.shown : null;
+    const exposed = home && ctx.shuffle && ctx.exposed && typeof ctx.exposed === 'object' ? ctx.exposed : null;
+    const refreshCost = id => { const e = exposed && exposed[id]; return e && ctx.now - e[1] < DAY ? Math.min(SEEN_ON_REFRESH_MAX, SEEN_ON_REFRESH * e[0]) : 0; };
     const jitter = id => { let h = 2166136261 ^ (ctx.seed | 0); for (let k = 0; k < id.length; k++) h = Math.imul(h ^ id.charCodeAt(k), 16777619); return ((h >>> 0) % 1000) / 1000 - .5; };
     const pool = list.filter(v => !seenIds.has(v.id) && seenIds.add(v.id)).map((v, i) => {
       const x = features(surface, v, i, ctx, aff);
-      const s = score(surface, x.f) - (shown && shown.has(v.id) ? SHOWN_PENALTY : 0) + (home && ctx.shuffle ? SHUFFLE * jitter(v.id) : 0);
+      const s = score(surface, x.f) - (shown && shown.has(v.id) ? SHOWN_PENALTY : 0) - refreshCost(v.id) + (home && ctx.shuffle ? SHUFFLE * jitter(v.id) : 0);
       return { v, i, s, f: x.f, words: x.words, c: x.c };
     });
     const out = [], creators = new Map();
@@ -211,6 +217,6 @@
     return !(done && ctx.now - done < FINISHED_TTL);
   }
 
-  const out = { newProfile, observe, sawCard, dislike, quit, rank, mayAutoplay, topics, interests: standing, _test: { score, features, standing, WEIGHTS, ageDays, localDay } };
+  const out = { newProfile, observe, sawCard, dislike, quit, rank, mayAutoplay, topics, interests: standing, _test: { score, features, standing, WEIGHTS, ageDays, localDay, SEEN_ON_REFRESH } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitTaste = out;
 })(typeof window !== 'undefined' ? window : globalThis);

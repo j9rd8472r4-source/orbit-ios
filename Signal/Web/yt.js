@@ -337,6 +337,7 @@
         headers: { 'Content-Type': 'application/json', 'User-Agent': VISION.userAgent, 'X-YouTube-Client-Name': '101', 'X-YouTube-Client-Version': VISION.clientVersion, ...(visitor ? { 'X-Goog-Visitor-Id': visitor } : {}) },
         body: JSON.stringify({ context: { client: { ...VISION, gl, visitorData: visitor } }, videoId: id, contentCheckOk: true, racyCheckOk: true }),
       }).catch(err => { err.network = true; throw err; });   // the request itself failed: offline, timeout
+      if (r.status === 429) throw Object.assign(new Error('YouTube is receiving too many requests. Try again later.'), { rateLimited: true });
       const j = await r.json().catch(() => ({}));
       const st = j.playabilityStatus || {};
       if (st.status !== 'OK') {
@@ -575,7 +576,7 @@
     const st = (j && j.playabilityStatus) || {};
     if (st.status && st.status !== 'OK') throw new Error(st.reason || "This video can't play.");
     const sd = (j && j.streamingData) || {}, d = (j && j.videoDetails) || {};
-    if (!/^https:\/\//.test(sd.hlsManifestUrl || '')) throw new Error('No playable stream for this video.');
+    if (!/^https:\/\//.test(sd.hlsManifestUrl || '')) throw Object.assign(new Error('No playable stream for this video.'), { missingFormat: true });
     const expire = +(/\/expire\/(\d+)/.exec(sd.hlsManifestUrl) || [])[1] || Math.floor(Date.now() / 1000) + 3600;
     return { url: sd.hlsManifestUrl, expire, duration: +d.lengthSeconds || null, live: !!d.isLive, storyboard: storyboardOf(j) };
   }
