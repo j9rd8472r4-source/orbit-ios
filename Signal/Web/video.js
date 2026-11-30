@@ -9,11 +9,27 @@ const vmeta = v => [v.channel, v.views, v.ago].filter(Boolean).join(' · ');
 // video (data-vt) and swapped for the creator's own wording (local.js vTitles: looked up once per video, kept).
 const ORIG = new Map();   // id -> original title
 const vtitle = v => `<span data-vt="${esc(v.id)}">${esc(ORIG.get(v.id) || v.title)}</span>`;
-let vtTimer = 0;
+// 2.17: a title is looked up only when its card comes on screen (or near it), not for every card drawn: a Home of 150 cards
+// used to send 150 lookups to YouTube at once. Titles already known are swapped straight away.
+let vtTimer = 0, vtAsk = 0;
+const vtWant = new Set();
+const vtSeen = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+  for (const e of entries) if (e.isIntersecting) { vtSeen.unobserve(e.target); vtWant.add(e.target); }
+  clearTimeout(vtAsk); vtAsk = setTimeout(fixTitles, 250);
+}, { rootMargin: '300px 0px' }) : null;
+function watchTitles() {
+  for (const e of document.querySelectorAll('[data-vt]:not([data-vt-done])')) {
+    e.setAttribute('data-vt-done', '');
+    const t = ORIG.get(e.dataset.vt);
+    if (t) { if (e.textContent !== t) e.textContent = t; continue; }
+    if (vtSeen) vtSeen.observe(e); else vtWant.add(e);
+  }
+  if (!vtSeen) fixTitles();
+}
 async function fixTitles() {
-  const els = [...document.querySelectorAll('[data-vt]:not([data-vt-done])')];
+  const els = [...vtWant].filter(e => e.isConnected);
+  vtWant.clear();
   if (!els.length) return;
-  els.forEach(e => e.setAttribute('data-vt-done', ''));
   const ids = [...new Set(els.map(e => e.dataset.vt))].filter(id => !ORIG.has(id));
   for (let i = 0; i < ids.length; i += 60) {
     const got = await call('vTitles', ids.slice(i, i + 60)).catch(() => ({}));
@@ -21,7 +37,7 @@ async function fixTitles() {
   }
   for (const e of els) { const t = ORIG.get(e.dataset.vt); if (t && e.textContent !== t) e.textContent = t; }
 }
-new MutationObserver(() => { clearTimeout(vtTimer); vtTimer = setTimeout(() => { fixTitles(); markLoaded(); }, 120); }).observe(document.documentElement, { childList: true, subtree: true });
+new MutationObserver(() => { clearTimeout(vtTimer); vtTimer = setTimeout(() => { watchTitles(); markLoaded(); }, 120); }).observe(document.documentElement, { childList: true, subtree: true });
 
 // Loading, hidden like YouTube does (placeholder until the redesign): pictures fade in over a softly pulsing box once
 // they've loaded, and at launch a wordmark with a red line covers the first load until Home has videos (6 s at most).
@@ -1236,9 +1252,10 @@ const installedVersion = () => {
   const a = window.APP_INFO;
   return a && a.version ? `Signal ${a.version} (build ${a.build}) installed` : 'Signal preview (not the installed app)';
 };
-const PLAYER_NAMES = { signal: 'Signal', signalOnly: 'Signal only', youtube: "YouTube's player" };
+const PLAYER_NAMES = { signal: 'Signal', youtubeWifi: "YouTube's player on Wi-Fi", signalOnly: 'Signal only', youtube: "YouTube's player" };
 const PLAYER_ABOUT = {
-  signal: "Signal's player, with picture in picture, background audio and scrub previews. If YouTube refuses it, videos open in YouTube's player on that network for 30 minutes, so YouTube isn't asked again and again.",
+  signal: "Signal's player, with picture in picture, background audio and scrub previews. If YouTube refuses it, videos open in YouTube's player on that network for 30 minutes (1 hour, then 2, if the same network refuses again within 6 hours), so YouTube isn't asked again and again.",
+  youtubeWifi: "YouTube's player on Wi-Fi, where Signal never asks for a stream, so the bot check can't refuse it there; Signal's player on mobile data. On Wi-Fi: YouTube's controls and ads, no picture in picture or background audio.",
   signalOnly: "Signal's player every time. Only a video YouTube refuses opens in YouTube's player.",
   youtube: "YouTube's own player: never refused by YouTube's bot check. Its controls and ads; no picture in picture, background audio or scrub previews. Shorts open on a watch page.",
 };
@@ -1248,8 +1265,9 @@ async function playerPanel(redraw) {
   const avg = st && st.started ? ` Started in ${(st.startMs / st.started / 1000).toFixed(1)} s on average (${st.started} plays).` : '';
   const problems = st ? [st.signalFailed && `${st.signalFailed} failed after starting`, st.slowStart && `${st.slowStart} took over 15 s to start`, st.age && `${st.age} age-restricted`, st.unavailable && `${st.unavailable} unavailable`, st.network && `${st.network} couldn't reach YouTube`, st.youtubeFailed && `${st.youtubeFailed} didn't play in YouTube's player`].filter(Boolean) : [];
   const counts = st ? `Last 7 days on this phone: ${st.signal} in Signal's player, ${st.youtube} in YouTube's player, ${st.refused} refused by YouTube${st.refused ? ` (${st.refusedWifi} on Wi-Fi)` : ''}.${avg}${problems.length ? ` Problems: ${problems.join('; ')}.` : ''}` : '';
+  const sent = st ? `Requests to YouTube in those 7 days: ${st.reqStreams || 0} stream lookups (${st.reqPreviews || 0} of them for previews), ${st.reqPages || 0} page loads, ${st.reqTitles || 0} original-title lookups, ${st.reqFeeds || 0} subscription feeds.` : '';
   const held = st && st.heldUntil ? `<p class="hint vplayer-held">YouTube refused Signal's player on this network: videos open in YouTube's player until ${time(st.heldUntil)} or until you change network. <button data-vretry>Try Signal's player now</button></p>` : '';
-  const panel = openPanel('Player', `<div class="vplayer-choices" role="radiogroup">${Object.keys(PLAYER_NAMES).map(k => `<button role="radio" aria-checked="${k === S.player}" class="${k === S.player ? 'on' : ''}" data-vpmode="${k}"><b>${PLAYER_NAMES[k]}${k === 'signal' ? ' <em>default</em>' : ''}</b><small>${PLAYER_ABOUT[k]}</small></button>`).join('')}</div>${held}<p class="hint">${counts}</p>`);
+  const panel = openPanel('Player', `<div class="vplayer-choices" role="radiogroup">${Object.keys(PLAYER_NAMES).map(k => `<button role="radio" aria-checked="${k === S.player}" class="${k === S.player ? 'on' : ''}" data-vpmode="${k}"><b>${PLAYER_NAMES[k]}${k === 'signal' ? ' <em>default</em>' : ''}</b><small>${PLAYER_ABOUT[k]}</small></button>`).join('')}</div>${held}<p class="hint">${counts}</p>${sent ? `<p class="hint">${sent}</p>` : ''}`);
   panel.querySelectorAll('[data-vpmode]').forEach(b => { b.onclick = async () => {
     const mode = await call('setVPlayer', b.dataset.vpmode).catch(() => S.player);
     panel.querySelectorAll('[data-vpmode]').forEach(x => { const on = x.dataset.vpmode === mode; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
@@ -1257,7 +1275,7 @@ async function playerPanel(redraw) {
     buzz(); redraw();
   }; });
   const retry = $('[data-vretry]', panel);
-  if (retry) retry.onclick = async () => { await call('setVPlayer', 'signal').catch(() => {}); retry.parentElement.remove(); toast("Signal's player will be tried on the next video"); };
+  if (retry) retry.onclick = async () => { await call('vClearHold').catch(() => {}); retry.parentElement.remove(); toast("Signal's player will be tried on the next video"); };
 }
 let refreshVideoProfile = () => {};
 function VYouScreen(body) {

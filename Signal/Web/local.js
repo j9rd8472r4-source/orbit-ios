@@ -16,6 +16,7 @@
 
   // ---- HTTP (see the header). r: { url, method, headers, body, timeout }
   async function net(url, o = {}) {
+    countRequest(url);
     const r = await fetch(`net?r=${encodeURIComponent(JSON.stringify({ url, method: o.method || 'GET', headers: o.headers || {}, body: o.body, timeout: o.timeout || 20 }))}`,
       { headers: CODE ? { Authorization: `Bearer ${CODE}` } : {} });
     if (r.status === 599) throw new Error((await r.text()) || 'No connection.');   // the request itself failed (offline, timeout)
@@ -24,12 +25,24 @@
   const yt = window.OrbitYT.createYT({ net });
   // Signal only: native code reads WebKit's signed-in cookies. The page gets data, never cookies or auth headers.
   async function signed(kind, id = "", extra = null) {
+    if (kind !== 'status') countRequest('signed');
     const r = await fetch(`orbit://app/signed?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}${extra ? `&data=${encodeURIComponent(JSON.stringify(extra))}` : ""}`);
     const data = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(data.error || 'YouTube account unavailable.');
     return data;
   }
   const signal = () => NATIVE && !!window.VIDEO_ONLY;
+  // Every request Signal sends to YouTube, counted by kind (Signal 2.17, from the block-reliability research's measurement
+  // plan): stream lookups (the player endpoint, the one YouTube's bot check refuses), page loads (search, watch pages,
+  // Home, channels, signed-in pages), original-title lookups and subscription feeds. Counts only: no ids, titles or URLs.
+  // Shown in You › Player, so it's visible whether the request cuts really cut.
+  function countRequest(url) {
+    if (!window.VIDEO_ONLY) return;
+    const u = String(url);
+    const kind = u === 'signed' ? 'reqPages' : /youtubei\/v1\/player/.test(u) ? 'reqStreams' : /youtube\.com\/oembed/.test(u) ? 'reqTitles'
+      : /youtube\.com\/feeds\//.test(u) ? 'reqFeeds' : /youtube\.com\//.test(u) ? 'reqPages' : null;
+    if (kind) try { bump(kind); } catch { /* counts are best effort (the library may not be loaded yet) */ }
+  }
   // Who's signed in: asked once and remembered for 5 minutes (every like, subscribe, watch page and comments load used to
   // wait for a fresh request); forgotten the moment you sign in or out (video.js signalAccountChanged).
   let acct = null, acctAt = 0;
@@ -224,12 +237,19 @@
   //               changes or 2 hours pass: a refused connection isn't asked again and again (each ask is another refusal).
   //   signalOnly  Signal's player every time; only the refused video opens in YouTube's player.
   //   youtube     YouTube's own player always: Signal never asks for a stream.
-  const PLAYERS = ['signal', 'signalOnly', 'youtube'], REFUSAL_HOLD = 30 * 60e3;   // 30 min (2 h until 2.9: a short refusal kept a whole evening in YouTube's player)
+  //   youtubeWifi YouTube's player on Wi-Fi (never a stream request there), Signal's player on cellular (2.17).
+  // The hold after a refusal (2.17): 30 min the first time; if the same network refuses again within 6 hours, 1 hour, then
+  // 2 hours. Each ask of a connection that is being refused is another refusal, so a repeated refusal waits longer
+  // instead of asking again every 30 minutes. "Try Signal's player now" still ends it at once.
+  const PLAYERS = ['signal', 'signalOnly', 'youtube', 'youtubeWifi'], REFUSAL_HOLD = 30 * 60e3, REFUSAL_WINDOW = 6 * 3600e3;
   const playerMode = () => (PLAYERS.includes(D.vPlayer) ? D.vPlayer : 'signal');
+  const refusalsHere = () => (Array.isArray(D.vRefusals) ? D.vRefusals : []).filter(r => r && Date.now() - r.at < REFUSAL_WINDOW && (!r.net || !netKind || r.net === netKind)).length;
+  const holdMs = () => REFUSAL_HOLD * 2 ** Math.max(0, Math.min(2, (D.vRefused && D.vRefused.n ? D.vRefused.n : 1) - 1));
   // YouTube's player didn't start on this phone (it stayed black): for a day, no video is sent to it by itself
   const embedBroken = () => !!D.vEmbedFail && Date.now() - D.vEmbedFail < 24 * 3600e3;
-  const holding = () => playerMode() === 'signal' && !!D.vRefused && Date.now() - D.vRefused.at < REFUSAL_HOLD && !embedBroken();
-  const useEmbed = () => playerMode() === 'youtube' || holding();
+  const holding = () => ['signal', 'youtubeWifi'].includes(playerMode()) && !!D.vRefused && Date.now() - D.vRefused.at < holdMs() && !embedBroken();
+  const wifiEmbed = () => playerMode() === 'youtubeWifi' && netKind === 'wifi';
+  const useEmbed = () => playerMode() === 'youtube' || wifiEmbed() || holding();
   // The network kind from the app (WebShell.swift: wifi | cell | other). A different kind = a different connection, so
   // a remembered refusal no longer applies.
   let netKind = '';
@@ -241,7 +261,8 @@
     if (D.vRefused && D.vRefused.net && netKind && D.vRefused.net !== netKind) { D.vRefused = null; save(); }
   };
   // Playback counts, on this phone only (no titles or ids): what played where, and how often YouTube refused. You > Player.
-  const COUNTS = ['signal', 'refused', 'refusedWifi', 'youtube', 'youtubeFailed', 'opened', 'started', 'startMs', 'signalFailed', 'slowStart', 'age', 'unavailable', 'network'];
+  const COUNTS = ['signal', 'refused', 'refusedWifi', 'youtube', 'youtubeFailed', 'opened', 'started', 'startMs', 'signalFailed', 'slowStart', 'age', 'unavailable', 'network',
+    'reqStreams', 'reqPreviews', 'reqPages', 'reqTitles', 'reqFeeds'];
   const dayKey = (t = Date.now()) => new Date(t).toISOString().slice(0, 10);
   function bump(name, by = 1) {
     if (!COUNTS.includes(name)) return;
@@ -250,7 +271,12 @@
     for (const old of Object.keys(s).sort().slice(0, -14)) delete s[old];   // two weeks
     save();
   }
-  const refused = () => { bump('refused'); if (netKind === 'wifi') bump('refusedWifi'); D.vRefused = { at: Date.now(), net: netKind }; save(); };
+  const refused = () => {
+    bump('refused'); if (netKind === 'wifi') bump('refusedWifi');
+    const n = refusalsHere() + 1;
+    D.vRefusals = [...(Array.isArray(D.vRefusals) ? D.vRefusals : []).filter(r => r && Date.now() - r.at < REFUSAL_WINDOW), { at: Date.now(), net: netKind }].slice(-10);
+    D.vRefused = { at: Date.now(), net: netKind, n }; save();
+  };
   // What a failed stream request means, and what the page offers for it (video.js showProblem). Only a refusal (the bot
   // check) holds Signal's player; an age gate, YouTube's "unavailable" and a failed connection don't say anything about the
   // connection, so they never hold it.
@@ -267,15 +293,16 @@
   };
   const failStream = e => { const p = explainStream(e); if (p.kind === 'refused') refused(); throw p; };
   const videoStream = id => cachedStream(`v:${id}`, () => yt.vstream(id).catch(failStream));
-  // Previews and warm-ups ("quiet" fetches) are capped at 20 per 10 minutes: YouTube's bot check watches how many stream
+  // Previews and warm-ups ("quiet" fetches) are capped at 10 per 10 minutes (20 until 2.17): YouTube's bot check watches how many stream
   // requests one connection makes, and a few real plays are all a viewer needs. Pressing play is never capped. None at all
   // while videos open in YouTube's player.
   // The count is kept in the library (D.vQuiet), so reopening the app doesn't start it again: the budget is per phone.
+  const QUIET_MAX = 10;
   const quietStream = id => cachedStream(`v:${id}`, () => {
     if (useEmbed()) return Promise.reject(problem('not now', 'quiet'));
     const now = Date.now(), spent = (Array.isArray(D.vQuiet) ? D.vQuiet : []).filter(t => now - t < 10 * 60e3);
-    if (spent.length >= 20) { D.vQuiet = spent; return Promise.reject(problem('quiet budget spent', 'quiet')); }
-    D.vQuiet = [...spent, now]; save();
+    if (spent.length >= QUIET_MAX) { D.vQuiet = spent; return Promise.reject(problem('quiet budget spent', 'quiet')); }
+    D.vQuiet = [...spent, now]; bump('reqPreviews'); save();
     return yt.vstream(id).catch(failStream);
   });
 
@@ -327,13 +354,56 @@
     subs: new Set([...D.subs, ...(signedHome?.value?.subs || []), ...subs].map(s => s && s.id).filter(Boolean)),
     finished: new Map(D.watched.filter(finished).map(w => [w.v.id, w.at])),
   });
+  // ---- Home's candidate pool (2.17). Home used to re-sort one page from YouTube (signed in: ~25 videos picked from what you
+  // watch in YouTube's own app, since Signal doesn't report watches), so every refresh showed the same few videos in a new
+  // order. Now every list Signal already loaded for you goes into a pool kept on the phone for 3 days: YouTube's Home pages
+  // (and the pages you scrolled to), the Up next of every video you opened, your subscriptions' uploads and the signed-out
+  // mix. Home ranks the fresh page together with this pool, so it follows what you watch in Signal, and a refresh has
+  // plenty of unseen candidates. No request is made for it: it reuses answers Signal already had.
+  //   D.vInv: id -> { v, src: 'home' | 'related' | 'subs' | 'mix', rank: place in its list, anchor: the video it was next to, at }
+  const INV_MAX = 600, INV_TTL = 3 * 864e5;
+  const inventory = () => (D.vInv && typeof D.vInv === 'object' && !Array.isArray(D.vInv) ? D.vInv : (D.vInv = {}));
+  function harvest(list, src, anchor = null) {
+    if (!T || !window.VIDEO_ONLY) return;
+    const I = inventory(), now = Date.now();
+    (list || []).slice(0, 40).forEach((v, i) => {
+      if (!v || !/^[\w-]{11}$/.test(String(v.id)) || v.short || v.live) return;
+      const old = I[v.id];
+      I[v.id] = { v: vslim(v), src, rank: old && old.src === src && now - old.at < INV_TTL ? Math.min(old.rank, i) : i, anchor: anchor || (old && old.anchor) || null, at: now };
+    });
+    const ids = Object.keys(I);
+    for (const id of ids) if (now - I[id].at > INV_TTL) delete I[id];
+    const left = Object.keys(I);
+    if (left.length > INV_MAX) left.sort((a, b) => I[a].at - I[b].at).slice(0, left.length - INV_MAX).forEach(id => delete I[id]);
+    save();
+  }
+  // The pool as Home candidates: Up next of videos you really watched (taste counted them) ranks like YouTube's own Home;
+  // Up next of videos you only opened, and older finds, count a little less (src: the place YouTube's order is read from).
+  function poolCandidates(exclude) {
+    if (!T) return [];
+    const I = inventory(), now = Date.now(), counted = new Set((taste().counted || []).map(k => k.split(':')[1]));
+    const done = new Set(D.watched.filter(finished).map(w => w.v.id));
+    return Object.values(I).filter(e => e && e.v && now - e.at < INV_TTL && !exclude.has(e.v.id) && !done.has(e.v.id))
+      .map(e => ({ e, src: e.rank + (e.src === 'related' && !counted.has(e.anchor) ? 8 : 0) + Math.floor((now - e.at) / 864e5) * 4 }))
+      .sort((a, b) => a.src - b.src).slice(0, 120).map(({ e, src }) => ({ ...e.v, src }));
+  }
+  const withPool = list => { const have = new Set((list || []).map(v => v && v.id)); return [...(list || []), ...poolCandidates(have)]; };
+  // Cards you really saw on Home (half on screen for 0.75 s) are remembered for a day, whether or not learning is paused
+  // (D.vExposed: id -> [times, last]). On each refresh they step back, more for each time you saw them, so a refresh
+  // brings cards you haven't seen to the top. Redraws between refreshes keep their order.
+  function exposed(id) {
+    const E = D.vExposed && typeof D.vExposed === 'object' ? D.vExposed : (D.vExposed = {}), now = Date.now(), o = E[id];
+    E[id] = [o && now - o[1] < 864e5 ? o[0] + 1 : 1, now];
+    const keys = Object.keys(E);
+    if (keys.length > 1000) keys.sort((a, b) => E[a][1] - E[b][1]).slice(0, keys.length - 1000).forEach(k => delete E[k]);
+  }
   // Home's first eight cards are remembered (D.vLastTop). A refresh (reshuffle changes) makes those step back and shuffles
   // close cards; redraws in between keep the same order. A page of "more" doesn't count as the top.
   let shownFor = -1, shownSet = new Set();
   const rankHome = (list, subs, more = false) => {
     if (!T) return window.OrbitYT.diversify(freshFirst(list));
     if (shownFor !== reshuffle) { shownFor = reshuffle; shownSet = new Set(Array.isArray(D.vLastTop) ? D.vLastTop : []); }
-    const out = T.rank('home', list, { ...tasteCtx(null, subs), shown: shownSet, shuffle: reshuffle > 0 });
+    const out = T.rank('home', list, { ...tasteCtx(null, subs), shown: shownSet, shuffle: reshuffle > 0, exposed: D.vExposed || {} });
     if (!more && out.length > 8) { const top = out.slice(0, 8).map(v => v.id); if (String(top) !== String(D.vLastTop)) { D.vLastTop = top; save(); } }
     return out;
   };
@@ -342,12 +412,19 @@
   // Autoplayed videos and Shorts count for this sitting only; previews never get here.
   const playing = new Map();   // id -> { video, kind, last, sec, done }
   let vHomeInflight = null;
+  // A subscription's public feed, kept on the phone for 30 minutes (only its 6 newest), so relaunching doesn't fetch every
+  // feed again (2.17; was 15 minutes in memory, 6 at a time).
+  const feedOf = id => {
+    const c = cacheGet(`vfeed:${id}`);
+    if (c && Date.now() - c.at < 30 * 60e3) return Promise.resolve(c.data);
+    return remember(`vfeed:${id}`, 15 * 60e3, () => yt.vfeed(id).then(list => { cacheSet(`vfeed:${id}`, (list || []).slice(0, 6)); return list; }));
+  };
   async function buildVideoHome() {
     const epoch = recommendationEpoch;
     const keep = (D.watched || []).slice(0, 300);
     const { resume, subs } = liveParts();
     // Latest from your subscriptions (their public feeds, 6 at a time).
-    const feeds = await pool(D.subs.slice(0, 60), 6, s => remember(`vfeed:${s.id}`, 15 * 60e3, () => yt.vfeed(s.id)));
+    const feeds = await pool(D.subs.slice(0, 60), 3, s => feedOf(s.id));
     const art = new Map(D.subs.map(s => [s.id, s.art]));
     const latest = feeds.flat().filter(Boolean).sort((a, b) => b.at - a.at).slice(0, 50).map(v => ({ ...v, channelArt: art.get(v.channelId) || null, ago: agoText(v.at) }));
     // For you: what YouTube suggests next to the last few videos you watched, mixed together, minus what you've seen.
@@ -370,6 +447,7 @@
     const fromSubs = latest.filter(v => v.at && Date.now() - v.at < 7 * 864e5);
     for (let i = 0; i < 16; i++) for (const l of [...lists, searched[0], fromSubs, searched[1]]) { const v = l && l[i]; if (v && !v.short && !v.live && !seen.has(v.id)) { seen.add(v.id); mix.push(T ? { ...v, src: i } : v); } }
     // with taste.js the candidates are kept (ranked as they're shown, so cards you've seen move down); src = place in its source
+    if (T) harvest(mix, 'mix');
     const home = { generatedAt: Date.now(), resume, latest, forYou: T ? mix.slice(0, 150) : window.OrbitYT.diversify(mix).slice(0, 60), subs };
     if (epoch === recommendationEpoch) cacheSet('vHome', home);
     return home;
@@ -593,7 +671,7 @@
     vWatch: id => remember(`vwatch:${id}`, 30 * 60e3, async () => {
       if (!await account()) return yt.vwatch(String(id));
       return window.OrbitYT.watchPage(String(id), await signed('next', '', { videoId: String(id) }));
-    }).then(w => ({ ...w, related: rankNext(window.VIDEO_ONLY ? keepOut(w.related) : w.related, w) })),
+    }).then(w => { harvest(w.related, 'related', String(id)); return { ...w, related: rankNext(window.VIDEO_ONLY ? keepOut(w.related) : w.related, w) }; }),
     vComments: (id, token) => remember(`vcomments:${id}:${token || ''}`, 60e3, async () => {
       if (!await account()) return yt.vcomments(String(id), token || null);
       if (!token) {
@@ -706,7 +784,7 @@
         if (playing.size > 40) playing.delete(playing.keys().next().value);
       }
       // YouTube's player (chosen, or held after a refusal): no stream request at all. A fresh refusal also lands here.
-      let s = null, why = playerMode() === 'youtube' ? 'chosen' : holding() ? 'held' : '';
+      let s = null, why = playerMode() === 'youtube' || wifiEmbed() ? 'chosen' : holding() ? 'held' : '';
       if (!why) try { s = await videoStream(v.id); } catch (e) {
         if (e.kind === 'refused') why = 'refused';
         else { bump(e.kind); throw e; }   // an age gate, unavailable or a failed connection: the page says what to do
@@ -746,7 +824,7 @@
       D.savedVideos = had ? D.savedVideos.filter(x => x.id !== v.id) : [v, ...D.savedVideos].slice(0, 500);
       save(); return !had;
     },
-    vClearHistory() { D.watched = []; delete D.cache.vHome; delete D.vShown; delete D.taste; playing.clear(); clearRecommendations(); save(); },
+    vClearHistory() { D.watched = []; delete D.cache.vHome; delete D.vShown; delete D.taste; delete D.vInv; delete D.vExposed; delete D.vLastTop; playing.clear(); clearRecommendations(); save(); },
     vResume: ids => Object.fromEntries((ids || []).map(id => [id, watchedOf(id)]).filter(([, w]) => w && w.dur).map(([id, w]) => [id, Math.min(1, w.pos / w.dur)])),
     async subs() {
       if (!await account()) return D.subs;
@@ -766,11 +844,16 @@
     addVSearch(q) { q = String(q).trim().slice(0, 200); if (!q) return; D.vsearches = [q, ...D.vsearches.filter(x => x !== q)].slice(0, 30); if (learning()) T.observe(taste(), { kind: 'search', q, at: Date.now() }); save(); },
     removeVSearch(q) { D.vsearches = D.vsearches.filter(x => x !== q); if (D.vsearchArt) delete D.vsearchArt[String(q).toLowerCase()]; save(); },
     // Original titles: YouTube translates titles into the app's language; its oEmbed answer is always the creator's own
-    // title. Looked up once per video (kept on the phone, bounded), 6 at a time. Returns { id: title }.
+    // title. Looked up once per video (kept on the phone, bounded). Returns { id: title }.
+    // 2.17: video.js asks only for titles of cards that come on screen (it used to ask for every card drawn, up to 150 per
+    // Home), 2 at a time, at most 60 lookups in 10 minutes, and none while YouTube is refusing this connection.
     async vTitles(ids) {
       const keep = D.vTitles || (D.vTitles = {});
       const want = [...new Set((ids || []).map(String))].filter(id => /^[\w-]{11}$/.test(id)).slice(0, 60);
-      await pool(want.filter(id => !(id in keep)), 6, async id => {
+      const now = Date.now(), spent = (Array.isArray(D.vTitleQ) ? D.vTitleQ : []).filter(t => now - t < 10 * 60e3);
+      const todo = holding() ? [] : want.filter(id => !(id in keep)).slice(0, Math.max(0, 60 - spent.length));
+      D.vTitleQ = [...spent, ...todo.map(() => now)];
+      await pool(todo, 2, async id => {
         const r = await net(`https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`, { timeout: 8 });
         keep[id] = r.ok ? String((await r.json()).title || '').slice(0, 300) : '';   // '' = no answer (private, removed): keep YouTube's
       });
@@ -799,7 +882,7 @@
     vPlaybackStats() {
       const since = dayKey(Date.now() - 6 * 864e5), out = Object.fromEntries(COUNTS.map(c => [c, 0]));
       for (const [k, day] of Object.entries(D.vStats || {})) if (k >= since) for (const c of COUNTS) out[c] += +day[c] || 0;
-      return { ...out, net: netKind, mode: playerMode(), heldUntil: holding() ? D.vRefused.at + REFUSAL_HOLD : 0 };
+      return { ...out, net: netKind, mode: playerMode(), heldUntil: holding() ? D.vRefused.at + holdMs() : 0, heldFor: holding() ? holdMs() : 0 };
     },
     setVHideShorts(on) { D.vHideShorts = !!on; save(); return D.vHideShorts; },
     setVIcon(name) { if (/^[A-Za-z]{2,20}$/.test(name || '')) { D.vIcon = name; save(); } return D.vIcon; },
@@ -810,14 +893,17 @@
       if (!token || !await account() || epoch !== recommendationEpoch) return { videos: [], more: null };
       const j = await signed('pageMore', '', { continuation: String(token) });
       if (epoch !== recommendationEpoch) return { videos: [], more: null };
+      harvest(window.OrbitYT.signedVideos(j), 'home');
       return { videos: rankHome(keepOut(window.OrbitYT.signedVideos(j).filter(v => !v.short)), undefined, true), more: window.OrbitYT.moreToken(j) };
     },
-    vHomeCached: () => { if (signal()) return homeOut(signedHome?.value); const h = (cacheGet('vHome') || {}).data; return h ? homeOut({ ...h, ...liveParts(), forYou: T ? rankHome(h.forYou || []) : h.forYou }) : null; },
+    vHomeCached: () => { if (signal()) return homeOut(signedHome?.value); const h = (cacheGet('vHome') || {}).data; return h ? homeOut({ ...h, ...liveParts(), forYou: T ? rankHome(withPool(h.forYou || [])) : h.forYou }) : null; },
     vHomeImpression(id, epoch) {
       if (epoch !== recommendationEpoch || !/^[\w-]{11}$/.test(id)) return;
       homeImpressions.delete(id);
       homeImpressions.set(id, Date.now());
-      if (learning()) { T.sawCard(taste(), id, Date.now()); save(); }
+      exposed(id);
+      if (learning()) T.sawCard(taste(), id, Date.now());
+      save();
       if (homeImpressions.size > 800) homeImpressions.delete(homeImpressions.keys().next().value);
     },
     vRecommendationEpoch: () => recommendationEpoch,
@@ -835,15 +921,18 @@
         if (!force && signedHome && Date.now() - signedHome.at < 2 * 60e3) return homeOut(signedHome.value);
         if (signedHomeRequest) return signedHomeRequest;
         const request = signedHomeRequest = (async () => {
+          // Only YouTube's Home page is asked for again on every refresh; your subscriptions' videos, your channel list and
+          // Shorts are reused for 10 minutes (2.17: a pull to refresh was 4 requests, now 1).
           const [home, subscriptions, channels, shorts] = await Promise.all([
-            signedPage('FEwhat_to_watch').catch(() => null), signedPage('FEsubscriptions').catch(() => null),
-            calls.subs().catch(() => []), signedPage('FEshorts').catch(() => null),
+            signedPage('FEwhat_to_watch').catch(() => null), remember('signal:homeSubs', 10 * 60e3, () => signedPage('FEsubscriptions')).catch(() => null),
+            remember('signal:homeChannels', 10 * 60e3, () => calls.subs()).catch(() => []), remember('signal:homeShorts', 10 * 60e3, () => signedPage('FEshorts')).catch(() => null),
           ]);
+          if (home && epoch === recommendationEpoch) { harvest(home.videos, 'home'); harvest((subscriptions?.videos || []).slice(0, 20), 'subs'); }
           if (epoch !== recommendationEpoch) return null;
           if (!home && signedHome) return homeOut(signedHome.value);
           // Keep guest watch history out of a signed-in slate.
           const value = { generatedAt: Date.now(), resume: [], subs: channels, latest: subscriptions?.videos || [],
-            forYou: rankHome(keepOut([...(home?.videos || []), ...(T ? (subscriptions?.videos || []).slice(0, 6).map((v, i) => ({ ...v, src: 12 + i })) : [])].filter(v => !v.short)), channels),
+            forYou: rankHome(keepOut(withPool([...(home?.videos || []), ...(T ? (subscriptions?.videos || []).slice(0, 6).map((v, i) => ({ ...v, src: 12 + i })) : [])].filter(v => !v.short))), channels),
             more: home?.more || null,
             shorts: home?.shorts.length ? home.shorts : shorts?.shorts || [] };
           if (home) signedHome = { value, at: Date.now() };
@@ -853,10 +942,10 @@
       }
       if (epoch !== recommendationEpoch) return null;
       const c = cacheGet('vHome');
-      if (!force && c && Date.now() - c.at < 10 * 60e3) return homeOut({ ...c.data, ...liveParts(), forYou: T ? rankHome(c.data.forYou || []) : c.data.forYou });
+      if (!force && c && Date.now() - c.at < 10 * 60e3) return homeOut({ ...c.data, ...liveParts(), forYou: T ? rankHome(withPool(c.data.forYou || [])) : c.data.forYou });
       if (!vHomeInflight) vHomeInflight = buildVideoHome().finally(() => { vHomeInflight = null; });
       const h = await vHomeInflight;
-      return epoch === recommendationEpoch ? homeOut({ ...h, forYou: rankHome(h.forYou) }) : null;
+      return epoch === recommendationEpoch ? homeOut({ ...h, forYou: T ? rankHome(withPool(h.forYou)) : h.forYou }) : null;
     },
 
     // ---- the optional PC link
