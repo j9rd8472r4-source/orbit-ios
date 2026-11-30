@@ -1,0 +1,41 @@
+name: Build Signal 2.19 IPA
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.head_ref == 'codex/signal-2.19' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate the Xcode project
+        run: xcodegen generate
+      - name: Build unsigned Signal
+        run: >
+          xcodebuild -project Orbit.xcodeproj -scheme Signal -configuration Release
+          -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build
+          CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Verify and package the IPA
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Signal.app Payload/
+          PLIST=Payload/Signal.app/Info.plist
+          V=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$PLIST")
+          test "$V" = 2.19
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$PLIST")" = 81
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$PLIST")" = app.signal.videos
+          zip -qry "Signal-$V.ipa" Payload
+          unzip -tq "Signal-$V.ipa"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Signal-2.19-ipa
+          path: Signal-2.19.ipa
+          if-no-files-found: error
