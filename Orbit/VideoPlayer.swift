@@ -76,6 +76,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     private var speed: Float = 1
     private var artwork: MPMediaItemArtwork?
     private var endObserver: NSObjectProtocol?
+    private var failureObserver: NSObjectProtocol?
+    private var failureReported = false
     private var statusObserver: NSKeyValueObservation?
     private var rateObserver: NSKeyValueObservation?
     private var lastReport = Date.distantPast
@@ -166,6 +168,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     func play(_ info: Info, url: URL, start: Double, live: Bool) {
         if active, self.info?.id != info.id { report("progress") }   // the one being replaced keeps its resume point
         startedReported = false
+        failureReported = false
         music.pause()
         active = true
         seekSequence += 1
@@ -193,6 +196,11 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             self.view.showControls(true)
             self.report("ended")
         }
+        if let old = failureObserver { NotificationCenter.default.removeObserver(old) }
+        failureObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self, weak item] _ in
+            guard let item else { return }
+            self?.failed(item)
+        }
         statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             DispatchQueue.main.async {
                 guard let self, self.av.currentItem === item else { return }
@@ -202,8 +210,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
                     self.av.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600)) { [weak self] _ in
                         DispatchQueue.main.async { if let self, self.av.currentItem === item, self.startWhenReady { self.startWhenReady = false; self.av.rate = self.speed } }
                     }
-                } else if item.status == .failed {
-                    if self.usedHDFirst, let url = self.currentURL, let info = self.info {
+                } else if item.status == .failed, !self.failureReported {
+                    if self.usedHDFirst, !self.startedReported, !self.mediaForbidden(item), let url = self.currentURL, let info = self.info {
                         // the reordered stream list failed: once more from YouTube's own address, at the same spot
                         let at = self.position
                         self.airPlayOverride = true
@@ -211,7 +219,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
                         self.airPlayOverride = false
                         return
                     }
-                    self.failed(item.error?.localizedDescription ?? "This video couldn't play.")
+                    self.failed(item)
                 }
             }
         }
@@ -263,6 +271,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         seeking = false; scrubbing = false; chaseTarget = nil
         view.setBuffering(false)
         pip?.stopPictureInPicture()
+        if let observer = failureObserver { NotificationCenter.default.removeObserver(observer); failureObserver = nil }
         av.pause()
         av.replaceCurrentItem(with: nil)
         info = nil
@@ -776,8 +785,17 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     }
 
     // The page shows the problem with what to do about it (Web/video.js showProblem): Try again, or Open on YouTube.
-    private func failed(_ message: String) {
-        report("error", message: message)
+    private func mediaForbidden(_ item: AVPlayerItem) -> Bool {
+        item.errorLog()?.events.last?.errorStatusCode == 403
+    }
+
+    private func failed(_ item: AVPlayerItem) {
+        guard active, av.currentItem === item, !failureReported else { return }
+        failureReported = true
+        let denied = mediaForbidden(item)
+        let message = denied ? "YouTube declined this video stream." : "This video couldn't play."
+        // The AVPlayer log can contain signed URLs and response headers. Only report a boolean.
+        report("error", message: message, extra: ["mediaForbidden": denied, "afterStart": startedReported])
     }
 
     private func updateNowPlaying() {

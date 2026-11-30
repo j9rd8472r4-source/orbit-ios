@@ -9,11 +9,27 @@ const vmeta = v => [v.channel, v.views, v.ago].filter(Boolean).join(' · ');
 // video (data-vt) and swapped for the creator's own wording (local.js vTitles: looked up once per video, kept).
 const ORIG = new Map();   // id -> original title
 const vtitle = v => `<span data-vt="${esc(v.id)}">${esc(ORIG.get(v.id) || v.title)}</span>`;
-let vtTimer = 0;
+// 2.17: a title is looked up only when its card comes on screen (or near it), not for every card drawn: a Home of 150 cards
+// used to send 150 lookups to YouTube at once. Titles already known are swapped straight away.
+let vtTimer = 0, vtAsk = 0;
+const vtWant = new Set();
+const vtSeen = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+  for (const e of entries) if (e.isIntersecting) { vtSeen.unobserve(e.target); vtWant.add(e.target); }
+  clearTimeout(vtAsk); vtAsk = setTimeout(fixTitles, 250);
+}, { rootMargin: '300px 0px' }) : null;
+function watchTitles() {
+  for (const e of document.querySelectorAll('[data-vt]:not([data-vt-done])')) {
+    e.setAttribute('data-vt-done', '');
+    const t = ORIG.get(e.dataset.vt);
+    if (t) { if (e.textContent !== t) e.textContent = t; continue; }
+    if (vtSeen) vtSeen.observe(e); else vtWant.add(e);
+  }
+  if (!vtSeen) fixTitles();
+}
 async function fixTitles() {
-  const els = [...document.querySelectorAll('[data-vt]:not([data-vt-done])')];
+  const els = [...vtWant].filter(e => e.isConnected);
+  vtWant.clear();
   if (!els.length) return;
-  els.forEach(e => e.setAttribute('data-vt-done', ''));
   const ids = [...new Set(els.map(e => e.dataset.vt))].filter(id => !ORIG.has(id));
   for (let i = 0; i < ids.length; i += 60) {
     const got = await call('vTitles', ids.slice(i, i + 60)).catch(() => ({}));
@@ -21,7 +37,7 @@ async function fixTitles() {
   }
   for (const e of els) { const t = ORIG.get(e.dataset.vt); if (t && e.textContent !== t) e.textContent = t; }
 }
-new MutationObserver(() => { clearTimeout(vtTimer); vtTimer = setTimeout(() => { fixTitles(); markLoaded(); }, 120); }).observe(document.documentElement, { childList: true, subtree: true });
+new MutationObserver(() => { clearTimeout(vtTimer); vtTimer = setTimeout(() => { watchTitles(); markLoaded(); }, 120); }).observe(document.documentElement, { childList: true, subtree: true });
 
 // Loading, hidden like YouTube does (placeholder until the redesign): pictures fade in over a softly pulsing box once
 // they've loaded, and at launch a wordmark with a red line covers the first load until Home has videos (6 s at most).
@@ -339,7 +355,7 @@ let VS = null;
 let nextVideoGeneration = 0;
 let vAutoOn = true;
 call('vSettings').then(s => { vAutoOn = s.autoplay; }).catch(() => {});
-async function playVideo(v, { replace = false, queue = null, fromBack = false, auto = false, retried = false } = {}) {
+async function playVideo(v, { replace = false, queue = null, fromBack = false, auto = false, retried = false, preparedEmbed = null } = {}) {
   if (!v || !v.id) return;
   stopPreview();
   closePanel();
@@ -362,7 +378,7 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
   videoLayout();
   if (!NATIVE) return toast('Videos play in the iPhone app.');
   try {
-    const r = await call('vPlay', v, { auto });
+    const r = preparedEmbed || await call('vPlay', v, { auto, continued: retried });
     if (VS !== playback) return;
     refreshHomeSubDots();
     if (r.embed) return openEmbed(playback, r);
@@ -373,22 +389,25 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
       // scrub previews (YouTube's storyboard frames): the app fetches the sheets now, so dragging shows frames at once
       if (VS && VS.v.id === v.id && r.storyboard) send('videoStoryboard', { id: v.id, ...r.storyboard });
   } catch (e) {
-    if (VS === playback) showProblem(e.message, PROBLEM_ACTION[e.kind] || 'youtube', v.id);
+    if (VS === playback) { playback.failed = true; showProblem(e.message, PROBLEM_ACTION[e.kind] || 'youtube', v.id); }
   }
 }
 // The start check, 12 s after a tap with nothing playing (a black box and no message, 2.8 and before):
 // - Signal's player: its stream address is dropped and the video starts once more with a fresh one (an address from
 //   another network, or an expired one, plays black instead of failing)
-// - YouTube's player after a refusal: Signal's player gets one more try (the refusal may be over by now)
+// - YouTube's player: reload the embed once, without another stream lookup.
 // Once per tap, never in a loop; after that, or in the YouTube's player you chose, it says so with a way out.
 function stuck(playback) {
-  if (VS !== playback || playback.started || (playback.embed && (playback.embed.said || playback.embed.blocked))) return;
+  if (VS !== playback || playback.started || playback.failed || (playback.embed && (playback.embed.said || playback.embed.blocked))) return;
   call('vCount', 'slowStart').catch(() => {});
-  if (playback.embed) call('vEmbedFailed').catch(() => {});   // YouTube's player stayed black: not used by itself for a day
   const v = playback.v, again = () => { if (VS === playback) playVideo(v, { replace: true, queue: playback.queue, retried: true }); };
   if (!playback.retried) {
     if (!playback.embed) return call('forgetStream', v.id).catch(() => {}).then(again);
-    if (playback.embed.why !== 'chosen') return call('vClearHold').catch(() => {}).then(again);
+    // 2.18: YouTube's player stayed black: it is loaded once more (Signal's player isn't asked again: after a refusal that
+    // was just another refused request)
+    playback.retried = true; playback.started = false;
+    openEmbed(playback, { why: playback.embed.why, start: playback.embed.start });
+    return setTimeout(() => stuck(playback), 12e3);
   }
   showProblem("This video isn't starting.", playback.embed ? 'youtube' : 'retry', v.id);
   send('videoClose');   // no black box left covering the page
@@ -408,7 +427,7 @@ function showProblem(message, action, id) {
   return toast(message);
 }
 function openEmbed(playback, r) {
-  playback.embed = { why: r.why, said: false };
+  playback.embed = { why: r.why, said: false, start: r.start || 0 };
   document.documentElement.classList.remove('vnative-on');
   send('videoEmbed', { id: playback.v.id, start: r.start || 0, generation: playback.generation });
   videoLayout();
@@ -426,16 +445,15 @@ function embedEvent(e) {
   if (e.state === 'playing' && !p.embed.said) {
     p.embed.said = true;
     call('vCount', 'youtube').catch(() => {});
-    if (p.embed.why === 'refused') toast("YouTube refused Signal's player on this network, so this plays in YouTube's player", 'Open on YouTube', () => openOnYouTube(p.v.id));
-    else if (p.embed.why === 'held') toast("In YouTube's player for now: YouTube refused Signal's player on this network", 'Open on YouTube', () => openOnYouTube(p.v.id));
+    // 2.18: no message when a refusal moved it to YouTube's player: it just plays (You › Player has the counts)
   }
   if (e.state === 'ended' && vAutoOn) playNextVideo(true);   // the same autoplay rules as Signal's player (taste.js guard)
   if (e.state === 'blocked') { p.embed.blocked = true; toast('Tap the video to start it'); }
   if (e.state === 'error') {
     call('vCount', 'youtubeFailed').catch(() => {});
-    if (![100, 101, 150].includes(e.code)) call('vEmbedFailed').catch(() => {});   // the player itself failed, not this video
-    // YouTube's player failed after a refusal: Signal's player gets one more try first (once per tap)
-    if (p.embed.why !== 'chosen' && !p.retried && e.code !== 100 && e.code !== 101 && e.code !== 150) { p.retried = true; return call('vClearHold').catch(() => {}).then(() => { if (VS === p) playVideo(p.v, { replace: true, queue: p.queue, retried: true }); }); }
+    // the player itself failed (not this video): YouTube's player is loaded once more (2.18; until 2.17 Signal's player
+    // was asked again, which after a refusal only made another refused request)
+    if (!p.retried && ![100, 101, 150].includes(e.code)) { p.retried = true; return openEmbed(p, { why: p.embed.why, start: p.embed.start }); }
     toast(EMBED_ERRORS[e.code] || "YouTube's player couldn't play this video.", 'Open on YouTube', () => openOnYouTube(p.v.id));
   }
 }
@@ -488,12 +506,16 @@ window.orbitVideo = e => {
   // (Home isn't redrawn here any more: the feed reshuffled under you every time a video closed)
   if (e.event === 'closed' && (!VS || VS.v.id === e.id)) { document.documentElement.classList.remove('shorts-live'); VS = null; closePanel(); videoLayout(); refreshBars(); }
   if (e.event === 'error') {
+    if (!VS || VS.v.id !== e.id || VS.embed || VS.failed) return;
+    VS.failed = true;
     if (e.id) call('forgetStream', e.id).catch(() => {});   // its address may be the problem: the next try asks again
-    call('vCount', 'signalFailed').catch(() => {});
-    showProblem(e.message || "This video couldn't play.", 'retry', e.id);
+    call('vCount', (e.afterStart ?? VS.started) ? 'nativeInterrupted' : 'nativeStartFailed').catch(() => {});
+    if (e.mediaForbidden) call('vCount', 'mediaForbidden').catch(() => {});
+    showProblem(e.message || "This video couldn't play.", e.mediaForbidden ? 'youtube' : 'retry', e.id);
   }
-  if (e.event === 'started' && VS && !VS.short && VS.v.id === e.id && !VS.started && VS.tapped != null) {
+  if (e.event === 'started' && VS && !VS.short && VS.v.id === e.id && !VS.timingRecorded && VS.tapped != null) {
     VS.started = true;
+    VS.timingRecorded = true;
     call('vTiming', Math.round(performance.now() - VS.tapped)).catch(() => {});
   }
   if (e.event === 'embed') embedEvent(e);
@@ -1185,18 +1207,21 @@ function VShortsScreen(body) {
   draw();
 }
 async function playShort(v, el) {
-  VS = { v, short: el, related: [], queue: [], back: [] };
+  const playback = VS = { v, generation: ++nextVideoGeneration, short: el, related: [], queue: [], back: [] };
   videoLayout();
   if (!NATIVE) return;
   try {
     const r = await call('vPlay', v, { short: true });
+    if (VS !== playback) return;
     refreshHomeSubDots();
     // Shorts swipe in Signal's player only; in YouTube's player a Short opens on its own watch page
-    if (r.embed) return toast(r.why === 'chosen' ? "Shorts swipe in Signal's player. Watch this one in YouTube's player?" : "YouTube refused Signal's player on this network for now", 'Watch', () => playVideo(v));
-    if (VS && VS.v.id === v.id) send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel || 'Shorts', art: `https://i.ytimg.com/vi/${v.id}/oar2.jpg` }, url: r.url, start: 0, live: false });
+    // refused (or held): the Short opens on its own watch page in YouTube's player straight away (2.18; was a message)
+    if (r.embed && r.why !== 'chosen') return playVideo(v, { preparedEmbed: r });
+    if (r.embed) return toast("Shorts swipe in Signal's player. Watch this one in YouTube's player?", 'Watch', () => playVideo(v, { preparedEmbed: r }));
+    send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel || 'Shorts', art: `https://i.ytimg.com/vi/${v.id}/oar2.jpg` }, generation: playback.generation, url: r.url, start: 0, live: false });
     // the poster goes once the video is really playing (the app says so); 3 s at most if that word never comes
     setTimeout(() => { if (el.isConnected) el.classList.add('started'); }, 3000);
-  } catch (e) { showProblem(e.message, PROBLEM_ACTION[e.kind] || 'youtube', v.id); }
+  } catch (e) { if (VS === playback) showProblem(e.message, PROBLEM_ACTION[e.kind] || 'youtube', v.id); }
 }
 
 function VSignedListScreen(id) {
@@ -1236,20 +1261,22 @@ const installedVersion = () => {
   const a = window.APP_INFO;
   return a && a.version ? `Signal ${a.version} (build ${a.build}) installed` : 'Signal preview (not the installed app)';
 };
-const PLAYER_NAMES = { signal: 'Signal', signalOnly: 'Signal only', youtube: "YouTube's player" };
+const PLAYER_NAMES = { signal: 'Signal', youtubeWifi: "YouTube's player on Wi-Fi", signalOnly: 'Signal only', youtube: "YouTube's player" };
 const PLAYER_ABOUT = {
-  signal: "Signal's player, with picture in picture, background audio and scrub previews. If YouTube refuses it, videos open in YouTube's player on that network for 30 minutes, so YouTube isn't asked again and again.",
+  signal: "Signal's player, with picture in picture, background audio and scrub previews. If YouTube refuses it, videos open in YouTube's player on that network for 30 minutes (1 hour, then 2, if the same network refuses again within 6 hours), so YouTube isn't asked again and again.",
+  youtubeWifi: "YouTube's player on Wi-Fi, where Signal never asks for a stream, so the bot check can't refuse it there; Signal's player on mobile data. On Wi-Fi: YouTube's controls and ads, no picture in picture or background audio.",
   signalOnly: "Signal's player every time. Only a video YouTube refuses opens in YouTube's player.",
-  youtube: "YouTube's own player: never refused by YouTube's bot check. Its controls and ads; no picture in picture, background audio or scrub previews. Shorts open on a watch page.",
+  youtube: "YouTube's own player. Signal doesn't request a separate stream. YouTube's controls and ads; no picture in picture, background audio or scrub previews. Shorts open on a watch page.",
 };
 async function playerPanel(redraw) {
   const [S, st] = await Promise.all([call('vSettings').catch(() => ({})), call('vPlaybackStats').catch(() => null)]);
   const time = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const avg = st && st.started ? ` Started in ${(st.startMs / st.started / 1000).toFixed(1)} s on average (${st.started} plays).` : '';
-  const problems = st ? [st.signalFailed && `${st.signalFailed} failed after starting`, st.slowStart && `${st.slowStart} took over 15 s to start`, st.age && `${st.age} age-restricted`, st.unavailable && `${st.unavailable} unavailable`, st.network && `${st.network} couldn't reach YouTube`, st.youtubeFailed && `${st.youtubeFailed} didn't play in YouTube's player`].filter(Boolean) : [];
-  const counts = st ? `Last 7 days on this phone: ${st.signal} in Signal's player, ${st.youtube} in YouTube's player, ${st.refused} refused by YouTube${st.refused ? ` (${st.refusedWifi} on Wi-Fi)` : ''}.${avg}${problems.length ? ` Problems: ${problems.join('; ')}.` : ''}` : '';
-  const held = st && st.heldUntil ? `<p class="hint vplayer-held">YouTube refused Signal's player on this network: videos open in YouTube's player until ${time(st.heldUntil)} or until you change network. <button data-vretry>Try Signal's player now</button></p>` : '';
-  const panel = openPanel('Player', `<div class="vplayer-choices" role="radiogroup">${Object.keys(PLAYER_NAMES).map(k => `<button role="radio" aria-checked="${k === S.player}" class="${k === S.player ? 'on' : ''}" data-vpmode="${k}"><b>${PLAYER_NAMES[k]}${k === 'signal' ? ' <em>default</em>' : ''}</b><small>${PLAYER_ABOUT[k]}</small></button>`).join('')}</div>${held}<p class="hint">${counts}</p>`);
+  const problems = st ? [st.missingFormat && `${st.missingFormat} missing Signal's video format`, st.rateLimited && `${st.rateLimited} rate limited`, st.nativeStartFailed && `${st.nativeStartFailed} failed to start in Signal`, st.nativeInterrupted && `${st.nativeInterrupted} stopped during playback`, st.mediaForbidden && `${st.mediaForbidden} media requests were denied (403)`, st.signalFailed && `${st.signalFailed} earlier native failures`, st.slowStart && `${st.slowStart} exceeded the start check`, st.age && `${st.age} age-restricted`, st.unavailable && `${st.unavailable} unavailable`, st.network && `${st.network} couldn't reach YouTube`, st.youtubeFailed && `${st.youtubeFailed} didn't play in YouTube's player`].filter(Boolean) : [];
+  const counts = st ? `Last 7 days on this phone: ${st.videoOpens} video opens, ${st.videoLookups} Signal video lookups, ${st.refused} bot-check refusals${st.refused ? ` (${st.refusedWifi} on Wi-Fi)` : ''}, ${st.heldOpens} opens used the fallback timer. ${st.youtube} started in YouTube's player.${avg}${problems.length ? ` Other results: ${problems.join('; ')}.` : ''}` : '';
+  const sent = st ? `Requests to YouTube in those 7 days: ${st.reqStreams || 0} stream lookups (${st.reqPreviews || 0} of them for previews), ${st.reqPages || 0} page loads, ${st.reqTitles || 0} original-title lookups, ${st.reqFeeds || 0} subscription feeds.` : '';
+  const held = st && st.heldUntil ? `<p class="hint vplayer-held">Signal's fallback timer runs until ${time(st.heldUntil)}. Videos use YouTube's player in the meantime. <button data-vretry>Try Signal's player now</button></p>` : '';
+  const panel = openPanel('Player', `<div class="vplayer-choices" role="radiogroup">${Object.keys(PLAYER_NAMES).map(k => `<button role="radio" aria-checked="${k === S.player}" class="${k === S.player ? 'on' : ''}" data-vpmode="${k}"><b>${PLAYER_NAMES[k]}${k === 'signal' ? ' <em>default</em>' : ''}</b><small>${PLAYER_ABOUT[k]}</small></button>`).join('')}</div>${held}<p class="hint">${counts}</p>${sent ? `<p class="hint">${sent}</p>` : ''}`);
   panel.querySelectorAll('[data-vpmode]').forEach(b => { b.onclick = async () => {
     const mode = await call('setVPlayer', b.dataset.vpmode).catch(() => S.player);
     panel.querySelectorAll('[data-vpmode]').forEach(x => { const on = x.dataset.vpmode === mode; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
@@ -1257,7 +1284,11 @@ async function playerPanel(redraw) {
     buzz(); redraw();
   }; });
   const retry = $('[data-vretry]', panel);
-  if (retry) retry.onclick = async () => { await call('setVPlayer', 'signal').catch(() => {}); retry.parentElement.remove(); toast("Signal's player will be tried on the next video"); };
+  if (retry) {
+    const note = retry.parentElement;
+    setTimeout(() => note.remove(), Math.max(0, st.heldUntil - Date.now()));
+    retry.onclick = async () => { await call('vClearHold').catch(() => {}); note.remove(); toast("Signal's player will be tried on the next video"); };
+  }
 }
 let refreshVideoProfile = () => {};
 function VYouScreen(body) {
