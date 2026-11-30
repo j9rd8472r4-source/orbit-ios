@@ -400,11 +400,14 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
 function stuck(playback) {
   if (VS !== playback || playback.started || (playback.embed && (playback.embed.said || playback.embed.blocked))) return;
   call('vCount', 'slowStart').catch(() => {});
-  if (playback.embed) call('vEmbedFailed').catch(() => {});   // YouTube's player stayed black: not used by itself for a day
   const v = playback.v, again = () => { if (VS === playback) playVideo(v, { replace: true, queue: playback.queue, retried: true }); };
   if (!playback.retried) {
     if (!playback.embed) return call('forgetStream', v.id).catch(() => {}).then(again);
-    if (playback.embed.why !== 'chosen') return call('vClearHold').catch(() => {}).then(again);
+    // 2.18: YouTube's player stayed black: it is loaded once more (Signal's player isn't asked again: after a refusal that
+    // was just another refused request)
+    playback.retried = true; playback.started = false;
+    openEmbed(playback, { why: playback.embed.why, start: playback.embed.start });
+    return setTimeout(() => stuck(playback), 12e3);
   }
   showProblem("This video isn't starting.", playback.embed ? 'youtube' : 'retry', v.id);
   send('videoClose');   // no black box left covering the page
@@ -424,7 +427,7 @@ function showProblem(message, action, id) {
   return toast(message);
 }
 function openEmbed(playback, r) {
-  playback.embed = { why: r.why, said: false };
+  playback.embed = { why: r.why, said: false, start: r.start || 0 };
   document.documentElement.classList.remove('vnative-on');
   send('videoEmbed', { id: playback.v.id, start: r.start || 0, generation: playback.generation });
   videoLayout();
@@ -442,16 +445,15 @@ function embedEvent(e) {
   if (e.state === 'playing' && !p.embed.said) {
     p.embed.said = true;
     call('vCount', 'youtube').catch(() => {});
-    if (p.embed.why === 'refused') toast("YouTube refused Signal's player on this network, so this plays in YouTube's player", 'Open on YouTube', () => openOnYouTube(p.v.id));
-    else if (p.embed.why === 'held') toast("In YouTube's player for now: YouTube refused Signal's player on this network", 'Open on YouTube', () => openOnYouTube(p.v.id));
+    // 2.18: no message when a refusal moved it to YouTube's player: it just plays (You › Player has the counts)
   }
   if (e.state === 'ended' && vAutoOn) playNextVideo(true);   // the same autoplay rules as Signal's player (taste.js guard)
   if (e.state === 'blocked') { p.embed.blocked = true; toast('Tap the video to start it'); }
   if (e.state === 'error') {
     call('vCount', 'youtubeFailed').catch(() => {});
-    if (![100, 101, 150].includes(e.code)) call('vEmbedFailed').catch(() => {});   // the player itself failed, not this video
-    // YouTube's player failed after a refusal: Signal's player gets one more try first (once per tap)
-    if (p.embed.why !== 'chosen' && !p.retried && e.code !== 100 && e.code !== 101 && e.code !== 150) { p.retried = true; return call('vClearHold').catch(() => {}).then(() => { if (VS === p) playVideo(p.v, { replace: true, queue: p.queue, retried: true }); }); }
+    // the player itself failed (not this video): YouTube's player is loaded once more (2.18; until 2.17 Signal's player
+    // was asked again, which after a refusal only made another refused request)
+    if (!p.retried && ![100, 101, 150].includes(e.code)) { p.retried = true; return openEmbed(p, { why: p.embed.why, start: p.embed.start }); }
     toast(EMBED_ERRORS[e.code] || "YouTube's player couldn't play this video.", 'Open on YouTube', () => openOnYouTube(p.v.id));
   }
 }
@@ -1208,7 +1210,9 @@ async function playShort(v, el) {
     const r = await call('vPlay', v, { short: true });
     refreshHomeSubDots();
     // Shorts swipe in Signal's player only; in YouTube's player a Short opens on its own watch page
-    if (r.embed) return toast(r.why === 'chosen' ? "Shorts swipe in Signal's player. Watch this one in YouTube's player?" : "YouTube refused Signal's player on this network for now", 'Watch', () => playVideo(v));
+    // refused (or held): the Short opens on its own watch page in YouTube's player straight away (2.18; was a message)
+    if (r.embed && r.why !== 'chosen') return playVideo(v);
+    if (r.embed) return toast("Shorts swipe in Signal's player. Watch this one in YouTube's player?", 'Watch', () => playVideo(v));
     if (VS && VS.v.id === v.id) send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel || 'Shorts', art: `https://i.ytimg.com/vi/${v.id}/oar2.jpg` }, url: r.url, start: 0, live: false });
     // the poster goes once the video is really playing (the app says so); 3 s at most if that word never comes
     setTimeout(() => { if (el.isConnected) el.classList.add('started'); }, 3000);

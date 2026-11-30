@@ -247,7 +247,9 @@
   const holdMs = () => REFUSAL_HOLD * 2 ** Math.max(0, Math.min(2, (D.vRefused && D.vRefused.n ? D.vRefused.n : 1) - 1));
   // YouTube's player didn't start on this phone (it stayed black): for a day, no video is sent to it by itself
   const embedBroken = () => !!D.vEmbedFail && Date.now() - D.vEmbedFail < 24 * 3600e3;
-  const holding = () => ['signal', 'youtubeWifi'].includes(playerMode()) && !!D.vRefused && Date.now() - D.vRefused.at < holdMs() && !embedBroken();
+  // 2.18: a refusal always goes to YouTube's player, even if that player once failed to start (until 2.17 a failure kept
+  // refusals from using it for a day, so a refused video only said "YouTube won't play this video").
+  const holding = () => ['signal', 'youtubeWifi'].includes(playerMode()) && !!D.vRefused && Date.now() - D.vRefused.at < holdMs();
   const wifiEmbed = () => playerMode() === 'youtubeWifi' && netKind === 'wifi';
   const useEmbed = () => playerMode() === 'youtube' || wifiEmbed() || holding();
   // The network kind from the app (WebShell.swift: wifi | cell | other). A different kind = a different connection, so
@@ -789,7 +791,6 @@
         if (e.kind === 'refused') why = 'refused';
         else { bump(e.kind); throw e; }   // an age gate, unavailable or a failed connection: the page says what to do
       }
-      if (why === 'refused' && embedBroken()) throw problem(BLOCKED, 'refused');   // said plainly, with Open on YouTube
       const old = watchedOf(v.id);
       const w = { v: { ...(old ? old.v : {}), ...v }, at: Date.now(), pos: old ? old.pos : 0, dur: (s && s.duration) || (old && old.dur) || v.duration || 0 };
       D.watched = [w, ...D.watched.filter(x => x.v.id !== v.id)].slice(0, 500);
