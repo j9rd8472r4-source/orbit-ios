@@ -582,7 +582,7 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
     private var live = Set<ObjectIdentifier>()   // tasks still waiting: answering one WebKit cancelled would crash
     private var inFlight = [ObjectIdentifier: URLSessionDataTask]()   // their network requests, cancelled when WebKit gives up
     private let session = URLSession(configuration: .default)
-    private static let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "json": "application/json", "svg": "image/svg+xml", "png": "image/png"]
+    private static let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "json": "application/json", "svg": "image/svg+xml", "png": "image/png", "ttf": "font/ttf", "txt": "text/plain"]
     // https anywhere; plain http only to the home network or Tailscale (a linked PC).
     private static let privateHttp = try! NSRegularExpression(pattern: #"^http://(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.|[\w-]+\.ts\.net)"#, options: [.caseInsensitive])
 
@@ -755,20 +755,29 @@ extension Bridge: UIGestureRecognizerDelegate {
 #endif
 
 #if SIGNAL
-// 2.32 "Selective": the window is kept light (OrbitApp.swift) so the status bar's text stays dark over the yellow top bar;
-// the web view (the page's prefers-color-scheme, and the native player inside it) follows the phone's light or dark
-// setting, checked again whenever Signal comes back to the front.
+// Signal 2.33: light or dark follows the phone (2.32 forced the window light, and the app's Info.plist forced dark, so it
+// never followed). The web view takes the phone's setting like any view; only the status bar is set here: its text stays
+// dark over Signal's yellow top bar in both modes. SwiftUI has no setting for that, so the window's root controller (the
+// SwiftUI host) answers .darkContent from its own class.
 enum SignalAppearance {
+    private static var done = false
     static func follow(_ web: WKWebView) {
+        let bg = UIColor { $0.userInterfaceStyle == .dark ? .black : .white }
+        web.backgroundColor = bg
+        web.scrollView.backgroundColor = bg
         let apply: () -> Void = { [weak web] in
-            guard let web else { return }
-            let dark = UIScreen.main.traitCollection.userInterfaceStyle == .dark
-            web.overrideUserInterfaceStyle = dark ? .dark : .light
-            let bg: UIColor = dark ? .black : .white
-            web.backgroundColor = bg
-            web.scrollView.backgroundColor = bg
+            guard let web, let root = web.window?.rootViewController else { return }
+            if !done {
+                done = true
+                let sel = #selector(getter: UIViewController.preferredStatusBarStyle)
+                let block: @convention(block) (AnyObject) -> Int = { _ in UIStatusBarStyle.darkContent.rawValue }
+                if let m = class_getInstanceMethod(UIViewController.self, sel) {
+                    class_replaceMethod(type(of: root), sel, imp_implementationWithBlock(block), method_getTypeEncoding(m))
+                }
+            }
+            root.setNeedsStatusBarAppearanceUpdate()
         }
-        apply()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { apply() }
         for name in [UIApplication.didBecomeActiveNotification, UIApplication.willEnterForegroundNotification] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in apply() }
         }

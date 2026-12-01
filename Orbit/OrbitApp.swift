@@ -21,11 +21,7 @@ struct OrbitApp: App {
                 WebShell(player: player, backend: backend)
                     .ignoresSafeArea()
                     .background(Color.appBg.ignoresSafeArea())
-                    #if SIGNAL
-                    // 2.32 "Selective": the window stays light so the status bar's text is dark over Signal's yellow bar in
-                    // both modes; the page and the player inside it follow the phone's own setting (WebShell SignalAppearance)
-                    .preferredColorScheme(.light)
-                    #elseif !VIDEOS
+                    #if !VIDEOS && !SIGNAL
                     .preferredColorScheme(.dark)   // Orbit is always dark; Videos follows the device
                     #endif
                     .tint(Color.orbitAccent)

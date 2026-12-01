@@ -1570,3 +1570,100 @@ html.video-only body::after { content: ''; position: fixed; top: 0; left: 0; rig
 #vsplash { --accent: #ffc21a; }
 /* Shorts stay full-bleed black: no yellow strip over them */
 html.video-only:has(.screen.shorts-screen:not([hidden])) body::after { display: none; }
+
+/* =====================================================================================================================
+   Signal 2.33: refinement pass on Selective (Nozza's brief: softer golden yellow #F6C448, condensed wordmark, a firmer
+   type hierarchy, deliberate spacing, a crisp neo-brutalist nav bar). Colours, type, spacing and geometry only.
+   ===================================================================================================================== */
+/* dark mode: outlines and hard shadows are solid black (they read against the pictures scrolling under them) */
+html.video-only { --sel-hard: #000000; }
+@media (prefers-color-scheme: light) { html.video-only { --sel-hard: #111111; } }
+
+/* ---- the bottom nav: one solid pill, a thick ink outline, a crisp offset shadow; the chosen tab an ink pill inset evenly */
+.video-only #tabs { height: 58px; padding: 5px; border: 2.5px solid var(--ink); border-radius: 30px; box-shadow: 4px 4px 0 var(--sel-hard); }
+.video-only #tabs button { border-radius: 22px; color: var(--ink); }
+.video-only #tabs button.on { background: var(--ink); color: var(--y); }
+.video-only #tabs button svg, .video-only #tabs button.on svg { width: 25px; height: 25px; fill: none; stroke-width: 2.1; }
+.video-only #tabs [data-tab="create"] svg { width: 28px; height: 28px; border-width: 2.1px; }
+.video-only #tabs [data-tab="vyou"] svg, .video-only #tabs [data-tab="vyou"].on svg { background: none; padding: 0; border-radius: 0; color: currentColor; }
+
+/* ---- Subscribe: the same outline and shadow as the nav */
+.video-only :is(.wsub, .wsub.on, .ch-sub, .ch-sub.on) { border-width: 2.5px; box-shadow: 3px 3px 0 var(--sel-hard); font-weight: 800; }
+
+/* ---- spacing: a deliberate gap under the top bar; even side margins */
+.video-only .vhead { padding-bottom: 2px; }
+.video-only .vhead ~ .vfeed { padding-top: 15px; }
+.video-only .vsr-chips { margin-bottom: 10px; }
+.video-only :is(.vfeed, .wnext) > .vsignal-card { margin: 0 12px 16px; border-radius: 18px; }
+
+/* ---- cards: a heavier, tighter title; the channel and the numbers clearly quieter */
+.video-only .vsignal-card-info { padding: 12px 14px 12px; }
+.video-only .vsignal-card .vsignal-card-info > b { font: 800 16.5px/1.24 var(--sys); letter-spacing: -.015em; }
+.video-only .vsignal-card .vsignal-byline { margin-top: 8px; }
+.video-only .vsignal-card .vsignal-by > span { font-size: 13.5px; font-weight: 600; opacity: .88; }
+.video-only .vsignal-card .vsignal-by small { font-size: 12.5px; font-weight: 500; color: #5c4500; }
+.video-only .vsignal-card .vsignal-card-actions button svg { width: 21px; height: 21px; stroke-width: 2; }
+
+/* ---- the watch page title matches the cards' weight */
+.video-only .wtitle { font-weight: 800; letter-spacing: -.015em; }
+
+/* 2.33, Nozza's typography and icon notes: titles 800, channel names bold, tabs bold, views and dates regular; icons
+   thicker and more geometric (heavier strokes, squarer joins, solid dots) so they read as Signal's, not stock iOS */
+.video-only .vsignal-card .vsignal-by > span { font-weight: 700; opacity: 1; }
+.video-only .vsignal-card .vsignal-by small { font-weight: 400; }
+.video-only .wchannel-main b, .video-only .vchan-hit b { font-weight: 700; }
+.video-only .wmeta { font-weight: 400; }
+.video-only :is(.vtopics button, .vsr-chips button) { font-weight: 700; }
+.video-only svg { stroke-width: 2.2; }
+.video-only :is(.vsignal-card-actions, .wicons, .vc-acts) svg { stroke-width: 2.5; stroke-linejoin: miter; stroke-linecap: square; stroke-miterlimit: 4; }
+.video-only :is(.vsignal-card-actions, .wicons) svg circle { r: 2.1; }
+.video-only #tabs button svg, .video-only #tabs button.on svg { stroke-width: 2.4; }
+
+/* ---- 2.33, matched to the Selective mockups Nozza picked (signal-theme-options/signal-yellow-themes.html): the mockups'
+   type (Inter, bundled: inter.ttf, OFL), proportions scaled from the 300 pt mock phone, and its nav geometry */
+@font-face { font-family: 'Inter Signal'; src: url(inter.ttf) format('truetype'); font-weight: 100 900; font-style: normal; font-display: swap; }
+html.video-only { --sys: 'Inter Signal', -apple-system, BlinkMacSystemFont, system-ui, sans-serif; --disp: var(--sys); --sel-hard: #7a5a00; }
+@media (prefers-color-scheme: light) { html.video-only { --sel-hard: #111111; } }
+html.video-only, html.video-only body { font-family: var(--sys); font-feature-settings: 'cv11', 'ss01'; }
+
+/* header: the mockup's tab row (bold, a 3 pt ink underline) and a 15 pt gap to the first card */
+.video-only .vhead .vtopics { gap: 20px; padding: 4px 16px 0; }
+.video-only .vhead .vtopics button { padding: 8px 0 9px; font: 700 16px/1 var(--sys); letter-spacing: -.01em; }
+
+/* cards: 10 pt side margins, 15 pt between, 18 pt corners; label padding, title, channel line and actions as the mock */
+.video-only :is(.vfeed, .wnext) > .vsignal-card { margin: 0 10px 15px; border-radius: 18px; }
+.video-only .vsignal-card-info { padding: 13px 15px 14px; }
+.video-only .vsignal-card .vsignal-card-info > b { font: 750 17px/1.28 var(--sys); letter-spacing: -.012em; }
+.video-only .vsignal-card .vsignal-byline { gap: 11px; margin-top: 10px; }
+.video-only .vsignal-card .vsignal-byline .vav { width: 34px; height: 34px; }
+.video-only .vsignal-card .vsignal-by > span { font: 650 14.5px/1.3 var(--sys); opacity: 1; }
+.video-only .vsignal-card .vsignal-by small { font: 400 13.5px/1.3 var(--sys); color: #5c4500; }
+.video-only .vsignal-card .vsignal-card-actions { gap: 14px; }
+.video-only .vsignal-card .vsignal-card-actions button svg { width: 22px; height: 22px; }
+
+/* the bottom nav: 64 pt, fully round; Home's chosen pill a wide ink oval (the mock's 92 x 44 in 56); You an ink disc */
+.video-only #tabs { height: 66px; padding: 0 8px; align-items: center; border: 2.5px solid var(--ink); border-radius: 33px; box-shadow: 4px 4px 0 var(--sel-hard); }
+.video-only #tabs button { height: 52px; border-radius: 26px; }
+.video-only #tabs button.on { background: var(--ink); color: var(--y); }
+.video-only #tabs button.on svg { fill: currentColor; stroke: none; }
+.video-only #tabs [data-tab="create"] svg { width: 30px; height: 30px; padding: 3px; border: 2.4px solid currentColor; border-radius: 50%; }
+.video-only #tabs [data-tab="create"].on svg { fill: none; stroke: currentColor; }
+.video-only #tabs [data-tab="vyou"] svg, .video-only #tabs [data-tab="vyou"].on svg { box-sizing: content-box; width: 20px; height: 20px; padding: 7px; border-radius: 50%; background: var(--ink); color: var(--y); fill: none; stroke: currentColor; }
+.video-only #tabs [data-tab="vyou"].on svg { background: var(--y); color: var(--ink); }
+
+/* watch page as the mock: an 800 title, quiet meta, a bold Subscribe with the hard shadow, 22 pt action icons */
+.video-only .wtitle { font: 800 19px/1.25 var(--sys); letter-spacing: -.015em; }
+.video-only .wsub { padding: 10px 18px; font: 750 15px/1 var(--sys); }
+.video-only .wicons svg { width: 24px; height: 24px; }
+.video-only .wcomments b { font: 750 16px var(--sys); }
+
+/* search results: the chips sit in the yellow bar, like the mock */
+.video-only .vsr-chips { margin: 0 0 12px; padding: 2px 16px 0; gap: 20px; background: var(--y); }
+.video-only .vsr-chips button { padding: 8px 0 9px; color: #6b5000; font: 700 16px/1 var(--sys); }
+.video-only .vsr-chips button.on { color: var(--ink); }
+.video-only .vsr-chips button.on::after { display: block; height: 3px; background: var(--ink); }
+.video-only .vchan-hit b { font: 650 17px var(--sys); }
+/* (render check) the numbers keep to one line beside the actions where they fit */
+.video-only .vsignal-card .vsignal-card-actions { gap: 9px; }
+.video-only .vsignal-card .vsignal-card-actions button svg { width: 21px; height: 21px; }
+.video-only .vsignal-card .vsignal-by small { column-gap: 6px; }
