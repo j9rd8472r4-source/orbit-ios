@@ -1410,3 +1410,7 @@ img.pl-art { object-fit: cover; }
 .signal-settings-page .vlink span { flex: 1; min-width: 0; }
 .signal-settings-page .vlink small { display: block; font-weight: 500; }
 .signal-settings-page .vattr, .signal-settings-page .vversion { margin: 2px 0; text-align: left; }
+
+/* 2.24 "Track draw" start screen (replaces the Redline Scan wordmark and rail) */
+#vsplash.track { background: #0d0a06; display: grid; place-items: center; }
+#vsplash.track .track-draw { width: 60vw; max-width: 420px; aspect-ratio: 1; display: block; }

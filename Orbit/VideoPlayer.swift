@@ -170,6 +170,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     // MARK: - From the page
 
     func play(_ info: Info, url: URL, start: Double, live: Bool) {
+        // 2.24: the audio session becomes active (and other apps' sound stops) only now, when a video starts, not at launch
+        try? AVAudioSession.sharedInstance().setActive(true)
         if active, self.info?.id != info.id { report("progress") }   // the one being replaced keeps its resume point
         startedReported = false
         failureReported = false
