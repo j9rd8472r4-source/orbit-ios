@@ -502,6 +502,11 @@ const EMBED_ERRORS = {
   101: "The video's owner doesn't allow it to play outside YouTube.",
   150: "The video's owner doesn't allow it to play outside YouTube.",
   153: "YouTube's player couldn't confirm it's in Signal.",
+  // 2.28: the app's own checks (WebShell.swift videoEmbed): how far YouTube's player got
+  [-1]: "YouTube's player page couldn't load.",
+  [-2]: "YouTube's player script didn't load.",
+  [-3]: "YouTube's player loaded but never started.",
+  [-4]: "YouTube's player was created but never got ready.",
 };
 function embedEvent(e) {
   const p = VS;

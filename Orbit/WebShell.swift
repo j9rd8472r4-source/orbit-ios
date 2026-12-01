@@ -279,7 +279,10 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             <div id="p"></div><script>
             const post = m => window.webkit.messageHandlers.signalEmbed.postMessage(m);
             const states = { '-1': 'unstarted', 0: 'ended', 1: 'playing', 2: 'paused', 3: 'buffering', 5: 'cued' };
-            let player, timer;
+            let player, timer, stage = 'script';
+            // 2.28: how far it got, said in the box and to the page if YouTube's player hasn't answered in 10 s (it used to
+            // stay black and silent: 0 starts in 7 days on Nozza's phone)
+            setTimeout(() => { if (stage === 'ready') return; document.body.insertAdjacentHTML('beforeend', `<p style="position:absolute;left:12px;right:12px;bottom:8px;margin:0;color:#aaa;font:13px -apple-system">YouTube's player didn't load (${stage}).</p>`); post({ state: 'error', code: stage === 'script' ? -2 : stage === 'api' ? -3 : -4 }); }, 10000);
             const where = state => post({ state, position: player.getCurrentTime(), duration: player.getDuration() });
             // Signal 2.20: sponsor segments (SponsorBlock, sent by the app once known): each is skipped once, the page says so
             let segments = [];
@@ -293,15 +296,16 @@ final class Bridge: NSObject, WKScriptMessageHandler {
               post({ state: 'skipped', from: s.from, to: s.to, category: s.category });
             }, 500);
             function onYouTubeIframeAPIReady() {
+              stage = 'player';
               player = new YT.Player('p', { videoId: '\(id)', playerVars: { playsinline: 1, rel: 0, autoplay: 1, start: \(start), origin: location.origin },
                 events: {
-                  onReady: () => post({ state: 'ready' }),
+                  onReady: () => { stage = 'ready'; post({ state: 'ready' }); },
                   onStateChange: e => { clearInterval(timer); if (e.data === 1) timer = setInterval(() => where('progress'), 5000); if (e.data === 0 || e.data === 2) where(states[e.data]); else if (states[e.data]) post({ state: states[e.data] }); },
-                  onError: e => post({ state: 'error', code: e.data }),
+                  onError: e => { stage = 'ready'; post({ state: 'error', code: e.data }); },
                   onAutoplayBlocked: () => post({ state: 'blocked' }),
                 } });
             }
-            </script><script src="https://www.youtube.com/iframe_api"></script>
+            </script><script src="https://www.youtube.com/iframe_api" onload="if (stage === 'script') stage = 'api'" onerror="post({ state: 'error', code: -2 })"></script>
             """
             view.loadHTMLString(html, baseURL: Bridge.embedBase)
             web.addSubview(view)
