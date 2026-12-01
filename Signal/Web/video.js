@@ -547,8 +547,10 @@ async function playNextVideo(automatic = false) {
 window.orbitVideo = e => {
   if (!e) return;
   if (e.id && e.position != null) call('vProgress', e.id, e.position, e.duration).catch(() => {});
-  // the player stopped: always heard, even from an older start of this video (else its box stays black, "playing")
-  if (e.event === 'closed' && VS && VS.v.id === e.id && !VS.short) { document.documentElement.classList.remove('shorts-live', 'pip-on'); VS = null; closePanel(); videoLayout(); refreshBars(); return; }
+  // the player stopped: always heard, even from an older start of this video (else its box stays black, "playing").
+  // 2.28: except while YouTube's player has the video: opening it closes Signal's player first (a retry after Signal's
+  // player failed or was refused, same video), and that close used to drop the new YouTube player, leaving a black box.
+  if (e.event === 'closed' && VS && VS.v.id === e.id && !VS.short && !VS.embed) { document.documentElement.classList.remove('shorts-live', 'pip-on'); VS = null; closePanel(); videoLayout(); refreshBars(); return; }
   if (e.generation != null && VS?.generation !== e.generation) return;
   // its position is moving: it plays, so the start check (stuck) leaves it alone even if the "started" report was missed
   // (2.10: a playing video was restarted from 0:00 twelve seconds in, around a turn to full screen and back)
@@ -575,7 +577,7 @@ window.orbitVideo = e => {
     }
   }
   // (Home isn't redrawn here any more: the feed reshuffled under you every time a video closed)
-  if (e.event === 'closed' && (!VS || VS.v.id === e.id)) { document.documentElement.classList.remove('shorts-live'); VS = null; closePanel(); videoLayout(); refreshBars(); }
+  if (e.event === 'closed' && (!VS || (VS.v.id === e.id && !VS.embed))) { document.documentElement.classList.remove('shorts-live'); VS = null; closePanel(); videoLayout(); refreshBars(); }
   if (e.event === 'error') {
     if (!VS || VS.v.id !== e.id || VS.embed || VS.failed) return;
     VS.failed = true;
