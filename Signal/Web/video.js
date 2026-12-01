@@ -61,14 +61,16 @@ document.addEventListener('load', e => {
 }, true);
 function markLoaded() { document.querySelectorAll(fadeSel).forEach(img => { if (!img.classList.contains('in') && img.complete && img.naturalWidth) loaded(img); }); }
 function splashDone() { const el = $('#vsplash'); if (!el || el.classList.contains('out')) return; el.classList.add('out'); setTimeout(() => el.remove(), 400); }
-// Startup, 2.24 "Track draw": the Track Beacon S draws itself (yellow, dark, yellow stripes), then its waves fade in, on
-// warm black, centred at 60% of the width (signal-loader.svg, which loops and shows the still mark with Reduce Motion).
-// 1.8 s on its own clock, then Home; it never waits on loading. Signal makes no sound here (other apps keep playing).
+// Startup: SIGNAL's selected "04 Redline Scan" (the supplied design: O2A Phase Cut wordmark revealed left to right as a
+// red scanline sweeps down, a faint flash, phase dots, a decorative rail), 1.8 s on its own clock, then Home. It never
+// waits on loading (the rail is decoration, not progress). Reduce Motion: the still wordmark, briefly.
 if (window.VIDEO_ONLY && !window.signalReloaded) {   // 2.22: not when iOS had stopped the page and the app put it back
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const addSplash = () => {
     if ($('#vsplash')) return;
-    document.body.insertAdjacentHTML('beforeend', `<div id="vsplash" class="track" aria-hidden="true"><img class="track-draw" src="signal-loader.svg" alt="" draggable="false"></div>`);
+    document.body.insertAdjacentHTML('beforeend', `<div id="vsplash" class="${still ? 'still' : 'scan'}" aria-hidden="true"><div class="flash"></div>
+      <div class="brand"><div class="logo"><img src="signal-wordmark.svg" alt="" draggable="false"></div></div>
+      <div class="phase-dots">⋅ ⋅ ⋅ ⋅ ⋅</div><div class="loader"><div class="loader-progress"></div></div><div class="scanline"></div></div>`);
     setTimeout(splashDone, still ? 500 : 1800);
   };
   if (document.body) addSplash(); else document.addEventListener('DOMContentLoaded', addSplash, { once: true });
