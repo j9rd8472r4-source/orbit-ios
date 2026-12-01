@@ -452,12 +452,12 @@ const DIAG_KIND = {
   unavailable: "YouTube says this video isn't available.", network: "Couldn't reach YouTube.", player: "The video didn't start in Signal's player.",
 };
 const netName = n => (n === 'wifi' ? 'Wi-Fi' : n === 'cell' ? 'Mobile data' : n || 'Unknown');
-const clock = t => (t ? new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : 'never');
+const whenText = t => (t ? new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : 'never');
 function diagRows(d) {
   const rows = [
     ['What happened', DIAG_KIND[d.kind] || d.kind || 'Unknown'], ['YouTube said', d.raw || '(nothing)'], ['Connection', netName(d.net)],
-    ['Player setting', PLAYER_NAMES[d.mode] || d.mode], ['Waiting until', d.heldUntil ? clock(d.heldUntil) : 'not waiting'],
-    ['Refusals in a row here', d.refusalsInRow || 0], ['Last played on this connection', clock(d.lastOkHere)], ['Last refused on this connection', clock(d.lastRefusedHere)],
+    ['Player setting', PLAYER_NAMES[d.mode] || d.mode], ['Waiting until', d.heldUntil ? whenText(d.heldUntil) : 'not waiting'],
+    ['Refusals in a row here', d.refusalsInRow || 0], ['Last played on this connection', whenText(d.lastOkHere)], ['Last refused on this connection', whenText(d.lastRefusedHere)],
     ['Today', `${d.today.lookups} video lookups, ${d.today.refused} refused, ${d.today.previews} previews, ${d.today.pages} page loads`],
     ['Video', d.id], ['Time', new Date(d.at).toLocaleString()], ['App', d.app ? `${d.app.version} (${d.app.build})${d.app.os ? `, iOS ${d.app.os}` : ''}${d.app.device ? `, ${d.app.device}` : ''}` : 'preview'],
   ];
@@ -1480,8 +1480,8 @@ function VDiagScreen(body, setTitle) {
   const draw = () => load(body, async () => {
     const d = await call('vDiagnostics');
     const row = (k, val) => `<div class="vdiag-row"><span>${esc(k)}</span><b>${esc(String(val))}</b></div>`;
-    const conn = n => { const x = (d.networks || {})[n] || {}; return `played ${clock(x.ok)}, blocked ${clock(x.refused)}`; };
-    const hold = d.hold && d.hold.active ? `until ${clock(d.hold.until)} on ${netName(d.hold.net)} (refusal ${d.hold.n || 1} in a row)` : 'not waiting';
+    const conn = n => { const x = (d.networks || {})[n] || {}; return `played ${whenText(x.ok)}, blocked ${whenText(x.refused)}`; };
+    const hold = d.hold && d.hold.active ? `until ${whenText(d.hold.until)} on ${netName(d.hold.net)} (refusal ${d.hold.n || 1} in a row)` : 'not waiting';
     const a = d.app || {};
     const log = d.log.slice(0, 120).map(e => `<div class="vdiag-log"><time>${esc(new Date(e.t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }))}</time><span>${esc((LOG_TEXT[e.ev] || (() => e.ev))(e))}</span><small>${esc(netName(e.net))}${e.id ? ` · ${esc(e.id)}` : ''}</small></div>`).join('');
     const days = d.days.map(x => `<tr><th>${esc(x.day.slice(5))}</th>${DAY_COLS.map(([k]) => `<td>${+x[k] || 0}</td>`).join('')}<td>${x.started ? (x.startMs / x.started / 1000).toFixed(1) : '–'}</td></tr>`).join('');
@@ -1490,15 +1490,15 @@ function VDiagScreen(body, setTitle) {
       <section class="signal-settings-page"><h2>Right now</h2><div class="vdiag-rows">
         ${row('Connection', netName(d.net))}${row('Player setting', PLAYER_NAMES[d.mode] || d.mode)}${row('Waiting before asking YouTube', hold)}
         ${row('Wi-Fi', conn('wifi'))}${row('Mobile data', conn('cell'))}
-        ${row('Wi-Fi reminder', d.wifiReminder.on ? (d.wifiReminder.at > d.now ? `on, next ${clock(d.wifiReminder.at)}` : 'on') : 'off')}
+        ${row('Wi-Fi reminder', d.wifiReminder.on ? (d.wifiReminder.at > d.now ? `on, next ${whenText(d.wifiReminder.at)}` : 'on') : 'off')}
         ${row('Previews', `${d.quiet.used} of ${d.quiet.max} in the last 10 min${d.quiet.coldUntil > d.now ? ', none until you play something' : ''}`)}</div></section>
       <section class="signal-settings-page"><h2>Per day</h2><div class="vdiag-table"><table><tr><th></th>${DAY_COLS.map(([, n]) => `<th>${esc(n)}</th>`).join('')}<th>Start s</th></tr>${days || '<tr><td>No days yet</td></tr>'}</table></div></section>
       <section class="signal-settings-page"><h2>What happened (newest first)</h2>${log || '<p class="hint">Nothing logged yet.</p>'}</section>
       <section class="signal-settings-page"><h2>App and phone</h2><div class="vdiag-rows">
         ${row('Signal', a.version ? `${a.version} (build ${a.build})` : 'preview')}${row('iOS', a.os || '?')}${row('Phone', a.device || '?')}${row('Time zone', d.tz || '?')}
-        ${row('Running since', new Date(d.startedAt).toLocaleString())}${row('YouTube account', d.account ? (d.account.signedIn ? `signed in (checked ${clock(d.account.checkedAt)})` : 'signed out') : 'not checked yet')}
+        ${row('Running since', new Date(d.startedAt).toLocaleString())}${row('YouTube account', d.account ? (d.account.signedIn ? `signed in (checked ${whenText(d.account.checkedAt)})` : 'signed out') : 'not checked yet')}
         ${row('Settings', `autoplay ${d.settings.autoplay ? 'on' : 'off'}, skip sponsors ${d.settings.sponsors ? 'on' : 'off'}, hide Shorts ${d.settings.hideShorts ? 'on' : 'off'}, learn ${d.settings.learn ? 'on' : 'off'}`)}
-        ${row('Saved on the phone', `${d.caches.kept} answers, ${d.caches.streams} stream addresses, ${d.caches.titles} titles, Home from ${clock(d.caches.home)}`)}
+        ${row('Saved on the phone', `${d.caches.kept} answers, ${d.caches.streams} stream addresses, ${d.caches.titles} titles, Home from ${whenText(d.caches.home)}`)}
         ${row('Title lookups (10 min)', `${d.caches.titleLookups10m} of 20`)}${row('Library', `${d.library.watched} watched, ${d.library.saved} saved, ${d.library.subs} subscriptions`)}</div></section>`;
     $('[data-diag-all]', body).onclick = () => {
       const text = [`Signal diagnostics ${new Date(d.now).toISOString()}`, ...[...body.querySelectorAll('.vdiag-row')].map(r => `${r.children[0].textContent}: ${r.children[1].textContent}`),
