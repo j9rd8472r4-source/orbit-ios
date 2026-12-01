@@ -217,8 +217,7 @@ async function showVideoComments(v, opts = {}) {
       if (timed) drawTimed();
       else list.insertAdjacentHTML('beforeend', r.comments.map(c => commentHtml(c)).join('') || (r.off ? '<p class="hint">Comments are turned off.</p>' : first ? '<p class="hint">No comments yet.</p>' : ''));
       more = r.more;
-      // the replies of the comments on screen load in the background, so opening a thread is instant
-      r.comments.filter(c => c.repliesToken).slice(0, 10).forEach((c, i) => setTimeout(() => fetchC(c.repliesToken).catch(() => {}), 150 * i));
+      // (2.27) a thread's replies load when you open it (they used to load for up to 10 threads per page, in the background)
     } catch (e) { if (first) list.innerHTML = `<p class="hint">${esc(e.message)}</p>`; }
     busy = false;
   };
@@ -915,8 +914,9 @@ function VideoScreen(body) {
       else if (!cached) { splashDone(); out.innerHTML = errBox(e.message); $('[data-retry]', out).onclick = () => refresh(true); }
     }
   };
-  // A fresh feed on every launch (the saved one shows meanwhile), on pull down, and after the app was away a while.
-  refresh(true);
+  // The feed kept on the phone at launch when it's under 20 minutes old (2.27: every launch used to ask YouTube again);
+  // a fresh one on pull down, and after the app was away a while.
+  refresh(false);
   videoHomeRedraw = () => refresh(false);
   if (window.VIDEO_ONLY) {
     const screen = body.closest('.screen');
@@ -1152,14 +1152,16 @@ function VSubsScreen(body) {
   const draw = () => load(body, async () => {
     const acct = await call('vAccount');
     if (!acct) { body.innerHTML = '<div class="vtop"><b>Subscriptions</b></div><p class="hint">Sign in from You to see your YouTube subscriptions.</p>'; return; }
-    const [channels, feed] = await Promise.all([call('subs').catch(() => []), call('vSignedPage', 'FEsubscriptions').catch(() => ({ videos: [] }))]);
+    const [channels, feed] = await Promise.all([call('subs').catch(() => []), call('vSignedPage', 'FEsubscriptions', fresh).catch(() => ({ videos: [] }))]);
+    fresh = false;
     // like YouTube: a blue dot on a channel whose latest uploads include one you haven't seen yet
     const dots = new Set(await call('vSubDots', feed.videos || []).catch(() => []));
     body.innerHTML = `<div class="vtop"><b>Subscriptions</b><button data-vrefresh aria-label="Refresh">${icon('refresh')}</button></div>
       ${channels.length ? `<div class="row-scroll">${channels.map(c => chanCard(c, dots.has(c.id))).join('')}</div>` : ''}
       <div class="vfeed">${vlist(feed.videos) || '<p class="hint">No recent uploads found.</p>'}</div>`;
-    $('[data-vrefresh]', body).onclick = draw;
+    $('[data-vrefresh]', body).onclick = () => { fresh = true; draw(); };
   });
+  let fresh = false;
   draw();
 }
 
@@ -1214,7 +1216,7 @@ function VShortsScreen(body) {
     <div class="vshort-overlay"><div class="vshort-top">${top()}<span class="vshort-top-btns">${locked ? '' : `<button data-vshort-search aria-label="Search">${icon('search')}</button>`}<button data-vaction="more" data-vref="${esc(ref)}" aria-label="More">${icon('more')}</button></span></div>
       <div class="vshort-side">${sideBtn('rate', 'thumbup', 'Like', ref)}${sideBtn('dislike', 'thumbdown', 'Dislike', ref)}${sideBtn('comments', 'comment', 'Comments', ref)}${sideBtn('save', 'bookmark', 'Save', ref)}${sideBtn('share', 'share', 'Share', ref)}</div>
       <div class="vshort-caption"><div class="vshort-chan"></div><p>${vtitle(v)}</p></div></div></article>`;
-  // its channel and comment count (from its watch page), for the one on screen and the next
+  // its channel and comment count (from its watch page), for the one you stay on (2.27: was this one and the next, at once)
   const fillMeta = pg => {
     if (!pg || pg.dataset.meta) return;
     pg.dataset.meta = '1';
@@ -1253,7 +1255,7 @@ function VShortsScreen(body) {
         put('rate', n.likes); put('dislike', n.dislikes);
       }).catch(() => {});
     }
-    fillMeta(el); fillMeta(el.nextElementSibling);
+    setTimeout(() => { if (el.classList.contains('live')) fillMeta(el); }, 1000);   // swiping past costs nothing
     if (more && !busy && [...view.children].indexOf(el) >= all.length - 4) {   // near the end: the next page of Shorts
       busy = true;
       call('vShorts', more).then(x => { more = x.more; add(x.shorts); }).catch(() => { more = null; }).finally(() => { busy = false; });

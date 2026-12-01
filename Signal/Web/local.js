@@ -28,7 +28,11 @@
     if (kind !== 'status') countRequest('signed');
     const r = await fetch(`orbit://app/signed?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}${extra ? `&data=${encodeURIComponent(JSON.stringify(extra))}` : ""}`);
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.error || 'YouTube account unavailable.');
+    if (!r.ok) {
+      // (2.27) the account is kept for hours: a request that says you're no longer signed in makes the next one ask again
+      if (kind !== 'status' && /sign-in cookie|signed-in account|answered 401/i.test(data.error || '')) { acct = null; if (D) { D.vAcct = null; save(); } }
+      throw new Error(data.error || 'YouTube account unavailable.');
+    }
     return data;
   }
   const signal = () => NATIVE && !!window.VIDEO_ONLY;
@@ -43,15 +47,26 @@
       : /youtube\.com\/feeds\//.test(u) ? 'reqFeeds' : /youtube\.com\//.test(u) ? 'reqPages' : /^https:\/\/sponsor\.ajay\.app\//.test(u) ? 'reqSegments' : null;
     if (kind) try { bump(kind); } catch { /* counts are best effort (the library may not be loaded yet) */ }
   }
-  // Who's signed in: asked once and remembered for 5 minutes (every like, subscribe, watch page and comments load used to
-  // wait for a fresh request); forgotten the moment you sign in or out (video.js signalAccountChanged).
+  // Who's signed in: asked once and kept on the phone for 6 hours (2.27; was 5 minutes in memory, so every launch and
+  // every 5 minutes cost a request); forgotten the moment you sign in or out (video.js signalAccountChanged) or a signed
+  // request says you're signed out. No sign-in cookie at all costs no request (GoogleSignIn.check answers locally).
+  const ACCT_MS = 6 * 3600e3;
   let acct = null, acctAt = 0;
   let recommendationEpoch = 0, signedHome = null, signedHomeRequest = null;
   const homeImpressions = new Map();
   const clearRecommendations = () => { recommendationEpoch++; signedHome = null; signedHomeRequest = null; homeImpressions.clear(); };
   const account = () => {
     if (!signal()) return Promise.resolve(null);
-    if (!acct || Date.now() - acctAt > 5 * 60e3) { acctAt = Date.now(); acct = signed('status').catch(() => null); }
+    const k = D.vAcct, now = Date.now();
+    if (!acct && k && now >= k.at && now - k.at < ACCT_MS) { acct = Promise.resolve(k.name ? { name: k.name } : null); acctAt = k.at; }
+    if (!acct || now - acctAt > ACCT_MS) {
+      const at = acctAt = now;
+      acct = signed('status').then(a => { D.vAcct = { name: String((a && a.name) || '').slice(0, 200), at }; save(); return a && a.name ? a : null; }, e => {
+        // signed out for sure: kept like a name; a failed request (offline, refused): asked again in 5 minutes
+        if (/sign-in cookie|signed-in account/i.test((e && e.message) || '')) { D.vAcct = { name: '', at }; save(); } else acctAt = now - ACCT_MS + 5 * 60e3;
+        return null;
+      });
+    }
     return acct;
   };
   async function signedPage(id) {
@@ -90,6 +105,16 @@
     if (memo.size > 400) memo.delete(memo.keys().next().value);   // going back to a screen reuses its answers
     return p;
   };
+  // (2.27) Like remember, but kept on the phone too, so a relaunch inside `ms` sends nothing. Signed-in answers use
+  // 'signal:' keys, all dropped when the account changes (dropSigned).
+  const kept = (key, ms, fn) => {
+    const c = cacheGet(key), now = Date.now();
+    if (c && now >= c.at && now - c.at < ms) return Promise.resolve(c.data);
+    return remember(key, ms, () => fn().then(d => { cacheSet(key, d); return d; }));
+  };
+  const forget = key => { memo.delete(key); if (D.cache[key]) { delete D.cache[key]; save(); } };
+  const dropComments = () => { for (const k of [...memo.keys()]) if (k.startsWith('vcomments:')) memo.delete(k); };   // yours shows next time
+  const dropSigned = () => { for (const k of Object.keys(D.cache)) if (k.startsWith('signal:')) delete D.cache[k]; for (const k of [...memo.keys()]) if (k.startsWith('signal:')) memo.delete(k); };
   // Sponsor segments (vSegments): the kinds skipped, and the lookups already made
   const SEGMENT_KINDS = ['sponsor', 'selfpromo', 'interaction'];
   const segCache = new Map();
@@ -118,7 +143,11 @@
       return Array.from(h.slice(0, 2), b => b.toString(16).padStart(2, '0')).join('');
     } catch { return ''; }
   }
-  const signedHistory = () => remember('signal:history', 2 * 60e3, () => signedPage('FEhistory').then(page => page.videos));
+  // (2.27) your YouTube history (blue dots, Music / Live picks): 15 minutes, kept on the phone (was 2, in memory)
+  const signedHistory = () => kept('signal:history', 15 * 60e3, () => signedPage('FEhistory').then(page => page.videos.slice(0, 120)));
+  // your subscriptions' latest uploads (Home, Subs, Live) and your Shorts: one request each per 20 / 30 minutes
+  const signedSubsFeed = () => kept('signal:homeSubs', 20 * 60e3, () => signedPage('FEsubscriptions').then(p => ({ videos: (p.videos || []).slice(0, 60) })));
+  const signedShorts = () => kept('signal:homeShorts', 30 * 60e3, () => signedPage('FEshorts').then(p => ({ shorts: (p.shorts || []).slice(0, 40) })));
 
   // ---- library (shapes as main/db.js)
   // Playlist covers, like Spotify's: the first four different album covers in the playlist's order (by album, else by
@@ -468,7 +497,9 @@
   // Watching on purpose = real playing time (a seek or a stall adds nothing): 30 s, or 40% of a short video, 5 s at least.
   // Autoplayed videos and Shorts count for this sitting only; previews never get here.
   const playing = new Map();   // id -> { video, kind, last, sec, done }
+  const TITLE_MAX = 20;   // original-title lookups per 10 minutes (vTitles)
   let vHomeInflight = null;
+  const HOME_KEEP_MS = 20 * 60e3;   // (2.27) Home is reused this long across launches (signed in: was 2 minutes; guest: 10)
   // A subscription's public feed, kept on the phone for 30 minutes (only its 6 newest), so relaunching doesn't fetch every
   // feed again (2.17; was 15 minutes in memory, 6 at a time).
   const feedOf = id => {
@@ -495,9 +526,10 @@
     const lasting = T ? T.interests(taste(), Date.now()).durable : {};
     const tasteSeeds = T ? [...new Map(keep.slice(0, 150).map(w => [w.v.id, w.v])).values()]
       .map(v => [v.id, T.topics(v).reduce((sum, t) => sum + (lasting[t] || 0), 0)]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x[0]) : [];
-    const seeds = [...new Set([...ids.slice(0, 3), ...tasteSeeds, ...topChannelSeeds, ...ids.slice(3, 40).sort(() => Math.random() - 0.5).slice(0, 2)])].slice(0, 9);
+    // (2.27) 6 seeds, 3 at a time (was 9, 6 at a time)
+    const seeds = [...new Set([...ids.slice(0, 2), ...tasteSeeds.slice(0, 2), ...topChannelSeeds.slice(0, 1), ...ids.slice(2, 40).sort(() => Math.random() - 0.5).slice(0, 1)])].slice(0, 6);
     const [lists, searched] = await Promise.all([
-      pool(seeds, 6, id => remember(`vwatch:${id}`, 30 * 60e3, () => yt.vwatch(id)).then(w => w.related)),
+      pool(seeds, 3, id => remember(`vwatch:${id}`, 30 * 60e3, () => yt.vwatch(id)).then(w => w.related)),
       pool((D.vsearches || []).slice(0, 2), 2, q => remember(`vsearch:${String(q).toLowerCase()}`, 15 * 60e3, () => yt.vsearch(q)).then(r => r.videos.slice(0, 10))),
     ]);
     const seen = new Set(keep.filter(finished).map(w => w.v.id).concat(latest.map(v => v.id))), mix = [];
@@ -703,7 +735,7 @@
 
     // ---- videos (the Video tab)
     vSuggest: q => remember(`vsug:${String(q).toLowerCase()}`, 10 * 60e3, () => yt.vsuggest(String(q).slice(0, 100))),
-    vSearch: q => remember(`vsearch:${String(q).toLowerCase()}`, 5 * 60e3, () => yt.vsearch(String(q).slice(0, 200))).then(r => {
+    vSearch: q => remember(`vsearch:${String(q).toLowerCase()}`, 15 * 60e3, () => yt.vsearch(String(q).slice(0, 200))).then(r => {
       // the first result's picture, for the search page's rows (the last 40 searches)
       const art = r && r.videos && r.videos[0] && r.videos[0].art, k = String(q).trim().toLowerCase();
       if (art && k && (D.vsearchArt || {})[k] !== art) {
@@ -729,12 +761,13 @@
       if (!await account()) return yt.vwatch(String(id));
       return window.OrbitYT.watchPage(String(id), await signed('next', '', { videoId: String(id) }));
     }).then(w => { harvest(w.related, 'related', String(id)); return { ...w, related: rankNext(window.VIDEO_ONLY ? keepOut(w.related) : w.related, w) }; }),
-    vComments: (id, token) => remember(`vcomments:${id}:${token || ''}`, 60e3, async () => {
-      if (!await account()) return yt.vcomments(String(id), token || null);
+    // (2.27) the first page starts from the watch page already loaded (its comments token): one request, not two
+    vComments: (id, token) => remember(`vcomments:${id}:${token || ''}`, 5 * 60e3, async () => {
       if (!token) {
-        token = window.OrbitYT.commentsToken(await signed('next', '', { videoId: String(id) }));
+        token = (await calls.vWatch(String(id))).commentsToken;
         if (!token) return { comments: [], count: '', more: null, off: true, sorts: {} };
       }
+      if (!await account()) return yt.vcomments(String(id), token);
       return window.OrbitYT.commentsPage(await signed('next', '', { continuation: String(token) }));
     }),
     // Your account's actions (Signal, signed in). Each throws with YouTube's reason if it fails.
@@ -746,16 +779,16 @@
       }
       return rating;
     },
-    async vComment(params, text) { if (!params) throw new Error('Sign in to YouTube to comment.'); await signed('comment', '', { params, text: String(text).slice(0, 10000) }); return true; },
-    async vReply(params, text) { if (!params) throw new Error('Sign in to YouTube to reply.'); await signed('reply', '', { params, text: String(text).slice(0, 10000) }); return true; },
+    async vComment(params, text) { if (!params) throw new Error('Sign in to YouTube to comment.'); await signed('comment', '', { params, text: String(text).slice(0, 10000) }); dropComments(); return true; },
+    async vReply(params, text) { if (!params) throw new Error('Sign in to YouTube to reply.'); await signed('reply', '', { params, text: String(text).slice(0, 10000) }); dropComments(); return true; },
     async vCommentAction(token) { if (!token) throw new Error('Sign in to YouTube to rate comments.'); await signed('commentAction', '', { token }); return true; },
-    vRelated: token => remember(`vrel:${token}`, 10 * 60e3, () => yt.vrelated(String(token))).then(r => window.VIDEO_ONLY ? { ...r, videos: keepOut(r.videos) } : r),
+    vRelated: token => remember(`vrel:${token}`, 30 * 60e3, () => yt.vrelated(String(token))).then(r => window.VIDEO_ONLY ? { ...r, videos: keepOut(r.videos) } : r),
     vAllowedRecommendations: videos => keepOut(videos),
     vMayAutoplay: (v, inARow) => (T ? T.mayAutoplay(v, tasteCtx(), +inARow || 0) : !(v && v.live)),
-    vChannel: id => remember(`vchan:${id}`, 15 * 60e3, () => yt.vchannel(String(id))),
-    vChannelSorted: (id, token) => remember(`vchansort:${token}`, 15 * 60e3, () => yt.vchannelSorted(String(id), String(token))),
-    vChannelPlaylists: id => remember(`vchanpl:${id}`, 15 * 60e3, () => yt.vchannelPlaylists(String(id))),
-    vChannelPosts: id => remember(`vchanpo:${id}`, 15 * 60e3, () => yt.vchannelPosts(String(id))),
+    vChannel: id => remember(`vchan:${id}`, 30 * 60e3, () => yt.vchannel(String(id))),
+    vChannelSorted: (id, token) => remember(`vchansort:${token}`, 30 * 60e3, () => yt.vchannelSorted(String(id), String(token))),
+    vChannelPlaylists: id => remember(`vchanpl:${id}`, 30 * 60e3, () => yt.vchannelPlaylists(String(id))),
+    vChannelPosts: id => remember(`vchanpo:${id}`, 30 * 60e3, () => yt.vchannelPosts(String(id))),
     vPostComments: (detail, token) => remember(`vpostc:${detail}:${token || ''}`, 60e3, () => yt.vpostComments(String(detail || ''), token || null)),
     // Home's muted preview of the card you stop on: just the stream (not added to your history, unlike vPlay)
     async vPreview(id) { const s = await quietStream(String(id)); return s.live ? null : { url: s.url, duration: s.duration || null }; },
@@ -798,13 +831,16 @@
       seen[channelId] = [...new Set([...(ids || []).map(String), ...(seen[channelId] || [])])].slice(0, 40);
       save(); return true;
     },
-    vDestination: id => remember(`vdest:${id}`, 15 * 60e3, () => yt.vdestination(String(id))),
+    vDestination: id => remember(`vdest:${id}`, 60 * 60e3, () => yt.vdestination(String(id))),
     // Home › Music and Live made from what you watch (YouTube's own topic pages are the same for everyone). null = nothing
     // to go on yet (the page then shows YouTube's page).
     // Music: YouTube's "up next" for your recent music videos (signed in, those are your account's), music only, minus what
     // you've seen; then more from the artists you watch most. Live: live now from your subscriptions, then live streams about
     // the channels you watch most (YouTube's live-only search, kept only when the stream is about that channel).
-    async vTasteTopic(name) {
+    // (2.27) built once per 20 minutes, from fewer lookups (Music: 3 watch pages + 2 artist searches, was 5 + 3; Live:
+    // 3 live searches, was 6, and the subscriptions feed Home already has)
+    vTasteTopic: name => remember(`vtopic:${name}`, 20 * 60e3, () => calls.tasteTopic(String(name))),
+    async tasteTopic(name) {
       const isMusic = v => /\b(official (music )?video|official audio|lyrics?|lyric video|visuali[sz]er|mv|ft\.|feat\.|remix|acoustic|live session|cover|music video)\b/i.test(v.title || '') || /vevo|- topic$|records|\bmusic\b/i.test(v.channel || '');
       const signedIn = !!(await account());
       const seen = [...(D.watched || []).slice(0, 150).map(w => w.v), ...(signedIn ? await signedHistory().catch(() => []) : [])];
@@ -815,38 +851,39 @@
       if (name === 'Music') {
         const seeds = seen.filter(isMusic);
         if (!seeds.length) return null;
-        const related = await pool([...new Map(seeds.map(v => [v.id, v])).values()].slice(0, 5), 5, v => calls.vWatch(v.id).then(w => w.related).catch(() => []));
+        const related = await pool([...new Map(seeds.map(v => [v.id, v])).values()].slice(0, 3), 2, v => calls.vWatch(v.id).then(w => w.related).catch(() => []));
         const picks = mix(related, v => isMusic(v) && !watched.has(v.id) && !v.short && !v.live, 30);
         const used = new Set(picks.map(v => v.id));
-        const artists = (await pool(topChannels(seeds, 3), 3, a => calls.vSearch(a).then(r => ({ title: `More from ${a}`, videos: r.videos.filter(v => !watched.has(v.id) && !v.live) })).catch(() => null)))
+        const artists = (await pool(topChannels(seeds, 2), 1, a => calls.vSearch(a).then(r => ({ title: `More from ${a}`, videos: r.videos.filter(v => !watched.has(v.id) && !v.live) })).catch(() => null)))
           .map(s => s && { ...s, videos: s.videos.filter(v => !used.has(v.id) && used.add(v.id)).slice(0, 12) });
         return [{ title: 'Picked from your music', videos: picks }, ...artists.filter(s => s && s.videos.length)].filter(s => s.videos.length);
       }
       if (name === 'Live') {
-        const subsLive = signedIn ? ((await signedPage('FEsubscriptions').catch(() => ({ videos: [] }))).videos || []).filter(v => v.live) : [];
+        const subsLive = signedIn ? ((await signedSubsFeed().catch(() => ({ videos: [] }))).videos || []).filter(v => v.live) : [];
         const stop = new Set('this that with from your what when have just they them their about into than then were will would there video videos official full part episode live stream streams highlights review reaction best most first last ever every like more only over some time year years 2024 2025 2026 really players player fight fights game games play playing world against without people thing things make made watch why how'.split(' '));
         // topics: words in the titles of 2+ of your non-music videos from 2+ different channels (e.g. "hoi4"), most shared first
         const words = new Map();
         seen.slice(0, 120).filter(v => !isMusic(v)).forEach(v => new Set(String(v.title || '').toLowerCase().match(/[a-z0-9]{4,}/g) || []).forEach(w => { if (!stop.has(w)) { const e = words.get(w) || new Set(); e.add(lead(v.channel) || v.id); words.set(w, e); } }));
         const topics = [...words].filter(([, chans]) => chans.size >= 2).sort((a, b) => b[1].size - a[1].size).slice(0, 3).map(([w]) => w);
-        const queries = [...new Set([...topics, ...topChannels(seen.filter(v => !isMusic(v)), 4)])].slice(0, 6);
+        const queries = [...new Set([...topics.slice(0, 2), ...topChannels(seen.filter(v => !isMusic(v)), 2)])].slice(0, 3);
         // a stream counts only if its title or channel holds the whole name / topic it was found for ("tame impala", not "tame")
         const about = (v, q) => `${v.title} ${v.channel}`.toLowerCase().includes(q.toLowerCase());
-        const found = await pool(queries, 6, q => remember(`vlive:${q}`, 5 * 60e3, () => yt.vsearch(q, 'EgJAAQ==')).then(r => r.videos.filter(v => v.live && about(v, q))).catch(() => []));
+        const found = await pool(queries, 2, q => remember(`vlive:${q}`, 20 * 60e3, () => yt.vsearch(q, 'EgJAAQ==')).then(r => r.videos.filter(v => v.live && about(v, q))).catch(() => []));
         const shelves = [{ title: 'Live from your subscriptions', videos: subsLive }, { title: 'Live for you', videos: mix(found, v => !subsLive.some(x => x.id === v.id), 30) }].filter(s => s.videos.length);
         return shelves.length ? shelves : null;
       }
       return null;
     },
-    vChannelTab: (id, params) => remember(`vchantab:${id}:${params}`, 15 * 60e3, () => yt.vchannelTab(String(id), String(params))),
-    vPlaylist: id => remember(`vpl:${id}`, 15 * 60e3, () => yt.vplaylist(String(id))),
+    vChannelTab: (id, params) => remember(`vchantab:${id}:${params}`, 30 * 60e3, () => yt.vchannelTab(String(id), String(params))),
+    vPlaylist: id => remember(`vpl:${id}`, 30 * 60e3, () => yt.vplaylist(String(id))),
     // The Shorts feed: your account's Shorts (signed in), Shorts from channels you watch, and YouTube's own Shorts results,
     // mixed; then more of YouTube's with `token`. Works without an account.
-    async vShorts(token) {
-      if (token) return yt.vshorts(null, String(token));
-      const names = [...new Set(D.watched.slice(0, 40).map(w => w.v.channel).filter(Boolean))].slice(0, 2);
+    // (2.27) the first page is built once per 10 minutes, from 2 searches (was 3) and the Shorts Home already has
+    vShorts: token => (token ? yt.vshorts(null, String(token)) : remember('vshorts:first', 10 * 60e3, () => calls.shortsFirst())),
+    async shortsFirst() {
+      const names = [...new Set(D.watched.slice(0, 40).map(w => w.v.channel).filter(Boolean))].slice(0, 1);
       const [mine, base, ...topics] = await Promise.all([
-        account().then(a => (a ? signedPage('FEshorts').then(p => p.shorts) : [])).catch(() => []),
+        account().then(a => (a ? signedShorts().then(p => p.shorts) : [])).catch(() => []),
         yt.vshorts('shorts').catch(() => ({ shorts: [], more: null })),
         ...names.map(n => yt.vshorts(`${n} shorts`).then(r => r.shorts).catch(() => [])),
       ]);
@@ -915,20 +952,31 @@
     },
     vClearHistory() { D.watched = []; delete D.cache.vHome; delete D.vShown; delete D.taste; delete D.vInv; delete D.vExposed; delete D.vLastTop; playing.clear(); clearRecommendations(); save(); },
     vResume: ids => Object.fromEntries((ids || []).map(id => [id, watchedOf(id)]).filter(([, w]) => w && w.dur).map(([id, w]) => [id, Math.min(1, w.pos / w.dur)])),
+    // (2.27) your channel list: once per 30 minutes, kept on the phone (it was asked for on every Home, Subs and channel
+    // page); subscribing or unsubscribing here asks again next time
     async subs() {
       if (!await account()) return D.subs;
-      const fromGuide = window.OrbitYT.signedChannels(await signed('subs'));
-      return fromGuide.length ? fromGuide : (await signedPage('FEchannels')).channels;
+      return kept('signal:subs', 30 * 60e3, async () => {
+        const fromGuide = window.OrbitYT.signedChannels(await signed('subs'));
+        return fromGuide.length ? fromGuide : (await signedPage('FEchannels')).channels;
+      });
     },
     async subscribe(ch) {
       if (!/^UC[\w-]{22}$/.test((ch && ch.id) || '')) return false;
-      if (await account()) { await signed('subscribe', ch.id); return true; }
+      if (await account()) { await signed('subscribe', ch.id); forget('signal:subs'); forget('signal:homeSubs'); return true; }
       if (!D.subs.some(s => s.id === ch.id)) D.subs.unshift({ id: ch.id, name: String(ch.name || '').slice(0, 200), art: ch.art || null, at: Date.now() });
       save(); return true;
     },
-    async unsubscribe(id) { if (await account()) { await signed('unsubscribe', id); return false; } D.subs = D.subs.filter(s => s.id !== id); save(); return false; },
+    async unsubscribe(id) { if (await account()) { await signed('unsubscribe', id); forget('signal:subs'); forget('signal:homeSubs'); return false; } D.subs = D.subs.filter(s => s.id !== id); save(); return false; },
     vAccount: account,
-    vSignedPage: async id => { if (!await account()) throw new Error('Sign in to YouTube first.'); return signedPage(String(id)); },
+    // (2.27) reused for 5 minutes (your subscriptions' feed: shared with Home); `fresh` (the refresh button) asks again
+    vSignedPage: async (id, fresh) => {
+      if (!await account()) throw new Error('Sign in to YouTube first.');
+      id = String(id);
+      if (id === 'FEsubscriptions') { if (fresh) forget('signal:homeSubs'); return signedSubsFeed(); }
+      if (fresh) memo.delete(`signal:pg:${id}`);
+      return remember(`signal:pg:${id}`, 5 * 60e3, () => signedPage(id));
+    },
     vSearches: () => D.vsearches.slice(0, 10),
     addVSearch(q) { q = String(q).trim().slice(0, 200); if (!q) return; D.vsearches = [q, ...D.vsearches.filter(x => x !== q)].slice(0, 30); if (learning()) T.observe(taste(), { kind: 'search', q, at: Date.now() }); save(); },
     removeVSearch(q) { D.vsearches = D.vsearches.filter(x => x !== q); if (D.vsearchArt) delete D.vsearchArt[String(q).toLowerCase()]; save(); },
@@ -936,13 +984,14 @@
     // title. Looked up once per video (kept on the phone, bounded). Returns { id: title }.
     // 2.17: video.js asks only for titles of cards that come on screen (it used to ask for every card drawn, up to 150 per
     // Home), 2 at a time, at most 60 lookups in 10 minutes, and none while YouTube is refusing this connection.
+    // 2.27: at most 20 in 10 minutes (was 60), one at a time.
     async vTitles(ids) {
       const keep = D.vTitles || (D.vTitles = {});
       const want = [...new Set((ids || []).map(String))].filter(id => /^[\w-]{11}$/.test(id)).slice(0, 60);
       const now = Date.now(), spent = (Array.isArray(D.vTitleQ) ? D.vTitleQ : []).filter(t => now - t < 10 * 60e3);
-      const todo = holding() ? [] : want.filter(id => !(id in keep)).slice(0, Math.max(0, 60 - spent.length));
+      const todo = holding() ? [] : want.filter(id => !(id in keep)).slice(0, Math.max(0, TITLE_MAX - spent.length));
       D.vTitleQ = [...spent, ...todo.map(() => now)];
-      await pool(todo, 2, async id => {
+      await pool(todo, 1, async id => {
         const r = await net(`https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`, { timeout: 8 });
         keep[id] = r.ok ? String((await r.json()).title || '').slice(0, 300) : '';   // '' = no answer (private, removed): keep YouTube's
       });
@@ -986,7 +1035,7 @@
       harvest(window.OrbitYT.signedVideos(j), 'home');
       return { videos: rankHome(keepOut(window.OrbitYT.signedVideos(j).filter(v => !v.short)), undefined, true), more: window.OrbitYT.moreToken(j) };
     },
-    vHomeCached: () => { if (signal()) return homeOut(signedHome?.value); const h = (cacheGet('vHome') || {}).data; return h ? homeOut({ ...h, ...liveParts(), forYou: T ? rankHome(withPool(h.forYou || [])) : h.forYou }) : null; },
+    vHomeCached: () => { if (signal()) return homeOut(signedHome?.value || (cacheGet('signal:home') || {}).data); const h = (cacheGet('vHome') || {}).data; return h ? homeOut({ ...h, ...liveParts(), forYou: T ? rankHome(withPool(h.forYou || [])) : h.forYou }) : null; },
     vHomeImpression(id, epoch) {
       if (epoch !== recommendationEpoch || !/^[\w-]{11}$/.test(id)) return;
       homeImpressions.delete(id);
@@ -1008,14 +1057,18 @@
       if (force) reshuffle++;
       const epoch = recommendationEpoch;
       if (await account() && epoch === recommendationEpoch) {
-        if (!force && signedHome && Date.now() - signedHome.at < 2 * 60e3) return homeOut(signedHome.value);
+        // (2.27) a launch or a return within 20 minutes reuses the Home kept on the phone (was 2 minutes, in memory; every
+        // launch asked for it again); pulling down asks again
+        if (!signedHome) { const c = cacheGet('signal:home'); if (c && Date.now() >= c.at) signedHome = { value: c.data, at: c.at }; }
+        if (!force && signedHome && Date.now() - signedHome.at < HOME_KEEP_MS) return homeOut(signedHome.value);
         if (signedHomeRequest) return signedHomeRequest;
         const request = signedHomeRequest = (async () => {
-          // Only YouTube's Home page is asked for again on every refresh; your subscriptions' videos, your channel list and
-          // Shorts are reused for 10 minutes (2.17: a pull to refresh was 4 requests, now 1).
+          // Only YouTube's Home page is asked for again on every refresh; your subscriptions' videos (20 minutes), your channel
+          // list and Shorts (30 minutes) are reused, kept on the phone (2.17: a pull to refresh was 4 requests, now 1;
+          // 2.27: kept across launches).
           const [home, subscriptions, channels, shorts] = await Promise.all([
-            signedPage('FEwhat_to_watch').catch(() => null), remember('signal:homeSubs', 10 * 60e3, () => signedPage('FEsubscriptions')).catch(() => null),
-            remember('signal:homeChannels', 10 * 60e3, () => calls.subs()).catch(() => []), remember('signal:homeShorts', 10 * 60e3, () => signedPage('FEshorts')).catch(() => null),
+            signedPage('FEwhat_to_watch').catch(() => null), signedSubsFeed().catch(() => null),
+            calls.subs().catch(() => []), signedShorts().catch(() => null),
           ]);
           if (home && epoch === recommendationEpoch) { harvest(home.videos, 'home'); harvest((subscriptions?.videos || []).slice(0, 20), 'subs'); }
           if (epoch !== recommendationEpoch) return null;
@@ -1025,14 +1078,14 @@
             forYou: rankHome(keepOut(withPool([...(home?.videos || []), ...(T ? (subscriptions?.videos || []).slice(0, 6).map((v, i) => ({ ...v, src: 12 + i })) : [])].filter(v => !v.short))), channels),
             more: home?.more || null,
             shorts: home?.shorts.length ? home.shorts : shorts?.shorts || [] };
-          if (home) signedHome = { value, at: Date.now() };
+          if (home) { signedHome = { value, at: Date.now() }; cacheSet('signal:home', { ...value, forYou: value.forYou.slice(0, 80), latest: value.latest.slice(0, 60) }); }
           return homeOut(value);
         })();
         try { return await request; } finally { if (signedHomeRequest === request) signedHomeRequest = null; }
       }
       if (epoch !== recommendationEpoch) return null;
       const c = cacheGet('vHome');
-      if (!force && c && Date.now() - c.at < 10 * 60e3) return homeOut({ ...c.data, ...liveParts(), forYou: T ? rankHome(withPool(c.data.forYou || [])) : c.data.forYou });
+      if (!force && c && Date.now() - c.at < HOME_KEEP_MS) return homeOut({ ...c.data, ...liveParts(), forYou: T ? rankHome(withPool(c.data.forYou || [])) : c.data.forYou });
       if (!vHomeInflight) vHomeInflight = buildVideoHome().finally(() => { vHomeInflight = null; });
       const h = await vHomeInflight;
       return epoch === recommendationEpoch ? homeOut({ ...h, forYou: T ? rankHome(withPool(h.forYou)) : h.forYou }) : null;
@@ -1157,6 +1210,6 @@
     },
     _merge: merge,
     signalConfig: () => configP.then(config => config.signal),
-    forgetAccount: () => { acct = null; memo.clear(); clearRecommendations(); },
+    forgetAccount: () => { acct = null; D.vAcct = null; memo.clear(); dropSigned(); clearRecommendations(); save(); },
   };
 })();
