@@ -699,29 +699,53 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
 
     // The gear (and "More" under the video): Quality, Playback speed, Captions, Autoplay, Picture in picture.
     private func settings() {
+        // 2.23: like the reference (an icon per row, the value on the right) but with short labels and no extra lines.
         var rows: [PlayerMenu.Row] = [
-            PlayerMenu.Row(title: "Quality", value: qualityName, submenu: true) { [weak self] in self?.qualityMenu() },
-            PlayerMenu.Row(title: "Playback speed", value: speed == 1 ? "Normal" : "\(speed)×", submenu: true) { [weak self] in self?.speedMenu() },
+            PlayerMenu.Row(title: "Quality", value: qualityValue, submenu: true, icon: "slider.horizontal.3") { [weak self] in self?.qualityMenu() },
+            PlayerMenu.Row(title: "Speed", value: speedName, submenu: true, icon: "speedometer") { [weak self] in self?.speedMenu() },
         ]
-        if audioOptions.count > 1 {
-            rows.append(PlayerMenu.Row(title: "Audio track", value: audioChoice?.displayName ?? "Original", submenu: true) { [weak self] in self?.audioMenu() })
-        }
         if !captionOptions.isEmpty {
-            rows.append(PlayerMenu.Row(title: "Captions", value: captionName, submenu: true) { [weak self] in self?.captionMenu() })
+            rows.append(PlayerMenu.Row(title: "Captions", value: captionName, submenu: true, icon: "captions.bubble") { [weak self] in self?.captionMenu() })
         }
-        rows.append(PlayerMenu.Row(title: "Autoplay", value: autoplay ? "On" : "Off") { [weak self] in
+        if audioOptions.count > 1 {
+            rows.append(PlayerMenu.Row(title: "Audio", value: audioName(audioChoice), submenu: true, icon: "waveform") { [weak self] in self?.audioMenu() })
+        }
+        rows.append(PlayerMenu.Row(title: "Autoplay", value: autoplay ? "On" : "Off", icon: "play.circle") { [weak self] in
             guard let self else { return }
             self.autoplay = !self.autoplay
             self.report("autoplay", extra: ["on": self.autoplay])
         })
         // (No "Picture in picture" row: PiP starts by itself when you leave the app, and ends when you come back.)
-        rows.append(PlayerMenu.Row(title: "Lock screen") { [weak self] in self?.view.setLocked(true) })
-        PlayerMenu.present(rows: rows)
+        rows.append(PlayerMenu.Row(title: "Lock screen", icon: "lock") { [weak self] in self?.view.setLocked(true) })
+        menu(rows)
     }
 
     // Speed: the value, a slider with − and +, and the usual speeds as chips.
     private func speedMenu() {
-        PlayerMenu.present(rows: [], header: SpeedControl(speed) { [weak self] s in self?.setSpeed(s) })
+        menu([], header: SpeedControl(speed) { [weak self] s in self?.setSpeed(s) }, title: "Speed")
+    }
+
+    // 2.23: every sheet goes through here. Like the reference, the controls fade away while a sheet is open, so only
+    // the video shows above it (dimmed), and the sheet can carry a small title.
+    private func menu(_ rows: [PlayerMenu.Row], header: UIView? = nil, title: String? = nil) {
+        view.showControls(false)
+        PlayerMenu.present(rows: rows, header: header, title: title)
+    }
+
+    private var speedName: String { speed == 1 ? "Normal" : String(format: "%g×", speed) }
+
+    // "Auto (720p)": what Auto is playing right now, in brackets, as in the reference.
+    private var qualityValue: String {
+        guard quality == .zero else { return qualityName }
+        let h = Int(av.currentItem?.presentationSize.height ?? 0)
+        return h > 0 ? "Auto (\(h)p)" : "Auto"
+    }
+
+    // "English (US) original" → "English (US)"; the tracks' long names stay short here.
+    private func audioName(_ o: AVMediaSelectionOption?) -> String {
+        guard let o else { return "Original" }
+        let n = o.displayName.replacingOccurrences(of: " - original", with: "", options: .caseInsensitive)
+        return o.displayName.lowercased().contains("original") ? "\(n) · original" : n
     }
 
     private func setSpeed(_ s: Float) {
@@ -731,12 +755,12 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     }
 
     private func qualityMenu() {
-        PlayerMenu.present(rows: Self.qualities.map { name, size in
-            PlayerMenu.Row(title: name, checked: size == quality) { [weak self] in
+        menu(Self.qualities.map { name, size in
+            PlayerMenu.Row(title: size == .zero ? qualityValue : name, checked: size == quality) { [weak self] in
                 self?.quality = size
                 self?.av.currentItem?.preferredMaximumResolution = size
             }
-        })
+        }, title: "Quality")
     }
 
     // Captions: the video's own subtitle tracks (in the HLS stream); Off is first.
@@ -787,18 +811,18 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
                 item.select(option, in: group); self.captionChoice = option
             })
         }
-        PlayerMenu.present(rows: rows)
+        menu(rows, title: "Captions")
     }
 
     private var audioOptions: [AVMediaSelectionOption] = []
     private var audioChoice: AVMediaSelectionOption?
     private func audioMenu() {
-        PlayerMenu.present(rows: audioOptions.map { option in
-            PlayerMenu.Row(title: option.displayName, checked: audioChoice == option) { [weak self] in
+        menu(audioOptions.map { option in
+            PlayerMenu.Row(title: audioName(option), checked: audioChoice == option) { [weak self] in
                 guard let self, let item = self.av.currentItem, let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .audible) else { return }
                 item.select(option, in: group); self.audioChoice = option
             }
-        })
+        }, title: "Audio")
     }
 
     private func legibleGroup(_ item: AVPlayerItem) -> AVMediaSelectionGroup? {
@@ -1041,6 +1065,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     private let chapterPill = CutButton(type: .system)   // the chapter you're in, like YouTube's "Introduction ›"
     private var chapters: [(String, Double)] = []
     private let unlock = CutButton(type: .system)        // Lock screen: the only thing a touch can do
+    private let lockCatcher = UIView()                    // 2.23: locked, a touch anywhere brings the unlock pill back
+    private var lockTimer: Timer?
+    private var unlockReady = false
     private(set) var locked = false
     private let fullButton = VideoView.icon("arrow.up.left.and.arrow.down.right", 17)
     private let scrubber = Scrubber()
@@ -1133,7 +1160,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         chapterPill.backgroundColor = UIColor.black.withAlphaComponent(0.55); chapterPill.tintColor = .white; chapterPill.isHidden = true
         chapterPill.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .semibold); chapterPill.titleLabel?.lineBreakMode = .byTruncatingTail
         chapterPill.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12); chapterPill.round = true
-        unlock.backgroundColor = UIColor.black.withAlphaComponent(0.65); unlock.tintColor = .white; unlock.isHidden = true
+        unlock.backgroundColor = UIColor.black.withAlphaComponent(0.65); unlock.tintColor = .white; unlock.isHidden = true; unlock.alpha = 0
         unlock.setTitle("  Tap to unlock", for: .normal); unlock.titleLabel?.font = .systemFont(ofSize: 14, weight: .bold)
         unlock.setImage(UIImage(systemName: "lock.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold)), for: .normal)
         unlock.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
@@ -1174,8 +1201,14 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         for v in [miniTitle, miniChannel, miniPlay, miniClose] as [UIView] { addSubview(v) }
         more.isHidden = true
         addSubview(more)
+        lockCatcher.isHidden = true
+        lockCatcher.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(lockedTouch)))
+        addSubview(lockCatcher)
         addSubview(unlock)
-        unlock.addAction(UIAction { [weak self] _ in self?.setLocked(false) }, for: .touchUpInside)
+        unlock.addAction(UIAction { [weak self] _ in
+            guard let self, self.locked else { return }
+            if self.unlockReady { self.setLocked(false) } else { self.lockedTouch() }   // "Screen locked" first asks again
+        }, for: .touchUpInside)
         chapterPill.addAction(UIAction { [weak self] _ in self?.onAction?(.chapters) }, for: .touchUpInside)
         more.onClose = { [weak self] in self?.hideMore() }
         more.onPick = { [weak self] id in self?.onAction?(.pick(id)) }
@@ -1319,11 +1352,34 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     }
 
     // Lock screen (settings): no controls, no taps, no drags, until "Tap to unlock".
+    // 2.23, like the reference: "Screen locked" shows for a moment and fades; a touch brings back "Tap to unlock" for a
+    // few seconds; tapping it unlocks and says "Unlocked" briefly.
     func setLocked(_ on: Bool) {
         locked = on
-        unlock.isHidden = !on
+        lockCatcher.isHidden = !on
         showControls(!on)
-        setNeedsLayout()
+        lockPill(on ? "Screen locked" : "Unlocked", symbol: on ? "lock.fill" : "lock.open.fill", for: on ? 1.6 : 1.1)
+    }
+
+    @objc private func lockedTouch() {
+        guard locked else { return }
+        lockPill("Tap to unlock", symbol: "lock.fill", for: 3)
+    }
+
+    private func lockPill(_ text: String, symbol: String, for seconds: TimeInterval) {
+        lockTimer?.invalidate()
+        unlockReady = text == "Tap to unlock"
+        unlock.setTitle("  " + text, for: .normal)
+        unlock.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold)), for: .normal)
+        unlock.isHidden = false
+        setNeedsLayout(); layoutIfNeeded()
+        UIView.animate(withDuration: 0.18) { self.unlock.alpha = 1 }
+        lockTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            UIView.animate(withDuration: 0.3, animations: { self.unlock.alpha = 0 }) { _ in
+                if self.unlock.alpha < 0.01 { self.unlock.isHidden = true; self.unlockReady = false }
+            }
+        }
     }
 
     // "More videos" (full screen only): the controls step aside while it's open; the video keeps playing behind it.
@@ -1636,6 +1692,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         more.frame = b
         let uw = unlock.intrinsicContentSize.width
         unlock.frame = CGRect(x: b.midX - uw / 2, y: b.height - 64, width: uw, height: 38)
+        lockCatcher.frame = b
         spinner.center = CGPoint(x: b.midX, y: b.midY)
         line.frame = CGRect(x: 0, y: b.height - 2, width: b.width, height: 2)
         let ps = pipNote.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
@@ -1885,25 +1942,28 @@ final class PlayerMenu: UIViewController {
         var value: String? = nil
         var submenu = false
         var checked = false
+        var icon: String? = nil      // 2.23: a symbol on the left (the main sheet); sub-sheets keep the check there
         var action: () -> Void
     }
 
     private let rows: [Row]
     private let header: UIView?
+    private let heading: String?
     private let dim = UIView(), card = UIView(), stack = UIStackView()
     private var entered = false, closing = false
 
     // Shows the card over whatever is on top.
-    static func present(rows: [Row], header: UIView? = nil) {
-        let vc = PlayerMenu(rows: rows, header: header)
+    static func present(rows: [Row], header: UIView? = nil, title: String? = nil) {
+        let vc = PlayerMenu(rows: rows, header: header, title: title)
         vc.modalPresentationStyle = .overFullScreen
         vc.modalTransitionStyle = .crossDissolve
         presentOnTop(vc)
     }
 
-    private init(rows: [Row], header: UIView?) {
+    private init(rows: [Row], header: UIView?, title: String?) {
         self.rows = rows
         self.header = header
+        self.heading = title
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -1929,6 +1989,12 @@ final class PlayerMenu: UIViewController {
         stack.axis = .vertical
         stack.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(grab); card.addSubview(stack)
+        if let heading {
+            let l = UILabel(); l.text = heading; l.textColor = VideoView.bone.withAlphaComponent(0.6)
+            l.font = .systemFont(ofSize: 13, weight: .semibold); l.textAlignment = .center
+            l.heightAnchor.constraint(equalToConstant: 30).isActive = true
+            stack.addArrangedSubview(l)
+        }
         if let header { stack.addArrangedSubview(header) }
         for (i, row) in rows.enumerated() { stack.addArrangedSubview(rowView(row, index: i)) }
 
@@ -1960,10 +2026,12 @@ final class PlayerMenu: UIViewController {
         b.addTarget(self, action: #selector(tapRow(_:)), for: .touchUpInside)
         b.heightAnchor.constraint(equalToConstant: 54).isActive = true
         let cfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
-        let check = UIImageView(image: row.checked ? UIImage(systemName: "checkmark", withConfiguration: cfg) : nil)
-        check.tintColor = VideoView.bone
-        check.widthAnchor.constraint(equalToConstant: 22).isActive = true
-        let title = UILabel(); title.text = row.title; title.textColor = VideoView.bone; title.font = .systemFont(ofSize: 17, weight: .semibold)
+        let lead = row.icon.flatMap { UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)) }
+            ?? (row.checked ? UIImage(systemName: "checkmark", withConfiguration: cfg) : nil)
+        let check = UIImageView(image: lead)
+        check.tintColor = VideoView.bone; check.contentMode = .center
+        check.widthAnchor.constraint(equalToConstant: 26).isActive = true
+        let title = UILabel(); title.text = row.title; title.textColor = VideoView.bone; title.font = .systemFont(ofSize: 16, weight: row.icon == nil ? .semibold : .medium)
         let value = UILabel(); value.text = row.value; value.textColor = VideoView.bone.withAlphaComponent(0.6); value.font = .systemFont(ofSize: 15, weight: .medium)
         let chevron = UIImageView(image: row.submenu ? UIImage(systemName: "chevron.right", withConfiguration: cfg) : nil)
         chevron.tintColor = VideoView.bone.withAlphaComponent(0.6)
