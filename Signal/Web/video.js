@@ -1379,6 +1379,57 @@ async function playerPanel(redraw) {
     retry.onclick = async () => { await call('vClearHold').catch(() => {}); note.remove(); toast("Signal's player will be tried on the next video"); };
   }
 }
+// 2.24: Settings, behind the cog on the You tab (it used to sit at the bottom of the page). Only Signal's own settings:
+// playback, Home, the app icon, and about (version, the YouTube note and its terms).
+function VSettingsScreen(body, setTitle) {
+  setTitle('Settings');
+  const draw = () => load(body, async () => {
+    const [S, sponsors] = await Promise.all([call('vSettings').catch(() => ({})), call('vSponsorsOn').catch(() => true)]);
+    const sw = (key, on, ic, label, sub = '') => `<button class="vlink vswitch ${on ? 'on' : ''}" ${key} role="switch" aria-checked="${!!on}">${icon(ic)}<span>${label}${sub ? `<small>${sub}</small>` : ''}</span><i class="vtoggle"></i></button>`;
+    body.innerHTML = `<h1 class="big">Settings</h1>
+      <section class="signal-settings-page"><h2>Playback</h2>
+        <button class="vlink" data-vplayer>${icon('video')}<span>Player</span><small class="vcount">${esc(PLAYER_NAMES[S.player] || 'Signal')}</small>${icon('back')}</button>
+        ${sw('data-vsetauto', S.autoplay !== false, 'next', 'Autoplay')}
+        ${sw('data-vsponsors', sponsors, 'shuffle', 'Skip sponsors', 'SponsorBlock')}</section>
+      <section class="signal-settings-page"><h2>Home</h2>
+        ${sw('data-vhideshorts', S.hideShorts, 'shorts', 'Hide Shorts')}
+        ${sw('data-vsetlearn', S.learn !== false, 'bulb', 'Learn from what I watch')}</section>
+      ${NATIVE || PREVIEW ? `<section class="signal-settings-page"><h2>Look</h2>
+        <button class="vlink" data-vicons>${icon('grid')}<span>App icon</span><img class="vicon-now" src="icon-${esc(S.icon || 'AppIcon')}.png" alt="">${icon('back')}</button></section>` : ''}
+      <section class="signal-settings-page"><h2>About</h2>
+        <p class="hint vversion">${esc(installedVersion())}</p>
+        <p class="hint vattr">Videos and their data come from YouTube. Signal isn't made by or connected to YouTube or Google. <button data-ext="https://www.youtube.com/t/terms">YouTube Terms</button> · <button data-ext="https://policies.google.com/privacy">Google Privacy</button></p></section>`;
+    body.querySelectorAll('[data-ext]').forEach(b => { b.onclick = () => send('open', { url: b.dataset.ext }); });
+    const flip = b => { const on = !b.classList.contains('on'); b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); buzz(); return on; };
+    $('[data-vplayer]', body).onclick = () => playerPanel(draw);
+    $('[data-vsetauto]', body).onclick = e => {
+      vAutoOn = flip(e.currentTarget);
+      call('setVAutoplay', vAutoOn).catch(() => {});
+      if (NATIVE) send('videoAutoplay', { on: vAutoOn });
+      document.querySelectorAll('[data-vauto]').forEach(b => { b.classList.toggle('on', vAutoOn); const t = $('span', b); if (t) t.textContent = `Autoplay ${vAutoOn ? 'on' : 'off'}`; });
+    };
+    $('[data-vsponsors]', body).onclick = e => {
+      const on = flip(e.currentTarget);
+      call('setVSponsors', on).catch(err => toast(err.message));
+      if (NATIVE && VS) { if (on) loadSegments(VS); else send('videoSegments', { id: VS.v.id, segments: [] }); }
+    };
+    $('[data-vhideshorts]', body).onclick = e => {
+      const on = flip(e.currentTarget);
+      setNoShorts(on);
+      call('setVHideShorts', on).catch(err => toast(err.message));
+      if (videoHomeRedraw) videoHomeRedraw();
+    };
+    $('[data-vsetlearn]', body).onclick = e => { call('setVLearn', flip(e.currentTarget)).catch(err => toast(err.message)); };
+    const icons = $('[data-vicons]', body);
+    if (icons) icons.onclick = async () => {
+      const cur = (await call('vSettings').catch(() => ({}))).icon || 'AppIcon';
+      const panel = openPanel('App icon', `<div class="signal-icon-grid">${SIGNAL_ICONS.map(([k, label]) => `<button class="${k === cur ? 'on' : ''}" data-vicon="${k}"><img src="icon-${k}.png" alt=""><span>${label}</span></button>`).join('')}</div>`);
+      panel.querySelectorAll('[data-vicon]').forEach(b => { b.onclick = () => { if (NATIVE) send('setIcon', { name: b.dataset.vicon }); else window.signalIconSet(b.dataset.vicon, true); }; });
+    };
+  });
+  draw();
+}
+
 let refreshVideoProfile = () => {};
 function VYouScreen(body) {
   const screen = body.closest('.screen');
@@ -1390,7 +1441,7 @@ function VYouScreen(body) {
     const [S, acct, history] = await Promise.all([call('vSettings').catch(() => ({})), call('vAccount'), call('vHistory', true).catch(() => [])]);
     const playlists = acct ? call('vSignedPage', 'FEplaylist_aggregation').then(r => r.playlists).catch(() => []) : Promise.resolve([]);
     const historyContent = list => list.length ? `<div class="row-scroll">${vlist(list.slice(0, 12), vsmall, false)}</div>` : '<p class="hint">Videos you watch will appear here.</p>';
-    body.innerHTML = `<div class="vhead"><div class="vtop signal-you-top"><button data-vaccount>${acct ? 'Accounts' : 'Sign in'} ${icon('back')}</button><span class="head-btns"><button data-go="vnotifications" aria-label="Notifications">${icon('bell')}</button><button data-vsearch aria-label="Search">${icon('search')}</button></span></div></div>
+    body.innerHTML = `<div class="vhead"><div class="vtop signal-you-top"><button data-vaccount>${acct ? 'Accounts' : 'Sign in'} ${icon('back')}</button><span class="head-btns"><button data-go="vnotifications" aria-label="Notifications">${icon('bell')}</button><button data-vsearch aria-label="Search">${icon('search')}</button><button data-go="vsettings" aria-label="Settings">${icon('cog')}</button></span></div></div>
       <div class="signal-you-profile">${avatarImg(null, acct?.name || 'You')}<div><h1>${esc(acct?.name || 'You')}</h1><small>${acct ? 'YouTube account' : 'Watch as a guest'}</small></div></div>
       <div class="signal-you-links"><button class="btn" data-vaccount>${acct ? 'Manage account' : 'Sign in to YouTube'}</button><button class="btn" data-tab="vsubs">Subscriptions</button></div>
       <section class="signal-you-history"><div class="signal-section-title"><button data-go="vhistory">History ${icon('back')}</button></div><div data-profile-history>${historyContent(history)}</div></section>
@@ -1399,14 +1450,8 @@ function VYouScreen(body) {
         ${acct ? `<button class="vlink" data-go="vplaylist" data-arg="VLLL">${icon('heart')}<span>Liked videos</span>${icon('back')}</button>
           <button class="vlink" data-go="vplaylist" data-arg="VLWL">${icon('clock')}<span>Watch later</span>${icon('back')}</button>
           <button class="vlink" data-vplaylists>${icon('queue')}<span>Your playlists</span><small class="vcount"></small>${icon('back')}</button>` : '<p class="hint">Sign in for your YouTube playlists.</p>'}</section>
-      <section class="signal-settings"><h2>Settings</h2>
-        <button class="vlink" data-vplayer>${icon('video')}<span>Player</span><small class="vcount">${esc(PLAYER_NAMES[S.player] || 'Signal')}</small>${icon('back')}</button>
-        <button class="vlink vswitch ${S.hideShorts ? 'on' : ''}" data-vhideshorts role="switch" aria-checked="${!!S.hideShorts}">${icon('shorts')}<span>Hide Shorts<small>Only in search, one at a time</small></span><i class="vtoggle"></i></button>
-        ${NATIVE || PREVIEW ? `<button class="vlink" data-vicons>${icon('grid')}<span>App icon</span><img class="vicon-now" src="icon-${esc(S.icon || 'AppIcon')}.png" alt="">${icon('back')}</button>` : ''}</section>
-      <p class="hint vattr">Videos and their data come from YouTube. Signal isn't made by or connected to YouTube or Google. <button data-ext="https://www.youtube.com/t/terms">YouTube Terms</button> · <button data-ext="https://policies.google.com/privacy">Google Privacy</button></p>
-      <p class="hint vversion">${esc(installedVersion())}</p>`;
+`;
     body.querySelectorAll('[data-vaccount]').forEach(b => { b.onclick = () => send('googleSignIn'); });
-    body.querySelectorAll('[data-ext]').forEach(b => { b.onclick = () => send('open', { url: b.dataset.ext }); });   // both sign-in buttons ($() only found the first)
     // Your playlists and the icon choices live behind one row each, so the whole screen fits without scrolling.
     const pls = $('[data-vplaylists]', body);
     if (pls) {
@@ -1427,21 +1472,6 @@ function VYouScreen(body) {
     };
     refreshVideoProfile = () => updateHistory(call('vHistory').catch(() => []));
     updateHistory(historyRequest);
-    $('[data-vplayer]', body).onclick = () => playerPanel(draw);
-    const icons = $('[data-vicons]', body);
-    if (icons) icons.onclick = async () => {
-      const cur = (await call('vSettings').catch(() => ({}))).icon || 'AppIcon';
-      const panel = openPanel('App icon', `<div class="signal-icon-grid">${SIGNAL_ICONS.map(([k, label]) => `<button class="${k === cur ? 'on' : ''}" data-vicon="${k}"><img src="icon-${k}.png" alt=""><span>${label}</span></button>`).join('')}</div>`);
-      panel.querySelectorAll('[data-vicon]').forEach(b => { b.onclick = () => { if (NATIVE) send('setIcon', { name: b.dataset.vicon }); else window.signalIconSet(b.dataset.vicon, true); }; });
-    };
-    $('[data-vhideshorts]', body).onclick = e => {
-      const b = e.currentTarget, on = !b.classList.contains('on');
-      b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on));
-      setNoShorts(on); buzz();
-      call('setVHideShorts', on).catch(err => toast(err.message));
-      if (videoHomeRedraw) videoHomeRedraw();
-      toast(on ? 'Shorts hidden' : 'Shorts are back');
-    };
     $('[data-vsearch]', body).onclick = () => { if (window.VIDEO_ONLY) return openSearch(); switchTab('video'); const form = $('.searchbox', stacks.video[0].el); if (form) { form.hidden = false; $('input', form).focus(); } };
   });
   draw();

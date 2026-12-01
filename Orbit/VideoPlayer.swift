@@ -1105,6 +1105,91 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     private let more = MoreVideosView()
     private lazy var dragPan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
     private lazy var pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
+    // 2.24: pinch to zoom the video (watch page and full screen), like the reference: a "1.8×" readout while pinching,
+    // "Zoomed to fill" when it snaps to fill the screen, "Original" when it goes back. One finger moves it while zoomed.
+    private lazy var zoomPinch = UIPinchGestureRecognizer(target: self, action: #selector(zoomPinched(_:)))
+    private lazy var zoomPan = UIPanGestureRecognizer(target: self, action: #selector(zoomPanned(_:)))
+    private var zoom: CGFloat = 1, zoomShift = CGPoint.zero, zoomStart: CGFloat = 1, shiftStart = CGPoint.zero
+    private let zoomBadge = UILabel()
+    private var zoomBadgeTimer: Timer?
+    private var zoomed: Bool { zoom > 1.001 }
+
+    // How far it must zoom to fill the view (full screen: the black bars go); 1 when the video already fills it.
+    private var fillZoom: CGFloat {
+        let vr = surface.playerLayer.videoRect, b = bounds
+        guard vr.width > 1, vr.height > 1 else { return 1 }
+        return max(b.width / vr.width, b.height / vr.height)
+    }
+
+    private func clampShift(_ p: CGPoint) -> CGPoint {
+        let vr = surface.playerLayer.videoRect, b = bounds
+        let w = (vr.width > 1 ? vr.width : b.width) * zoom, h = (vr.height > 1 ? vr.height : b.height) * zoom
+        let mx = max(0, (w - b.width) / 2), my = max(0, (h - b.height) / 2)
+        return CGPoint(x: min(mx, max(-mx, p.x)), y: min(my, max(-my, p.y)))
+    }
+
+    private func applyZoom() {
+        let t = CGAffineTransform(translationX: zoomShift.x, y: zoomShift.y).scaledBy(x: zoom, y: zoom)
+        surface.transform = t; poster.transform = t   // (the scrub preview stays whole)
+        clipsToBounds = style != .inline || zoomed
+        zoomPan.isEnabled = zoomed
+    }
+
+    func resetZoom(animated: Bool = false) {
+        zoom = 1; zoomShift = .zero
+        if animated { UIView.animate(withDuration: 0.25) { self.applyZoom() } } else { applyZoom() }
+    }
+
+    private func showZoomBadge(_ text: String, hideAfter: TimeInterval?) {
+        zoomBadgeTimer?.invalidate()
+        zoomBadge.text = text
+        setNeedsLayout()
+        if zoomBadge.alpha < 1 { UIView.animate(withDuration: 0.15) { self.zoomBadge.alpha = 1 } }
+        if let hideAfter {
+            zoomBadgeTimer = Timer.scheduledTimer(withTimeInterval: hideAfter, repeats: false) { [weak self] _ in
+                UIView.animate(withDuration: 0.3) { self?.zoomBadge.alpha = 0 }
+            }
+        }
+    }
+
+    @objc private func zoomPinched(_ g: UIPinchGestureRecognizer) {
+        guard style == .inline || style == .full else { return }
+        switch g.state {
+        case .began:
+            zoomStart = zoom; shiftStart = zoomShift
+            showControls(false)
+        case .changed:
+            zoom = min(8, max(0.85, zoomStart * g.scale))   // a little under 1 while pinching, then it springs back
+            zoomShift = clampShift(CGPoint(x: shiftStart.x * zoom / max(zoomStart, 0.01), y: shiftStart.y * zoom / max(zoomStart, 0.01)))
+            applyZoom()
+            showZoomBadge(String(format: "%.1f×", max(1, zoom)), hideAfter: nil)
+        case .ended, .cancelled, .failed:
+            let fill = fillZoom
+            var note: String?
+            if zoom < 1.08 {
+                if zoomStart > 1.001 || zoom < 1 { note = "Original" }
+                zoom = 1; zoomShift = .zero
+            } else if fill > 1.02, abs(zoom - fill) < fill * 0.12 {
+                zoom = fill; zoomShift = .zero; note = "Zoomed to fill"
+            }
+            zoomShift = clampShift(zoomShift)
+            UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.88, initialSpringVelocity: 0.2, options: [.allowUserInteraction]) { self.applyZoom() }
+            showZoomBadge(note ?? String(format: "%.1f×", zoom), hideAfter: 0.9)
+        default: break
+        }
+    }
+
+    @objc private func zoomPanned(_ g: UIPanGestureRecognizer) {
+        guard zoomed else { return }
+        switch g.state {
+        case .began: shiftStart = zoomShift
+        case .changed:
+            let t = g.translation(in: self)
+            zoomShift = clampShift(CGPoint(x: shiftStart.x + t.x, y: shiftStart.y + t.y))
+            applyZoom()
+        default: break
+        }
+    }
     // Signal's mini player: two fingers make it bigger or smaller, like picture in picture
     @objc private func pinched(_ g: UIPinchGestureRecognizer) {
         guard style == .mini, miniCard else { return }
@@ -1187,6 +1272,10 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         skipLabel.textColor = .white; skipLabel.font = Self.display(16); skipLabel.textAlignment = .center
         skipLabel.backgroundColor = UIColor.black.withAlphaComponent(0.55); skipLabel.alpha = 0
         addSubview(skipLabel)
+        zoomBadge.textColor = .white; zoomBadge.font = .systemFont(ofSize: 13, weight: .semibold); zoomBadge.textAlignment = .center
+        zoomBadge.backgroundColor = UIColor.black.withAlphaComponent(0.55); zoomBadge.alpha = 0
+        zoomBadge.layer.cornerRadius = 15; zoomBadge.clipsToBounds = true
+        addSubview(zoomBadge)
         sponsorPill.backgroundColor = UIColor.black.withAlphaComponent(0.72); sponsorPill.clipsToBounds = true; sponsorPill.alpha = 0
         sponsorPill.layer.borderColor = UIColor.white.withAlphaComponent(0.55).cgColor; sponsorPill.layer.borderWidth = 1
         sponsorFill.backgroundColor = UIColor.white.withAlphaComponent(0.18)
@@ -1240,6 +1329,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         dragPan.maximumNumberOfTouches = 1   // two fingers are a pinch (the mini player's size)
         addGestureRecognizer(dragPan)
         addGestureRecognizer(pinch)
+        zoomPinch.delegate = self; zoomPan.delegate = self
+        zoomPan.maximumNumberOfTouches = 2; zoomPan.isEnabled = false
+        addGestureRecognizer(zoomPinch); addGestureRecognizer(zoomPan)
         // Hold the video: 2x until you let go (a finger that moves first is a drag instead).
         holdPress.minimumPressDuration = 0.4; holdPress.allowableMovement = 12; holdPress.delegate = self
         addGestureRecognizer(holdPress)
@@ -1249,7 +1341,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func setTitle(_ title: String, channel: String) { titleLabel.text = title; channelLabel.text = channel; miniTitle.text = title; miniChannel.text = channel; poster.image = nil }
+    func setTitle(_ title: String, channel: String) { resetZoom(); zoomBadge.alpha = 0; titleLabel.text = title; channelLabel.text = channel; miniTitle.text = title; miniChannel.text = channel; poster.image = nil }
     func setPoster(_ image: UIImage) { poster.image = image }
 
     // Autoplay on: a red pill, like YouTube's switch.
@@ -1525,6 +1617,11 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
+    // the zoom's pinch and pan go together (pinch and move at once)
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool {
+        (g === zoomPinch && o === zoomPan) || (g === zoomPan && o === zoomPinch)
+    }
+
     // Taps on the buttons and the scrubber are theirs, not "show/hide".
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if !more.isHidden || locked { return false }   // "More videos" handles its own touches; locked: nothing
@@ -1540,7 +1637,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     // sideways or down closes it. The video follows your finger while you drag.
     override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         guard g === dragPan else { return super.gestureRecognizerShouldBegin(g) }
-        if locked { return false }
+        if locked || zoomed { return false }
         let v = dragPan.velocity(in: self)
         switch style {
         case .inline, .full: return abs(v.y) > abs(v.x)
@@ -1664,6 +1761,8 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         let mini = style == .mini, short = style == .short, full = style == .full
         if !full { more.isHidden = true }
         pinch.isEnabled = mini
+        zoomPinch.isEnabled = style == .inline || full
+        if mini || short { resetZoom() }
         for v in [miniTitle, miniChannel, miniPlay, miniClose] as [UIView] { v.isHidden = !mini }
         chrome.isHidden = mini || short
         line.isHidden = !mini
@@ -1683,7 +1782,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         super.layoutSubviews()
         let b = bounds
         // inline, the progress dot sits on the very bottom edge: it may hang over the page below, on top of it, uncut
-        clipsToBounds = style != .inline
+        clipsToBounds = style != .inline || zoomed
         CATransaction.begin(); CATransaction.setDisableActions(true); shade.frame = b; CATransaction.commit()
         #if SIGNAL
         updateControlGlyphs()
@@ -1700,6 +1799,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         let sw = speedBadge.intrinsicContentSize.width + 28
         speedBadge.frame = CGRect(x: b.midX - sw / 2, y: style == .full ? max(16, safeAreaInsets.top) : 12, width: sw, height: 32)
         maskCut(speedBadge, 8)
+        for v in [surface, poster] as [UIView] { v.transform = .identity }   // frames are set unzoomed
         if miniCard {
             // Signal's card, like YouTube's: all video, pause top left and ✕ top right on it, the progress line along the bottom
             surface.frame = b; poster.frame = b
@@ -1723,6 +1823,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             layer.cornerRadius = 0
         }
         preview.frame = surface.frame
+        applyZoom()
+        let zw = zoomBadge.intrinsicContentSize.width + 24
+        zoomBadge.frame = CGRect(x: b.midX - zw / 2, y: style == .full ? max(14, safeAreaInsets.top) : 10, width: zw, height: 30)
         // a Short fills its screen; shrunk above its comments it shows whole (letterboxed), like YouTube
         if style == .short {
             let small = b.height < (window?.bounds.height ?? .infinity) * 0.6

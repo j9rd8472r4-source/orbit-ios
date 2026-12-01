@@ -1402,3 +1402,11 @@ img.pl-art { object-fit: cover; }
    as they opened showed iOS's loupe over the text); the You tab no longer pulls down past its top into blank space */
 #vpanel, #vpanel *:not(input):not(textarea), .watch, .watch *:not(input):not(textarea) { -webkit-user-select: none !important; user-select: none !important; -webkit-touch-callout: none !important; }
 .vyou-screen { overscroll-behavior-y: none; }
+
+/* 2.24: the Settings screen (cog on the You tab): full-width rows in groups */
+.signal-settings-page { display: grid; gap: 6px; padding: 4px 16px 10px; }
+.signal-settings-page h2 { margin: 10px 0 2px; font-size: 15px; font-weight: 700; color: var(--dim, #9a948a); text-transform: none; font-family: inherit; }
+.signal-settings-page .vlink { gap: 10px; min-width: 0; padding: 13px 12px; background: var(--panel-2); clip-path: var(--cut-s); font-size: 15px; font-weight: 600; }
+.signal-settings-page .vlink span { flex: 1; min-width: 0; }
+.signal-settings-page .vlink small { display: block; font-weight: 500; }
+.signal-settings-page .vattr, .signal-settings-page .vversion { margin: 2px 0; text-align: left; }
