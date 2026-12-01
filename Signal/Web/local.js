@@ -299,7 +299,8 @@
   // 2 hours. Each ask of a connection that is being refused is another refusal, so a repeated refusal waits longer
   // instead of asking again every 30 minutes. "Try Signal's player now" still ends it at once.
   const PLAYERS = ['signal', 'signalOnly', 'youtube', 'youtubeWifi'], REFUSAL_HOLD = 30 * 60e3, REFUSAL_WINDOW = 6 * 3600e3;
-  const playerMode = () => (PLAYERS.includes(D.vPlayer) ? D.vPlayer : 'signal');
+  // 2.29: 'signalOnly' is the same as 'signal' now (a refusal no longer opens YouTube's player in either)
+  const playerMode = () => (PLAYERS.includes(D.vPlayer) && D.vPlayer !== 'signalOnly' ? D.vPlayer : 'signal');
   const refusalsHere = () => (Array.isArray(D.vRefusals) ? D.vRefusals : []).filter(r => r && Date.now() - r.at < REFUSAL_WINDOW && (!r.net || !netKind || r.net === netKind)).length;
   const holdMs = () => REFUSAL_HOLD * 2 ** Math.max(0, Math.min(2, (D.vRefused && D.vRefused.n ? D.vRefused.n : 1) - 1));
   // YouTube's player didn't start on this phone (it stayed black): for a day, no video is sent to it by itself
@@ -308,7 +309,9 @@
   // refusals from using it for a day, so a refused video only said "YouTube won't play this video").
   const holding = () => ['signal', 'youtubeWifi'].includes(playerMode()) && !!D.vRefused && Date.now() - D.vRefused.at < holdMs();
   const wifiEmbed = () => playerMode() === 'youtubeWifi' && netKind === 'wifi';
-  const useEmbed = () => playerMode() === 'youtube' || wifiEmbed() || holding();
+  // 2.29: YouTube's player only when you chose it. A refusal (or the wait after one) says so on the video, with the
+  // details (video.js diagnostics box), instead of sending you to YouTube's player (it never started on Nozza's phone).
+  const useEmbed = () => playerMode() === 'youtube' || wifiEmbed();
   // The network kind from the app (WebShell.swift: wifi | cell | other). A different kind = a different connection, so
   // a remembered refusal no longer applies.
   let netKind = '';
@@ -320,9 +323,42 @@
       videoNetworkEpoch++;
       for (const k of streams.keys()) if (k.startsWith('v:')) streams.delete(k);
     }
+    if (kind && kind !== netKind) logEv('net', { to: kind, from: netKind || null });
     netKind = kind;
     if (D.vRefused && D.vRefused.net && netKind && D.vRefused.net !== netKind) { D.vRefused = null; save(); }
   };
+  // ---- 2.29 diagnostics: a log of what happened (last 200 events, on this phone only), and per network the last time
+  // YouTube played or refused. Shown in Settings › Diagnostics and on a video that fails; "Copy" puts it on the clipboard.
+  const startedAtIso = new Date().toISOString();
+  function logEv(ev, extra = {}) {
+    try {
+      const log = Array.isArray(D.vLog) ? D.vLog : (D.vLog = []);
+      log.push({ t: Date.now(), ev, net: netKind || '?', mode: playerMode(), ...extra });
+      if (log.length > 200) log.splice(0, log.length - 200);
+      save();
+    } catch { /* never break playback over a log line */ }
+  }
+  function netSeen(what, net) {
+    const k = net || netKind || 'other', n = D.vNet = D.vNet && typeof D.vNet === 'object' ? D.vNet : {};
+    n[k] = { ...(n[k] || {}), [what]: Date.now() };
+  }
+  // A reminder to try Wi-Fi again when the wait after a Wi-Fi refusal ends (iOS notification; at most one every 6 hours,
+  // never at night). A phone can't check a Wi-Fi it isn't on, and checking from the background would be another request
+  // on a refused connection, so this is the compromise: the reminder, then one play on Wi-Fi tells.
+  function wifiReminder(at) {
+    if (!NATIVE || D.vWifiNote === false) return;
+    const d = new Date(at);
+    if (d.getHours() >= 22) { d.setDate(d.getDate() + 1); d.setHours(8, 0, 0, 0); } else if (d.getHours() < 8) d.setHours(8, 0, 0, 0);
+    const last = +D.vWifiNoteAt || 0;
+    if (d.getTime() - last < 6 * 3600e3 && last > Date.now()) return;   // one is already coming
+    D.vWifiNoteAt = d.getTime(); save();
+    try { window.webkit.messageHandlers.orbit.postMessage({ cmd: 'notifyAt', id: 'signal.wifi', at: d.getTime(), title: 'Try Wi-Fi again', body: "YouTube's block on your Wi-Fi may be over. Open Signal on Wi-Fi and play a video to check." }); } catch { /* ignore */ }
+  }
+  function cancelWifiReminder() {
+    if (!NATIVE || !D.vWifiNoteAt) return;
+    D.vWifiNoteAt = 0; save();
+    try { window.webkit.messageHandlers.orbit.postMessage({ cmd: 'notifyCancel', id: 'signal.wifi' }); } catch { /* ignore */ }
+  }
   // Playback counts, on this phone only (no titles or ids): what played where, and how often YouTube refused. You > Player.
   const COUNTS = ['signal', 'refused', 'refusedWifi', 'youtube', 'youtubeFailed', 'opened', 'started', 'startMs', 'signalFailed', 'slowStart', 'age', 'unavailable', 'network',
     'videoOpens', 'heldOpens', 'videoLookups', 'missingFormat', 'rateLimited', 'mediaForbidden', 'nativeStartFailed', 'nativeInterrupted',
@@ -342,6 +378,8 @@
     const n = refusalsHere() + 1;
     D.vRefusals = [...(Array.isArray(D.vRefusals) ? D.vRefusals : []).filter(r => r && Date.now() - r.at < REFUSAL_WINDOW), { at: Date.now(), net: netKind }].slice(-10);
     D.vRefused = { at: Date.now(), net: netKind, n }; save();
+    logEv('hold', { n, minutes: Math.round(holdMs() / 60e3) });
+    if (netKind === 'wifi') wifiReminder(Date.now() + holdMs());
   };
   // What a failed stream request means, and what the page offers for it (video.js showProblem). Only a refusal (the bot
   // check) holds Signal's player; an age gate, YouTube's "unavailable" and a failed connection don't say anything about the
@@ -359,12 +397,22 @@
     if (e.rateLimited) return problem(e.message, 'rateLimited');
     return problem(e.message || "This video can't play.", 'unavailable');
   };
-  async function resolveVideo(id) {
-    const epoch = videoNetworkEpoch, requestNet = netKind;
+  async function resolveVideo(id, quiet = false) {
+    const epoch = videoNetworkEpoch, requestNet = netKind, t0 = Date.now();
     bump('videoLookups');
-    try { return await yt.vstream(id); } catch (e) {
+    try {
+      const s = await yt.vstream(id);
+      logEv('lookup', { id, ok: true, ms: Date.now() - t0, quiet: quiet || undefined, live: s.live || undefined });
+      const wasRefused = requestNet === 'wifi' && D.vNet && D.vNet.wifi && (D.vNet.wifi.refused || 0) > (D.vNet.wifi.ok || 0);
+      netSeen('ok', requestNet); save();
+      if (requestNet === 'wifi') cancelWifiReminder();
+      if (wasRefused) { logEv('wifiBack'); s.wifiBack = true; }
+      return s;
+    } catch (e) {
       const p = explainStream(e);
-      if (p.kind === 'refused') refused(epoch, requestNet);
+      p.raw = String(e.message || '').slice(0, 300);   // YouTube's own words
+      logEv('lookup', { id, ok: false, ms: Date.now() - t0, kind: p.kind, msg: p.raw, quiet: quiet || undefined });
+      if (p.kind === 'refused') { netSeen('refused', requestNet); refused(epoch, requestNet); }
       else if (p.kind === 'rateLimited' || p.kind === 'missingFormat') bump(p.kind);
       throw p;
     }
@@ -381,12 +429,12 @@
   const QUIET_MAX = 6, COLD_QUIET_MS = 120e3, startedAt = Date.now();
   let playedThisLaunch = false;
   const quietStream = id => cachedStream(`v:${id}`, () => {
-    if (useEmbed()) return Promise.reject(problem('not now', 'quiet'));
+    if (useEmbed() || holding()) return Promise.reject(problem('not now', 'quiet'));
     if (!playedThisLaunch && Date.now() - startedAt < COLD_QUIET_MS) return Promise.reject(problem('not yet after launch', 'quiet'));
     const now = Date.now(), spent = (Array.isArray(D.vQuiet) ? D.vQuiet : []).filter(t => now - t < 10 * 60e3);
     if (spent.length >= QUIET_MAX) { D.vQuiet = spent; return Promise.reject(problem('quiet budget spent', 'quiet')); }
     D.vQuiet = [...spent, now]; bump('reqPreviews'); save();
-    return resolveVideo(id);
+    return resolveVideo(id, true);
   });
 
   // ---- videos (the Video tab): subscriptions, watch history with resume points, and a feed made from them on the phone
@@ -904,18 +952,28 @@
         playing.delete(v.id); playing.set(v.id, { video: v, kind: how.auto ? 'auto' : how.short ? 'short' : 'play', last: null, sec: 0, done: false });
         if (playing.size > 40) playing.delete(playing.keys().next().value);
       }
-      // YouTube's player (chosen, or held after a refusal): no stream request at all. A fresh refusal also lands here.
-      let s = null, why = playerMode() === 'youtube' || wifiEmbed() ? 'chosen' : holding() ? 'held' : '';
-      if (why === 'held' && !how.continued) bump('heldOpens');
+      // YouTube's player only when you chose it (2.29): no stream request at all. A refusal, or the wait after one, is said
+      // on the video with the details (video.js diagnostics box); "Try again" there ends the wait.
+      let s = null;
+      const why = playerMode() === 'youtube' || wifiEmbed() ? 'chosen' : '';
       playedThisLaunch = true;   // (2.26) your own play goes first; previews may follow it
+      const fail = (e, kind) => {
+        e.kind = kind || e.kind;
+        const netName = netKind === 'wifi' ? 'Wi-Fi' : netKind === 'cell' ? 'mobile data' : 'this connection';
+        if (e.kind === 'refused' || e.kind === 'held') e.message = `YouTube is blocking Signal on ${netName} right now.`;
+        else if (e.kind === 'rateLimited') e.message = 'YouTube says too many requests. Try again in a few minutes.';
+        else if (e.kind === 'missingFormat') e.message = "YouTube didn't send a version of this video Signal can play.";
+        e.diag = calls.vDiagFor(v.id, e);
+        logEv('play', { id: v.id, ok: false, kind: e.kind, msg: e.raw || e.message });
+        return e;
+      };
+      if (!why && holding()) { if (!how.continued) bump('heldOpens'); throw fail(problem('held', 'held')); }
       if (!why) try { s = await videoStream(v.id); } catch (e) {
-        if (e.kind === 'refused') why = 'refused';
-        else if (e.kind === 'missingFormat' || e.kind === 'rateLimited') why = e.kind;
-        else {
-          if (/members|join this channel/i.test(e.message || '')) { D.vMembers = Object.fromEntries([...Object.entries(D.vMembers || {}), [v.id, Date.now()]].slice(-300)); save(); e.members = true; }
-          bump(e.kind); throw e;   // an age gate, unavailable or a failed connection: the page says what to do
-        }
+        if (/members|join this channel/i.test(e.raw || e.message || '')) { D.vMembers = Object.fromEntries([...Object.entries(D.vMembers || {}), [v.id, Date.now()]].slice(-300)); save(); e.members = true; }
+        if (!['refused', 'missingFormat', 'rateLimited'].includes(e.kind)) bump(e.kind);   // (those were counted at the lookup)
+        throw fail(e);   // the page says what happened and what to do
       }
+      logEv('play', { id: v.id, ok: true, player: s ? 'signal' : 'youtube' });
       const old = watchedOf(v.id);
       const w = { v: { ...(old ? old.v : {}), ...v }, at: Date.now(), pos: old ? old.pos : 0, dur: (s && s.duration) || (old && old.dur) || v.duration || 0 };
       D.watched = [w, ...D.watched.filter(x => x.v.id !== v.id)].slice(0, 500);
@@ -923,7 +981,8 @@
       save();
       if (!s) return { embed: true, why, start: v.live ? 0 : resumeAt(old), duration: w.dur };
       bump('signal');
-      return { url: s.url, start: s.live ? 0 : resumeAt(old), live: s.live, duration: w.dur, storyboard: s.storyboard || null };
+      const wifiBack = !!s.wifiBack; delete s.wifiBack;
+      return { wifiBack, url: s.url, start: s.live ? 0 : resumeAt(old), live: s.live, duration: w.dur, storyboard: s.storyboard || null };
     },
     // The likeliest next taps' streams, fetched ahead so they start at once (a few at a time).
     vPrefetch(ids) { (ids || []).slice(0, 1).forEach(id => quietStream(String(id)).catch(() => {})); return null; },   // one, quietly
@@ -1009,7 +1068,7 @@
       const j = await r.json(), num = x => (Number.isFinite(+x) && x !== null ? +x : null);
       return { likes: num(j.likes), dislikes: num(j.dislikes) };
     }),
-    vSettings: () => ({ learn: D.vLearn !== false, autoplay: D.vAutoplay !== false, icon: D.vIcon || 'AppIcon', hideShorts: !!D.vHideShorts, player: playerMode() }),
+    vSettings: () => ({ wifiNote: D.vWifiNote !== false, learn: D.vLearn !== false, autoplay: D.vAutoplay !== false, icon: D.vIcon || 'AppIcon', hideShorts: !!D.vHideShorts, player: playerMode() }),
     setVPlayer(mode) { if (PLAYERS.includes(mode)) { D.vPlayer = mode; D.vRefused = null; save(); } return playerMode(); },   // choosing again = try afresh
     vCount(name) { if (name === 'youtube' && D.vEmbedFail) D.vEmbedFail = null; bump(String(name)); return null; },   // it played: it works again
     vMembersKnown: () => Object.keys(D.vMembers || {}),
@@ -1018,10 +1077,45 @@
     // a deliberate video's time from the tap to its first picture (video.js): kept as a sum, so the panel shows an average
     vTiming(ms) { if (+ms >= 0 && +ms < 120e3) { bump('started'); bump('startMs', Math.round(+ms)); } return null; },
     // The last 7 days' counts, the network kind, and whether videos are being held in YouTube's player (and until when).
+    // ---- 2.29 diagnostics
+    // What the box on a failed video shows: what happened, YouTube's words, the connection, the wait, today's counts.
+    vDiagFor(id, e = {}) {
+      const today = (D.vStats || {})[dayKey()] || {}, here = (D.vNet || {})[netKind] || {};
+      return {
+        at: Date.now(), id: String(id || ''), kind: e.kind || '', message: e.message || '', raw: e.raw || '', net: netKind || '?', mode: playerMode(),
+        heldUntil: holding() ? D.vRefused.at + holdMs() : 0, refusalsInRow: holding() ? D.vRefused.n || 1 : refusalsHere(),
+        lastOkHere: here.ok || 0, lastRefusedHere: here.refused || 0,
+        today: { lookups: today.videoLookups || 0, refused: today.refused || 0, previews: today.reqPreviews || 0, pages: today.reqPages || 0 },
+        app: window.APP_INFO || null,
+      };
+    },
+    // Everything (Settings › Diagnostics): the app, settings, the state of each connection, the wait, caches, per-day counts
+    // for the 14 days kept, and the event log. Ids of videos are included (they stay on this phone unless you copy them).
+    vDiagnostics() {
+      const days = Object.keys(D.vStats || {}).sort().reverse();
+      return {
+        now: Date.now(), startedAt: startedAtIso, app: window.APP_INFO || null, ua: (typeof navigator !== 'undefined' && navigator.userAgent) || '',
+        tz: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return ''; } })(),
+        net: netKind || '?', mode: playerMode(), modeStored: D.vPlayer || 'signal',
+        hold: D.vRefused ? { ...D.vRefused, until: D.vRefused.at + holdMs(), active: holding() } : null,
+        refusals: (D.vRefusals || []).slice(), networks: D.vNet || {}, wifiReminder: { on: D.vWifiNote !== false, at: D.vWifiNoteAt || 0 },
+        quiet: { used: (D.vQuiet || []).filter(t => Date.now() - t < 10 * 60e3).length, max: QUIET_MAX, coldUntil: playedThisLaunch ? 0 : startedAt + COLD_QUIET_MS },
+        settings: { autoplay: D.vAutoplay !== false, sponsors: D.vSponsors !== false, hideShorts: !!D.vHideShorts, learn: D.vLearn !== false, icon: D.vIcon || 'AppIcon' },
+        account: D.vAcct ? { signedIn: !!D.vAcct.name, checkedAt: D.vAcct.at } : null,
+        caches: { kept: Object.keys(D.cache || {}).length, memo: memo.size, streams: [...streams.keys()].filter(k => k.startsWith('v:')).length, titles: Object.keys(D.vTitles || {}).length,
+          titleLookups10m: (D.vTitleQ || []).filter(t => Date.now() - t < 10 * 60e3).length, home: (cacheGet('signal:home') || cacheGet('vHome') || {}).at || 0, members: Object.keys(D.vMembers || {}).length },
+        library: { watched: (D.watched || []).length, saved: (D.savedVideos || []).length, subs: (D.subs || []).length, searches: (D.vsearches || []).length },
+        days: days.map(d => ({ day: d, ...D.vStats[d] })),
+        log: (D.vLog || []).slice().reverse(),
+      };
+    },
+    vLogEvent(ev, extra) { if (/^[a-zA-Z]{2,24}$/.test(String(ev))) logEv(String(ev), extra && typeof extra === 'object' ? JSON.parse(JSON.stringify(extra).slice(0, 600)) : {}); return null; },
+    vClearLog() { D.vLog = []; save(); return null; },
+    setVWifiNote(on) { D.vWifiNote = !!on; if (!on) cancelWifiReminder(); save(); return D.vWifiNote; },
     vPlaybackStats() {
       const since = dayKey(Date.now() - 6 * 864e5), out = Object.fromEntries(COUNTS.map(c => [c, 0]));
       for (const [k, day] of Object.entries(D.vStats || {})) if (k >= since) for (const c of COUNTS) out[c] += +day[c] || 0;
-      return { ...out, net: netKind, mode: playerMode(), heldUntil: holding() ? D.vRefused.at + holdMs() : 0, heldFor: holding() ? holdMs() : 0 };
+      return { ...out, net: netKind, mode: playerMode(), heldUntil: holding() ? D.vRefused.at + holdMs() : 0, heldFor: holding() ? holdMs() : 0, heldNet: holding() ? D.vRefused.net || '' : '' };
     },
     setVHideShorts(on) { D.vHideShorts = !!on; save(); return D.vHideShorts; },
     setVIcon(name) { if (/^[A-Za-z]{2,20}$/.test(name || '')) { D.vIcon = name; save(); } return D.vIcon; },
@@ -1197,6 +1291,7 @@
   // Cold start: the visitor id YouTube's player wants (otherwise fetched in front of the first song) and the last songs'
   // addresses, now instead of on the first tap.
   setTimeout(() => {
+    if (window.VIDEO_ONLY) logEv('launch', { version: (window.APP_INFO || {}).version || null, build: (window.APP_INFO || {}).build || null });
     if (typeof yt.warmup === 'function') yt.warmup().catch(() => {});   // (test stand-ins may not have it)
     if (!window.VIDEO_ONLY) speculate(D.history.slice(-4).reverse().map(h => h.t).filter(Boolean));   // Signal: no song lookups at launch
   }, 0);

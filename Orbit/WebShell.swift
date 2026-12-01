@@ -2,6 +2,7 @@ import SwiftUI
 import WebKit
 import Combine
 import Network
+import UserNotifications
 
 // The app's screens are web pages bundled inside the app (Web/, copied from orbit-app/phone by ios/sync-web.js) and shown
 // full screen here, so Orbit works anywhere, with no PC. The same pages run in the desktop's iPhone preview.
@@ -31,7 +32,11 @@ struct WebShell: UIViewRepresentable {
         // The installed version and build (You > Settings shows them, so you can tell whether the phone is up to date)
         let info = Bundle.main.infoDictionary ?? [:]
         let digits = { (key: String) in String((info[key] as? String ?? "").filter { $0.isNumber || $0 == "." }) }
-        config.userContentController.addUserScript(WKUserScript(source: "window.APP_INFO = { version: '\(digits("CFBundleShortVersionString"))', build: '\(digits("CFBundleVersion"))' };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        // 2.29: also iOS and the phone model, for Settings › Diagnostics
+        var sys = utsname(); uname(&sys)
+        let model = withUnsafeBytes(of: &sys.machine) { raw in String(decoding: raw.prefix(while: { $0 != 0 }), as: UTF8.self) }.filter { $0.isLetter || $0.isNumber || $0 == "," }
+        let os = UIDevice.current.systemVersion.filter { $0.isNumber || $0 == "." }
+        config.userContentController.addUserScript(WKUserScript(source: "window.APP_INFO = { version: '\(digits("CFBundleShortVersionString"))', build: '\(digits("CFBundleVersion"))', os: '\(os)', device: '\(model)' };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.setURLSchemeHandler(context.coordinator.scheme, forURLScheme: "orbit")
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []   // Home's muted previews start by themselves, like YouTube's
@@ -348,6 +353,23 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "playbackTimings":
             web?.evaluateJavaScript("window.orbitPlaybackTimings && window.orbitPlaybackTimings(\(player.timingsJSON()))", completionHandler: nil)
         case "copyText": if let text = body["text"] as? String { UIPasteboard.general.string = String(text.prefix(200_000)) }
+        // 2.29: a local reminder (Signal: "Try Wi-Fi again" when the wait after a Wi-Fi block ends). iOS asks for permission
+        // the first time. Nothing leaves the phone.
+        case "notifyAt":
+            guard let id = body["id"] as? String, id.range(of: #"^[a-z.]{1,40}$"#, options: .regularExpression) != nil,
+                  let at = (body["at"] as? NSNumber)?.doubleValue else { break }
+            let title = String((body["title"] as? String ?? "").prefix(80)), text = String((body["body"] as? String ?? "").prefix(240))
+            let center = UNUserNotificationCenter.current()
+            center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                guard granted else { return }
+                let content = UNMutableNotificationContent()
+                content.title = title; content.body = text; content.sound = .default
+                let wait = max(5, at / 1000 - Date().timeIntervalSince1970)
+                center.removePendingNotificationRequests(withIdentifiers: [id])
+                center.add(UNNotificationRequest(identifier: id, content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false)))
+            }
+        case "notifyCancel":
+            if let id = body["id"] as? String { UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id]) }
         // A playlist cover from the photo library, framed in iOS's own square crop (move and scale), like the system apps.
         case "pickCover": if let id = int("id") { pickCover(id) }
         case "haptic": UIImpactFeedbackGenerator(style: body["style"] as? String == "medium" ? .medium : .light).impactOccurred()

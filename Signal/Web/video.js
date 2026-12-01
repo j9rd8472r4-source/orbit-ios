@@ -414,6 +414,7 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
     if (VS !== playback) return;
     refreshHomeSubDots();
     if (r.embed) return openEmbed(playback, r);
+    if (r.wifiBack) toast('Wi-Fi works again for Signal');
     send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel, art: (v.art || '').split('#')[0] }, generation: playback.generation, url: r.url, start: r.start, live: r.live, autoplay: vAutoOn });
       // the app's player owns the video box now (it shows its own poster): the page's thumbnail behind it goes, so
       // nothing peeks out when the video moves (pulling it up, turning full screen)
@@ -424,20 +425,67 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
     if (VS !== playback) return;
     if (e.members) { membersKnown.add(v.id); v.members = true; document.querySelectorAll(`[data-vid="${CSS.escape(v.id)}"] .vthumb`).forEach(t => { if (!$('.vmembers', t)) t.insertAdjacentHTML('afterbegin', badge(v)); }); }
     playback.failed = true;
-    if (PROBLEM_ACTION[e.kind] === 'retry') return showProblem(e.message, 'retry', v.id);
-    showUnplayable(playback, e.members ? 'Members only' : e.message);
+    showUnplayable(playback, e.members ? 'Members only' : e.message, e.diag || null, e.kind);
   }
 }
 // 2.25: a video that can't play (members only, YouTube won't play it, an age gate) behaves like any other: Signal's player
 // takes it with its picture and title, so it minimises, goes full screen and takes the usual gestures; the video box says
 // why, with Open on YouTube. (Until 2.24 the page kept a bare picture, a pull down closed it and a message stayed up.)
-function showUnplayable(playback, message) {
+function showUnplayable(playback, message, diag = null, kind = '') {
   const v = playback.v;
   playback.unplayable = true;
+  // 2.29: what happened, under the video (and in Settings › Diagnostics): built here when the app's player said it
+  playback.diag = diag;
+  if (!diag) call('vDiagFor', v.id, { kind: kind || 'player', message }).then(d => { if (VS === playback) { playback.diag = d; placeDiag(playback); } }).catch(() => {});
+  call('vLogEvent', 'failed', { id: v.id, kind: kind || (diag && diag.kind) || 'player', msg: String(message || '').slice(0, 200) }).catch(() => {});
+  placeDiag(playback);
   if (!NATIVE || playback.short) return showProblem(message, 'youtube', v.id);
   send('videoUnavailable', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel, art: (v.art || '').split('#')[0] }, generation: playback.generation, message: String(message || "This video can't play.").slice(0, 200) });
   document.documentElement.classList.add('vnative-on');
   videoLayout();
+}
+// ---- 2.29 diagnostics. On a video that fails: a box under it says what happened in plain words, with Try again, Details
+// (everything Signal knows about that failure) and Copy (for Claude). Settings › Diagnostics has the whole picture.
+const DIAG_KIND = {
+  refused: 'YouTube refused this connection (its bot check).', held: "Signal is waiting before asking YouTube again on this connection.",
+  rateLimited: 'YouTube said too many requests.', missingFormat: "YouTube didn't send a playable version.", age: 'Age-restricted.',
+  unavailable: "YouTube says this video isn't available.", network: "Couldn't reach YouTube.", player: "The video didn't start in Signal's player.",
+};
+const netName = n => (n === 'wifi' ? 'Wi-Fi' : n === 'cell' ? 'Mobile data' : n || 'Unknown');
+const clock = t => (t ? new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : 'never');
+function diagRows(d) {
+  const rows = [
+    ['What happened', DIAG_KIND[d.kind] || d.kind || 'Unknown'], ['YouTube said', d.raw || '(nothing)'], ['Connection', netName(d.net)],
+    ['Player setting', PLAYER_NAMES[d.mode] || d.mode], ['Waiting until', d.heldUntil ? clock(d.heldUntil) : 'not waiting'],
+    ['Refusals in a row here', d.refusalsInRow || 0], ['Last played on this connection', clock(d.lastOkHere)], ['Last refused on this connection', clock(d.lastRefusedHere)],
+    ['Today', `${d.today.lookups} video lookups, ${d.today.refused} refused, ${d.today.previews} previews, ${d.today.pages} page loads`],
+    ['Video', d.id], ['Time', new Date(d.at).toLocaleString()], ['App', d.app ? `${d.app.version} (${d.app.build})${d.app.os ? `, iOS ${d.app.os}` : ''}${d.app.device ? `, ${d.app.device}` : ''}` : 'preview'],
+  ];
+  return rows.map(([k, val]) => `<div class="vdiag-row"><span>${esc(k)}</span><b>${esc(String(val))}</b></div>`).join('');
+}
+const diagText = d => `Signal failed video\n${diagRows(d).replace(/<\/span><b>/g, ': ').replace(/<[^>]+>/g, '\n').replace(/\n+/g, '\n').trim()}\nkind=${d.kind} net=${d.net} mode=${d.mode}`;
+function copyText(text) { if (NATIVE) send('copyText', { text }); else try { navigator.clipboard.writeText(text); } catch { /* preview */ } toast('Copied'); }
+function diagPanel(d) {
+  const panel = openPanel('What happened', `<div class="vdiag-rows">${diagRows(d)}</div>`, `<button class="vbtn" data-diag-copy>Copy details</button><button class="vbtn ghost" data-go="vdiag">All diagnostics</button>`);
+  $('[data-diag-copy]', panel).onclick = () => copyText(diagText(d));
+  $('[data-go="vdiag"]', panel).addEventListener('click', () => closePanel());
+}
+function placeDiag(playback) {
+  const d = playback && playback.diag, el = playback && $(`.screen:not([hidden]) .watch[data-vid="${CSS.escape(playback.v.id)}"]`);
+  if (!el) return;
+  const old = $('.vdiag', el); if (old) old.remove();
+  if (!d || VS !== playback) return;
+  const blocked = d.kind === 'refused' || d.kind === 'held';
+  const tip = blocked ? (d.net === 'wifi' ? 'Turn Wi-Fi off and play it on mobile data. Signal will remind you to try Wi-Fi again.' : 'Try again later, or on another connection.')
+    : d.kind === 'network' ? 'Check your connection, then try again.' : d.kind === 'age' || d.kind === 'unavailable' ? 'Open it on YouTube instead.' : 'Try again.';
+  const box = `<div class="vdiag"><b>${esc(d.message || DIAG_KIND[d.kind] || "This video can't play.")}</b><p>${esc(tip)}</p>
+    <div class="vdiag-actions"><button data-diag-retry>Try again</button><button data-diag-more>Details</button><button data-diag-copy>Copy</button></div></div>`;
+  const head = $('.whead', el);
+  if (head) head.insertAdjacentHTML('afterend', box); else el.insertAdjacentHTML('afterbegin', box);
+  const b = $('.vdiag', el);
+  $('[data-diag-more]', b).onclick = () => diagPanel(d);
+  $('[data-diag-copy]', b).onclick = () => copyText(diagText(d));
+  $('[data-diag-retry]', b).onclick = async () => { if (blocked) await call('vClearHold').catch(() => {}); playVideo(playback.v, { replace: true, queue: playback.queue, retried: true }); };
 }
 // The start check, 12 s after a tap with nothing playing (a black box and no message, 2.8 and before):
 // - Signal's player: its stream address is dropped and the video starts once more with a fresh one (an address from
@@ -447,6 +495,7 @@ function showUnplayable(playback, message) {
 function stuck(playback) {
   if (VS !== playback || playback.started || playback.failed || (playback.embed && (playback.embed.said || playback.embed.blocked))) return;
   call('vCount', 'slowStart').catch(() => {});
+  call('vLogEvent', 'slowStart', { id: playback.v.id, retried: !!playback.retried, youtube: !!playback.embed }).catch(() => {});
   const v = playback.v, again = () => { if (VS === playback) playVideo(v, { replace: true, queue: playback.queue, retried: true }); };
   if (!playback.retried) {
     if (!playback.embed) return call('forgetStream', v.id).catch(() => {}).then(again);
@@ -522,6 +571,7 @@ function embedEvent(e) {
   if (e.state === 'blocked') { p.embed.blocked = true; toast('Tap the video to start it'); }
   if (e.state === 'error') {
     call('vCount', 'youtubeFailed').catch(() => {});
+    call('vLogEvent', 'youtubePlayerError', { id: p.v.id, code: e.code }).catch(() => {});
     // the player itself failed (not this video): YouTube's player is loaded once more (2.18; until 2.17 Signal's player
     // was asked again, which after a refusal only made another refused request)
     if (!p.retried && ![100, 101, 150].includes(e.code)) { p.retried = true; return openEmbed(p, { why: p.embed.why, start: p.embed.start }); }
@@ -588,6 +638,7 @@ window.orbitVideo = e => {
     VS.failed = true;
     if (e.id) call('forgetStream', e.id).catch(() => {});   // its address may be the problem: the next try asks again
     call('vCount', (e.afterStart ?? VS.started) ? 'nativeInterrupted' : 'nativeStartFailed').catch(() => {});
+    call('vLogEvent', 'playerError', { id: e.id, afterStart: !!(e.afterStart ?? VS.started), forbidden: !!e.mediaForbidden, msg: String(e.message || '').slice(0, 200) }).catch(() => {});
     if (e.mediaForbidden) call('vCount', 'mediaForbidden').catch(() => {});
     // 2.25: it stays in Signal's player, saying why (it can still go small, full screen, etc.); Try again where that may help
     showUnplayable(VS, e.message || "This video couldn't play.");
@@ -597,6 +648,7 @@ window.orbitVideo = e => {
     VS.started = true;
     VS.timingRecorded = true;
     call('vTiming', Math.round(performance.now() - VS.tapped)).catch(() => {});
+    call('vLogEvent', 'started', { id: VS.v.id, ms: Math.round(performance.now() - VS.tapped) }).catch(() => {});
   }
   if (e.event === 'embed') embedEvent(e);
   if (e.event === 'skipped') segmentSkipped(e);
@@ -1335,7 +1387,7 @@ async function playShort(v, el) {
     send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel || 'Shorts', art: `https://i.ytimg.com/vi/${v.id}/oar2.jpg` }, generation: playback.generation, url: r.url, start: 0, live: false });
     // the poster goes once the video is really playing (the app says so); 3 s at most if that word never comes
     setTimeout(() => { if (el.isConnected) el.classList.add('started'); }, 3000);
-  } catch (e) { if (VS === playback) showProblem(e.message, PROBLEM_ACTION[e.kind] || 'youtube', v.id); }
+  } catch (e) { if (VS === playback) { if (e.diag) toast(e.message, 'Details', () => diagPanel(e.diag)); else showProblem(e.message, PROBLEM_ACTION[e.kind] || 'youtube', v.id); } }
 }
 
 function VSignedListScreen(id) {
@@ -1375,21 +1427,21 @@ const installedVersion = () => {
   const a = window.APP_INFO;
   return a && a.version ? `Signal ${a.version} (build ${a.build}) installed` : 'Signal preview (not the installed app)';
 };
-const PLAYER_NAMES = { signal: 'Signal', youtubeWifi: "YouTube's player on Wi-Fi", signalOnly: 'Signal only', youtube: "YouTube's player" };
+// 2.29: simpler words; "Signal only" is gone (it's the same as Signal now)
+const PLAYER_NAMES = { signal: 'Signal', youtubeWifi: "YouTube's player on Wi-Fi", youtube: "YouTube's player" };
 const PLAYER_ABOUT = {
-  signal: "Signal's player, with picture in picture, background audio and scrub previews. If YouTube refuses it, videos open in YouTube's player on that network for 30 minutes (1 hour, then 2, if the same network refuses again within 6 hours), so YouTube isn't asked again and again.",
-  youtubeWifi: "YouTube's player on Wi-Fi, where Signal never asks for a stream, so the bot check can't refuse it there; Signal's player on mobile data. On Wi-Fi: YouTube's controls and ads, no picture in picture or background audio.",
-  signalOnly: "Signal's player every time. Only a video YouTube refuses opens in YouTube's player.",
-  youtube: "YouTube's own player. Signal doesn't request a separate stream. YouTube's controls and ads; no picture in picture, background audio or scrub previews. Shorts open on a watch page.",
+  signal: 'No ads. Picture in picture and background play. If YouTube blocks a connection, Signal waits 30 minutes before asking again (longer if it keeps blocking).',
+  youtubeWifi: "YouTube's own player on Wi-Fi, with its ads. Signal on mobile data.",
+  youtube: "YouTube's own player everywhere, with its ads. No picture in picture or background play.",
 };
 async function playerPanel(redraw) {
   const [S, st, sponsors] = await Promise.all([call('vSettings').catch(() => ({})), call('vPlaybackStats').catch(() => null), call('vSponsorsOn').catch(() => true)]);
   const time = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const avg = st && st.started ? ` Started in ${(st.startMs / st.started / 1000).toFixed(1)} s on average (${st.started} plays).` : '';
   const problems = st ? [st.missingFormat && `${st.missingFormat} missing Signal's video format`, st.rateLimited && `${st.rateLimited} rate limited`, st.nativeStartFailed && `${st.nativeStartFailed} failed to start in Signal`, st.nativeInterrupted && `${st.nativeInterrupted} stopped during playback`, st.mediaForbidden && `${st.mediaForbidden} media requests were denied (403)`, st.signalFailed && `${st.signalFailed} earlier native failures`, st.slowStart && `${st.slowStart} exceeded the start check`, st.age && `${st.age} age-restricted`, st.unavailable && `${st.unavailable} unavailable`, st.network && `${st.network} couldn't reach YouTube`, st.youtubeFailed && `${st.youtubeFailed} didn't play in YouTube's player`].filter(Boolean) : [];
-  const counts = st ? `Last 7 days on this phone: ${st.videoOpens} video opens, ${st.videoLookups} Signal video lookups, ${st.refused} bot-check refusals${st.refused ? ` (${st.refusedWifi} on Wi-Fi)` : ''}, ${st.heldOpens} opens used the fallback timer. ${st.youtube} started in YouTube's player.${avg}${problems.length ? ` Other results: ${problems.join('; ')}.` : ''}` : '';
-  const sent = st ? `Requests to YouTube in those 7 days: ${st.reqStreams || 0} stream lookups (${st.reqPreviews || 0} of them for previews), ${st.reqPages || 0} page loads, ${st.reqTitles || 0} original-title lookups, ${st.reqFeeds || 0} subscription feeds.` : '';
-  const held = st && st.heldUntil ? `<p class="hint vplayer-held">Signal's fallback timer runs until ${time(st.heldUntil)}. Videos use YouTube's player in the meantime. <button data-vretry>Try Signal's player now</button></p>` : '';
+  const counts = st ? `Last 7 days: ${st.videoOpens} videos opened, ${st.refused} blocked by YouTube${st.refused ? ` (${st.refusedWifi} on Wi-Fi)` : ''}, ${st.heldOpens} opened while Signal was waiting.${avg}${problems.length ? ` Also: ${problems.join('; ')}.` : ''} More in Settings › Diagnostics.` : '';
+  const sent = '';
+  const held = st && st.heldUntil ? `<p class="hint vplayer-held">YouTube is blocking Signal on ${st.heldNet === 'wifi' ? 'Wi-Fi' : st.heldNet === 'cell' ? 'mobile data' : 'this connection'}. Signal asks again at ${time(st.heldUntil)}. <button data-vretry>Try now</button></p>` : '';
   const panel = openPanel('Player', `<div class="vplayer-choices" role="radiogroup">${Object.keys(PLAYER_NAMES).map(k => `<button role="radio" aria-checked="${k === S.player}" class="${k === S.player ? 'on' : ''}" data-vpmode="${k}"><b>${PLAYER_NAMES[k]}${k === 'signal' ? ' <em>default</em>' : ''}</b><small>${PLAYER_ABOUT[k]}</small></button>`).join('')}</div>${held}<button class="vlink vswitch ${sponsors ? 'on' : ''}" data-vsponsors role="switch" aria-checked="${!!sponsors}">${icon('next')}<span>Skip sponsor segments<small>Sponsor reads, self-promotion and subscribe reminders other viewers marked (SponsorBlock). One lookup per video you open.${st && st.reqSegments ? ` ${st.reqSegments} lookups, ${st.sponsorSkips || 0} skips in the last 7 days.` : ''}</small></span><i class="vtoggle"></i></button><p class="hint">${counts}</p>${sent ? `<p class="hint">${sent}</p>` : ''}`);
   $('[data-vsponsors]', panel).onclick = e => {
     const b = e.currentTarget, on = !b.classList.contains('on');
@@ -1407,11 +1459,57 @@ async function playerPanel(redraw) {
   if (retry) {
     const note = retry.parentElement;
     setTimeout(() => note.remove(), Math.max(0, st.heldUntil - Date.now()));
-    retry.onclick = async () => { await call('vClearHold').catch(() => {}); note.remove(); toast("Signal's player will be tried on the next video"); };
+    retry.onclick = async () => { await call('vClearHold').catch(() => {}); note.remove(); toast('Signal will ask YouTube on the next video'); };
   }
 }
 // 2.24: Settings, behind the cog on the You tab (it used to sit at the bottom of the page). Only Signal's own settings:
 // playback, Home, the app icon, and about (version, the YouTube note and its terms).
+// 2.29: Settings › Diagnostics. Everything Signal knows about how videos have been going on this phone, in plain words,
+// with Copy all (a readable summary plus the raw data, for Claude) and Clear log.
+const LOG_TEXT = {
+  launch: e => `App opened${e.version ? ` (${e.version})` : ''}`, net: e => `Connection: ${netName(e.from)} → ${netName(e.to)}`,
+  lookup: e => (e.ok ? `Stream lookup OK${e.ms ? ` in ${e.ms} ms` : ''}${e.quiet ? ' (preview)' : ''}` : `Stream lookup failed${e.quiet ? ' (preview)' : ''}: ${DIAG_KIND[e.kind] || e.kind}${e.msg ? ` "${e.msg}"` : ''}`),
+  hold: e => `Waiting ${e.minutes} min before asking again (refusal ${e.n} in a row)`, play: e => (e.ok ? `Played in ${e.player === 'youtube' ? "YouTube's player" : 'Signal'}` : `Couldn't play: ${DIAG_KIND[e.kind] || e.kind}`),
+  failed: e => `Shown as failed: ${e.msg || e.kind}`, wifiBack: () => 'Wi-Fi works again', started: e => `First picture after ${(e.ms / 1000).toFixed(1)} s`,
+  slowStart: e => `Nothing playing after 12 s${e.retried ? ' (second try)' : ''}`, playerError: e => `Signal's player stopped${e.afterStart ? ' during playback' : ' before starting'}${e.forbidden ? ' (403)' : ''}${e.msg ? `: ${e.msg}` : ''}`,
+  youtubePlayerError: e => `YouTube's player error ${e.code}`,
+};
+const DAY_COLS = [['videoOpens', 'Opened'], ['videoLookups', 'Lookups'], ['refused', 'Blocked'], ['refusedWifi', 'on Wi-Fi'], ['heldOpens', 'While waiting'], ['reqPreviews', 'Previews'], ['reqPages', 'Pages'], ['reqTitles', 'Titles'], ['nativeStartFailed', "Didn't start"], ['slowStart', 'Slow'], ['unavailable', 'Unavailable'], ['network', 'No connection']];
+function VDiagScreen(body, setTitle) {
+  setTitle('Diagnostics');
+  const draw = () => load(body, async () => {
+    const d = await call('vDiagnostics');
+    const row = (k, val) => `<div class="vdiag-row"><span>${esc(k)}</span><b>${esc(String(val))}</b></div>`;
+    const conn = n => { const x = (d.networks || {})[n] || {}; return `played ${clock(x.ok)}, blocked ${clock(x.refused)}`; };
+    const hold = d.hold && d.hold.active ? `until ${clock(d.hold.until)} on ${netName(d.hold.net)} (refusal ${d.hold.n || 1} in a row)` : 'not waiting';
+    const a = d.app || {};
+    const log = d.log.slice(0, 120).map(e => `<div class="vdiag-log"><time>${esc(new Date(e.t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }))}</time><span>${esc((LOG_TEXT[e.ev] || (() => e.ev))(e))}</span><small>${esc(netName(e.net))}${e.id ? ` · ${esc(e.id)}` : ''}</small></div>`).join('');
+    const days = d.days.map(x => `<tr><th>${esc(x.day.slice(5))}</th>${DAY_COLS.map(([k]) => `<td>${+x[k] || 0}</td>`).join('')}<td>${x.started ? (x.startMs / x.started / 1000).toFixed(1) : '–'}</td></tr>`).join('');
+    body.innerHTML = `<h1 class="big">Diagnostics</h1>
+      <div class="vdiag-top"><button class="vbtn" data-diag-all>Copy all</button><button class="vbtn ghost" data-diag-clear>Clear log</button></div>
+      <section class="signal-settings-page"><h2>Right now</h2><div class="vdiag-rows">
+        ${row('Connection', netName(d.net))}${row('Player setting', PLAYER_NAMES[d.mode] || d.mode)}${row('Waiting before asking YouTube', hold)}
+        ${row('Wi-Fi', conn('wifi'))}${row('Mobile data', conn('cell'))}
+        ${row('Wi-Fi reminder', d.wifiReminder.on ? (d.wifiReminder.at > d.now ? `on, next ${clock(d.wifiReminder.at)}` : 'on') : 'off')}
+        ${row('Previews', `${d.quiet.used} of ${d.quiet.max} in the last 10 min${d.quiet.coldUntil > d.now ? ', none until you play something' : ''}`)}</div></section>
+      <section class="signal-settings-page"><h2>Per day</h2><div class="vdiag-table"><table><tr><th></th>${DAY_COLS.map(([, n]) => `<th>${esc(n)}</th>`).join('')}<th>Start s</th></tr>${days || '<tr><td>No days yet</td></tr>'}</table></div></section>
+      <section class="signal-settings-page"><h2>What happened (newest first)</h2>${log || '<p class="hint">Nothing logged yet.</p>'}</section>
+      <section class="signal-settings-page"><h2>App and phone</h2><div class="vdiag-rows">
+        ${row('Signal', a.version ? `${a.version} (build ${a.build})` : 'preview')}${row('iOS', a.os || '?')}${row('Phone', a.device || '?')}${row('Time zone', d.tz || '?')}
+        ${row('Running since', new Date(d.startedAt).toLocaleString())}${row('YouTube account', d.account ? (d.account.signedIn ? `signed in (checked ${clock(d.account.checkedAt)})` : 'signed out') : 'not checked yet')}
+        ${row('Settings', `autoplay ${d.settings.autoplay ? 'on' : 'off'}, skip sponsors ${d.settings.sponsors ? 'on' : 'off'}, hide Shorts ${d.settings.hideShorts ? 'on' : 'off'}, learn ${d.settings.learn ? 'on' : 'off'}`)}
+        ${row('Saved on the phone', `${d.caches.kept} answers, ${d.caches.streams} stream addresses, ${d.caches.titles} titles, Home from ${clock(d.caches.home)}`)}
+        ${row('Title lookups (10 min)', `${d.caches.titleLookups10m} of 20`)}${row('Library', `${d.library.watched} watched, ${d.library.saved} saved, ${d.library.subs} subscriptions`)}</div></section>`;
+    $('[data-diag-all]', body).onclick = () => {
+      const text = [`Signal diagnostics ${new Date(d.now).toISOString()}`, ...[...body.querySelectorAll('.vdiag-row')].map(r => `${r.children[0].textContent}: ${r.children[1].textContent}`),
+        '', 'Log (newest first):', ...d.log.slice(0, 200).map(e => `${new Date(e.t).toISOString()} ${netName(e.net)} ${(LOG_TEXT[e.ev] || (() => e.ev))(e)}${e.id ? ` ${e.id}` : ''}`),
+        '', 'Raw:', JSON.stringify(d)].join('\n');
+      copyText(text);
+    };
+    $('[data-diag-clear]', body).onclick = async () => { await call('vClearLog').catch(() => {}); draw(); };
+  });
+  draw();
+}
 function VSettingsScreen(body, setTitle) {
   setTitle('Settings');
   const draw = () => load(body, async () => {
@@ -1421,7 +1519,9 @@ function VSettingsScreen(body, setTitle) {
       <section class="signal-settings-page"><h2>Playback</h2>
         <button class="vlink" data-vplayer>${icon('video')}<span>Player</span><small class="vcount">${esc(PLAYER_NAMES[S.player] || 'Signal')}</small>${icon('back')}</button>
         ${sw('data-vsetauto', S.autoplay !== false, 'next', 'Autoplay')}
-        ${sw('data-vsponsors', sponsors, 'shuffle', 'Skip sponsors', 'SponsorBlock')}</section>
+        ${sw('data-vsponsors', sponsors, 'shuffle', 'Skip sponsors', 'SponsorBlock')}
+        ${sw('data-vwifinote', S.wifiNote !== false, 'bell', 'Wi-Fi reminder', 'A notification to try Wi-Fi again after YouTube blocks it')}
+        <button class="vlink" data-go="vdiag">${icon('info')}<span>Diagnostics</span>${icon('back')}</button></section>
       <section class="signal-settings-page"><h2>Home</h2>
         ${sw('data-vhideshorts', S.hideShorts, 'shorts', 'Hide Shorts')}
         ${sw('data-vsetlearn', S.learn !== false, 'bulb', 'Learn from what I watch')}</section>
@@ -1450,6 +1550,7 @@ function VSettingsScreen(body, setTitle) {
       call('setVHideShorts', on).catch(err => toast(err.message));
       if (videoHomeRedraw) videoHomeRedraw();
     };
+    $('[data-vwifinote]', body).onclick = e => { call('setVWifiNote', flip(e.currentTarget)).catch(err => toast(err.message)); };
     $('[data-vsetlearn]', body).onclick = e => { call('setVLearn', flip(e.currentTarget)).catch(err => toast(err.message)); };
     const icons = $('[data-vicons]', body);
     if (icons) icons.onclick = async () => {
@@ -1597,6 +1698,7 @@ function WatchScreen(v) {
           ${pill('share', 'share', 'Share')}${pill('save', 'bookmark', 'Save')}<button class="wauto ${vAutoOn ? 'on' : ''}" data-vauto>${icon('play')}<span>Autoplay ${vAutoOn ? 'on' : 'off'}</span></button>${pill('more', 'more', 'More')}</div>
         <button class="wcomments" data-vaction="comments" data-vref="${watchRef}"><span><b>Comments</b><small>${esc((w.commentsCount || '').replace(/\s*Comments?$/i, ''))}</small></span><span class="wcomment-first">Tap to read the comments</span></button>
         <div class="wnext">${vlist(w.related) || '<p class="hint">Nothing suggested.</p>'}</div></div>`;
+      if (playback?.v.id === v.id && playback.diag) placeDiag(playback);   // 2.29: the failure box survives the page filling in
       // The first comment on the card, like YouTube.
       // dislikes, like the browser extensions (Return YouTube Dislike)
       call('vVotes', v.id).then(r => { const el = $('.wdis', body); if (el && r && r.dislikes != null) el.textContent = compact(r.dislikes); }).catch(() => {});

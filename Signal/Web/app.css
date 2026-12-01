@@ -1414,3 +1414,28 @@ img.pl-art { object-fit: cover; }
 /* 2.24 "Track draw" start screen (replaces the Redline Scan wordmark and rail) */
 #vsplash.track { background: #0d0a06; display: grid; place-items: center; }
 #vsplash.track .track-draw { width: 60vw; max-width: 420px; aspect-ratio: 1; display: block; }
+
+/* 2.29 diagnostics: the box on a failed video, its details sheet and Settings › Diagnostics */
+.vbtn { padding: 10px 14px; border: 0; border-radius: 10px; background: var(--accent, #ffc21a); color: var(--on-accent, #111); font: 600 14px/1 inherit; }
+.vbtn.ghost { background: var(--panel-2); color: inherit; }
+.vpanel-foot:has(.vbtn) { display: flex; gap: 8px; }
+.vpanel-foot .vbtn { flex: 1; }
+.vdiag { margin: 10px 12px; padding: 12px 14px; border-radius: 12px; background: var(--panel-2); border: 1px solid rgba(255, 194, 26, .35); }
+.vdiag > b { display: block; font-size: 15px; }
+.vdiag > p { margin: 4px 0 10px; color: var(--dim, #9a948a); font-size: 13px; }
+.vdiag-actions { display: flex; gap: 8px; }
+.vdiag-actions button { flex: 1; padding: 9px 0; border: 0; border-radius: 9px; background: rgba(255, 255, 255, .08); color: inherit; font: 600 13px/1 inherit; }
+.vdiag-actions button:first-child { background: var(--accent, #ffc21a); color: #111; }
+.vdiag-rows { display: grid; gap: 1px; border-radius: 10px; overflow: hidden; }
+.vdiag-row { display: grid; grid-template-columns: minmax(110px, 40%) 1fr; gap: 10px; padding: 9px 12px; background: var(--panel-2); font-size: 13px; }
+.vdiag-row span { color: var(--dim, #9a948a); }
+.vdiag-row b { font-weight: 500; overflow-wrap: anywhere; }
+.vdiag-top { display: flex; gap: 8px; padding: 0 16px 6px; }
+.vdiag-log { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; padding: 8px 0; border-bottom: 1px solid rgba(255, 255, 255, .06); font-size: 13px; }
+.vdiag-log time { color: var(--dim, #9a948a); font-variant-numeric: tabular-nums; }
+.vdiag-log small { grid-column: 2; color: var(--dim, #9a948a); font-size: 11px; overflow-wrap: anywhere; }
+.vdiag-table { overflow-x: auto; }
+.vdiag-table table { border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.vdiag-table th, .vdiag-table td { padding: 5px 7px; text-align: right; white-space: nowrap; }
+.vdiag-table tr:first-child th { color: var(--dim, #9a948a); font-weight: 600; }
+.vdiag-table tr + tr { border-top: 1px solid rgba(255, 255, 255, .06); }
