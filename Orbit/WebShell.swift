@@ -235,6 +235,12 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             video.autoplay = body["autoplay"] as? Bool ?? true
             closeEmbed()
             video.play(info, url: url, start: (body["start"] as? NSNumber)?.doubleValue ?? 0, live: body["live"] as? Bool ?? false)
+        // 2.25: a video that can't play (Web/video.js showUnplayable): Signal's player takes it anyway, saying why
+        case "videoUnavailable":
+            guard let v = body["video"] as? [String: Any], let id = v["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { break }
+            let info = VideoPlayer.Info(id: id, title: v["title"] as? String ?? "", channel: v["channel"] as? String ?? "", art: (v["art"] as? String).flatMap { URL(string: $0) }, generation: int("generation"))
+            closeEmbed()
+            video.showUnavailable(info, message: String((body["message"] as? String ?? "This video can't play.").prefix(200)))
         // A likely next tap's stream (Web/video.js): its stream list loads now so playing it starts sooner.
         case "videoWarm":
             if let s = body["url"] as? String, let url = URL(string: s), url.scheme == "https", url.host?.hasSuffix(".googlevideo.com") == true { video.warmUp(url) }

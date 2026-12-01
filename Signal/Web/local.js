@@ -356,7 +356,10 @@
 
   // ---- videos (the Video tab): subscriptions, watch history with resume points, and a feed made from them on the phone
   // (signed out, YouTube's own Home is empty). Shapes: yt.js "A video".
-  const vslim = v => ({ id: String(v.id), title: String(v.title || '').slice(0, 300), channel: String(v.channel || ''), channelId: v.channelId || null, channelArt: v.channelArt || null, art: v.art || null, duration: v.duration ?? null, views: v.views || '', ago: v.ago || '', live: !!v.live });
+  // 2.25: members-only videos YouTube told us about when one was opened (its reason says "members"/"Join this channel"):
+  // marked on every card from then on, even where YouTube's list had no badge.
+  const knownMembers = id => !!(D.vMembers && D.vMembers[id]);
+  const vslim = v => ({ id: String(v.id), title: String(v.title || '').slice(0, 300), channel: String(v.channel || ''), channelId: v.channelId || null, channelArt: v.channelArt || null, art: v.art || null, duration: v.duration ?? null, views: v.views || '', ago: v.ago || '', live: !!v.live, members: !!v.members || knownMembers(v.id) });
   const agoText = ms => { const m = (Date.now() - ms) / 60000; return !ms ? '' : m < 60 ? `${Math.max(1, Math.round(m))} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : m < 2 * 1440 ? 'yesterday' : m < 30 * 1440 ? `${Math.round(m / 1440)} days ago` : m < 365 * 1440 ? `${Math.round(m / 43200)} mo ago` : `${Math.round(m / 525600)} y ago`; };
   const watchedOf = id => D.watched.find(w => w.v.id === id);
   // Where to start: where you stopped, unless that was the very start or the end.
@@ -864,7 +867,10 @@
       if (!why) try { s = await videoStream(v.id); } catch (e) {
         if (e.kind === 'refused') why = 'refused';
         else if (e.kind === 'missingFormat' || e.kind === 'rateLimited') why = e.kind;
-        else { bump(e.kind); throw e; }   // an age gate, unavailable or a failed connection: the page says what to do
+        else {
+          if (/members|join this channel/i.test(e.message || '')) { D.vMembers = Object.fromEntries([...Object.entries(D.vMembers || {}), [v.id, Date.now()]].slice(-300)); save(); e.members = true; }
+          bump(e.kind); throw e;   // an age gate, unavailable or a failed connection: the page says what to do
+        }
       }
       const old = watchedOf(v.id);
       const w = { v: { ...(old ? old.v : {}), ...v }, at: Date.now(), pos: old ? old.pos : 0, dur: (s && s.duration) || (old && old.dur) || v.duration || 0 };
@@ -950,6 +956,7 @@
     vSettings: () => ({ learn: D.vLearn !== false, autoplay: D.vAutoplay !== false, icon: D.vIcon || 'AppIcon', hideShorts: !!D.vHideShorts, player: playerMode() }),
     setVPlayer(mode) { if (PLAYERS.includes(mode)) { D.vPlayer = mode; D.vRefused = null; save(); } return playerMode(); },   // choosing again = try afresh
     vCount(name) { if (name === 'youtube' && D.vEmbedFail) D.vEmbedFail = null; bump(String(name)); return null; },   // it played: it works again
+    vMembersKnown: () => Object.keys(D.vMembers || {}),
     vClearHold() { if (D.vRefused) { D.vRefused = null; save(); } return null; },
     vEmbedFailed() { D.vEmbedFail = Date.now(); save(); return null; },   // the start check: Signal's player once more
     // a deliberate video's time from the tap to its first picture (video.js): kept as a sum, so the panel shows an average

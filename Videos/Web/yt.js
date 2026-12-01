@@ -119,12 +119,14 @@
   // Members-only videos (Signal 2.21): YouTube marks them with a "Members only" badge (style BADGE_STYLE_TYPE_MEMBERS_ONLY);
   // "Members first" ones are members-only for now too. The card says so before you tap it.
   const MEMBERS = /MEMBERS_ONLY|Members only|Members first/i;
+  // 2.25: the badge's style or label anywhere in the item (some lists put it in other places: inline badges, overlays)
+  const MEMBERS_ANY = /BADGE_STYLE_TYPE_MEMBERS_ONLY|MEMBERS_ONLY|"(?:label|text|content|badgeText|simpleText)":"Members (?:only|first)"/i;
   function fromRenderer(v) {
     if (!v || !VIDEO_ID.test(v.videoId || '') || isShort(v)) return null;
     const run = ((v.longBylineText || v.ownerText || v.shortBylineText || {}).runs || [])[0] || {}, ch = ((run.navigationEndpoint || {}).browseEndpoint || {}).browseId;
     const badges = JSON.stringify(v.badges || []) + JSON.stringify(v.thumbnailOverlays || []);
     return { id: v.videoId, title: text(v.title), channel: run.text || '', channelId: CHANNEL_ID.test(ch || '') ? ch : null, channelArt: avatar(v.channelThumbnailSupportedRenderers || v.channelThumbnail),
-      art: frame(v.videoId, v.thumbnail), duration: secs(text(v.lengthText)), views: text(v.shortViewCountText) || text(v.viewCountText), ago: text(v.publishedTimeText), live: /LIVE/.test(badges) && !v.lengthText, members: MEMBERS.test(badges) };
+      art: frame(v.videoId, v.thumbnail), duration: secs(text(v.lengthText)), views: text(v.shortViewCountText) || text(v.viewCountText), ago: text(v.publishedTimeText), live: /LIVE/.test(badges) && !v.lengthText, members: MEMBERS.test(badges) || MEMBERS_ANY.test(JSON.stringify(v)) };
   }
   function fromLockup(l) {
     if (!l || l.contentType !== 'LOCKUP_CONTENT_TYPE_VIDEO' || !VIDEO_ID.test(l.contentId || '')) return null;
@@ -135,7 +137,7 @@
     const dur = badge.map(secs).find(x => x != null);
     return { id: l.contentId, title: (m.title || {}).content || '', channel: rows.length > 1 ? rows[0][0] || '' : '', channelId: ch || null, channelArt: avatar(m.image),
       art: frame(l.contentId, l.contentImage), duration: dur ?? null, views: flat.find(t => /views?$|watching|^[\d.,]+[KMB]?$/.test(t)) || '', ago: flat.find(t => /ago$|^Streamed|^Premiere/.test(t)) || '', live: badge.some(b => /LIVE/i.test(b)),
-      members: MEMBERS.test(JSON.stringify([all(l, 'badgeViewModel'), all(l, 'thumbnailBadgeViewModel'), all(l, 'metadataBadgeRenderer')])) };
+      members: MEMBERS.test(JSON.stringify([all(l, 'badgeViewModel'), all(l, 'thumbnailBadgeViewModel'), all(l, 'metadataBadgeRenderer')])) || MEMBERS_ANY.test(JSON.stringify(l)) };
   }
   const videosIn = j => all(j, 'videoRenderer').concat(all(j, 'playlistVideoRenderer')).map(fromRenderer).concat(all(j, 'lockupViewModel').map(fromLockup)).filter(Boolean);
   // The "load more" token at the end of a list (Up next, comments): YouTube's continuation.

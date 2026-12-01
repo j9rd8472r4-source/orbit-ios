@@ -176,6 +176,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         startedReported = false
         failureReported = false
         skipped = []; kept = []   // a new start: its sponsor segments are skipped again
+        unavailable = nil; view.setUnavailable(nil)
         music.pause()
         active = true
         seekSequence += 1
@@ -288,6 +289,35 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         if fullController != nil { finishFull() }
         layout(animated: false)
         music.updateNowPlaying()
+    }
+
+    // 2.25: a video that can't play (members only, YouTube won't play it, an age gate): it takes the player like any other
+    // (picture, title, the watch box, the mini player, full screen, the gestures), and the box says why with Open on YouTube.
+    // Play only shows that again. Nothing is loaded and no sound is taken.
+    private(set) var unavailable: String?
+    func showUnavailable(_ info: Info, message: String) {
+        if active, self.info?.id != info.id { report("progress") }
+        if let observer = failureObserver { NotificationCenter.default.removeObserver(observer); failureObserver = nil }
+        av.pause()
+        av.replaceCurrentItem(with: nil)
+        active = true
+        seekSequence += 1
+        seeking = false; scrubbing = false; chaseTarget = nil
+        startWhenReady = false; pendingStart = 0
+        self.info = info
+        artwork = nil
+        unavailable = message
+        view.setBuffering(false)
+        view.setTitle(info.title, channel: info.channel)
+        view.showPreview(nil)
+        view.setChapters([])
+        view.setMoreArt(upNextFor.id == info.id ? upNextFor.url : nil)
+        view.setHeat([], [])
+        view.setUnavailable(message)
+        if mode == .hidden { mode = .watch }
+        view.showControls(true)
+        loadArtwork(info.art, for: info.id)
+        layout(animated: false)
     }
 
     // The lock screen, Control Center and headphones (routed here by Player while a video is open).
@@ -495,7 +525,15 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         case .toggle, .next, .previous, .fullScreen, .minimise, .expand, .seekBy, .autoplay: tick.impactOccurred()
         default: break
         }
+        if unavailable != nil {
+            switch action {
+            case .toggle where mode == .mini: report("expand"); return   // the mini player's play: open it, where it says why
+            case .toggle, .seekBy, .seekTo, .scrub, .hold, .settings, .captions: view.flashUnavailable(); return
+            default: break
+            }
+        }
         switch action {
+        case .openYouTube: report("openYouTube")
         case .toggle: if playing { av.pause() } else { if duration > 0, position >= duration - 0.5 { av.seek(to: .zero) }; av.play() }
         case .seekBy(let s):
             // Taps in a row add up from where the last one aimed (the player may not have got there yet).
@@ -1018,7 +1056,7 @@ private final class CounterOrbitView: UIView {
 
 final class VideoView: UIView, UIGestureRecognizerDelegate {
     enum Style { case inline, full, mini, short }
-    enum Action { case toggle, seekBy(Double), seekTo(Double), scrub(Double), hold(Bool), dragProgress(Double), previous, next, fullScreen, minimise, expand, close, settings, autoplay, share, comments, save, rate, dislike, upNext, pick(String), chapters, miniMoved(CGRect), captions, segmentSkip, segmentKeep }
+    enum Action { case toggle, seekBy(Double), seekTo(Double), scrub(Double), hold(Bool), dragProgress(Double), previous, next, fullScreen, minimise, expand, close, settings, autoplay, share, comments, save, rate, dislike, upNext, pick(String), chapters, miniMoved(CGRect), captions, segmentSkip, segmentKeep, openYouTube }
 
     var onAction: ((Action) -> Void)?
     var style: Style = .inline { didSet { if style != oldValue { styleChanged() } } }
@@ -1113,6 +1151,10 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     private lazy var zoomPan = UIPanGestureRecognizer(target: self, action: #selector(zoomPanned(_:)))
     private var zoom: CGFloat = 1, zoomShift = CGPoint.zero, zoomStart: CGFloat = 1, shiftStart = CGPoint.zero
     private let zoomBadge = UILabel()
+    // 2.25: why this video can't play, in the box (VideoPlayer.showUnavailable)
+    private let unavailableBox = UIStackView(), unavailableText = UILabel(), unavailableDim = UIView()
+    private let unavailableOpen = CutButton(type: .system)
+    private var unavailableOn = false
     private var zoomBadgeTimer: Timer?
     private var zoomed: Bool { zoom > 1.001 }
 
@@ -1278,6 +1320,20 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         zoomBadge.backgroundColor = UIColor.black.withAlphaComponent(0.55); zoomBadge.alpha = 0
         zoomBadge.layer.cornerRadius = 15; zoomBadge.clipsToBounds = true
         addSubview(zoomBadge)
+        let mark = UIImageView(image: UIImage(systemName: "lock.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)))
+        mark.tintColor = .white; mark.contentMode = .center
+        unavailableText.textColor = .white; unavailableText.font = .systemFont(ofSize: 15, weight: .semibold)
+        unavailableText.numberOfLines = 3; unavailableText.textAlignment = .center
+        unavailableOpen.setTitle("Open on YouTube", for: .normal); unavailableOpen.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+        unavailableOpen.tintColor = .black; unavailableOpen.backgroundColor = .white; unavailableOpen.round = true
+        unavailableOpen.contentEdgeInsets = UIEdgeInsets(top: 8, left: 16, bottom: 8, right: 16)
+        unavailableOpen.addAction(UIAction { [weak self] _ in self?.onAction?(.openYouTube) }, for: .touchUpInside)
+        for v in [mark, unavailableText, unavailableOpen] as [UIView] { unavailableBox.addArrangedSubview(v) }
+        unavailableBox.axis = .vertical; unavailableBox.alignment = .center; unavailableBox.spacing = 10
+        unavailableBox.isHidden = true
+        unavailableDim.backgroundColor = UIColor.black.withAlphaComponent(0.55); unavailableDim.isHidden = true; unavailableDim.isUserInteractionEnabled = false
+        insertSubview(unavailableDim, belowSubview: chrome)
+        addSubview(unavailableBox)
         sponsorPill.backgroundColor = UIColor.black.withAlphaComponent(0.72); sponsorPill.clipsToBounds = true; sponsorPill.alpha = 0
         sponsorPill.layer.borderColor = UIColor.white.withAlphaComponent(0.55).cgColor; sponsorPill.layer.borderWidth = 1
         sponsorFill.backgroundColor = UIColor.white.withAlphaComponent(0.18)
@@ -1342,6 +1398,24 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    func setUnavailable(_ message: String?) {
+        unavailableOn = message != nil
+        unavailableText.text = message
+        playPause.isHidden = unavailableOn
+        timePill.isHidden = unavailableOn
+        scrubber.isHidden = unavailableOn || style == .mini || style == .short || inPip   // nothing to scrub
+        setNeedsLayout()
+    }
+
+    // Play on a video that can't play: the reason pulses (the controls show too)
+    func flashUnavailable() {
+        guard unavailableOn else { return }
+        showControls(true)
+        UIView.animate(withDuration: 0.12, animations: { self.unavailableBox.transform = CGAffineTransform(scaleX: 1.06, y: 1.06) }) { _ in
+            UIView.animate(withDuration: 0.2) { self.unavailableBox.transform = .identity }
+        }
+    }
 
     func setTitle(_ title: String, channel: String) { resetZoom(); zoomBadge.alpha = 0; titleLabel.text = title; channelLabel.text = channel; miniTitle.text = title; miniChannel.text = channel; poster.image = nil }
     func setPoster(_ image: UIImage) { poster.image = image }
@@ -1628,6 +1702,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if !more.isHidden || locked { return false }   // "More videos" handles its own touches; locked: nothing
         if touch.view?.isDescendant(of: sponsorPill) ?? false { return false }   // the sponsor countdown's own taps
+        if touch.view?.isDescendant(of: unavailableOpen) ?? false { return false }
         if g === dragPan { return !(touch.view?.isDescendant(of: scrubber) ?? false) }
         // the thin bar (controls hidden) lets a tap through to show them; a drag on it is still a scrub
         let onBar = (touch.view?.isDescendant(of: scrubber) ?? false) && (scrubber.showDot || g === holdPress)
@@ -1826,6 +1901,16 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         }
         preview.frame = surface.frame
         applyZoom()
+        let showWhy = unavailableOn && (style == .inline || style == .full)
+        unavailableBox.isHidden = !showWhy; unavailableDim.isHidden = !showWhy
+        if unavailableOn { scrubber.isHidden = true }
+        if showWhy {
+            unavailableDim.frame = b
+            let w = min(b.width - 40, 340)
+            unavailableText.preferredMaxLayoutWidth = w
+            let s = unavailableBox.systemLayoutSizeFitting(CGSize(width: w, height: UIView.layoutFittingCompressedSize.height), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+            unavailableBox.frame = CGRect(x: b.midX - w / 2, y: b.midY - s.height / 2, width: w, height: s.height)
+        }
         let zw = zoomBadge.intrinsicContentSize.width + 24
         zoomBadge.frame = CGRect(x: b.midX - zw / 2, y: style == .full ? max(14, safeAreaInsets.top) : 10, width: zw, height: 30)
         // a Short fills its screen; shrunk above its comments it shows whole (letterboxed), like YouTube

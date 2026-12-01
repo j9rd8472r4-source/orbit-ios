@@ -61,16 +61,14 @@ document.addEventListener('load', e => {
 }, true);
 function markLoaded() { document.querySelectorAll(fadeSel).forEach(img => { if (!img.classList.contains('in') && img.complete && img.naturalWidth) loaded(img); }); }
 function splashDone() { const el = $('#vsplash'); if (!el || el.classList.contains('out')) return; el.classList.add('out'); setTimeout(() => el.remove(), 400); }
-// Startup: SIGNAL's selected "04 Redline Scan" (the supplied design: O2A Phase Cut wordmark revealed left to right as a
-// red scanline sweeps down, a faint flash, phase dots, a decorative rail), 1.8 s on its own clock, then Home. It never
-// waits on loading (the rail is decoration, not progress). Reduce Motion: the still wordmark, briefly.
+// Startup, 2.25 "Concentric": the Track Beacon S draws itself (yellow, dark, yellow stripes), then its waves (centred on
+// the S's curves) fade in, on warm black, centred at 60% of the width (signal-loader.svg; it shows the still mark with
+// Reduce Motion). 1.8 s on its own clock, then Home; it never waits on loading. It makes no sound (other apps keep playing).
 if (window.VIDEO_ONLY && !window.signalReloaded) {   // 2.22: not when iOS had stopped the page and the app put it back
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const addSplash = () => {
     if ($('#vsplash')) return;
-    document.body.insertAdjacentHTML('beforeend', `<div id="vsplash" class="${still ? 'still' : 'scan'}" aria-hidden="true"><div class="flash"></div>
-      <div class="brand"><div class="logo"><img src="signal-wordmark.svg" alt="" draggable="false"></div></div>
-      <div class="phase-dots">⋅ ⋅ ⋅ ⋅ ⋅</div><div class="loader"><div class="loader-progress"></div></div><div class="scanline"></div></div>`);
+    document.body.insertAdjacentHTML('beforeend', `<div id="vsplash" class="track" aria-hidden="true"><img class="track-draw" src="signal-loader.svg" alt="" draggable="false"></div>`);
     setTimeout(splashDone, still ? 500 : 1800);
   };
   if (document.body) addSplash(); else document.addEventListener('DOMContentLoaded', addSplash, { once: true });
@@ -89,7 +87,10 @@ if (window.VIDEO_ONLY) {
 // Counts as YouTube writes them: 9.7K, 1.2M.
 const compact = n => (n == null ? '' : new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(n));
 const vtime = s => (s == null ? '' : s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}` : clock(s));
-const badge = v => (v.members ? `<span class="vmembers">${icon('star')}Members only</span>` : '')
+// 2.25: also the ones YouTube refused as members-only when opened (local.js vMembersKnown), wherever the card came from
+const membersKnown = new Set();
+if (window.VIDEO_ONLY) call('vMembersKnown').then(l => (l || []).forEach(id => membersKnown.add(id))).catch(() => {});
+const badge = v => (v.members || membersKnown.has(v.id) ? `<span class="vmembers">${icon('star')}Members only</span>` : '')
   + (v.live ? '<span class="vbadge live">LIVE</span>' : v.duration ? `<span class="vbadge">${vtime(v.duration)}</span>` : '');
 const bar = v => (v.pos && v.dur ? `<i class="vbar" style="--p:${Math.min(100, Math.round(v.pos / v.dur * 100))}%"></i>` : '');
 // The channel's initial under its picture: if the picture can't load (app.js removes it), the initial is still there.
@@ -421,8 +422,23 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
       // scrub previews (YouTube's storyboard frames): the app fetches the sheets now, so dragging shows frames at once
       if (VS && VS.v.id === v.id && r.storyboard) send('videoStoryboard', { id: v.id, ...r.storyboard });
   } catch (e) {
-    if (VS === playback) { playback.failed = true; showProblem(e.message, PROBLEM_ACTION[e.kind] || 'youtube', v.id); }
+    if (VS !== playback) return;
+    if (e.members) { membersKnown.add(v.id); v.members = true; document.querySelectorAll(`[data-vid="${CSS.escape(v.id)}"] .vthumb`).forEach(t => { if (!$('.vmembers', t)) t.insertAdjacentHTML('afterbegin', badge(v)); }); }
+    playback.failed = true;
+    if (PROBLEM_ACTION[e.kind] === 'retry') return showProblem(e.message, 'retry', v.id);
+    showUnplayable(playback, e.members ? 'Members only' : e.message);
   }
+}
+// 2.25: a video that can't play (members only, YouTube won't play it, an age gate) behaves like any other: Signal's player
+// takes it with its picture and title, so it minimises, goes full screen and takes the usual gestures; the video box says
+// why, with Open on YouTube. (Until 2.24 the page kept a bare picture, a pull down closed it and a message stayed up.)
+function showUnplayable(playback, message) {
+  const v = playback.v;
+  playback.unplayable = true;
+  if (!NATIVE || playback.short) return showProblem(message, 'youtube', v.id);
+  send('videoUnavailable', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel, art: (v.art || '').split('#')[0] }, generation: playback.generation, message: String(message || "This video can't play.").slice(0, 200) });
+  document.documentElement.classList.add('vnative-on');
+  videoLayout();
 }
 // The start check, 12 s after a tap with nothing playing (a black box and no message, 2.8 and before):
 // - Signal's player: its stream address is dropped and the video starts once more with a fresh one (an address from
@@ -505,7 +521,10 @@ function embedEvent(e) {
     // the player itself failed (not this video): YouTube's player is loaded once more (2.18; until 2.17 Signal's player
     // was asked again, which after a refusal only made another refused request)
     if (!p.retried && ![100, 101, 150].includes(e.code)) { p.retried = true; return openEmbed(p, { why: p.embed.why, start: p.embed.start }); }
-    toast(EMBED_ERRORS[e.code] || "YouTube's player couldn't play this video.", 'Open on YouTube', () => openOnYouTube(p.v.id));
+    // 2.25: YouTube's player is closed and Signal's player shows the video with the reason, like any other video
+    p.embed = null; p.failed = true;
+    document.documentElement.classList.remove('vembed-on');
+    showUnplayable(p, EMBED_ERRORS[e.code] || "YouTube's player couldn't play this video.");
   }
 }
 // Next: the playlist's next video, else the first Up next suggestion you haven't finished.
@@ -539,7 +558,8 @@ window.orbitVideo = e => {
   if (e.event === 'next' && VS?.v.id === e.id) { if (VS.short) { const n = VS.short.nextElementSibling; if (n) n.scrollIntoView({ behavior: 'smooth' }); } else playNextVideo(); }
   if (e.event === 'previous' && VS && VS.back.length) playVideo(VS.back[VS.back.length - 1], { replace: true, fromBack: true });
   // a video that failed in Signal's player: going down closes it (a mini player with nothing in it helps no one)
-  if (e.event === 'minimise') { closePanel(); if (VS && VS.failed && !VS.short) closeWatch(); else leaveWatch(); }
+  if (e.event === 'minimise') { closePanel(); if (VS && VS.failed && !VS.unplayable && !VS.short) closeWatch(); else leaveWatch(); }
+  if (e.event === 'openYouTube' && VS && VS.v.id === e.id) openOnYouTube(e.id);
   // picture in picture (you left the app): the watch page stays, its video box shows a PiP mark; coming back, the app
   // ends PiP and the video snaps straight back into that box
   if (e.event === 'pip') { document.documentElement.classList.toggle('pip-on', !!e.on); if (e.on) closePanel(); }
@@ -563,7 +583,9 @@ window.orbitVideo = e => {
     if (e.id) call('forgetStream', e.id).catch(() => {});   // its address may be the problem: the next try asks again
     call('vCount', (e.afterStart ?? VS.started) ? 'nativeInterrupted' : 'nativeStartFailed').catch(() => {});
     if (e.mediaForbidden) call('vCount', 'mediaForbidden').catch(() => {});
-    showProblem(e.message || "This video couldn't play.", e.mediaForbidden ? 'youtube' : 'retry', e.id);
+    // 2.25: it stays in Signal's player, saying why (it can still go small, full screen, etc.); Try again where that may help
+    showUnplayable(VS, e.message || "This video couldn't play.");
+    if (!e.mediaForbidden) showProblem(e.message || "This video couldn't play.", 'retry', e.id);
   }
   if (e.event === 'started' && VS && !VS.short && VS.v.id === e.id && !VS.timingRecorded && VS.tapped != null) {
     VS.started = true;
@@ -635,7 +657,7 @@ async function sendMoreVideos() {
 function closeWatch() {
   const top = stacks[tab][stacks[tab].length - 1];
   if (!top || !$('.watch', top.el)) return;
-  const nativeOn = document.documentElement.classList.contains('vnative-on') && VS && !VS.embed && !VS.failed;
+  const nativeOn = document.documentElement.classList.contains('vnative-on') && VS && !VS.embed && (!VS.failed || VS.unplayable);
   if (nativeOn) return leaveWatch();   // Signal's player is playing: it minimises as usual
   if (VS && !VS.short) { VS = null; send('videoClose'); document.documentElement.classList.remove('vnative-on', 'vembed-on', 'pip-on'); }
   closePanel();
