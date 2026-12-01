@@ -1476,3 +1476,97 @@ img.pl-art { object-fit: cover; }
 .video-only .vsr-clear svg { width: 20px; }
 .video-only .screen:has(.vsr-bar) .vq { display: none; }
 .video-only .vsr-chips { padding-bottom: 6px; }
+
+/* =====================================================================================================================
+   Signal 2.32 "Selective" (Nozza's pick; spec: project files signal-theme-options/selective-spec.md). Colours, borders,
+   radii and shadows only: every layout stays as it was. Yellow owns the chrome (status bar, top bars, the bottom nav, the
+   label under each thumbnail); cards get an ink outline (light mode) but no shadow; only the bottom nav and Subscribe get
+   a hard offset shadow. Follows the phone's light or dark setting (the app passes it to the page: WebShell.swift).
+   Dark values here and in app.config.js `signal`; light values in the media query below.
+   ===================================================================================================================== */
+html.video-only {
+  --y: #ffc21a; --ink: #111111;
+  --accent: #ffc21a; --on-accent: #111111; --grad: #ffc21a;
+  --bg: #000000; --text: #f6f1e4; --sub: #9c968a; --dim: #6e695f; --panel: #141414; --panel-2: #1e1e1e; --line: #2a2a2a;
+  --glass: var(--panel); --glass-line: color-mix(in srgb, var(--text) 12%, transparent);
+  --sel-card-line: 0 solid transparent; --sel-rule: 0 solid transparent; --sel-hard: #7a5a00; --sel-more: #ffc21a;
+  --sel-pill: #111111; --sel-pill-text: #ffc21a; --sel-pill-hint: #c9b98a; --sel-icons: #f6f1e4; --sel-mini: #ffc21a;
+  --sel-mark: #ffc21a;   /* icons and small marks on the page (switch icons, counts, "…more") */
+}
+@media (prefers-color-scheme: light) {
+  html.video-only {
+    --accent: #9a6b00;   /* text and marks on white; fills use --y / --grad */
+    --bg: #ffffff; --text: #111111; --sub: #6b6150; --dim: #9a9282; --panel: #f6f3ec; --panel-2: #ece8de; --line: #e0dacb;
+    --sel-card-line: 2px solid #111111; --sel-rule: 2px solid #111111; --sel-hard: #111111; --sel-more: #9a6b00;
+    --sel-pill: #ffffff; --sel-pill-text: #111111; --sel-pill-hint: #6b6150; --sel-icons: #111111; --sel-mini: #111111; --sel-mark: #9a6b00;
+  }
+}
+html.video-only, html.video-only body { background: var(--bg); color: var(--text); }
+.video-only .screen { background: var(--bg); }
+/* no glow, no gradient anywhere */
+.video-only .screen.vglow::before, .video-only .vyou-screen::before { display: none; }
+
+/* ---- the status bar is always yellow (dark text: the app keeps the status bar dark) */
+html.video-only body::after { content: ''; position: fixed; top: 0; left: 0; right: 0; height: var(--sat); background: var(--y); z-index: 59; pointer-events: none; }
+.video-only .wtopbar { background: var(--y); }
+
+/* ---- top bars: Home's header and topics, pushed screens' bar, the search page row, the results' search bar */
+.video-only :is(.vhead, .topbar, .screen.scrolled .topbar, .vsp-top, .vsr-bar) { background: var(--y); color: var(--ink); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; border: 0; }
+.video-only :is(.vhead, .topbar, .vsp-top, .vsr-bar) :is(button, svg, b, h1, .topbar-title) { color: var(--ink); }
+.video-only #vsearchpage { padding-top: 0; }
+.video-only .vsp-top { padding-top: calc(var(--sat) + 8px); }
+.video-only .vhead .vtopics button { color: #6b5000; }
+.video-only .vhead .vtopics button.on { color: var(--ink); }
+.video-only .vhead .vtopics button.on::after { height: 3px; background: var(--ink); }
+.video-only .vhead .signal-you-top > button { background: rgba(17, 17, 17, .1); color: var(--ink); }
+.video-only :is(.vsp-top input, .vsr-field) { background: var(--sel-pill); color: var(--sel-pill-text); box-shadow: none; }
+.video-only .vsr-field svg { color: var(--sel-pill-text); opacity: .7; }
+.video-only .vsp-top input::placeholder { color: var(--sel-pill-hint); }
+.video-only .vsp-top input:focus { box-shadow: inset 0 0 0 1.5px var(--ink); }
+
+/* ---- video cards: yellow label under the picture, ink text, an ink outline and rule in light mode, no shadow */
+.video-only :is(.vfeed, .wnext) > .vsignal-card { border-radius: 16px; background: var(--y); border: var(--sel-card-line); box-shadow: none; color: var(--ink); }
+.video-only .vsignal-card .vthumb { border-bottom: var(--sel-rule); }
+.video-only .vsignal-card :is(.vsignal-card-info > b, .vsignal-by > span, .vsignal-card-actions button) { color: var(--ink); }
+.video-only .vsignal-card .vsignal-by small { color: #5c4500; }
+.video-only .vsignal-card .vav { background: var(--ink); color: var(--y); }
+.video-only .vbadge.live { background: #e5202e; color: #fff; }
+.video-only .vbar::after { background: var(--y); }
+
+/* ---- the watch page */
+.video-only .wmeta { color: var(--sub); }
+.video-only .wmeta b { color: var(--sel-more); }
+.video-only .wicons button { color: var(--sel-icons); }
+.video-only :is(.wcomments, .signal-comments-card) { background: var(--y); color: var(--ink); border: var(--sel-card-line); box-shadow: none; }
+.video-only .wcomments :is(b, span, small) { color: var(--ink); }
+.video-only .wcomment-field > span:last-child { background: var(--sel-pill); color: var(--sel-pill-hint); }
+.video-only .wcomment-first { color: var(--ink); }
+.video-only .wlive-chat small { color: #b3121f !important; }
+.video-only :is(.wsub, .wsub.on, .ch-sub, .ch-sub.on) { background: var(--y); color: var(--ink); border: 2px solid var(--ink); box-shadow: 3px 3px 0 var(--sel-hard); }
+
+/* ---- the bottom nav: yellow, an ink border and the hard shadow; the chosen tab an ink pill */
+.video-only #tabs { background: var(--y); -webkit-backdrop-filter: none; backdrop-filter: none; border: 2px solid var(--ink); box-shadow: 3px 3px 0 var(--sel-hard); }
+.video-only #tabs button { color: var(--ink); }
+.video-only #tabs button.on { color: var(--y); background: var(--ink); }
+.video-only #tabs [data-tab="vyou"] svg, .video-only #tabs [data-tab="vyou"].on svg { background: var(--ink); color: var(--y); }
+
+/* ---- the mini player */
+.video-only #vmini-slot { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; border: 2px solid var(--sel-mini); box-shadow: 0 6px 16px rgba(0, 0, 0, .2); }
+
+/* ---- everything else: page colours, yellow for what you press, no hard shadows */
+.video-only :is(.btn.primary, .vbtn:not(.ghost), .vc-compose button) { background: var(--y); color: var(--ink); }
+.video-only .vdiag-actions button:first-child { background: var(--y); color: var(--ink); }
+.video-only :is(.signal-you-library, .signal-settings, .signal-settings-page) .vlink > svg:first-child { color: var(--sel-mark); }
+.video-only .signal-settings .vlink[data-vplayer] small.vcount { color: var(--sel-mark); }
+.video-only .vswitch.on .vtoggle { background: var(--y); }
+.video-only .vswitch.on .vtoggle::after { background: var(--ink); }
+.video-only :is(#vpanel, .sheet-card, .dialog) { background: var(--panel); color: var(--text); }
+.video-only #toast { background: var(--ink); color: #f6f1e4; }
+.video-only #toast .toast-act { color: var(--y); }
+.video-only .vav { background: var(--y); color: var(--ink); }
+.video-only .vplay { background: var(--y); color: var(--ink); box-shadow: none; }
+.video-only .vsr-bar .vsr-field, .video-only .vsr-bar .vsr-field :is(span, svg) { color: var(--sel-pill-text); }
+/* the start screen keeps its look, in the icon's yellow */
+#vsplash { --accent: #ffc21a; }
+/* Shorts stay full-bleed black: no yellow strip over them */
+html.video-only:has(.screen.shorts-screen:not([hidden])) body::after { display: none; }

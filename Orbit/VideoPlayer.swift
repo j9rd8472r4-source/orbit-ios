@@ -1105,7 +1105,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
     // the accent (app.config.js): Signal 2.0's yellow, Orbit's red
     #if SIGNAL
-    static let red = UIColor(red: 1, green: 178.0 / 255, blue: 31.0 / 255, alpha: 1)   // 2.3: amber (#ffb21f)
+    static let red = UIColor(red: 1, green: 194.0 / 255, blue: 26.0 / 255, alpha: 1)   // 2.32: Selective yellow (#ffc21a)
     #else
     static let red = UIColor(red: 1, green: 0.2, blue: 0.133, alpha: 1)
     #endif

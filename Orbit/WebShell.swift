@@ -56,6 +56,9 @@ struct WebShell: UIViewRepresentable {
         web.backgroundColor = UIColor(Color.appBg)
         web.scrollView.backgroundColor = UIColor(Color.appBg)
         #endif
+        #if SIGNAL
+        SignalAppearance.follow(web)
+        #endif
         web.scrollView.contentInsetAdjustmentBehavior = .never   // the page handles the notch and home bar itself
         web.scrollView.bounces = false
         // The page never moves as a whole (each screen scrolls inside itself), so the web view's own scrolling is off from
@@ -747,6 +750,28 @@ extension Bridge: UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         true
+    }
+}
+#endif
+
+#if SIGNAL
+// 2.32 "Selective": the window is kept light (OrbitApp.swift) so the status bar's text stays dark over the yellow top bar;
+// the web view (the page's prefers-color-scheme, and the native player inside it) follows the phone's light or dark
+// setting, checked again whenever Signal comes back to the front.
+enum SignalAppearance {
+    static func follow(_ web: WKWebView) {
+        let apply: () -> Void = { [weak web] in
+            guard let web else { return }
+            let dark = UIScreen.main.traitCollection.userInterfaceStyle == .dark
+            web.overrideUserInterfaceStyle = dark ? .dark : .light
+            let bg: UIColor = dark ? .black : .white
+            web.backgroundColor = bg
+            web.scrollView.backgroundColor = bg
+        }
+        apply()
+        for name in [UIApplication.didBecomeActiveNotification, UIApplication.willEnterForegroundNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in apply() }
+        }
     }
 }
 #endif
