@@ -1397,3 +1397,8 @@ img.pl-art { object-fit: cover; }
 .wcomment-field > span:last-child { flex: 1; padding: 9px 16px; border-radius: 20px; background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--sub); font-size: 15px; }
 @media (max-width: 360px) { .wicons button { width: 34px; } .wicons svg { width: 22px; height: 22px; } }
 .video-only .wmeta { white-space: pre-wrap; }
+
+/* Signal 2.22: nothing in the app can be selected or magnified except what you type in (a quick press on the comments
+   as they opened showed iOS's loupe over the text); the You tab no longer pulls down past its top into blank space */
+#vpanel, #vpanel *:not(input):not(textarea), .watch, .watch *:not(input):not(textarea) { -webkit-user-select: none !important; user-select: none !important; -webkit-touch-callout: none !important; }
+.vyou-screen { overscroll-behavior-y: none; }

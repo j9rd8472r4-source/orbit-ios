@@ -64,7 +64,7 @@ function splashDone() { const el = $('#vsplash'); if (!el || el.classList.contai
 // Startup: SIGNAL's selected "04 Redline Scan" (the supplied design: O2A Phase Cut wordmark revealed left to right as a
 // red scanline sweeps down, a faint flash, phase dots, a decorative rail), 1.8 s on its own clock, then Home. It never
 // waits on loading (the rail is decoration, not progress). Reduce Motion: the still wordmark, briefly.
-if (window.VIDEO_ONLY) {
+if (window.VIDEO_ONLY && !window.signalReloaded) {   // 2.22: not when iOS had stopped the page and the app put it back
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const addSplash = () => {
     if ($('#vsplash')) return;
@@ -74,6 +74,17 @@ if (window.VIDEO_ONLY) {
     setTimeout(splashDone, still ? 500 : 1800);
   };
   if (document.body) addSplash(); else document.addEventListener('DOMContentLoaded', addSplash, { once: true });
+}
+// Signal 2.22: no text selection, loupe or callout anywhere but the fields you type in (iOS still began a selection on the
+// comments when pressed as the panel opened). Anything that starts one elsewhere is stopped, and a stray one is cleared.
+if (window.VIDEO_ONLY) {
+  const typing = t => !!(t && t.closest && t.closest('input, textarea, [contenteditable="true"]'));
+  document.addEventListener('selectstart', e => { if (!typing(e.target)) e.preventDefault(); }, true);
+  document.addEventListener('contextmenu', e => { if (!typing(e.target)) e.preventDefault(); }, true);
+  document.addEventListener('selectionchange', () => {
+    const sel = document.getSelection();
+    if (sel && !sel.isCollapsed && !typing(document.activeElement)) sel.removeAllRanges();
+  });
 }
 // Counts as YouTube writes them: 9.7K, 1.2M.
 const compact = n => (n == null ? '' : new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(n));
@@ -461,6 +472,7 @@ function segmentSkipped(e) {
   if (!VS || VS.v.id !== e.id || !(e.to > e.from)) return;
   call('vSkipped').catch(() => {});
   const embed = !!VS.embed;
+  if (!embed) return;   // 2.22: Signal's player shows its own countdown and skip (VideoPlayer.swift); no message here
   toast(`Skipped ${SEGMENT_NAMES[e.category] || 'sponsor'}`, 'Undo', () => send('videoSeek', { seconds: e.from, embed }));
 }
 function openEmbed(playback, r) {
@@ -715,7 +727,7 @@ function videoLayout() {
   try { if (html.classList.contains('vmini-on')) stopPreview(); else if (!VS) schedulePreview(); } catch {}   // previews only with no mini player
   if (VS) $('span', ms).textContent = VS.v.title;
   const tabs = $('#tabs').getBoundingClientRect();
-  ms.style.top = `${Math.round((tabs.height ? tabs.top : innerHeight) - (window.VIDEO_ONLY ? ms.offsetHeight + 10 : 72))}px`;
+  ms.style.top = `${Math.round((tabs.height ? tabs.top : innerHeight) - (window.VIDEO_ONLY ? ms.offsetHeight + 4 : 72)   /* 2.22: low, just clear of the tab bar (VideoPlayer.swift miniLift) */)}px`;
   if (!NATIVE) return;
   if (!VS) return send('videoLayout', { mode: 'hidden' });
   const r = (onWatch ? ws : ms).getBoundingClientRect();
@@ -1492,6 +1504,7 @@ function WatchScreen(v) {
       WSTATE.set(v.id, w);
       call('vComments', v.id).catch(() => {});   // warm: the first page is ready when you open the comments
       if (NATIVE && (w.chapters || []).length) send('videoChapters', { id: v.id, chapters: w.chapters.map(c => ({ title: c.title, start: c.start })) });
+      if (NATIVE && (w.related || [])[0]) send('videoUpNext', { id: v.id, art: safeImg(videoArt(w.related[0])) || '' });   // 2.22: "More videos" picture
       if (NATIVE && (w.heat || []).length) send('videoHeat', { id: v.id, heat: w.heat, replayed: w.replayed || [] });
       const subbed = w.subscribed != null ? w.subscribed : (await call('subs').catch(() => [])).some(s => s.id === w.channelId);
       if (!isCurrent()) return;

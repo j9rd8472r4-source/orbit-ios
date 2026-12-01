@@ -56,6 +56,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         return (a[0] > 0, a[1] > 0, CGFloat(a[2]))
     }()
     private var lastMini: CGRect = .zero
+    // How far the mini player's bottom sits above the safe area's bottom: the tab bar's top edge (2.22; was 92)
+    static let miniLift: CGFloat = 68   // Signal's floating tab bar: 56 pt tall, 8 pt above the safe area; 4 pt clear of it
     private var pipOn = false, restoring = false
 
     // The mini player's place: where the page last put it, else where it goes on this screen (above the tab bar).
@@ -67,7 +69,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         #if SIGNAL
         // Signal: a floating half-width video card at the bottom right, above the tab bar (app.css #vmini-slot)
         let cw = isPad ? 360 : (b.width * 0.5).rounded(), ch = (cw * 9 / 16).rounded()
-        return CGRect(x: b.width - (isPad ? 16 : 8) - cw, y: b.height - web.safeAreaInsets.bottom - 82 - 10 - ch, width: cw, height: ch)
+        // 2.22: low, just clear of the tab bar's top edge (the user's reference), not a whole bar's height above it
+        return CGRect(x: b.width - (isPad ? 16 : 8) - cw, y: b.height - web.safeAreaInsets.bottom - Self.miniLift - ch, width: cw, height: ch)
         #endif
         let w = isPad ? 440 : b.width - 16
         return CGRect(x: isPad ? b.width - 16 - w : 8, y: b.height - web.safeAreaInsets.bottom - 136, width: w, height: 64)
@@ -170,7 +173,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         if active, self.info?.id != info.id { report("progress") }   // the one being replaced keeps its resume point
         startedReported = false
         failureReported = false
-        skipped = []   // a new start: its sponsor segments are skipped again
+        skipped = []; kept = []   // a new start: its sponsor segments are skipped again
         music.pause()
         active = true
         seekSequence += 1
@@ -182,6 +185,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         view.setTitle(info.title, channel: info.channel)
         view.showPreview(nil)
         view.setChapters(chaptersFor.id == info.id ? chaptersFor.list : [])
+        view.setMoreArt(upNextFor.id == info.id ? upNextFor.url : nil)
         view.setHeat(heatFor.id == info.id ? heatFor.heat : [], heatFor.id == info.id ? heatFor.marks : [])
         // Faster, sharper starts: a pre-warmed asset for this address if there is one (its stream list is already loaded),
         // and YouTube's list with an HD entry first (it lists 240p first, and iOS starts on the first one). AirPlay gets the
@@ -396,19 +400,32 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         }
     }
     // Leaving: it turns upright first (on its own screen), then it goes, so the page is only ever shown upright
+    // 2.22, like the reference: leaving full screen (the button, or a swipe down) doesn't wait for the full-screen screen
+    // to turn upright on its own. It goes at once; iOS turns the app back upright with its own rotation, and the video,
+    // starting from the whole screen, springs into its box on the watch page as the page turns into place.
     private func exitFull() {
-        guard let fc = fullController else { return }
+        guard fullController != nil else { return }
         phoneFull = false
         OrbitAppDelegate.allowLandscape(false)
-        if fc.view.bounds.width < fc.view.bounds.height { return finishFull() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self, weak fc] in if let fc, self?.fullController === fc { self?.finishFull() } }
+        finishFull()
     }
     private func finishFull() {
         guard let fc = fullController else { return }
         fullController = nil
         phoneFull = false
         OrbitAppDelegate.allowLandscape(false)
-        fc.dismiss(animated: false) { [weak self] in self?.layout(animated: false) }
+        fc.dismiss(animated: false) { [weak self] in
+            guard let self, let web = self.web else { return }
+            // from the whole (upright) screen into its place: the same spring as every other move of the video
+            self.placeBehind(web, false)
+            web.bringSubviewToFront(self.view)
+            UIView.performWithoutAnimation {
+                self.view.transform = .identity
+                self.view.frame = web.bounds
+                self.view.layoutIfNeeded()
+            }
+            self.layout(animated: true)
+        }
     }
 
     // Signal's mini player where you put it: the corner it was let go nearest, at the width you pinched it to
@@ -416,7 +433,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         #if SIGNAL
         guard let p = miniPlace else { return nil }
         let w = min(max(p.width, b.width * 0.36), b.width - 16), h = (w * 9 / 16).rounded()
-        let top = ins.top + 8, bottom = b.height - ins.bottom - 92 - h   // above the tab bar
+        let top = ins.top + 8, bottom = b.height - ins.bottom - Self.miniLift - h   // just above the tab bar
         return CGRect(x: p.right ? b.width - 8 - w : 8, y: p.bottom ? max(top, bottom) : top, width: w, height: h)
         #else
         return nil
@@ -512,6 +529,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         case .close: close()
         case .settings: settings()
         case .captions: captionMenu()   // 2.21: the CC button on the player
+        case .segmentSkip: skipSegment(now: true)
+        case .segmentKeep: keepSegment()
         case .autoplay:
             autoplay.toggle()
             report("autoplay", extra: ["on": autoplay])
@@ -538,19 +557,41 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     private var segmentsFor: (id: String, list: [Segment]) = ("", [])
     private var skipped = Set<Int>()
     func setSegments(_ id: String, _ list: [Segment]) {
-        if segmentsFor.id != id { skipped = [] }
+        if segmentsFor.id != id { skipped = []; kept = [] }
         segmentsFor = (id, list.sorted { $0.from < $1.from })
     }
-    private func skipSegment() {
-        guard let info, segmentsFor.id == info.id, !scrubbing, !seeking, av.timeControlStatus == .playing else { return }
+    private var kept = Set<Int>()   // segments you chose to watch (the countdown's ✕)
+    // 2.22, Netflix-style: 3 s before a segment a pill counts down ("Skipping sponsor in 3"; tap it to skip now, ✕ to
+    // watch it), then the skip shows like a double-tap skip, its seconds counting up to the total skipped. No message on
+    // the page. Seeking into the middle of a segment skips the rest at once (no countdown).
+    private func skipSegment(now: Bool = false) {
+        guard let info, segmentsFor.id == info.id, !scrubbing, !seeking, av.timeControlStatus == .playing || now else { view.sponsorCountdown(nil, kind: ""); return }
         let t = position, list = segmentsFor.list
-        guard let i = list.indices.first(where: { !skipped.contains($0) && t >= list[$0].from && t < list[$0].to - 0.5 }) else { return }
-        let s = list[i]
-        skipped.insert(i)
-        seek(to: CMTime(seconds: min(s.to, max(0, duration - 0.5)), preferredTimescale: 600), exact: true, resume: true)
-        report("skipped", extra: ["from": s.from, "to": s.to, "category": s.category])
+        let open = list.indices.filter { !skipped.contains($0) && !kept.contains($0) }
+        if let i = open.first(where: { t >= list[$0].from - (now ? 3.5 : 0) && t < list[$0].to - 0.5 }) {
+            let s = list[i]
+            skipped.insert(i)
+            view.sponsorCountdown(nil, kind: "")
+            seek(to: CMTime(seconds: min(s.to, max(0, duration - 0.5)), preferredTimescale: 600), exact: true, resume: true)
+            view.showSkipped(seconds: Int((s.to - max(t, s.from)).rounded()))
+            report("skipped", extra: ["from": s.from, "to": s.to, "category": s.category])
+            return
+        }
+        if let i = open.first(where: { t >= list[$0].from - 3.2 && t < list[$0].from }) {
+            view.sponsorCountdown(Int(ceil(list[i].from - t)), kind: list[i].category)
+        } else {
+            view.sponsorCountdown(nil, kind: "")
+        }
+    }
+    private func keepSegment() {
+        let t = position, list = segmentsFor.list
+        if let i = list.indices.first(where: { !skipped.contains($0) && !kept.contains($0) && t >= list[$0].from - 3.5 && t < list[$0].to }) { kept.insert(i) }
+        view.sponsorCountdown(nil, kind: "")
     }
     private var chaptersFor: (id: String, list: [(String, Double)]) = ("", [])
+    // "More videos" in full screen shows the next video's picture (2.22; Web/video.js sends it with the watch data)
+    private var upNextFor: (id: String, url: URL?) = ("", nil)
+    func setUpNextArt(_ id: String, _ url: URL?) { upNextFor = (id, url); if info?.id == id { view.setMoreArt(url) } }
     func setChapters(_ id: String, _ list: [(String, Double)]) {
         chaptersFor = (id, list)
         if info?.id == id { view.setChapters(list) }
@@ -951,7 +992,7 @@ private final class CounterOrbitView: UIView {
 
 final class VideoView: UIView, UIGestureRecognizerDelegate {
     enum Style { case inline, full, mini, short }
-    enum Action { case toggle, seekBy(Double), seekTo(Double), scrub(Double), hold(Bool), dragProgress(Double), previous, next, fullScreen, minimise, expand, close, settings, autoplay, share, comments, save, rate, dislike, upNext, pick(String), chapters, miniMoved(CGRect), captions }
+    enum Action { case toggle, seekBy(Double), seekTo(Double), scrub(Double), hold(Bool), dragProgress(Double), previous, next, fullScreen, minimise, expand, close, settings, autoplay, share, comments, save, rate, dislike, upNext, pick(String), chapters, miniMoved(CGRect), captions, segmentSkip, segmentKeep }
 
     var onAction: ((Action) -> Void)?
     var style: Style = .inline { didSet { if style != oldValue { styleChanged() } } }
@@ -1006,6 +1047,8 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     private let actions = UIView()              // full screen: Like … More
     private let actionButtons: [(UIButton, Action)] = ([("hand.thumbsup", .rate), ("hand.thumbsdown", .dislike), ("text.bubble", .comments), ("bookmark", .save), ("arrowshape.turn.up.right", .share), ("ellipsis", .settings)] as [(String, Action)]).map { (VideoView.icon($0.0, 19), $0.1) }
     private let moreVideos = CutButton(type: .system)
+    private let moreArt = UIImageView()   // the next video's picture in "More videos" (2.22)
+    func setMoreArt(_ url: URL?) { moreArt.image = nil; ImageLoader.load(url, into: moreArt) }
     private let line = UIView(), lineFill = UIView()   // the mini bar's thin progress line
     private let pipNote = UIStackView()                // in picture in picture: the mark left in the video's box
     private let preview = UIImageView()                // while scrubbing: YouTube's storyboard frame, over the whole video
@@ -1024,6 +1067,11 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     #endif
     private var buffering = false
     private let skipLabel = UILabel()
+    // Sponsor segments (2.22): the countdown before one, and the skip after it (VideoPlayer.skipSegment)
+    private let sponsorPill = UIView(), sponsorText = UILabel(), sponsorFill = UIView()
+    private let sponsorKeep = VideoView.icon("xmark", 12)
+    private var sponsorShown: Int?
+    private var skipCount: Timer?
     private let miniTitle = UILabel(), miniChannel = UILabel()
     private let miniPlay = VideoView.icon("pause.fill", 20), miniClose = VideoView.icon("xmark", 18)
     private var hideTimer: Timer?
@@ -1056,8 +1104,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         shade.locations = [0, 0.3, 0.6, 1]
         chrome.layer.addSublayer(shade)
 
-        titleLabel.textColor = Self.bone; titleLabel.font = Self.display(21); titleLabel.lineBreakMode = .byTruncatingTail
-        channelLabel.textColor = Self.bone.withAlphaComponent(0.7); channelLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        // 2.22, the reference's full screen: the title in white at the top left, the channel under it
+        titleLabel.textColor = .white; titleLabel.font = .systemFont(ofSize: 17, weight: .semibold); titleLabel.lineBreakMode = .byTruncatingTail
+        channelLabel.textColor = UIColor.white.withAlphaComponent(0.72); channelLabel.font = .systemFont(ofSize: 13, weight: .regular)
         // Autoplay: a switch (a capsule with a round knob that carries play when on, pause when off), like YouTube's
         autoplay.backgroundColor = UIColor.white.withAlphaComponent(0.3); autoplay.round = true
         knob.backgroundColor = .white; knob.tintColor = .black; knob.contentMode = .center; knob.isUserInteractionEnabled = false
@@ -1071,9 +1120,16 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         timePill.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12); timePill.round = true
         actions.backgroundColor = UIColor.black.withAlphaComponent(0.55)
         for (b, _) in actionButtons { actions.addSubview(b) }
-        moreVideos.backgroundColor = UIColor.black.withAlphaComponent(0.55); moreVideos.tintColor = .white
-        moreVideos.setTitle("  More videos", for: .normal); moreVideos.titleLabel?.font = Self.display(16)
-        moreVideos.setImage(UIImage(systemName: "rectangle.stack.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .bold)), for: .normal)
+        // 2.22: "More videos" is a capsule with the next video's picture at its right end, like the reference
+        moreVideos.backgroundColor = UIColor.black.withAlphaComponent(0.55); moreVideos.tintColor = .white; moreVideos.round = true
+        moreVideos.setTitle("More videos", for: .normal); moreVideos.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+        moreVideos.setTitleColor(.white, for: .normal)
+        moreVideos.contentHorizontalAlignment = .left; moreVideos.contentEdgeInsets = UIEdgeInsets(top: 0, left: 18, bottom: 0, right: 0)
+        moreArt.contentMode = .scaleAspectFill; moreArt.clipsToBounds = true; moreArt.layer.cornerRadius = 7
+        moreArt.backgroundColor = UIColor.white.withAlphaComponent(0.15); moreArt.isUserInteractionEnabled = false
+        moreArt.layer.borderColor = UIColor.white.withAlphaComponent(0.85).cgColor; moreArt.layer.borderWidth = 1.5
+        moreVideos.addSubview(moreArt)
+        actions.layer.cornerRadius = 23; actions.clipsToBounds = true
         chapterPill.backgroundColor = UIColor.black.withAlphaComponent(0.55); chapterPill.tintColor = .white; chapterPill.isHidden = true
         chapterPill.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .semibold); chapterPill.titleLabel?.lineBreakMode = .byTruncatingTail
         chapterPill.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12); chapterPill.round = true
@@ -1104,6 +1160,15 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         skipLabel.textColor = .white; skipLabel.font = Self.display(16); skipLabel.textAlignment = .center
         skipLabel.backgroundColor = UIColor.black.withAlphaComponent(0.55); skipLabel.alpha = 0
         addSubview(skipLabel)
+        sponsorPill.backgroundColor = UIColor.black.withAlphaComponent(0.72); sponsorPill.clipsToBounds = true; sponsorPill.alpha = 0
+        sponsorPill.layer.borderColor = UIColor.white.withAlphaComponent(0.55).cgColor; sponsorPill.layer.borderWidth = 1
+        sponsorFill.backgroundColor = UIColor.white.withAlphaComponent(0.18)
+        sponsorText.textColor = .white; sponsorText.font = .systemFont(ofSize: 13.5, weight: .semibold)
+        sponsorKeep.accessibilityLabel = "Watch this part"
+        for v in [sponsorFill, sponsorText, sponsorKeep] as [UIView] { sponsorPill.addSubview(v) }
+        addSubview(sponsorPill)
+        sponsorPill.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(sponsorNow)))
+        sponsorKeep.addAction(UIAction { [weak self] _ in self?.onAction?(.segmentKeep) }, for: .touchUpInside)
         miniTitle.textColor = Self.bone; miniTitle.font = .systemFont(ofSize: 14, weight: .semibold)
         miniChannel.textColor = Self.bone.withAlphaComponent(0.65); miniChannel.font = .systemFont(ofSize: 12.5)
         for v in [miniTitle, miniChannel, miniPlay, miniClose] as [UIView] { addSubview(v) }
@@ -1268,11 +1333,17 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         more.alpha = 0
         more.isHidden = false
         showControls(false)
-        UIView.animate(withDuration: 0.2) { self.more.alpha = 1 }
+        // 2.22, like the reference: it slides in from the right as it fades up
+        more.transform = CGAffineTransform(translationX: bounds.width * 0.35, y: 0)
+        UIView.animate(withDuration: 0.38, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0.2, options: [.allowUserInteraction]) {
+            self.more.alpha = 1; self.more.transform = .identity
+        }
     }
     func hideMore() {
         guard !more.isHidden else { return }
-        UIView.animate(withDuration: 0.2, animations: { self.more.alpha = 0 }) { _ in self.more.isHidden = true }
+        UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseIn], animations: {
+            self.more.alpha = 0; self.more.transform = CGAffineTransform(translationX: self.bounds.width * 0.3, y: 0)
+        }) { _ in self.more.isHidden = true; self.more.transform = .identity }
     }
 
     // MARK: showing and hiding
@@ -1282,7 +1353,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         hideTimer?.invalidate()
         // Full screen has no faint line when the controls hide; the watch page keeps its thin bar.
         let barVisible = !locked && (shown || style == .inline)
-        UIView.animate(withDuration: 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
+        UIView.animate(withDuration: 0.22, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseInOut]) {   // 2.22: the reference's gentler fade
             self.chrome.alpha = self.shown ? 1 : 0
             self.line.alpha = self.style == .mini ? 1 : 0
             self.scrubber.alpha = barVisible ? 1 : 0
@@ -1335,9 +1406,73 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         UIView.animate(withDuration: 0.3, delay: 0.7, options: [.allowUserInteraction]) { self.skipLabel.alpha = 0 }
     }
 
+    @objc private func sponsorNow() { onAction?(.segmentSkip) }
+
+    // The countdown pill ("Skipping sponsor in 3"): fades in, its fill runs out with the seconds; nil hides it.
+    func sponsorCountdown(_ seconds: Int?, kind: String) {
+        guard seconds != sponsorShown else { return }
+        let was = sponsorShown
+        sponsorShown = seconds
+        guard let n = seconds, style == .inline || style == .full else {
+            UIView.animate(withDuration: 0.25) { self.sponsorPill.alpha = 0 }
+            return
+        }
+        let name = ["sponsor": "sponsor", "selfpromo": "self-promotion", "interaction": "reminder"][kind] ?? "sponsor"
+        sponsorText.text = "Skipping \(name) in \(n)"
+        sponsorPill.accessibilityLabel = "Skip \(name) now"
+        layoutSponsor()
+        if was == nil {
+            sponsorPill.transform = CGAffineTransform(translationX: 0, y: 8)
+            UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) { self.sponsorPill.alpha = 1; self.sponsorPill.transform = .identity }
+        }
+        let b = sponsorPill.bounds
+        sponsorFill.layer.removeAllAnimations()
+        sponsorFill.frame = CGRect(x: 0, y: 0, width: b.width * CGFloat(min(3, n)) / 3, height: b.height)
+        UIView.animate(withDuration: 1, delay: 0, options: [.curveLinear, .allowUserInteraction]) {
+            self.sponsorFill.frame = CGRect(x: 0, y: 0, width: b.width * CGFloat(max(0, n - 1)) / 3, height: b.height)
+        }
+    }
+    private func layoutSponsor() {
+        sponsorText.sizeToFit()
+        let h: CGFloat = 36, w = sponsorText.bounds.width + 16 + 34
+        let full = style == .full, inset = full ? safeAreaInsets : .zero
+        let right = bounds.width - (full ? max(28, inset.right) : 10)
+        let y = full ? scrubber.frame.minY - 92 : bounds.height - 108
+        sponsorPill.frame = CGRect(x: right - w, y: max(8, y), width: w, height: h)
+        sponsorPill.layer.cornerRadius = h / 2
+        sponsorText.frame = CGRect(x: 16, y: 0, width: sponsorText.bounds.width, height: h)
+        sponsorKeep.frame = CGRect(x: w - 34, y: 0, width: 30, height: h)
+    }
+
+    // The skip itself, in the double-tap style: "+10 SECONDS ››" counting up in tens to the total skipped.
+    func showSkipped(seconds: Int) {
+        guard seconds > 0, style == .inline || style == .full else { return }
+        skipCount?.invalidate()
+        var shown = 0
+        let step = { [weak self] in
+            guard let self else { return }
+            shown = min(seconds, shown + 10)
+            self.skipLabel.text = "+\(shown) SECONDS  ››"
+            let w: CGFloat = 170
+            self.skipLabel.frame = CGRect(x: self.bounds.width * 0.82 - w / 2, y: self.bounds.midY - 17, width: w, height: 34)
+            self.skipLabel.layer.removeAllAnimations()
+            self.skipLabel.alpha = 1
+            if shown >= seconds {
+                self.skipCount?.invalidate(); self.skipCount = nil
+                UIView.animate(withDuration: 0.3, delay: 0.9, options: [.allowUserInteraction]) { self.skipLabel.alpha = 0 }
+            }
+        }
+        step()
+        if shown < seconds {
+            let interval = min(0.12, 1.2 / Double(max(1, seconds / 10)))   // a long skip still counts up in about a second
+            skipCount = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in step() }
+        }
+    }
+
     // Taps on the buttons and the scrubber are theirs, not "show/hide".
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if !more.isHidden || locked { return false }   // "More videos" handles its own touches; locked: nothing
+        if touch.view?.isDescendant(of: sponsorPill) ?? false { return false }   // the sponsor countdown's own taps
         if g === dragPan { return !(touch.view?.isDescendant(of: scrubber) ?? false) }
         // the thin bar (controls hidden) lets a tap through to show them; a drag on it is still a scrub
         let onBar = (touch.view?.isDescendant(of: scrubber) ?? false) && (scrubber.showDot || g === holdPress)
@@ -1400,7 +1535,10 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
                     transform = CGAffineTransform(scaleX: s, y: s)
                     tellPage(0)
                 }
-            case .full: transform = CGAffineTransform(rotationAngle: baseRotation).translatedBy(x: 0, y: max(0, t.y) * 0.5)
+            case .full:
+                // 2.22: the screen follows your finger down and shrinks a little, like the reference, before it lets go
+                let d = max(0, t.y), sc = 1 - min(0.14, d / 1400)
+                transform = CGAffineTransform(rotationAngle: baseRotation).translatedBy(x: 0, y: d * 0.6).scaledBy(x: sc, y: sc)
             case .mini:
                 // Signal's card moves anywhere, like picture in picture; Orbit's bar slides away to close
                 if miniCard { transform = CGAffineTransform(translationX: t.x, y: t.y) }
@@ -1420,8 +1558,8 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
                     spring({ self.frame = self.dragStart; self.transform = .identity }, { self.showControls(true) })
                 }
             case .full:
-                reset()
-                if t.y > 60 || v.y > 700 { onAction?(.minimise) }   // minimise in full screen = leave full screen
+                // far enough: straight out of full screen from where it is (no spring back up first); else back up
+                if t.y > 60 || v.y > 700 { onAction?(.minimise) } else { reset() }
             case .mini where miniCard:
                 if abs(v.x) > 2200 {   // flung off the side: closed
                     UIView.animate(withDuration: 0.18, animations: { self.alpha = 0 }) { _ in self.transform = .identity; self.alpha = 1; self.onAction?(.close) }
@@ -1457,10 +1595,12 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         guard controlScale != appliedControlScale else { return }
         appliedControlScale = controlScale
         let buttons: [(UIButton, CGFloat)] = [(minimise, 20), (gear, 18), (cc, 18), (prev, 20), (nextButton, 20),
-                                             (miniClose, 18), (fullButton, 17)] + actionButtons.map { ($0.0, 19) }
+                                             (miniClose, 18), (fullButton, 17)]
         for (button, size) in buttons {
             button.setPreferredSymbolConfiguration(.init(pointSize: size * controlScale, weight: .bold), forImageIn: .normal)
         }
+        // the full-screen action row: outline icons at a regular weight, like the reference
+        for (button, _) in actionButtons { button.setPreferredSymbolConfiguration(.init(pointSize: 20 * controlScale, weight: .regular), forImageIn: .normal) }
     }
     #endif
 
@@ -1533,6 +1673,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             poster.contentMode = small ? .scaleAspectFit : .scaleAspectFill
         }
         lineFill.frame = CGRect(x: 0, y: 0, width: line.bounds.width * progress, height: line.bounds.height)
+        sponsorPill.isHidden = !(style == .inline || style == .full)
         guard style == .inline || style == .full else { return }
         let full = style == .full
         // Full screen keeps clear of the notch and the home bar.
@@ -1548,7 +1689,10 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         let k = autoplay.bounds.height - 2   // the knob: on the right when on, left when off
         knob.frame = CGRect(x: autoplayOn ? autoplay.bounds.width - k - 1 : 1, y: 1, width: k, height: k)
         knob.layer.cornerRadius = k / 2
-        titleLabel.frame = CGRect(x: minimise.frame.maxX + 6, y: top + 2, width: autoplay.frame.minX - minimise.frame.maxX - 18, height: 24)
+        // full screen (the reference): no chevron (a swipe down leaves), the title from the left edge
+        minimise.isHidden = full
+        let titleX = full ? side : minimise.frame.maxX + 6
+        titleLabel.frame = CGRect(x: titleX, y: top + 2, width: autoplay.frame.minX - titleX - 18, height: 24)
         channelLabel.frame = CGRect(x: titleLabel.frame.minX, y: titleLabel.frame.maxY, width: titleLabel.frame.width, height: 18)
         // middle
         let big = max(44, (full ? 68 : 54) * controlScale)
@@ -1562,12 +1706,13 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         // bottom
         if full {
             let barH: CGFloat = 46, bottom = b.height - max(16, inset.bottom)
-            let moreWidth = min(160.0, (right - side) * 0.28)
-            let actionWidth = min(50.0, (right - side - moreWidth - 20) / CGFloat(actionButtons.count))
-            actions.frame = CGRect(x: side, y: bottom - barH, width: CGFloat(actionButtons.count) * actionWidth + 12, height: barH)
-            for (i, (bt, _)) in actionButtons.enumerated() { bt.frame = CGRect(x: 6 + CGFloat(i) * actionWidth, y: 0, width: actionWidth, height: barH) }
-            maskCut(actions, 10)
+            let moreWidth = min(176.0, (right - side) * 0.3)
+            let actionWidth = min(52.0, (right - side - moreWidth - 20) / CGFloat(actionButtons.count))
+            actions.frame = CGRect(x: side, y: bottom - barH, width: CGFloat(actionButtons.count) * actionWidth + 16, height: barH)
+            for (i, (bt, _)) in actionButtons.enumerated() { bt.frame = CGRect(x: 8 + CGFloat(i) * actionWidth, y: 0, width: actionWidth, height: barH) }
+            actions.layer.mask = nil; actions.layer.cornerRadius = barH / 2
             moreVideos.frame = CGRect(x: right - moreWidth, y: bottom - barH, width: moreWidth, height: barH)
+            moreArt.frame = CGRect(x: moreWidth - 6 - 60, y: 6, width: 60, height: barH - 12)
             scrubber.frame = CGRect(x: side, y: actions.frame.minY - 44, width: right - side, height: 40)
             timePill.frame = CGRect(x: side, y: scrubber.frame.minY - 34, width: timePill.intrinsicContentSize.width, height: 28)
             chapterPill.frame = CGRect(x: timePill.frame.maxX + 8, y: timePill.frame.minY, width: min(chapterPill.intrinsicContentSize.width, right - timePill.frame.maxX - 70), height: 28)
@@ -1579,6 +1724,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             fullButton.frame = CGRect(x: right - 38, y: b.height - 66, width: 44, height: 44)
         }
         scrubber.edge = !full
+        if sponsorShown != nil { layoutSponsor() }
     }
 
     private func maskCut(_ v: UIView, _ c: CGFloat) {

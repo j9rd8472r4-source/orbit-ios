@@ -301,6 +301,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             web.addSubview(view)
             embed = view
         case "videoClose": video.close(); closeEmbed()
+        case "videoUpNext":
+            guard let id = body["id"] as? String, let art = body["art"] as? String, art.hasPrefix("https://i.ytimg.com/") || art.hasPrefix("https://i9.ytimg.com/") else { break }
+            video.setUpNextArt(id, URL(string: art))
         case "videoAutoplay": video.autoplay = body["on"] as? Bool ?? true   // the page's More › Autoplay (2.21)
         case "videoChapters":
             guard let id = body["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { break }
@@ -464,9 +467,12 @@ extension Bridge: WKNavigationDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         if webView === embed { closeEmbed(); return }
         let scripts = webView.configuration.userContentController
-        let others = scripts.userScripts.filter { !$0.source.hasPrefix("window.orbitSaved") }
+        let others = scripts.userScripts.filter { !$0.source.hasPrefix("window.orbitSaved") && !$0.source.hasPrefix("window.signalReloaded") }
         scripts.removeAllUserScripts()
         scripts.addUserScript(WKUserScript(source: "window.orbitSaved = \(Library.load());", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        // Signal 2.22: a page put back after iOS stopped it isn't a launch: no launch animation (it showed after a Home
+        // refresh that used a lot of memory)
+        scripts.addUserScript(WKUserScript(source: "window.signalReloaded = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         others.forEach { scripts.addUserScript($0) }
         webView.reload()
     }
