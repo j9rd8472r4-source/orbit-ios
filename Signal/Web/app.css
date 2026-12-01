@@ -1416,7 +1416,7 @@ img.pl-art { object-fit: cover; }
 #vsplash.track .track-draw { width: 60vw; max-width: 420px; aspect-ratio: 1; display: block; }
 
 /* 2.29 diagnostics: the box on a failed video, its details sheet and Settings › Diagnostics */
-.vbtn { padding: 10px 14px; border: 0; border-radius: 10px; background: var(--accent, #ffc21a); color: var(--on-accent, #111); font: 600 14px/1 inherit; }
+.vbtn { padding: 10px 14px; border: 0; border-radius: 10px; background: var(--accent, #ffc21a); color: var(--on-accent, #111); font-family: inherit; font-size: 14px; font-weight: 600; line-height: 1; text-align: center; }
 .vbtn.ghost { background: var(--panel-2); color: inherit; }
 .vpanel-foot:has(.vbtn) { display: flex; gap: 8px; }
 .vpanel-foot .vbtn { flex: 1; }
@@ -1424,7 +1424,7 @@ img.pl-art { object-fit: cover; }
 .vdiag > b { display: block; font-size: 15px; }
 .vdiag > p { margin: 4px 0 10px; color: var(--dim, #9a948a); font-size: 13px; }
 .vdiag-actions { display: flex; gap: 8px; }
-.vdiag-actions button { flex: 1; padding: 9px 0; border: 0; border-radius: 9px; background: rgba(255, 255, 255, .08); color: inherit; font: 600 13px/1 inherit; }
+.vdiag-actions button { flex: 1; display: grid; place-items: center; padding: 10px 0; border: 0; border-radius: 9px; background: rgba(255, 255, 255, .08); color: inherit; font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1; text-align: center; }
 .vdiag-actions button:first-child { background: var(--accent, #ffc21a); color: #111; }
 .vdiag-rows { display: grid; gap: 1px; border-radius: 10px; overflow: hidden; }
 .vdiag-row { display: grid; grid-template-columns: minmax(110px, 40%) 1fr; gap: 10px; padding: 9px 12px; background: var(--panel-2); font-size: 13px; }
@@ -1439,3 +1439,40 @@ img.pl-art { object-fit: cover; }
 .vdiag-table th, .vdiag-table td { padding: 5px 7px; text-align: right; white-space: nowrap; }
 .vdiag-table tr:first-child th { color: var(--dim, #9a948a); font-weight: 600; }
 .vdiag-table tr + tr { border-top: 1px solid rgba(255, 255, 255, .06); }
+
+/* 2.31: Settings in the You page's look (rounded glass tiles, accent icons, the Library's headings); the failed-video
+   box in the app's font, centred; a members-only video says so */
+.video-only .signal-settings-page { gap: 8px; }
+.video-only .signal-settings-page h2 { margin: 16px 0 4px; font: 800 19px var(--disp); text-transform: uppercase; color: inherit; }
+.video-only .signal-settings-page .vlink { clip-path: none; border-radius: var(--r-m); padding: 13px 12px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--glass-line); }
+.video-only .signal-settings-page .vlink > svg:first-child { color: var(--accent); }
+.video-only .signal-settings-page .vlink small { color: var(--sub); font-size: 12px; }
+.video-only .signal-settings-page .vattr, .video-only .signal-settings-page .vversion { padding: 0 4px; }
+.vdiag { text-align: center; border-radius: var(--r-m, 14px); background: var(--panel, var(--panel-2)); box-shadow: inset 0 0 0 1px var(--glass-line, transparent); border: 0; }
+.vdiag > b { font-family: var(--disp, inherit); font-size: 17px; }
+.vdiag.members > b::before { content: '★ '; color: var(--accent, #ffc21a); }
+/* 2.31 live: a red LIVE label on the watch page and the Live chat panel */
+.wlive-badge { display: inline-flex; align-items: center; gap: 5px; margin: 0 0 6px; padding: 3px 8px; border-radius: 6px; background: #e5202e; color: #fff; font: 800 11px/1 var(--sys, inherit); letter-spacing: .06em; }
+.wlive-badge i { width: 6px; height: 6px; border-radius: 50%; background: #fff; animation: wlive 1.4s ease-in-out infinite; }
+@keyframes wlive { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .wlive-badge i { animation: none; } }
+.wlive-chat small { display: inline-flex; align-items: center; gap: 4px; color: #ff4d5a !important; font-weight: 700; }
+.wlive-chat small svg { width: 14px; height: 14px; }
+.vlc-list { display: grid; gap: 10px; padding: 4px 0 8px; }
+.vlc-msg { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; align-items: start; font-size: 14px; line-height: 1.35; }
+.vlc-msg .vav, .vlc-msg img { width: 24px; height: 24px; border-radius: 50%; font-size: 11px; }
+.vlc-msg p { margin: 0; overflow-wrap: anywhere; }
+.vlc-msg b { color: var(--sub); font-weight: 600; margin-right: 4px; }
+.vlc-msg em { font-style: normal; font-weight: 700; color: var(--accent); margin-right: 4px; }
+.vlc-msg.paid { padding: 8px; border-radius: var(--r-m, 12px); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.vlc-note { display: flex; align-items: center; gap: 8px; color: var(--sub); font-size: 12px; }
+.vlc-note svg { width: 16px; flex: none; }
+/* 2.31 search results: the search bar stays at the top (back, the query as a field, ✕), chips under it; the big title goes */
+.video-only .vsr-bar { gap: 6px; padding-right: 12px; background: var(--bg); }
+.video-only .vsr-field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 19px; background: color-mix(in srgb, var(--text) 13%, var(--bg)); color: var(--text); font: 16px var(--sys); text-align: left; }
+.video-only .vsr-field svg { width: 18px; flex: none; color: var(--sub); }
+.video-only .vsr-field span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.video-only .vsr-clear { display: grid; place-items: center; width: 36px; height: 36px; flex: none; color: var(--text); }
+.video-only .vsr-clear svg { width: 20px; }
+.video-only .screen:has(.vsr-bar) .vq { display: none; }
+.video-only .vsr-chips { padding-bottom: 6px; }

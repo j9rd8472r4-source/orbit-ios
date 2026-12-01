@@ -188,6 +188,43 @@ function closePanel() {
   if (document.documentElement.classList.contains('shorts-panel')) { document.documentElement.classList.remove('shorts-panel'); videoLayout(); }
   const el = $('#vpanel'); if (el) { el.classList.remove('open'); setTimeout(() => { if (!el.classList.contains('open')) el.hidden = true; }, 250); } }
 
+// 2.31 live chat, like YouTube's "Live chat" under a stream: newest at the bottom, following along unless you scroll up.
+// It asks YouTube only while this panel is open and Signal is on screen, as often as YouTube says (never under 6 s).
+function showLiveChat(w) {
+  let token = w.liveChat, timer = 0, stop = false, busy = false;
+  const seen = new Set();
+  const body = openPanel('Live chat', `<div class="vlive-chat"><div class="vlc-list">${skeleton('comments')}</div></div>`, `<div class="vlc-note">${icon('info')}<span>Chatting needs YouTube. Messages show here as they come.</span></div>`);
+  const panel = $('#vpanel'), list = $('.vlc-list', body), box = $('.vlive-chat', body);
+  const open = () => !stop && panel && panel.classList.contains('open') && !panel.hidden && body.isConnected;
+  const line = m => `<div class="vlc-msg${m.paid ? ' paid' : ''}">${avatarImg(m.art, m.author)}<p><b>${esc(m.author)}</b>${m.paid ? `<em>${esc(m.paid)}</em>` : ''} ${esc(m.text)}</p></div>`;
+  const tick = async () => {
+    if (!open()) { stop = true; return; }
+    if (document.hidden) { timer = setTimeout(tick, 4000); return; }
+    if (busy || !token) return;
+    busy = true;
+    try {
+      const r = await call('vLiveChat', token);
+      if (!open()) { stop = true; return; }
+      const atEnd = body.scrollTop + body.clientHeight >= body.scrollHeight - 40;
+      if (list.querySelector('.skel, .skeleton')) list.innerHTML = '';
+      const fresh = (r.messages || []).filter(m => !seen.has(m.id || `${m.author}${m.text}`) && seen.add(m.id || `${m.author}${m.text}`));
+      if (fresh.length) list.insertAdjacentHTML('beforeend', fresh.map(line).join(''));
+      while (list.children.length > 150) list.firstElementChild.remove();
+      if (!list.children.length) list.innerHTML = '<p class="hint">No messages yet.</p>';
+      if (atEnd || fresh.length === list.children.length) body.scrollTop = body.scrollHeight;
+      token = r.more;
+      if (!token || r.ended) { list.insertAdjacentHTML('beforeend', '<p class="hint">The chat has ended.</p>'); return; }
+      timer = setTimeout(tick, Math.min(30000, Math.max(6000, r.waitMs || 0)));
+    } catch (e) {
+      list.innerHTML = `<p class="hint">${esc(e.message || "Couldn't load the chat.")}</p>`;
+    } finally { busy = false; }
+  };
+  const watch = new MutationObserver(() => { if (!open()) { stop = true; clearTimeout(timer); watch.disconnect(); } });
+  watch.observe(panel, { attributes: true, attributeFilter: ['class', 'hidden'] });
+  tick();
+  if (box) box.dataset.on = '1';
+}
+
 // opts (a channel post's comments): { fetch: token => page, title } — the same panel, threads and sorts as a video's
 async function showVideoComments(v, opts = {}) {
   const fetchC = opts.fetch || (tok => call('vComments', v.id, tok));
@@ -446,9 +483,11 @@ function showUnplayable(playback, message, diag = null, kind = '') {
 }
 // ---- 2.29 diagnostics. On a video that fails: a box under it says what happened in plain words, with Try again, Details
 // (everything Signal knows about that failure) and Copy (for Claude). Settings › Diagnostics has the whole picture.
+// 2.31: the quiet Wi-Fi check (local.js wifiCheck) found Wi-Fi works again (the notification says it too)
+if (window.VIDEO_ONLY) window.addEventListener('signal-wifi-back', () => toast('Wi-Fi works again for Signal'));
 const DIAG_KIND = {
   refused: 'YouTube refused this connection (its bot check).', held: "Signal is waiting before asking YouTube again on this connection.",
-  rateLimited: 'YouTube said too many requests.', missingFormat: "YouTube didn't send a playable version.", age: 'Age-restricted.',
+  members: 'Members only.', rateLimited: 'YouTube said too many requests.', missingFormat: "YouTube didn't send a playable version.", age: 'Age-restricted.',
   unavailable: "YouTube says this video isn't available.", network: "Couldn't reach YouTube.", player: "The video didn't start in Signal's player.",
 };
 const netName = n => (n === 'wifi' ? 'Wi-Fi' : n === 'cell' ? 'Mobile data' : n || 'Unknown');
@@ -475,17 +514,23 @@ function placeDiag(playback) {
   if (!el) return;
   const old = $('.vdiag', el); if (old) old.remove();
   if (!d || VS !== playback) return;
-  const blocked = d.kind === 'refused' || d.kind === 'held';
-  const tip = blocked ? (d.net === 'wifi' ? 'Turn Wi-Fi off and play it on mobile data. Signal will remind you to try Wi-Fi again.' : 'Try again later, or on another connection.')
+  // 2.31: members-only videos say so plainly (no Try again: it can't work), with a way to join on YouTube
+  const members = d.kind === 'members' || /members-only|members only|join this channel/i.test(`${d.raw || ''} ${d.message || ''}`);
+  const blocked = !members && (d.kind === 'refused' || d.kind === 'held');
+  const tip = members ? 'Join the channel on YouTube to watch it.'
+    : blocked ? (d.net === 'wifi' ? "Turn Wi-Fi off and play it on mobile data. You'll get a notification once Wi-Fi works again." : 'Try again later, or on another connection.')
     : d.kind === 'network' ? 'Check your connection, then try again.' : d.kind === 'age' || d.kind === 'unavailable' ? 'Open it on YouTube instead.' : 'Try again.';
-  const box = `<div class="vdiag"><b>${esc(d.message || DIAG_KIND[d.kind] || "This video can't play.")}</b><p>${esc(tip)}</p>
-    <div class="vdiag-actions"><button data-diag-retry>Try again</button><button data-diag-more>Details</button><button data-diag-copy>Copy</button></div></div>`;
+  const box = `<div class="vdiag${members ? ' members' : ''}"><b>${esc(members ? 'Members only' : d.message || DIAG_KIND[d.kind] || "This video can't play.")}</b><p>${esc(tip)}</p>
+    <div class="vdiag-actions">${members ? '<button data-diag-yt>Open on YouTube</button>' : '<button data-diag-retry>Try again</button>'}<button data-diag-more>Details</button><button data-diag-copy>Copy</button></div></div>`;
   const head = $('.whead', el);
   if (head) head.insertAdjacentHTML('afterend', box); else el.insertAdjacentHTML('afterbegin', box);
   const b = $('.vdiag', el);
   $('[data-diag-more]', b).onclick = () => diagPanel(d);
   $('[data-diag-copy]', b).onclick = () => copyText(diagText(d));
-  $('[data-diag-retry]', b).onclick = async () => { if (blocked) await call('vClearHold').catch(() => {}); playVideo(playback.v, { replace: true, queue: playback.queue, retried: true }); };
+  const yt = $('[data-diag-yt]', b);
+  if (yt) yt.onclick = () => send('open', { url: `https://www.youtube.com/watch?v=${encodeURIComponent(playback.v.id)}` });
+  const retry = $('[data-diag-retry]', b);
+  if (retry) retry.onclick = async () => { if (blocked) await call('vClearHold').catch(() => {}); playVideo(playback.v, { replace: true, queue: playback.queue, retried: true }); };
 }
 // The start check, 12 s after a tap with nothing playing (a black box and no message, 2.8 and before):
 // - Signal's player: its stream address is dropped and the video starts once more with a fresh one (an address from
@@ -1470,7 +1515,7 @@ const LOG_TEXT = {
   launch: e => `App opened${e.version ? ` (${e.version})` : ''}`, net: e => `Connection: ${netName(e.from)} → ${netName(e.to)}`,
   lookup: e => (e.ok ? `Stream lookup OK${e.ms ? ` in ${e.ms} ms` : ''}${e.quiet ? ' (preview)' : ''}` : `Stream lookup failed${e.quiet ? ' (preview)' : ''}: ${DIAG_KIND[e.kind] || e.kind}${e.msg ? ` "${e.msg}"` : ''}`),
   hold: e => `Waiting ${e.minutes} min before asking again (refusal ${e.n} in a row)`, play: e => (e.ok ? `Played in ${e.player === 'youtube' ? "YouTube's player" : 'Signal'}` : `Couldn't play: ${DIAG_KIND[e.kind] || e.kind}`),
-  failed: e => `Shown as failed: ${e.msg || e.kind}`, wifiBack: () => 'Wi-Fi works again', started: e => `First picture after ${(e.ms / 1000).toFixed(1)} s`,
+  failed: e => `Shown as failed: ${e.msg || e.kind}`, wifiBack: () => 'Wi-Fi works again', wifiCheck: e => `Checked Wi-Fi with ${e.id}`, started: e => `First picture after ${(e.ms / 1000).toFixed(1)} s`,
   slowStart: e => `Nothing playing after 12 s${e.retried ? ' (second try)' : ''}`, playerError: e => `Signal's player stopped${e.afterStart ? ' during playback' : ' before starting'}${e.forbidden ? ' (403)' : ''}${e.msg ? `: ${e.msg}` : ''}`,
   youtubePlayerError: e => `YouTube's player error ${e.code}`,
 };
@@ -1490,7 +1535,7 @@ function VDiagScreen(body, setTitle) {
       <section class="signal-settings-page"><h2>Right now</h2><div class="vdiag-rows">
         ${row('Connection', netName(d.net))}${row('Player setting', PLAYER_NAMES[d.mode] || d.mode)}${row('Waiting before asking YouTube', hold)}
         ${row('Wi-Fi', conn('wifi'))}${row('Mobile data', conn('cell'))}
-        ${row('Wi-Fi reminder', d.wifiReminder.on ? (d.wifiReminder.at > d.now ? `on, next ${whenText(d.wifiReminder.at)}` : 'on') : 'off')}
+        ${row('Wi-Fi check', d.wifiCheck ? `${d.wifiCheck.blocked ? 'Wi-Fi blocked, checking' : 'not needed'}${d.wifiCheck.at ? `, last ${whenText(d.wifiCheck.at)}` : ''}` : 'not needed')}
         ${row('Previews', `${d.quiet.used} of ${d.quiet.max} in the last 10 min${d.quiet.coldUntil > d.now ? ', none until you play something' : ''}`)}</div></section>
       <section class="signal-settings-page"><h2>Per day</h2><div class="vdiag-table"><table><tr><th></th>${DAY_COLS.map(([, n]) => `<th>${esc(n)}</th>`).join('')}<th>Start s</th></tr>${days || '<tr><td>No days yet</td></tr>'}</table></div></section>
       <section class="signal-settings-page"><h2>What happened (newest first)</h2>${log || '<p class="hint">Nothing logged yet.</p>'}</section>
@@ -1520,7 +1565,6 @@ function VSettingsScreen(body, setTitle) {
         <button class="vlink" data-vplayer>${icon('video')}<span>Player</span><small class="vcount">${esc(PLAYER_NAMES[S.player] || 'Signal')}</small>${icon('back')}</button>
         ${sw('data-vsetauto', S.autoplay !== false, 'next', 'Autoplay')}
         ${sw('data-vsponsors', sponsors, 'shuffle', 'Skip sponsors', 'SponsorBlock')}
-        ${sw('data-vwifinote', S.wifiNote !== false, 'bell', 'Wi-Fi reminder', 'A notification to try Wi-Fi again after YouTube blocks it')}
         <button class="vlink" data-go="vdiag">${icon('info')}<span>Diagnostics</span>${icon('back')}</button></section>
       <section class="signal-settings-page"><h2>Home</h2>
         ${sw('data-vhideshorts', S.hideShorts, 'shorts', 'Hide Shorts')}
@@ -1550,7 +1594,6 @@ function VSettingsScreen(body, setTitle) {
       call('setVHideShorts', on).catch(err => toast(err.message));
       if (videoHomeRedraw) videoHomeRedraw();
     };
-    $('[data-vwifinote]', body).onclick = e => { call('setVWifiNote', flip(e.currentTarget)).catch(err => toast(err.message)); };
     $('[data-vsetlearn]', body).onclick = e => { call('setVLearn', flip(e.currentTarget)).catch(err => toast(err.message)); };
     const icons = $('[data-vicons]', body);
     if (icons) icons.onclick = async () => {
@@ -1627,16 +1670,42 @@ window.signalCreate = () => sheet('<div class="sheet-title">Create</div>', [
   act => { if (act) send('open', { url: act === 'live' ? 'https://www.youtube.com/live_dashboard' : 'https://www.youtube.com/upload' }); });
 
 function VResultsScreen(q) {
-  return (body, setTitle) => load(body, async () => {
-    setTitle(q);
-    const r = await call('vSearch', q);
-    body.innerHTML = `<h1 class="title left vq">${esc(q)}</h1>
-      ${r.channels.length ? `<div class="vchan-hits">${r.channels.map(c => `<button class="vchan-hit" data-go="vchannel" data-arg="${esc(c.id)}">${avatarImg(c.art, c.name)}<span><b>${esc(c.name)}</b><small>${esc(c.subs)}</small></span>${icon('back')}</button>`).join('')}</div>` : ''}
-      <div class="vfeed">${vlist(r.videos.slice(0, 3))}${shortsRail(r.shorts, 'vsearch-rail')}${vlist(r.videos.slice(3)) || (r.videos.length ? '' : '<p class="hint">No videos found.</p>')}</div>`;
-    // Signal: the query is the field, like YouTube's: tapping it opens the search page with it filled in
-    const vq = $('.vq', body);
-    if (window.VIDEO_ONLY && vq) { vq.setAttribute('role', 'button'); vq.onclick = () => openSearch(q); }
-  });
+  return (body, setTitle) => {
+    // 2.31, like YouTube's results: the search bar stays at the top (back, the query, ✕ to start again) with chips to
+    // narrow the results. The chips only filter what came back: no extra requests.
+    const screen = body.closest('.screen'), bar = screen && $('.topbar', screen);
+    if (window.VIDEO_ONLY && bar && !$('.vsr-field', bar)) {
+      bar.classList.add('vsr-bar');
+      const t = $('.topbar-title', bar); if (t) t.remove();
+      bar.insertAdjacentHTML('beforeend', `<button class="vsr-field" aria-label="Search">${icon('search')}<span>${esc(q)}</span></button><button class="vsr-clear" aria-label="New search">${icon('close')}</button>`);
+      $('.vsr-field', bar).onclick = () => openSearch(q);
+      $('.vsr-clear', bar).onclick = () => openSearch('');
+    }
+    return load(body, async () => {
+      setTitle(q);
+      const r = await call('vSearch', q);
+      const watched = new Set(r.watched || []);
+      const hits = r.channels.length ? `<div class="vchan-hits">${r.channels.map(c => `<button class="vchan-hit" data-go="vchannel" data-arg="${esc(c.id)}">${avatarImg(c.art, c.name)}<span><b>${esc(c.name)}</b><small>${esc(c.subs)}</small></span>${icon('back')}</button>`).join('')}</div>` : '';
+      const CHIPS = [['all', 'All'], ['videos', 'Videos'], ...(r.shorts.length ? [['shorts', 'Shorts']] : []), ['unwatched', 'Unwatched'], ...(r.videos.some(v => v.live) ? [['live', 'Live']] : [])];
+      const feed = chip => {
+        if (chip === 'shorts') return `<div class="vshorts-grid">${shortsRail(r.shorts, 'vsearch-rail vsearch-all-shorts')}</div>`;
+        if (chip === 'videos') return vlist(r.videos.filter(v => !v.live)) || '<p class="hint">No videos found.</p>';
+        if (chip === 'unwatched') return vlist(r.videos.filter(v => !watched.has(v.id))) || '<p class="hint">You\'ve watched all of these.</p>';
+        if (chip === 'live') return vlist(r.videos.filter(v => v.live)) || '<p class="hint">Nothing live.</p>';
+        return `${hits}${vlist(r.videos.slice(0, 3))}${shortsRail(r.shorts, 'vsearch-rail')}${vlist(r.videos.slice(3)) || (r.videos.length ? '' : '<p class="hint">No videos found.</p>')}`;
+      };
+      body.innerHTML = `<h1 class="title left vq">${esc(q)}</h1>
+        ${window.VIDEO_ONLY ? `<div class="vtopics vsr-chips">${CHIPS.map(([k, n], i) => `<button class="${i ? '' : 'on'}" data-vsr="${k}">${n}</button>`).join('')}</div>` : ''}
+        <div class="vfeed">${feed('all')}</div>`;
+      body.querySelectorAll('[data-vsr]').forEach(b => { b.onclick = () => {
+        body.querySelectorAll('[data-vsr]').forEach(x => x.classList.toggle('on', x === b));
+        $('.vfeed', body).innerHTML = feed(b.dataset.vsr);
+        if (screen) screen.scrollTop = 0;
+      }; });
+      const vq = $('.vq', body);
+      if (window.VIDEO_ONLY && vq) { vq.setAttribute('role', 'button'); vq.onclick = () => openSearch(q); }
+    });
+  };
 }
 
 // The watch page, laid out like YouTube's: the player fixed at the top (the app's native view sits over .wposter), and
@@ -1664,7 +1733,8 @@ function WatchScreen(v) {
         playback.related = w.related;
       }
       WSTATE.set(v.id, w);
-      call('vComments', v.id).catch(() => {});   // warm: the first page is ready when you open the comments
+      const isLive = !!(w.live || v.live);
+      if (!isLive) call('vComments', v.id).catch(() => {});   // warm: the first page is ready when you open the comments (a live stream shows its chat instead)
       if (NATIVE && (w.chapters || []).length) send('videoChapters', { id: v.id, chapters: w.chapters.map(c => ({ title: c.title, start: c.start })) });
       if (NATIVE && (w.related || [])[0]) send('videoUpNext', { id: v.id, art: safeImg(videoArt(w.related[0])) || '' });   // 2.22: "More videos" picture
       if (NATIVE && (w.heat || []).length) send('videoHeat', { id: v.id, heat: w.heat, replayed: w.replayed || [] });
@@ -1678,15 +1748,18 @@ function WatchScreen(v) {
         // comments card with a "Comment…" field.
         const likesOn = w.likeStatus === 'LIKE', dislikesOn = w.likeStatus === 'DISLIKE';
         const ib = (act, glyph, label, on = false) => `<button class="${on ? 'on' : ''}" data-vaction="${act}" data-vref="${watchRef}" aria-label="${label}">${icon(glyph)}</button>`;
-        const metaLine = [w.handle || w.channel, w.likes && /\d/.test(w.likes) ? `${w.likes} likes` : '', (w.shortViews || w.views || '').replace(/(\d)\s*K\b/, '$1k'), w.ago || w.date].filter(Boolean).join('  ');
+        const metaLine = [w.handle || w.channel, w.likes && /\d/.test(w.likes) ? `${w.likes} likes` : '', (w.shortViews || w.views || '').replace(/(\d)\s*K\b/, '$1k'), isLive ? '' : w.ago || w.date].filter(Boolean).join('  ');
         body.innerHTML = `<div class="watch" data-vid="${esc(v.id)}">${poster}
         ${head(w.title || v.title, metaLine)}
         <div class="wrow">${w.channelId ? `<button class="wrow-ch" data-go="vchannel" data-arg="${esc(w.channelId)}" aria-label="${esc(w.channel)}">${avatarImg(w.channelArt, w.channel)}</button>
           <button class="wsub ${subbed ? 'on' : ''}" data-vsub>${subbed ? 'Subscribed' : 'Subscribe'}</button>` : ''}
           <span class="wicons">${ib('like', 'likeO', 'Like', likesOn)}${ib('dislike', 'dislikeO', 'Dislike', dislikesOn)}${ib('share', 'shareO', 'Share')}${ib('save', 'bookmarkO', 'Save')}${ib('more', 'more', 'More')}</span></div>
-        <button class="wcomments wcomments-card" data-vaction="comments" data-vref="${watchRef}"><span><b>Comments</b><small>${esc((w.commentsCount || '').replace(/\s*Comments?$/i, ''))}</small></span>
-          <span class="wcomment-field"><span class="vav wme">?</span><span>Comment…</span></span></button>
+        ${isLive && w.liveChat ? `<button class="wcomments wcomments-card wlive-chat" data-wlivechat><span><b>Live chat</b><small>${icon('live')}Live</small></span>
+          <span class="wcomment-field"><span>Tap to follow the chat</span></span></button>` : `<button class="wcomments wcomments-card" data-vaction="comments" data-vref="${watchRef}"><span><b>Comments</b><small>${esc((w.commentsCount || '').replace(/\s*Comments?$/i, ''))}</small></span>
+          <span class="wcomment-field"><span class="vav wme">?</span><span>Comment…</span></span></button>`}
         <div class="wnext">${vlist(w.related) || '<p class="hint">Nothing suggested.</p>'}</div></div>`;
+        if (isLive) { const h = $('.whead', body); if (h) h.insertAdjacentHTML('afterbegin', '<span class="wlive-badge"><i></i>LIVE</span>'); }
+        const lc = $('[data-wlivechat]', body); if (lc) lc.onclick = () => showLiveChat(w);
         call('vAccount').then(a => { const me = $('.wme', body); if (me && a && a.name) me.textContent = a.name.trim().charAt(0).toUpperCase(); else if (me) me.textContent = ''; }).catch(() => {});
         markSaved(body);
       } else
@@ -1702,7 +1775,7 @@ function WatchScreen(v) {
       // The first comment on the card, like YouTube.
       // dislikes, like the browser extensions (Return YouTube Dislike)
       call('vVotes', v.id).then(r => { const el = $('.wdis', body); if (el && r && r.dislikes != null) el.textContent = compact(r.dislikes); }).catch(() => {});
-      call('vComments', v.id).then(r => { const c = r.comments[0], el = $('.wcomment-first', body); if (c && el) el.innerHTML = `${avatarImg(c.art, c.author)}<span>${esc(c.body)}</span>`; else if (el && r.off) el.textContent = 'Comments are turned off.'; }).catch(() => {});
+      if (!isLive) call('vComments', v.id).then(r => { const c = r.comments[0], el = $('.wcomment-first', body); if (c && el) el.innerHTML = `${avatarImg(c.art, c.author)}<span>${esc(c.body)}</span>`; else if (el && r.off) el.textContent = 'Comments are turned off.'; }).catch(() => {});
       // Up next never runs out: the next page loads as you near the end.
       let more = w.relatedMore, busy = false;
       screen.onscroll = async () => {

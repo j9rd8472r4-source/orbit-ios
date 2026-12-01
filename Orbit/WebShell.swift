@@ -353,7 +353,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "playbackTimings":
             web?.evaluateJavaScript("window.orbitPlaybackTimings && window.orbitPlaybackTimings(\(player.timingsJSON()))", completionHandler: nil)
         case "copyText": if let text = body["text"] as? String { UIPasteboard.general.string = String(text.prefix(200_000)) }
-        // 2.29: a local reminder (Signal: "Try Wi-Fi again" when the wait after a Wi-Fi block ends). iOS asks for permission
+        // 2.29/2.31: a local notification (Signal: "Wi-Fi works again", once a check on Wi-Fi has confirmed it). iOS asks for permission
         // the first time. Nothing leaves the phone.
         case "notifyAt":
             guard let id = body["id"] as? String, id.range(of: #"^[a-z.]{1,40}$"#, options: .regularExpression) != nil,
@@ -364,7 +364,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 guard granted else { return }
                 let content = UNMutableNotificationContent()
                 content.title = title; content.body = text; content.sound = .default
-                let wait = max(5, at / 1000 - Date().timeIntervalSince1970)
+                let wait = max(1, at / 1000 - Date().timeIntervalSince1970)
                 center.removePendingNotificationRequests(withIdentifiers: [id])
                 center.add(UNNotificationRequest(identifier: id, content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false)))
             }

@@ -97,7 +97,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         view.miniTarget = { [weak self] in self?.miniRect() ?? .zero }
         av.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] _ in
             guard let self, self.active else { return }
-            self.view.update(position: self.position, duration: self.duration, playing: self.playing, buffering: self.waitingForMedia)
+            self.showTime()
             // "started" also from the clock: the play-state observer only fires on a change, and a video that starts while the
             // player was already "playing" never sent it (the page then restarted it after 12 s)
             if !self.startedReported, self.active, self.position > 0.3, self.av.timeControlStatus == .playing { self.startedReported = true; self.report("started") }
@@ -107,7 +107,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         rateObserver = av.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.view.update(position: self.position, duration: self.duration, playing: self.playing, buffering: self.waitingForMedia)
+                self.showTime()
                 self.updateNowPlaying()
                 // the first real playback of this video: the page takes its poster away now (Shorts), not on a timer
                 if !self.startedReported, self.active, self.av.timeControlStatus == .playing { self.startedReported = true; self.report("started") }
@@ -156,6 +156,27 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
 
     private var position: Double { let s = av.currentTime().seconds; return s.isFinite ? s : 0 }
     private var duration: Double { let s = av.currentItem?.duration.seconds ?? 0; return s.isFinite ? s : 0 }
+    // 2.31: a live stream, like YouTube's: it starts at the live edge, the bar covers what YouTube keeps (its DVR window, the
+    // seekable range), the time says how far behind live you are (-1:14:35), and nothing skips past live.
+    private var isLive = false
+    private var liveRange: (start: Double, end: Double)? {
+        guard isLive, let r = av.currentItem?.seekableTimeRanges.last?.timeRangeValue else { return nil }
+        let a = r.start.seconds, e = (r.start + r.duration).seconds
+        return a.isFinite && e.isFinite && e > a ? (a, e) : nil
+    }
+    // what the bar shows: (position, length, where 0 is), and how far behind live (nil: not live)
+    private var timeline: (p: Double, d: Double, base: Double, behind: Double?) {
+        if isLive {
+            guard let r = liveRange else { return (0, 0, 0, 0) }
+            return (max(0, position - r.start), r.end - r.start, r.start, max(0, r.end - position))
+        }
+        return (position, duration, 0, nil)
+    }
+    private func showTime() {
+        let t = timeline
+        view.update(position: t.p, duration: t.d, playing: playing, buffering: waitingForMedia, behindLive: t.behind)
+    }
+    private func goLive() { if let r = liveRange { seek(to: CMTime(seconds: r.end, preferredTimescale: 600), resume: true) } }
     private var playing: Bool { av.timeControlStatus != .paused }
     private var waitingForMedia: Bool {
         active && !scrubbing && !seeking && av.timeControlStatus == .waitingToPlayAtSpecifiedRate
@@ -185,6 +206,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         self.info = info
         artwork = nil
         pendingStart = live ? 0 : start
+        isLive = live
+        view.setLive(live)
         view.setTitle(info.title, channel: info.channel)
         view.showPreview(nil)
         view.setChapters(chaptersFor.id == info.id ? chaptersFor.list : [])
@@ -224,7 +247,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
                         // the reordered stream list failed: once more from YouTube's own address, at the same spot
                         let at = self.position
                         self.airPlayOverride = true
-                        self.play(info, url: url, start: at > 1 ? at : self.lastStart, live: false)
+                        self.play(info, url: url, start: at > 1 ? at : self.lastStart, live: self.isLive)
                         self.airPlayOverride = false
                         return
                     }
@@ -534,22 +557,25 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         }
         switch action {
         case .openYouTube: report("openYouTube")
-        case .toggle: if playing { av.pause() } else { if duration > 0, position >= duration - 0.5 { av.seek(to: .zero) }; av.play() }
+        case .toggle: if playing { av.pause() } else { if !isLive, duration > 0, position >= duration - 0.5 { av.seek(to: .zero) }; av.play() }
+        case .goLive: goLive()
         case .seekBy(let s):
-            // Taps in a row add up from where the last one aimed (the player may not have got there yet).
-            let from = Date().timeIntervalSince(seekBase.at) < 1.5 ? seekBase.to : position
-            let to = max(0, min(duration > 0 ? duration - 1 : .infinity, from + s))
+            // Taps in a row add up from where the last one aimed (the player may not have got there yet). Live: never past live.
+            let t = timeline
+            if isLive, t.d <= 0 { return }
+            let from = Date().timeIntervalSince(seekBase.at) < 1.5 ? seekBase.to : t.p
+            let to = max(0, min(t.d > 0 ? t.d - (isLive ? 0 : 1) : .infinity, from + s))
             seekBase = (to, Date())
-            seek(to: CMTime(seconds: to, preferredTimescale: 600))
+            seek(to: CMTime(seconds: t.base + to, preferredTimescale: 600))
         case .scrub(let s): scrub(to: s)
         case .seekTo(let s):
             // End of a drag (or a tap on the bar): the exact frame, then carry on if it was playing.
             let resume = scrubbing && scrubWasPlaying
             scrubbing = false; chaseTarget = nil
-            seek(to: CMTime(seconds: s, preferredTimescale: 600), exact: true, resume: resume)
+            seek(to: CMTime(seconds: timeline.base + s, preferredTimescale: 600), exact: true, resume: resume)
         case .hold(let on): hold(on)
         case .dragProgress(let p): report("drag", extra: ["p": p])   // the page shows what's underneath as you pull
-        case .previous: if position > 3 { seek(to: .zero) } else { report("previous") }
+        case .previous: if !isLive, position > 3 { seek(to: .zero) } else { report("previous") }
         case .next: report("next")
         case .fullScreen: setFullScreen(!view.isFull)
         case .miniMoved(let r): miniMoved(r)
@@ -586,7 +612,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             if view.isFull, pageKnowsLayout { setFullScreen(false) }
             DispatchQueue.main.asyncAfter(deadline: .now() + (view.isFull ? 0.5 : 0)) { self.report("action", extra: ["action": name]) }
         }
-        view.update(position: position, duration: duration, playing: playing, buffering: false)
+        let t = timeline
+        view.update(position: t.p, duration: t.d, playing: playing, buffering: false, behindLive: t.behind)
         updateNowPlaying()
     }
 
@@ -681,7 +708,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         // Like YouTube: the storyboard frame for that moment, over the whole video, at once (no seeking while you drag;
         // one exact seek when you let go). Without a storyboard (yet), the old way: seeks that chase the finger.
         if let frame = storyboardFrame(at: s) { view.showPreview(frame); return }
-        chaseTarget = s
+        chaseTarget = timeline.base + s
         if !chasing { chase() }
     }
 
@@ -1056,7 +1083,7 @@ private final class CounterOrbitView: UIView {
 
 final class VideoView: UIView, UIGestureRecognizerDelegate {
     enum Style { case inline, full, mini, short }
-    enum Action { case toggle, seekBy(Double), seekTo(Double), scrub(Double), hold(Bool), dragProgress(Double), previous, next, fullScreen, minimise, expand, close, settings, autoplay, share, comments, save, rate, dislike, upNext, pick(String), chapters, miniMoved(CGRect), captions, segmentSkip, segmentKeep, openYouTube }
+    enum Action { case toggle, seekBy(Double), seekTo(Double), scrub(Double), hold(Bool), dragProgress(Double), previous, next, fullScreen, minimise, expand, close, settings, autoplay, share, comments, save, rate, dislike, upNext, pick(String), chapters, miniMoved(CGRect), captions, segmentSkip, segmentKeep, openYouTube, goLive }
 
     var onAction: ((Action) -> Void)?
     var style: Style = .inline { didSet { if style != oldValue { styleChanged() } } }
@@ -1120,6 +1147,18 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     private let pipNote = UIStackView()                // in picture in picture: the mark left in the video's box
     private let preview = UIImageView()                // while scrubbing: YouTube's storyboard frame, over the whole video
     private var lastDuration: Double = 0
+    // 2.31: live (the time pill says LIVE, or how far behind it you are; a tap on it goes back to live)
+    private var live = false, behind: Double = 0
+    func setLive(_ on: Bool) { live = on; behind = 0; timePill.isUserInteractionEnabled = on; setNeedsLayout() }
+    private func liveTitle(_ behind: Double) -> NSAttributedString {
+        let atLive = behind < 8
+        let t = NSMutableAttributedString()
+        let f = UIFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .bold)
+        if !atLive { t.append(NSAttributedString(string: "-\(Self.clock(behind))   ", attributes: [.font: f, .foregroundColor: UIColor.white])) }
+        t.append(NSAttributedString(string: "● ", attributes: [.font: UIFont.systemFont(ofSize: 10, weight: .bold), .foregroundColor: atLive ? VideoView.red : UIColor.white.withAlphaComponent(0.6)]))
+        t.append(NSAttributedString(string: "LIVE", attributes: [.font: f, .foregroundColor: atLive ? UIColor.white : UIColor.white.withAlphaComponent(0.75)]))
+        return t
+    }
     private let speedBadge = UILabel()                 // "2×" while you hold the video
     private lazy var holdPress = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
     private var skipTotal: Double = 0, skipDir: Double = 0, skipAt = Date.distantPast   // double-tap skips in a row add up
@@ -1272,6 +1311,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         route.tintColor = .white; route.activeTintColor = Self.red; route.prioritizesVideoDevices = true
         for b in [prev, playPause, nextButton] { b.backgroundColor = UIColor.black.withAlphaComponent(0.45) }
         timePill.backgroundColor = UIColor.black.withAlphaComponent(0.55); timePill.isUserInteractionEnabled = false
+        timePill.addAction(UIAction { [weak self] _ in guard let self, self.live else { return }; self.onAction?(.goLive); self.keepShowing() }, for: .touchUpInside)
         timePill.titleLabel?.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .bold); timePill.setTitleColor(.white, for: .normal)
         timePill.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12); timePill.round = true
         actions.backgroundColor = UIColor.black.withAlphaComponent(0.55)
@@ -1322,10 +1362,14 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         addSubview(zoomBadge)
         let mark = UIImageView(image: UIImage(systemName: "lock.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)))
         mark.tintColor = .white; mark.contentMode = .center
-        unavailableText.textColor = .white; unavailableText.font = .systemFont(ofSize: 15, weight: .semibold)
+        // 2.31: a card in the app's style (rounded, dark glass, the app's yellow button), centred, nothing behind it
+        unavailableText.textColor = .white; unavailableText.font = .systemFont(ofSize: 16, weight: .bold)
         unavailableText.numberOfLines = 3; unavailableText.textAlignment = .center
-        unavailableOpen.setTitle("Open on YouTube", for: .normal); unavailableOpen.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
-        unavailableOpen.tintColor = .black; unavailableOpen.backgroundColor = .white; unavailableOpen.round = true
+        unavailableOpen.setTitle("Open on YouTube", for: .normal); unavailableOpen.titleLabel?.font = .systemFont(ofSize: 14, weight: .bold)
+        unavailableOpen.tintColor = .black; unavailableOpen.backgroundColor = UIColor(red: 1, green: 0.76, blue: 0.1, alpha: 1); unavailableOpen.round = true
+        unavailableBox.backgroundColor = UIColor(white: 0.08, alpha: 0.82); unavailableBox.layer.cornerRadius = 16
+        unavailableBox.layer.borderWidth = 1; unavailableBox.layer.borderColor = UIColor.white.withAlphaComponent(0.1).cgColor
+        unavailableBox.isLayoutMarginsRelativeArrangement = true; unavailableBox.layoutMargins = UIEdgeInsets(top: 16, left: 18, bottom: 16, right: 18)
         unavailableOpen.contentEdgeInsets = UIEdgeInsets(top: 8, left: 16, bottom: 8, right: 16)
         unavailableOpen.addAction(UIAction { [weak self] _ in self?.onAction?(.openYouTube) }, for: .touchUpInside)
         for v in [mark, unavailableText, unavailableOpen] as [UIView] { unavailableBox.addArrangedSubview(v) }
@@ -1369,7 +1413,8 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             guard let self else { return }
             self.onAction?(.scrub(s)); self.keepShowing()
             // the time where you're dragging to (the video itself waits for you to let go)
-            if self.lastDuration > 0 { self.timePill.setTitle("\(Self.clock(s)) / \(Self.clock(self.lastDuration))", for: .normal); self.setNeedsLayout() }
+            if self.live, self.lastDuration > 0 { self.timePill.setAttributedTitle(self.liveTitle(self.lastDuration - s), for: .normal); self.setNeedsLayout() }
+            else if self.lastDuration > 0 { self.timePill.setTitle("\(Self.clock(s)) / \(Self.clock(self.lastDuration))", for: .normal); self.setNeedsLayout() }
             self.showChapter(at: s)   // the chapter you're dragging through, at once
         }
         for (v, label) in [(minimise, "Minimise"), (gear, "Settings"), (prev, "Previous"), (playPause, "Play or pause"), (nextButton, "Next video"), (fullButton, "Full screen"),
@@ -1403,6 +1448,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         unavailableOn = message != nil
         unavailableText.text = message
         playPause.isHidden = unavailableOn
+        prev.isHidden = unavailableOn; nextButton.isHidden = unavailableOn   // 2.31: nothing under the card
         timePill.isHidden = unavailableOn
         scrubber.isHidden = unavailableOn || style == .mini || style == .short || inPip   // nothing to scrub
         setNeedsLayout()
@@ -1442,14 +1488,19 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         preview.isHidden = image == nil
     }
 
-    func update(position: Double, duration: Double, playing: Bool, buffering: Bool) {
+    func update(position: Double, duration: Double, playing: Bool, buffering: Bool, behindLive: Double? = nil) {
         self.playing = playing
         lastDuration = duration
         progress = duration > 0 ? min(1, position / duration) : 0
-        if preview.isHidden { timePill.setTitle(duration > 0 ? "\(Self.clock(position)) / \(Self.clock(duration))" : "LIVE", for: .normal) }   // while scrubbing it shows the drag target
+        // while scrubbing it shows the drag target. 2.31: "LIVE" only for a live stream (every video said LIVE while it
+        // loaded, before its length was known); a video still loading says 0:00.
+        if preview.isHidden {
+            if live { behind = behindLive ?? 0; timePill.setAttributedTitle(liveTitle(behind), for: .normal) }
+            else { timePill.setAttributedTitle(nil, for: .normal); timePill.setTitle(duration > 0 ? "\(Self.clock(position)) / \(Self.clock(duration))" : "0:00", for: .normal) }
+        }
         scrubber.set(position: position, duration: duration)
         showChapter(at: scrubber.shownPosition)   // the bar's position: your finger while dragging, not the paused video
-        let ended = duration > 0 && position >= duration - 0.5
+        let ended = !live && duration > 0 && position >= duration - 0.5
         playPause.setImage(UIImage(systemName: playing ? "pause.fill" : ended ? "arrow.counterclockwise" : "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: (style == .full ? 34 : 28) * controlScale, weight: .bold)), for: .normal)
         miniPlay.setImage(UIImage(systemName: playing ? "pause.fill" : "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20 * controlScale, weight: .bold)), for: .normal)
         setBuffering(buffering && playing)
@@ -1906,8 +1957,8 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         if unavailableOn { scrubber.isHidden = true }
         if showWhy {
             unavailableDim.frame = b
-            let w = min(b.width - 40, 340)
-            unavailableText.preferredMaxLayoutWidth = w
+            let w = min(b.width - 48, 320)
+            unavailableText.preferredMaxLayoutWidth = w - 36
             let s = unavailableBox.systemLayoutSizeFitting(CGSize(width: w, height: UIView.layoutFittingCompressedSize.height), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
             unavailableBox.frame = CGRect(x: b.midX - w / 2, y: b.midY - s.height / 2, width: w, height: s.height)
         }

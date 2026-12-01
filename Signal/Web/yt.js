@@ -262,7 +262,10 @@
     const description = ((sec.attributedDescription || {}).content || '').slice(0, 5000);
     if (!chapters.length) chapters.push(...descChapters(description));
     const { heat, replayed } = heatmapOf(j);
+    // 2.31: a live stream's chat (YouTube's "Live chat" under the video); its first page is fetched only when you open it
+    const chat = liveChatToken(j);
     return {
+      live: !!vc.isLive || !!chat, liveChat: chat,
       id, title: text(p.title), views: text(vc.viewCount) || text(vc.shortViewCount), shortViews: text(vc.shortViewCount), date: text(p.dateText), ago: text(p.relativeDateText),
       channel: text(o.title), channelId: CHANNEL_ID.test(chId || '') ? chId : null, channelArt: avatar(o.thumbnail), subs: text(o.subscriberCountText),
           handle: (String(all(o, 'canonicalBaseUrl')[0] || '').match(/^\/(@[\w.\-]{1,60})$/) || [])[1] || '',
@@ -272,6 +275,26 @@
       subscribed: sub !== null ? sub : flag('subscriptionStateEntity', x => x && x.subscribed), chapters, heat, replayed,
     };
   }
+  // 2.31 live chat: the token in the watch page (the default "Top chat" view), then each page's messages and the next token.
+  const liveChatToken = j => {
+    const r = all(j, 'liveChatRenderer')[0];
+    if (!r || r.isReplay) return null;
+    const t = all(r.continuations || [], 'continuation').find(x => typeof x === 'string');
+    return t && /^[\w%=-]{10,2000}$/.test(t) ? t : null;
+  };
+  const chatRuns = m => (m && m.runs ? m.runs.map(r => r.text != null ? r.text : r.emoji ? ((r.emoji.shortcuts || [])[0] && !r.emoji.isCustomEmoji ? (r.emoji.emojiId || r.emoji.shortcuts[0]) : (r.emoji.shortcuts || [''])[0]) : '').join('') : text(m)).slice(0, 500);
+  const liveChatOf = j => {
+    const c = (j && j.continuationContents && j.continuationContents.liveChatContinuation) || {};
+    const messages = (c.actions || []).map(a => a && a.addChatItemAction && a.addChatItemAction.item).filter(Boolean).map(i => {
+      const m = i.liveChatTextMessageRenderer || i.liveChatPaidMessageRenderer;
+      if (!m) return null;
+      const pic = ((m.authorPhoto || {}).thumbnails || []).slice(-1)[0];
+      return { id: String(m.id || ''), author: text(m.authorName), text: chatRuns(m.message), art: pic && /^https:/.test(pic.url) ? pic.url : null,
+        paid: i.liveChatPaidMessageRenderer ? text(m.purchaseAmountText) : '', at: Math.round(+m.timestampUsec / 1000) || 0 };
+    }).filter(m => m && m.author && m.text);
+    const next = (c.continuations || []).map(x => x.timedContinuationData || x.invalidationContinuationData || x.reloadContinuationData).find(x => x && x.continuation);
+    return { messages: messages.slice(-100), more: next && /^[\w%=-]{10,2000}$/.test(next.continuation) ? next.continuation : null, waitMs: next && +next.timeoutMs > 0 ? +next.timeoutMs : 0, ended: !next };
+  };
   // A channel's playlist tile and community post.
   const playlistOf = l => {
     if (!l || l.contentType !== 'LOCKUP_CONTENT_TYPE_PLAYLIST' || !/^[A-Za-z0-9_-]{10,80}$/.test(l.contentId || '')) return null;
@@ -482,6 +505,11 @@
         if (!VIDEO_ID.test(id)) throw new Error('bad id');
         return watchPage(id, await vapi("next", { videoId: id }));
       },
+      // 2.31: a live stream's chat, one page (the token comes from the watch page, then from the previous page)
+      async vlivechat(token) {
+        if (!/^[\w%=-]{10,2000}$/.test(String(token || ''))) throw new Error('bad token');
+        return liveChatOf(await vapi('live_chat/get_live_chat', { continuation: String(token) }));
+      },
       // Shorts for anyone (no account): YouTube's own Shorts results for a topic, then the next page with `token`.
       async vshorts(q, token) {
         const j = await vapi('search', token ? { continuation: String(token) } : { query: String(q).slice(0, 100) });
@@ -600,6 +628,6 @@
     const expire = +(/\/expire\/(\d+)/.exec(sd.hlsManifestUrl) || [])[1] || Math.floor(Date.now() / 1000) + 3600;
     return { url: sd.hlsManifestUrl, expire, duration: +d.lengthSeconds || null, live: !!d.isLive, storyboard: storyboardOf(j) };
   }
-  const out = { createYT, newUploads, diversify, moreToken, streamOf, upgradeVideoThumbnail, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { sortsIn, descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
+  const out = { createYT, newUploads, diversify, moreToken, streamOf, upgradeVideoThumbnail, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { liveChatOf, liveChatToken, sortsIn, descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitYT = out;
 })(typeof window !== 'undefined' ? window : globalThis);

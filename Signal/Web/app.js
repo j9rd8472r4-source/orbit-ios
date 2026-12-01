@@ -30,6 +30,7 @@ const duration = ms => { const m = Math.round(ms / 60000); return m < 60 ? `${m}
 const I = {
   home: '<path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',   // 2.31: the search results' ✕
   library: '<path d="M5 4v16M10 4v16M15 4.5l4.5 15"/>',
   back: '<path d="M15 5 8 12l7 7"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
