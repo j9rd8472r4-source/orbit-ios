@@ -1949,7 +1949,7 @@ async function startPreview(card) {
   if (r && r.url && NATIVE) send('videoWarm', { url: r.url });
   if (pv !== preview) return;
   if (!r || !preview.card.isConnected) {
-    if (!r) pvWarm.set(id, { retryAt: Date.now() + 5000 });
+    if (!r) pvWarm.set(id, { retryAt: Date.now() + 30000 });   // 2.26: no preview yet (just started, or the budget): wait, don't ask every 5 s
     stopPreview();
     return;
   }

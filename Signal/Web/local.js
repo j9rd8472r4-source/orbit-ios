@@ -345,9 +345,15 @@
   // requests one connection makes, and a few real plays are all a viewer needs. Pressing play is never capped. None at all
   // while videos open in YouTube's player.
   // The count is kept in the library (D.vQuiet), so reopening the app doesn't start it again: the budget is per phone.
-  const QUIET_MAX = 10;
+  // 2.26: 6 per 10 minutes (was 10), and none in the first 2 minutes after the app starts, until you've played something.
+  // The first tap after installing an update was refused on Wi-Fi (twice): every phone on that Wi-Fi started fresh at the
+  // same moment and each sent Home previews' stream lookups to YouTube's player before you had tapped anything, so the
+  // connection's first real play came after a burst from several phones. Now a fresh start sends none until your own play.
+  const QUIET_MAX = 6, COLD_QUIET_MS = 120e3, startedAt = Date.now();
+  let playedThisLaunch = false;
   const quietStream = id => cachedStream(`v:${id}`, () => {
     if (useEmbed()) return Promise.reject(problem('not now', 'quiet'));
+    if (!playedThisLaunch && Date.now() - startedAt < COLD_QUIET_MS) return Promise.reject(problem('not yet after launch', 'quiet'));
     const now = Date.now(), spent = (Array.isArray(D.vQuiet) ? D.vQuiet : []).filter(t => now - t < 10 * 60e3);
     if (spent.length >= QUIET_MAX) { D.vQuiet = spent; return Promise.reject(problem('quiet budget spent', 'quiet')); }
     D.vQuiet = [...spent, now]; bump('reqPreviews'); save();
@@ -864,6 +870,7 @@
       // YouTube's player (chosen, or held after a refusal): no stream request at all. A fresh refusal also lands here.
       let s = null, why = playerMode() === 'youtube' || wifiEmbed() ? 'chosen' : holding() ? 'held' : '';
       if (why === 'held' && !how.continued) bump('heldOpens');
+      playedThisLaunch = true;   // (2.26) your own play goes first; previews may follow it
       if (!why) try { s = await videoStream(v.id); } catch (e) {
         if (e.kind === 'refused') why = 'refused';
         else if (e.kind === 'missingFormat' || e.kind === 'rateLimited') why = e.kind;
