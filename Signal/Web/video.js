@@ -940,7 +940,7 @@ function VideoScreen(body) {
     ? `<div class="vtop"><img class="signal-home-wordmark"><span class="head-btns"><button data-go="vnotifications" aria-label="Notifications">${icon('bell')}</button><button data-vsearch aria-label="Search">${icon('search')}</button></span></div>`
     : `<div class="head"><div><small class="kicker">From YouTube</small><h1 class="big">Video</h1></div>
       <div class="head-btns"><button class="icon-btn" data-go="vhistory" aria-label="History">${icon('clock')}</button><button class="icon-btn" data-vrefresh aria-label="Refresh">${icon('refresh')}</button></div></div>`;
-  body.innerHTML = `${window.VIDEO_ONLY ? '<div class="vhead">' : ''}${header}
+  body.innerHTML = `${window.VIDEO_ONLY ? '<div class="vhead aero-head" data-aero="home">' : ''}${header}
     <form class="searchbox" autocomplete="off" ${window.VIDEO_ONLY ? 'hidden' : ''}>${icon('search')}<input type="search" placeholder="Search YouTube" enterkeyhint="search" autocorrect="off" autocapitalize="off" spellcheck="false"></form>
     <div class="sugg chips wrap"></div>
     ${window.VIDEO_ONLY ? `<div class="vtopics">${['Home', 'Subs', 'Music', 'Live', 'More'].map((f, i) => `<button class="${i ? '' : 'on'}" data-vfilter="${f}">${f}</button>`).join('')}</div></div>` : ''}
@@ -1616,9 +1616,9 @@ function VYouScreen(body) {
     const [S, acct, history] = await Promise.all([call('vSettings').catch(() => ({})), call('vAccount'), call('vHistory', true).catch(() => [])]);
     const playlists = acct ? call('vSignedPage', 'FEplaylist_aggregation').then(r => r.playlists).catch(() => []) : Promise.resolve([]);
     const historyContent = list => list.length ? `<div class="row-scroll">${vlist(list.slice(0, 12), vsmall, false)}</div>` : '<p class="hint">Videos you watch will appear here.</p>';
-    body.innerHTML = `<div class="vhead"><div class="vtop signal-you-top"><button data-vaccount>${acct ? 'Accounts' : 'Sign in'} ${icon('back')}</button><span class="head-btns"><button data-go="vnotifications" aria-label="Notifications">${icon('bell')}</button><button data-vsearch aria-label="Search">${icon('search')}</button><button data-go="vsettings" aria-label="Settings">${icon('cog')}</button></span></div></div>
+    body.innerHTML = `<div class="aero-ext" data-aero="profile"><div class="vhead"><div class="vtop signal-you-top"><button data-vaccount>${acct ? 'Accounts' : 'Sign in'} ${icon('back')}</button><span class="head-btns"><button data-go="vnotifications" aria-label="Notifications">${icon('bell')}</button><button data-vsearch aria-label="Search">${icon('search')}</button><button data-go="vsettings" aria-label="Settings">${icon('cog')}</button></span></div></div>
       <div class="signal-you-profile">${avatarImg(null, acct?.name || 'You')}<div><h1>${esc(acct?.name || 'You')}</h1><small>${acct ? 'YouTube account' : 'Watch as a guest'}</small></div></div>
-      <div class="signal-you-links"><button class="btn" data-vaccount>${acct ? 'Manage account' : 'Sign in to YouTube'}</button><button class="btn" data-tab="vsubs">Subscriptions</button></div>
+      <div class="signal-you-links"><button class="btn" data-vaccount>${acct ? 'Manage account' : 'Sign in to YouTube'}</button><button class="btn" data-tab="vsubs">Subscriptions</button></div></div>
       <section class="signal-you-history"><div class="signal-section-title"><button data-go="vhistory">History ${icon('back')}</button></div><div data-profile-history>${historyContent(history)}</div></section>
       <section class="signal-you-library"><h2>Library</h2>
         <button class="vlink" data-go="vsaved">${icon('bookmark')}<span>Saved</span>${icon('back')}</button>
@@ -1719,7 +1719,7 @@ function WatchScreen(v) {
     const isCurrent = () => body.isConnected && VS === playback;
     screen.classList.add('watch-screen');
     setGlow(screen, v.id);
-    const poster = `<div class="wtopbar"></div><button class="wposter" data-vreplay aria-label="Play">${img(v.art)}<span class="vplay">${icon('play')}</span><span class="wpip">${icon('pip')}<small>Playing in picture in picture</small></span></button><button class="wdown" data-wdown aria-label="Close the video">${icon('down')}</button>`;
+    const poster = `<div class="wtopbar aero-play" data-aero="play"></div><button class="wposter" data-vreplay aria-label="Play">${img(v.art)}<span class="vplay">${icon('play')}</span><span class="wpip">${icon('pip')}<small>Playing in picture in picture</small></span></button><button class="wdown" data-wdown aria-label="Close the video">${icon('down')}</button>`;
     const head = (t, meta) => `<button class="whead" data-wdesc><h1 class="wtitle" data-vt="${esc(v.id)}">${esc(ORIG.get(v.id) || t)}</h1><span class="wmeta">${esc(meta)} <b>...more</b></span></button>`;
     // What the tapped card already knows shows at once; the rest fills in.
     const fill = async () => {

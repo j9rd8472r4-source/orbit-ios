@@ -760,17 +760,21 @@ extension Bridge: UIGestureRecognizerDelegate {
 // dark over Signal's yellow top bar in both modes. SwiftUI has no setting for that, so the window's root controller (the
 // SwiftUI host) answers .darkContent from its own class.
 enum SignalAppearance {
+    // 2.34 Dark Aerospace is Signal's only theme: a fixed #080808 behind the page, and light status-bar text over the dark
+    // #13101E header (the clock, signal, Wi-Fi and battery stay iOS's own). The phone's light/dark setting no longer matters.
     private static var done = false
     static func follow(_ web: WKWebView) {
-        let bg = UIColor { $0.userInterfaceStyle == .dark ? .black : .white }
+        let bg = UIColor(red: 8.0 / 255, green: 8.0 / 255, blue: 8.0 / 255, alpha: 1)
         web.backgroundColor = bg
         web.scrollView.backgroundColor = bg
+        web.overrideUserInterfaceStyle = .dark
         let apply: () -> Void = { [weak web] in
             guard let web, let root = web.window?.rootViewController else { return }
+            web.window?.overrideUserInterfaceStyle = .dark
             if !done {
                 done = true
                 let sel = #selector(getter: UIViewController.preferredStatusBarStyle)
-                let block: @convention(block) (AnyObject) -> Int = { _ in UIStatusBarStyle.darkContent.rawValue }
+                let block: @convention(block) (AnyObject) -> Int = { _ in UIStatusBarStyle.lightContent.rawValue }
                 if let m = class_getInstanceMethod(UIViewController.self, sel) {
                     class_replaceMethod(type(of: root), sel, imp_implementationWithBlock(block), method_getTypeEncoding(m))
                 }

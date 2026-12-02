@@ -21,8 +21,8 @@ struct OrbitApp: App {
                 WebShell(player: player, backend: backend)
                     .ignoresSafeArea()
                     .background(Color.appBg.ignoresSafeArea())
-                    #if !VIDEOS && !SIGNAL
-                    .preferredColorScheme(.dark)   // Orbit is always dark; Videos follows the device
+                    #if !VIDEOS
+                    .preferredColorScheme(.dark)   // Orbit and Signal (2.34 Dark Aerospace, its only theme) are always dark; Videos follows the device
                     #endif
                     .tint(Color.orbitAccent)
                 #if !SIGNAL && !VIDEOS

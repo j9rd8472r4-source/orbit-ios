@@ -1493,14 +1493,7 @@ html.video-only {
   --sel-pill: #111111; --sel-pill-text: #ffc21a; --sel-pill-hint: #c9b98a; --sel-icons: #f6f1e4; --sel-mini: #ffc21a;
   --sel-mark: #ffc21a;   /* icons and small marks on the page (switch icons, counts, "…more") */
 }
-@media (prefers-color-scheme: light) {
-  html.video-only {
-    --accent: #9a6b00;   /* text and marks on white; fills use --y / --grad */
-    --bg: #ffffff; --text: #111111; --sub: #6b6150; --dim: #9a9282; --panel: #f6f3ec; --panel-2: #ece8de; --line: #e0dacb;
-    --sel-card-line: 2px solid #111111; --sel-rule: 2px solid #111111; --sel-hard: #111111; --sel-more: #9a6b00;
-    --sel-pill: #ffffff; --sel-pill-text: #111111; --sel-pill-hint: #6b6150; --sel-icons: #111111; --sel-mini: #111111; --sel-mark: #9a6b00;
-  }
-}
+/* (2.34: the light values are gone; Dark Aerospace is the only theme) */
 html.video-only, html.video-only body { background: var(--bg); color: var(--text); }
 .video-only .screen { background: var(--bg); }
 /* no glow, no gradient anywhere */
@@ -1511,8 +1504,8 @@ html.video-only body::after { content: ''; position: fixed; top: 0; left: 0; rig
 .video-only .wtopbar { background: var(--y); }
 
 /* ---- top bars: Home's header and topics, pushed screens' bar, the search page row, the results' search bar */
-.video-only :is(.vhead, .topbar, .screen.scrolled .topbar, .vsp-top, .vsr-bar) { background: var(--y); color: var(--ink); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; border: 0; }
-.video-only :is(.vhead, .topbar, .vsp-top, .vsr-bar) :is(button, svg, b, h1, .topbar-title) { color: var(--ink); }
+.video-only :where(.vhead, .topbar, .screen.scrolled .topbar, .vsp-top, .vsr-bar) { background: var(--y); color: var(--ink); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; border: 0; }
+.video-only :where(.vhead, .topbar, .vsp-top, .vsr-bar) :where(button, svg, b, h1, .topbar-title) { color: var(--ink); }
 .video-only #vsearchpage { padding-top: 0; }
 .video-only .vsp-top { padding-top: calc(var(--sat) + 8px); }
 .video-only .vhead .vtopics button { color: #6b5000; }
@@ -1577,7 +1570,6 @@ html.video-only:has(.screen.shorts-screen:not([hidden])) body::after { display: 
    ===================================================================================================================== */
 /* dark mode: outlines and hard shadows are solid black (they read against the pictures scrolling under them) */
 html.video-only { --sel-hard: #000000; }
-@media (prefers-color-scheme: light) { html.video-only { --sel-hard: #111111; } }
 
 /* ---- the bottom nav: one solid pill, a thick ink outline, a crisp offset shadow; the chosen tab an ink pill inset evenly */
 .video-only #tabs { height: 58px; padding: 5px; border: 2.5px solid var(--ink); border-radius: 30px; box-shadow: 4px 4px 0 var(--sel-hard); }
@@ -1623,7 +1615,6 @@ html.video-only { --sel-hard: #000000; }
    type (Inter, bundled: inter.ttf, OFL), proportions scaled from the 300 pt mock phone, and its nav geometry */
 @font-face { font-family: 'Inter Signal'; src: url(inter.ttf) format('truetype'); font-weight: 100 900; font-style: normal; font-display: swap; }
 html.video-only { --sys: 'Inter Signal', -apple-system, BlinkMacSystemFont, system-ui, sans-serif; --disp: var(--sys); --sel-hard: #7a5a00; }
-@media (prefers-color-scheme: light) { html.video-only { --sel-hard: #111111; } }
 html.video-only, html.video-only body { font-family: var(--sys); font-feature-settings: 'cv11', 'ss01'; }
 
 /* header: the mockup's tab row (bold, a 3 pt ink underline) and a 15 pt gap to the first card */
@@ -1667,3 +1658,124 @@ html.video-only, html.video-only body { font-family: var(--sys); font-feature-se
 .video-only .vsignal-card .vsignal-card-actions { gap: 9px; }
 .video-only .vsignal-card .vsignal-card-actions button svg { width: 21px; height: 21px; }
 .video-only .vsignal-card .vsignal-by small { column-gap: 6px; }
+
+/* =====================================================================================================================
+   Signal 2.34 "Dark Aerospace": the only theme (no light mode, no following the phone; the app forces dark: WebShell.swift
+   SignalAppearance). Spec: Nozza's approved pack SIGNAL_Dark_Aerospace_Final.zip (Home, Playback, Profile). The header
+   decoration (#13101E field, four diagonal streaks, seeded stars) is drawn by aero.js; border E and every colour here.
+   This block overrides the Selective blocks above; layouts, sizes and behaviour stay as they were.
+   ===================================================================================================================== */
+html.video-only {
+  /* shared tokens */
+  --aero-header: #13101E; --aero-feed: #080808; --aero-brand: #FFFF00; --aero-ink: #101010;
+  --aero-text: #FFFFFF; --aero-meta: #B8B8B8;
+  --aero-red: #FF2020; --aero-yellow: #FFD500; --aero-green: #00D975; --aero-cyan: #00CFFF;
+  --aero-border: linear-gradient(90deg, var(--aero-red) 0 25%, var(--aero-yellow) 25% 50%, var(--aero-green) 50% 75%, var(--aero-cyan) 75% 100%);
+  /* the older names, pointed at the tokens so every existing rule follows */
+  --y: var(--aero-brand); --ink: var(--aero-ink);
+  --accent: var(--aero-brand); --on-accent: var(--aero-ink); --grad: var(--aero-brand);
+  --bg: var(--aero-feed); --text: var(--aero-text); --sub: var(--aero-meta); --dim: #8a8a8a;
+  --panel: var(--aero-header); --panel-2: #1d1930; --line: #2b2640;
+  --sel-card-line: 0 solid transparent; --sel-rule: 0 solid transparent; --sel-hard: #000000; --sel-more: var(--aero-brand);
+  --sel-pill: #1d1930; --sel-pill-text: var(--aero-text); --sel-pill-hint: var(--aero-meta); --sel-icons: var(--aero-brand);
+  --sel-mini: var(--aero-brand); --sel-mark: var(--aero-brand);
+  color-scheme: dark;
+}
+html.video-only, html.video-only body { background: var(--aero-feed); color: var(--aero-text); }
+
+/* ---- shared pieces: the decoration layer (aero.js) and border E (four equal, solid, 2 pt, full width) */
+.aero-deco { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.video-only .aero-deco svg { display: block; width: 100%; height: 100%; fill: none; stroke: none; }
+:is(.aero-head, .aero-ext, .aero-play) { position: relative; isolation: isolate; background: var(--aero-header); }
+:is(.aero-head, .aero-ext) > :not(.aero-deco) { position: relative; z-index: 1; }
+:is(.aero-head, .aero-ext, .aero-play)::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; height: 2px; background: var(--aero-border); pointer-events: none; }
+/* the status strip on screens whose own header isn't under the status bar (aero.js); the old yellow strip is gone */
+html.video-only body::after { display: none; }
+#aero-status { position: fixed; top: 0; left: 0; right: 0; z-index: 59; height: var(--sat); overflow: hidden; background: var(--aero-header); pointer-events: none; }
+#aero-status[hidden] { display: none; }
+
+/* ---- Home: one integrated header from the top of the screen (behind the native status bar) through the categories */
+.video-only .vhead.aero-head { background: var(--aero-header); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; padding-bottom: 8px; }
+.video-only .vhead.aero-head .vtop { color: var(--aero-brand); }
+.video-only .vhead.aero-head .head-btns button { color: var(--aero-brand); background: none; }
+.video-only .vhead.aero-head .head-btns button svg { stroke-width: 2.3; }
+.video-only .vhead.aero-head .vtopics { gap: 6px; padding: 6px 12px 0; }
+.video-only .vhead.aero-head .vtopics button { padding: 7px 12px 8px; border-radius: 999px; color: var(--aero-brand); background: none; font: 700 16px/1 var(--sys); letter-spacing: -.01em; }
+.video-only .vhead.aero-head .vtopics button.on { background: var(--aero-brand); color: var(--aero-ink); }
+.video-only .vhead.aero-head .vtopics button::after, .video-only .vhead.aero-head .vtopics button.on::after { display: none; }
+/* over the bright streaks a label or icon turns ink; never a glow or halo */
+.video-only :is(.aero-head, .aero-ext) button.aero-on-band:not(.on) { color: var(--aero-ink); }
+.video-only .vhead.aero-head ~ .vfeed { padding-top: 15px; }
+.video-only :is(.aero-head, .aero-ext) .head-btns button svg { color: inherit; }
+
+/* ---- video cards (Home, Subs, results, the watch page's list): a bright yellow label, ink text, no outline or accent */
+.video-only :is(.vfeed, .wnext) > .vsignal-card { background: var(--aero-brand); border: 0; box-shadow: none; color: var(--aero-ink); }
+.video-only .vsignal-card .vthumb { border-bottom: 0; }
+.video-only .vsignal-card :is(.vsignal-card-info > b, .vsignal-by > span, .vsignal-card-actions button) { color: var(--aero-ink); }
+.video-only .vsignal-card .vsignal-by small { color: #5b5b45; }
+.video-only .vsignal-card .vav { background: var(--aero-ink); color: var(--aero-brand); }
+.video-only .vsignal-card .vsignal-card-actions svg { stroke-width: 2.3; }
+.video-only .vbar::after { background: var(--aero-brand); }
+
+/* ---- the floating toolbar: the approved one, in the brand yellow (shared by Home, Profile and every tab) */
+.video-only #tabs { background: var(--aero-brand); border-color: var(--aero-ink); box-shadow: 4px 4px 0 #000; }
+.video-only #tabs button { color: var(--aero-ink); }
+.video-only #tabs button.on { background: var(--aero-ink); color: var(--aero-brand); }
+.video-only #tabs [data-tab="vyou"] svg { background: var(--aero-ink); color: var(--aero-brand); }
+.video-only #tabs [data-tab="vyou"].on svg { background: var(--aero-brand); color: var(--aero-ink); }
+
+/* ---- Playback: the status area gets the aerospace field (aero.js, the 360 x 44 playback geometry) and border E sits
+   directly above the video (the bar's last 2 pt, so the player keeps its exact size and place); nothing below it */
+.video-only .wtopbar.aero-play { position: fixed; background: var(--aero-header); overflow: hidden; }
+.video-only .watch-screen .body, .video-only .watch { background: var(--aero-feed); }
+.video-only .wtitle { color: var(--aero-text); }
+.video-only .wmeta { color: var(--aero-meta); }
+.video-only .wmeta b { color: var(--aero-brand); }
+.video-only .wicons button { color: var(--aero-brand); }
+.video-only .wicons svg { stroke-width: 2.3; }
+.video-only .wchannel-main b { color: var(--aero-text); }
+.video-only .wchannel-main small { color: var(--aero-meta); }
+.video-only :is(.wsub, .wsub.on, .ch-sub, .ch-sub.on) { background: var(--aero-brand); color: var(--aero-ink); border: 2.5px solid var(--aero-ink); box-shadow: 4px 4px 0 #000; }
+.video-only :is(.wcomments, .signal-comments-card) { background: var(--aero-brand); color: #101010; border: 0; border-radius: 14px; box-shadow: none; }
+.video-only .wcomments :is(b, span, small) { color: #101010; }
+.video-only .wcomments .wcomment-field > span:last-child { background: var(--aero-header); color: var(--aero-text); }
+.video-only .wcomments .wcomment-field > span.vav { background: none; color: #101010; }
+.video-only .watch .wcomments { margin-bottom: 9px; }   /* 9 pt to the first suggested video */
+.video-only .watch .wnext { padding-top: 0; }
+
+/* ---- Profile: the header extends from the screen top through the account buttons, then border E, then History */
+.video-only .aero-ext { padding-bottom: 2px; }
+.video-only .aero-ext .vhead { position: relative; top: auto; transform: none; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+.video-only .aero-ext .signal-you-top > button { background: var(--aero-brand); color: #101010; clip-path: none; border-radius: 999px; padding: 9px 15px; font: 750 15px var(--sys); }
+.video-only .aero-ext .signal-you-top > button svg { color: #101010; stroke-width: 2.6; }
+.video-only .aero-ext .head-btns button { color: var(--aero-brand); background: none; }
+.video-only .aero-ext .head-btns button svg { stroke-width: 2.3; }
+.video-only .aero-ext .signal-you-profile .vav { box-shadow: 0 0 0 3px var(--aero-header), 0 0 0 4.8px var(--aero-brand); }
+.video-only .aero-ext .signal-you-profile h1 { color: var(--aero-text); font-weight: 800; }
+.video-only .aero-ext .signal-you-profile small { color: var(--aero-meta); }
+.video-only .aero-ext .signal-you-links { padding-bottom: 14px; }
+.video-only .aero-ext .signal-you-links .btn { background: var(--aero-header); color: var(--aero-brand); box-shadow: inset 0 0 0 1.5px var(--aero-brand); border: 0; border-radius: 999px; clip-path: none; justify-content: center; text-align: center; font: 750 15px var(--sys); }
+.video-only .signal-you-history { padding-top: 14px; }
+.video-only .signal-section-title button, .video-only .signal-section-title button svg { color: var(--aero-brand); }
+.video-only .signal-you-history .vsmall .ct { color: var(--aero-text); }
+.video-only .signal-you-history .vsmall .cs { color: var(--aero-meta); }
+.video-only .signal-you-library h2 { color: var(--aero-brand); }
+.video-only .signal-you-library .vlink { background: var(--aero-brand); color: #101010; box-shadow: none; border: 0; border-radius: 14px; clip-path: none; font-weight: 700; }
+.video-only .signal-you-library .vlink > svg:first-child, .video-only .signal-you-library .vlink small.vcount { color: #101010; stroke-width: 2.1; }
+
+/* ---- every other screen: the same tokens on its existing layout (pushed pages' bars, search, settings, sheets) */
+.video-only :is(.topbar, .screen.scrolled .topbar, .vsp-top, .vsr-bar) { background: var(--aero-header); color: var(--aero-text); }
+.video-only :is(.topbar, .vsp-top, .vsr-bar) :is(button, svg) { color: var(--aero-brand); }
+.video-only :is(.topbar, .vsp-top, .vsr-bar) :is(b, h1, .topbar-title) { color: var(--aero-text); }
+.video-only :is(.vsp-top input, .vsr-field) { background: var(--panel-2); color: var(--aero-text); }
+.video-only .vsr-bar .vsr-field, .video-only .vsr-bar .vsr-field :is(span, svg) { color: var(--aero-text); }
+.video-only .vsp-top input:focus { box-shadow: inset 0 0 0 1.5px var(--aero-brand); }
+.video-only .vsr-chips { background: var(--aero-header); gap: 6px; padding: 6px 12px 8px; }
+.video-only .vsr-chips button { padding: 7px 12px 8px; border-radius: 999px; color: var(--aero-brand); }
+.video-only .vsr-chips button.on { background: var(--aero-brand); color: var(--aero-ink); }
+.video-only .vsr-chips button.on::after { display: none; }
+.video-only :is(.signal-settings, .signal-settings-page) .vlink > svg:first-child { color: var(--aero-brand); }
+.video-only :is(#vpanel, .sheet-card, .dialog) { background: var(--aero-header); color: var(--aero-text); }
+.video-only #toast { background: var(--aero-header); color: var(--aero-text); box-shadow: inset 0 0 0 1px var(--line); }
+.video-only #toast .toast-act { color: var(--aero-brand); }
+.video-only #vmini-slot { background: var(--aero-feed); }
