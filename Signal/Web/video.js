@@ -1591,17 +1591,17 @@ function VSettingsScreen(body, setTitle) {
     const [S, sponsors] = await Promise.all([call('vSettings').catch(() => ({})), call('vSponsorsOn').catch(() => true)]);
     const sw = (key, on, ic, label, sub = '') => `<button class="vlink vswitch ${on ? 'on' : ''}" ${key} role="switch" aria-checked="${!!on}">${icon(ic)}<span>${label}${sub ? `<small>${sub}</small>` : ''}</span><i class="vtoggle"></i></button>`;
     body.innerHTML = `<h1 class="big">Settings</h1>
-      <section class="signal-settings-page"><h2>Playback</h2>
+      <section class="signal-settings-page vset-group"><h2>Playback</h2>
         <button class="vlink" data-vplayer>${icon('video')}<span>Player</span><small class="vcount">${esc(PLAYER_NAMES[S.player] || 'Signal')}</small>${icon('back')}</button>
         ${sw('data-vsetauto', S.autoplay !== false, 'next', 'Autoplay')}
         ${sw('data-vsponsors', sponsors, 'shuffle', 'Skip sponsors', 'SponsorBlock')}
         <button class="vlink" data-go="vdiag">${icon('info')}<span>Diagnostics</span>${icon('back')}</button></section>
-      <section class="signal-settings-page"><h2>Home</h2>
+      <section class="signal-settings-page vset-group"><h2>Home</h2>
         ${sw('data-vhideshorts', S.hideShorts, 'shorts', 'Hide Shorts')}
         ${sw('data-vsetlearn', S.learn !== false, 'bulb', 'Learn from what I watch')}</section>
-      ${NATIVE || PREVIEW ? `<section class="signal-settings-page"><h2>Look</h2>
+      ${NATIVE || PREVIEW ? `<section class="signal-settings-page vset-group"><h2>Look</h2>
         <button class="vlink" data-vicons>${icon('grid')}<span>App icon</span><img class="vicon-now" src="icon-${esc(S.icon || 'AppIcon')}.png" alt="">${icon('back')}</button></section>` : ''}
-      <section class="signal-settings-page"><h2>About</h2>
+      <section class="signal-settings-page vset-group"><h2>About</h2>
         <p class="hint vversion">${esc(installedVersion())}</p>
         <p class="hint vattr">Videos and their data come from YouTube. Signal isn't made by or connected to YouTube or Google. <button data-ext="https://www.youtube.com/t/terms">YouTube Terms</button> · <button data-ext="https://policies.google.com/privacy">Google Privacy</button></p></section>`;
     body.querySelectorAll('[data-ext]').forEach(b => { b.onclick = () => send('open', { url: b.dataset.ext }); });

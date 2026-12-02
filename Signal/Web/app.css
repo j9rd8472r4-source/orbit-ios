@@ -1819,3 +1819,19 @@ html.video-only body::after { display: none; }
 .video-only :is(.vhead, .topbar) { transition: transform .2s cubic-bezier(.2, .8, .2, 1), background .2s; }
 /* 2.37 fix: Home's header stays pinned (sticky) as in 2.33; 2.34's shared aerospace rule had made it scroll away */
 .video-only .vhead.aero-head { position: sticky; top: 0; }
+
+/* ---- 2.37 Settings, "C: grouped two-tone panels" (Nozza's patch): each section (Playback, Home, Look, About) is one
+   #13101E panel on the #080808 page, its rows split by thin #35303F lines; white text, #B8B8B8 secondary, yellow icons
+   and switches. Same rows, order, switches and behaviour; header and toolbar untouched. */
+.video-only .signal-settings-page.vset-group { gap: 0; }
+.video-only .signal-settings-page.vset-group > h2 { margin: 16px 0 8px; }
+.video-only .signal-settings-page.vset-group > :not(h2) { margin: 0; border-radius: 0; background: #13101E; box-shadow: none; clip-path: none; }
+.video-only .signal-settings-page.vset-group > :not(h2) + :not(h2) { border-top: 1px solid #35303F; }
+.video-only .signal-settings-page.vset-group > h2 + * { border-top-left-radius: 14px; border-top-right-radius: 14px; }
+.video-only .signal-settings-page.vset-group > :last-child { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
+.video-only .signal-settings-page.vset-group > p.hint { padding: 12px 14px; color: #B8B8B8; }
+.video-only .signal-settings-page.vset-group .vlink { color: #FFFFFF; }
+.video-only .signal-settings-page.vset-group .vlink small, .video-only .signal-settings-page.vset-group .vlink small.vcount { color: #B8B8B8; }
+.video-only .signal-settings-page.vset-group .vlink > svg:first-child { color: #FFFF00; }
+.video-only .signal-settings-page.vset-group .vlink > svg:last-child { color: #B8B8B8; }
+.video-only .signal-settings-page.vset-group .vswitch.on .vtoggle { background: #FFFF00; }
