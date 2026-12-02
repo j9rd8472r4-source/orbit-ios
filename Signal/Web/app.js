@@ -30,6 +30,7 @@ const duration = ms => { const m = Math.round(ms / 60000); return m < 60 ? `${m}
 const I = {
   home: '<path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',   // 2.31: the search results' ✕
   library: '<path d="M5 4v16M10 4v16M15 4.5l4.5 15"/>',
   back: '<path d="M15 5 8 12l7 7"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
@@ -67,6 +68,8 @@ const I = {
   wave: '<path d="M2 12h3l2-7 3 14 3-11 2 8 2-4h5"/>',
   video: '<rect x="3" y="5.5" width="18" height="13" rx="1"/><path d="M10 9.5v5l4.5-2.5z" fill="currentColor"/>',
   shorts: '<path d="M10 3.5 5 7.5l3 2-2 3L3 14.5l5 2L6 20l8-3.5 5-4-3-2 2-3 3-2-5-2-3 2z"/><path d="m10 9 5 3-5 3z" fill="currentColor" stroke="none"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
+  cog: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',   // 2.24: Settings (You tab)
   bell: '<path d="M6 9a6 6 0 0 1 12 0v4l2 3H4l2-3zM10 19a2 2 0 0 0 4 0"/>',
   person: '<circle cx="12" cy="8" r="3.5"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>',
   comment: '<path d="M4 5h16v12H9l-5 3z"/><path d="M7 9h10M7 13h7"/>',
@@ -75,6 +78,12 @@ const I = {
   share: '<path d="M14 4l6 5-6 5V10C8 10 5 13 4 19c0-9 4-13 10-13z"/>',
   thumbup: '<path d="M7 10v11H3V10h4zm1 11h9a2 2 0 0 0 2-1.7l1.2-8A2 2 0 0 0 18.2 9H14l1-5a2 2 0 0 0-2-2L8 10z"/>',
   thumbdown: '<path d="M7 14V3H3v11h4zm1-11h9a2 2 0 0 1 2 1.7l1.2 8a2 2 0 0 1-2 2.3H14l1 5a2 2 0 0 1-2 2L8 14z"/>',
+  // Signal 2.21: the watch page's outline icons (like, dislike, share), drawn for the icon row
+  likeO: '<path d="M7.5 10.5V20H4.8A1.8 1.8 0 0 1 3 18.2v-5.9a1.8 1.8 0 0 1 1.8-1.8zm0 0 3.9-7.2a2.3 2.3 0 0 1 2.9 2.6l-.6 3.6h5a2 2 0 0 1 2 2.3l-1.1 6.4A2.8 2.8 0 0 1 16.8 20H7.5"/>',
+  dislikeO: '<g transform="matrix(1 0 0 -1 0 24)"><path d="M7.5 10.5V20H4.8A1.8 1.8 0 0 1 3 18.2v-5.9a1.8 1.8 0 0 1 1.8-1.8zm0 0 3.9-7.2a2.3 2.3 0 0 1 2.9 2.6l-.6 3.6h5a2 2 0 0 1 2 2.3l-1.1 6.4A2.8 2.8 0 0 1 16.8 20H7.5"/></g>',
+  shareO: '<path d="M13.5 4.5 21 11.6l-7.5 7.1v-4c-5 0-8.2 1.4-10.5 5 .7-5.6 3.6-10.3 10.5-11.2z"/>',
+  bookmarkO: '<path d="M6.5 3.5h11v17L12 16.6l-5.5 3.9z"/>',
+  star: '<path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" fill="currentColor" stroke="none"/>',
   wifi: '<path d="M3 9a13 13 0 0 1 18 0M6 12.5a8.5 8.5 0 0 1 12 0M9 16a4 4 0 0 1 6 0"/><circle cx="12" cy="19" r="1" fill="currentColor"/>',
 };
 const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
@@ -258,7 +267,18 @@ document.addEventListener('error', e => {
 }, true);
 const errBox = msg => `<div class="err">${icon('wifi')}<p>${esc(msg)}</p><button class="btn" data-retry>Try again</button></div>`;
 // Loading placeholders: shimmering shapes in the layout's own proportions (instead of a spinner).
-const skeleton = (kind = 'rows') => kind === 'hero'
+// Signal 2.21: placeholders shaped like what they stand in for. Video screens get video cards (a 16:9 picture, the
+// channel's picture and two lines), channel lists get video rows, the watch page its channel row, actions and comments
+// card first; the square shelf and list rows were music's (Orbit) and stood in for videos wrongly.
+const SK_VCARD = '<div class="sk-vcard"><i class="sk"></i><div><span class="sk av"></span><div><b class="sk"></b><b class="sk short"></b></div></div></div>';
+const SK_VROW = '<div class="sk-vrow"><i class="sk"></i><div><b class="sk"></b><b class="sk mid"></b><b class="sk short"></b></div></div>';
+const skeleton = (kind = window.VIDEO_ONLY ? 'vcards' : 'rows') => kind === 'vcards' ? `<div class="sk-video">${SK_VCARD.repeat(3)}</div>`
+  : kind === 'vrows' ? `<div class="sk-video">${SK_VROW.repeat(7)}</div>`
+  : kind === 'watch' ? `<div class="sk-video sk-watch"><div class="sk-wrow"><span class="sk av"></span><b class="sk pill"></b><span class="sk-wicons">${'<span class="sk dot"></span>'.repeat(5)}</span></div><div class="sk sk-wcomments"></div>${SK_VCARD.repeat(2)}</div>`
+  : kind === 'comments'
+  // a comment section loading (Signal 2.20): an avatar, a name and two lines of text per comment, never wider than the panel
+  ? '<div class="sk-comment"><i class="sk"></i><div><b class="sk name"></b><b class="sk"></b><b class="sk short"></b></div></div>'.repeat(7)
+  : kind === 'hero'
   ? '<div class="sk-hero"><i class="sk"></i><b class="sk"></b><b class="sk short"></b></div>' + '<div class="sk-row"><i class="sk"></i><b class="sk"></b></div>'.repeat(5)
   : '<div class="sk-shelf">' + '<i class="sk"></i>'.repeat(3) + '</div>' + '<div class="sk-row"><i class="sk"></i><b class="sk"></b></div>'.repeat(6);
 const spinner = skeleton();
@@ -319,6 +339,37 @@ function show() {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
 }
 function hideHeaderOnScroll(screen, header) {
+  // Signal 2.37: like YouTube's, the header follows your finger: it slides up by exactly as much as you scroll down and
+  // back by as much as you scroll up (however hard or slowly), never further than its own height, and at the top of the
+  // page it simply scrolls with the page. When the scrolling stops halfway, it settles to fully shown or fully hidden.
+  // (Before: a hard switch, hidden the moment you moved down and shown the moment you moved up, so it jumped.)
+  if (window.VIDEO_ONLY) {
+    let lastY = 0, offset = 0, settle = 0;
+    const el = () => (typeof header === 'string' ? $(header, screen) : header);
+    const heightOf = h => (h === screen ? ($('.vhead', screen)?.offsetHeight || 0) : h.offsetHeight);
+    const put = (h, value, live) => {
+      offset = value;
+      h.classList.toggle('hdr-live', live);
+      if (value < 0) h.style.setProperty('--header-shift', `${value}px`); else h.style.removeProperty('--header-shift');
+      screen.classList.toggle('hdr-away', value < 0);
+    };
+    screen.addEventListener('scroll', () => {
+      const h = el();
+      if (!h) return;
+      const bottom = Math.max(0, screen.scrollHeight - screen.clientHeight);
+      const y = Math.max(0, Math.min(screen.scrollTop, bottom)), H = heightOf(h);
+      const dy = y - lastY;
+      lastY = y;
+      if (!H) return;
+      put(h, Math.max(-H, -y, Math.min(0, offset - dy)), true);
+      clearTimeout(settle);
+      settle = setTimeout(() => {
+        const to = offset > -H / 2 ? 0 : -H;   // the nearer end: shown (0) or hidden (-H)
+        put(h, Math.max(to, -lastY, -H), false);
+      }, 140);
+    }, { passive: true });
+    return;
+  }
   let lastY = 0;
   screen.addEventListener('scroll', () => {
     const h = typeof header === 'string' ? $(header, screen) : header;
@@ -362,7 +413,7 @@ function go(kind, arg, title) {
     liked: () => ListScreen('Liked songs', () => call('likes')), recent: () => ListScreen('Recently played', () => call('recent', 60)), stats: () => StatsScreen,
     // the Video tab (video.js)
     watch: v => WatchScreen(v), vchannel: id => VChannelScreen(id), vresults: q => VResultsScreen(q), vhistory: () => VHistoryScreen,
-    vplaylist: id => VSignedListScreen(id), vplist: id => VPlaylistScreen(id), vsaved: () => VSavedScreen, vnotifications: () => VSignedListScreen('FEnotifications'), vsuball: () => VSubAllScreen, vtopic: name => VTopicScreen(name) }[kind];
+    vplaylist: id => VSignedListScreen(id), vplist: id => VPlaylistScreen(id), vsaved: () => VSavedScreen, vsettings: () => VSettingsScreen, vdiag: () => VDiagScreen, vstats: () => VStatsScreen, vcustom: () => window.VCustomScreen, vcpick: k => window.VCustomPickScreen(k), vnotifications: () => VSignedListScreen('FEnotifications'), vsuball: () => VSubAllScreen, vtopic: name => VTopicScreen(name) }[kind];
   if (screen) push(screen(arg));
 }
 

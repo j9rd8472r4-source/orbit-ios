@@ -4,7 +4,7 @@ name: Build apps (Orbit, Videos, Signal)
 on:
   workflow_dispatch:      # the "Run workflow" button on the Actions tab
   push:
-    branches: [main]
+    branches: [main, release/signal-3.3]
 
 jobs:
   build:
@@ -17,49 +17,6 @@ jobs:
 
       - name: Generate the Xcode project
         run: xcodegen generate
-
-      - name: Build for iPhone (unsigned)
-        run: >
-          xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Release
-          -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build
-          CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
-
-      # Unsigned builds carry no entitlements; an ad-hoc signature stamps the app group into the app and the widget so the
-      # installer (Sideloadly) sets it up when it signs them with your Apple ID.
-      - name: Stamp entitlements
-        run: |
-          APP=build/Build/Products/Release-iphoneos/Orbit.app
-          codesign -f -s - --entitlements Entitlements/OrbitWidget.entitlements "$APP/PlugIns/OrbitWidget.appex"
-          codesign -f -s - --entitlements Entitlements/Orbit.entitlements "$APP"
-
-      - name: Package Orbit.ipa
-        run: |
-          mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/Orbit.app Payload/
-          zip -qry Orbit.ipa Payload
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Orbit-ipa
-          path: Orbit.ipa
-
-      # The simple "Videos" app (iPhone and iPad): same code, its own screens; no widget or app group.
-      - name: Build Videos (unsigned)
-        run: >
-          xcodebuild -project Orbit.xcodeproj -scheme Videos -configuration Release
-          -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build
-          CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
-
-      - name: Package Videos.ipa
-        run: |
-          rm -rf Payload && mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/Videos.app Payload/
-          zip -qry Videos.ipa Payload
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Videos-ipa
-          path: Videos.ipa
 
       # "Signal": your standalone video app (styled), its own bundle id.
       - name: Build Signal (unsigned)
