@@ -476,15 +476,31 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         guard let fc = fullController else { return }
         fullController = nil
         phoneFull = false
+        // 2.40 (Nozza, like YouTube's): where the video is on the glass right now (pulled down and shrunk, sideways), so it
+        // can turn and shrink into its box on the watch page from exactly there, in one movement. Before, it jumped to the
+        // whole upright screen first and only then sprang into place.
+        let space = view.window?.screen.fixedCoordinateSpace
+        let vb = view.bounds
+        let onGlass: (center: CGPoint, angle: CGFloat, scale: CGFloat)? = space.map { space in
+            let c = view.convert(CGPoint(x: vb.midX, y: vb.midY), to: space)
+            let a = view.convert(CGPoint(x: vb.minX, y: vb.minY), to: space), b = view.convert(CGPoint(x: vb.maxX, y: vb.minY), to: space)
+            return (c, atan2(b.y - a.y, b.x - a.x), hypot(b.x - a.x, b.y - a.y) / max(1, vb.width))
+        }
         OrbitAppDelegate.allowLandscape(false)
         fc.dismiss(animated: false) { [weak self] in
             guard let self, let web = self.web else { return }
-            // from the whole (upright) screen into its place: the same spring as every other move of the video
             self.placeBehind(web, false)
             web.bringSubviewToFront(self.view)
             UIView.performWithoutAnimation {
                 self.view.transform = .identity
-                self.view.frame = web.bounds
+                if let g = onGlass, let space, web.window != nil, web.bounds.width < web.bounds.height {
+                    // upright page: the video as it was on the glass (its size, turn and spot), then the usual spring
+                    self.view.bounds = CGRect(origin: .zero, size: vb.size)
+                    self.view.center = web.convert(g.center, from: space)
+                    self.view.transform = CGAffineTransform(rotationAngle: g.angle).scaledBy(x: g.scale, y: g.scale)
+                } else {
+                    self.view.frame = web.bounds   // (the page is still turning: from the whole screen, as before)
+                }
                 self.view.layoutIfNeeded()
             }
             self.layout(animated: true)
@@ -2096,7 +2112,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
                 if t.y >= 0 || !morePulling && t.y > -8 {
                     // 2.38, like YouTube's: the whole video comes down with your finger, one for one, shrinking as it goes,
                     // before it leaves full screen (2.22 moved it 0.6× and barely shrank it)
-                    let d = max(0, t.y), sc = 1 - min(0.3, d / 900)
+                    let d = max(0, t.y), sc = 1 - min(0.16, d / 1500)   // 2.40: YouTube's shrinks only a little
                     transform = CGAffineTransform(rotationAngle: baseRotation).translatedBy(x: 0, y: d).scaledBy(x: sc, y: sc)
                     if morePulling { pullMore(0) }
                 } else {
