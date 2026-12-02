@@ -1653,29 +1653,62 @@ const watchTime = sec => { sec = Math.round(+sec || 0); if (sec < 60) return `${
 const hourName = h => `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'}`;
 // 3.1: a day on the phone's own calendar, n days ago (matches local.js dayKey; was UTC)
 const vDayKey = (n = 0) => { const d = new Date(); d.setDate(d.getDate() - n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-function requestRate(days) {
-  const today = vDayKey(), since = vDayKey(6);
-  const week = (days || []).filter(x => x.day >= since);
-  const req = x => YT_REQ.reduce((n, k) => n + (+x[k] || 0), 0);
-  const total = week.reduce((n, x) => n + req(x), 0), opens = week.reduce((n, x) => n + (+x.videoOpens || 0), 0);
-  const active = week.filter(x => req(x) > 0).length, now = week.find(x => x.day === today);
-  const fmt = n => (n >= 10 || Number.isInteger(n) ? String(Math.round(n)) : n.toFixed(1));
-  const perVideo = opens ? fmt(total / opens) : '–', perDay = active ? fmt(total / active) : '–';
-  // 2.44 (Nozza): per hour of watching too (time actually watched, last 7 days; the target is about 50)
-  const watchedH = week.reduce((n, x) => n + (+x.watchSec || 0), 0) / 3600, perHour = watchedH >= 0.05 ? fmt(total / watchedH) : '–';
-  const by = k => week.reduce((n, x) => n + (+x[k] || 0), 0);
-  const bars = [];
-  for (let i = 6; i >= 0; i--) {
-    const day = vDayKey(i), x = week.find(y => y.day === day);
-    bars.push({ day, n: x ? req(x) : 0 });
-  }
-  const max = Math.max(1, ...bars.map(b => b.n));
-  return `<section class="vrate" aria-label="Requests to YouTube">
-    <div class="vrate-main"><b>${perVideo}</b><span>YouTube requests per video you open<small>last 7 days · ${total} requests, ${opens} videos</small></span></div>
-    <div class="vrate-main vrate-hour"><b>${perHour}</b><span>requests per hour of watching<small>${watchedH >= 0.05 ? `${watchTime(watchedH * 3600)} watched in 7 days · aim for about 50` : 'shows once you’ve watched a little'}</small></span></div>
-    <div class="vrate-tiles"><div><b>${perDay}</b><span>a day on average</span></div><div><b>${now ? req(now) : 0}</b><span>today</span></div><div><b>${now ? +now.videoOpens || 0 : 0}</b><span>videos today</span></div></div>
-    <div class="vrate-bars">${bars.map(b => `<i style="--h:${(b.n / max).toFixed(3)}" title="${b.day}: ${b.n}"><em>${b.n || ''}</em><u>${'SMTWTFS'[new Date(`${b.day}T12:00:00`).getDay()]}</u></i>`).join('')}</div>
-    <p>Streams ${by('reqStreams')} · Pages ${by('reqPages')} · Titles ${by('reqTitles')} · Feeds ${by('reqFeeds')}${by('reqChat') ? ` · Live chat ${by('reqChat')}` : ''}</p>
+// 3.2 (Nozza): Diagnostics by build, not by day (several builds ship a day). Everything here was counted on this phone,
+// per build: YouTube requests (playback = stream lookups; the rest = pages, titles, feeds, live chat), videos opened, watch
+// time, answers reused (cache), failed requests, duplicates and retries. Builds from before 3.2 have no numbers.
+const BUILD_CATS = [['reqStreams', 'Stream lookups', 'playback'], ['reqPages', 'Pages'], ['reqTitles', 'Titles'], ['reqFeeds', 'Feeds'], ['reqChat', 'Live chat']];
+function buildFigures(c) {
+  c = c || {};
+  const total = YT_REQ.reduce((n, k) => n + (+c[k] || 0), 0), playback = +c.reqStreams || 0, opens = +c.videoOpens || 0, hours = (+c.watchSec || 0) / 3600;
+  const hits = +c.cacheHit || 0, misses = +c.cacheMiss || 0;
+  return { total, playback, other: total - playback, opens, hours, perVideo: opens ? total / opens : null, perHour: hours >= 0.05 ? total / hours : null,
+    playPerHour: hours >= 0.05 ? playback / hours : null, hitRate: hits + misses ? hits / (hits + misses) : null, hits, misses,
+    failed: +c.reqFailed || 0, dup: +c.reqDup || 0, retry: +c.reqRetry || 0, previews: +c.reqPreviews || 0, segments: +c.reqSegments || 0, refused: +c.refused || 0 };
+}
+const fig = n => (n == null ? '–' : n >= 10 || Number.isInteger(n) ? String(Math.round(n)) : n.toFixed(1));
+const buildName = x => (x.key === 'preview' ? 'Preview' : `${x.v}${x.b ? ` (${x.b})` : ''}`);
+// the change from the build before, as a percentage; fewer requests is better (green), more is worse (red)
+function vsPrev(cur, prev, lowerBetter = true) {
+  if (cur == null || prev == null || !prev) return '<small class="vb-vs">no earlier build to compare</small>';
+  const pct = (cur - prev) / prev * 100, good = lowerBetter ? pct <= 0 : pct >= 0;
+  return `<small class="vb-vs ${Math.abs(pct) < 0.5 ? '' : good ? 'good' : 'bad'}">${pct > 0 ? '+' : pct < 0 ? '−' : '±'}${Math.abs(pct).toFixed(Math.abs(pct) < 10 ? 1 : 0)}% vs ${esc(fig(prev))}</small>`;
+}
+const sampleText = f => `${f.opens} video${f.opens === 1 ? '' : 's'} · ${watchTime(f.hours * 3600)} watched · ${f.total} requests${f.opens < 5 || f.hours < 0.25 ? ' · <b class="vb-small">small sample</b>' : ''}`;
+function buildRate(d, selKey) {
+  const builds = (d.builds || []).filter(x => Object.keys(x.c || {}).length);
+  if (!builds.length) return `<section class="vrate vbuild"><h2 class="vstats-title">By build</h2><p>Nothing counted yet for this build (${esc(String(d.build || 'preview').replace(/\+(.*)$/, ' ($1)'))}). Numbers appear as you use Signal; builds before 3.2 weren’t counted per build.</p></section>`;
+  const i = Math.max(0, builds.findIndex(x => x.key === selKey) >= 0 ? builds.findIndex(x => x.key === selKey) : builds.length - 1);
+  const cur = builds[i], prev = builds[i - 1], f = buildFigures(cur.c), p = prev ? buildFigures(prev.c) : null;
+  const chips = builds.slice().reverse().map(x => `<button class="${x.key === cur.key ? 'on' : ''}" data-vbuild="${esc(x.key)}">${esc(buildName(x))}${x.key === d.build ? ' · this' : ''}</button>`).join('');
+  const recent = builds.slice(Math.max(0, i - 7), i + 1).map(x => ({ x, f: buildFigures(x.c) }));
+  const graph = (title, val, target) => {
+    const vals = recent.map(r => val(r.f)), max = Math.max(1, target || 0, ...vals.filter(v => v != null));
+    return `<div class="vb-graph"><h3>${title}</h3><div class="vb-bars">${target ? `<hr style="--h:${(target / max).toFixed(3)}" title="aim ${target}">` : ''}${recent.map((r, k) => `<i class="${r.x.key === cur.key ? 'on' : ''}" style="--h:${((vals[k] || 0) / max).toFixed(3)}"><em>${vals[k] == null ? '–' : esc(fig(vals[k]))}</em><u>${esc(r.x.b || r.x.v)}</u></i>`).join('')}</div></div>`;
+  };
+  const cats = BUILD_CATS.map(([k, n]) => [n, +cur.c[k] || 0]), maxCat = Math.max(1, ...cats.map(c => c[1]));
+  const s = d.session, sf = s ? buildFigures(s.c) : null;
+  return `<section class="vrate vbuild" aria-label="Requests by build">
+    <h2 class="vstats-title">By build</h2>
+    <div class="vb-chips" role="tablist">${chips}</div>
+    <p class="vb-when">${esc(buildName(cur))}: first used ${esc(whenText(cur.first))}, last ${esc(whenText(cur.last))}</p>
+    <div class="vrate-main"><b>${fig(f.perVideo)}</b><span>YouTube requests per video you open${vsPrev(f.perVideo, p && p.perVideo)}</span></div>
+    <div class="vrate-main vrate-hour"><b class="${f.perHour != null && f.perHour <= 50 ? '' : 'over'}">${fig(f.perHour)}</b><span>requests per hour of watching<small>aim for about 50 · playback alone ${fig(f.playPerHour)}/hour</small>${vsPrev(f.perHour, p && p.perHour)}</span></div>
+    <p class="vb-sample">Sample: ${sampleText(f)}</p>
+    <div class="vrate-tiles"><div><b>${f.total}</b><span>YouTube requests${vsPrev(f.total, p && p.total)}</span></div><div><b>${f.opens}</b><span>videos opened</span></div><div><b>${watchTime(f.hours * 3600)}</b><span>watched</span></div></div>
+    <div class="vrate-tiles"><div><b>${f.playback}</b><span>playback (stream lookups${f.previews ? `, ${f.previews} previews` : ''})</span></div><div><b>${f.other}</b><span>everything else</span></div><div><b>${f.hitRate == null ? '–' : `${Math.round(f.hitRate * 100)}%`}</b><span>cache hits (${f.hits} of ${f.hits + f.misses})</span></div></div>
+    <div class="vrate-tiles"><div><b>${f.failed}</b><span>failed${f.total ? ` (${Math.round(f.failed / f.total * 100)}%)` : ''}</span></div><div><b>${f.dup}</b><span>duplicates (same request within 2 min)</span></div><div><b>${f.retry}</b><span>retries after a failure</span></div></div>
+    <div class="vb-cats">${cats.map(([n, v]) => `<div><span>${esc(n)}</span><i style="--w:${(v / maxCat).toFixed(3)}"></i><b>${v}</b></div>`).join('')}</div>
+    <p>Also: SponsorBlock ${f.segments} (not YouTube) · blocked by YouTube ${f.refused}</p>
+    ${graph('Requests per video, by build', r => r.perVideo)}
+    ${graph('Requests per watch hour, by build', r => r.perHour, 50)}
+  </section>
+  <section class="vrate vbuild vsession" aria-label="Measurement session">
+    <h2 class="vstats-title">This measurement</h2>
+    ${s ? `<p class="vb-when">Since ${esc(whenText(s.at))}${s.build ? ` (started on ${esc(s.build.replace('+', ' build '))})` : ''}</p>
+    <div class="vrate-tiles"><div><b>${fig(sf.perVideo)}</b><span>requests per video</span></div><div><b class="${sf.perHour != null && sf.perHour <= 50 ? '' : 'over'}">${fig(sf.perHour)}</b><span>per watch hour (aim 50)</span></div><div><b>${sf.total}</b><span>requests</span></div></div>
+    <p class="vb-sample">Sample: ${sampleText(sf)}</p>` : '<p>No measurement yet.</p>'}
+    <button class="vbtn ghost" data-vsess-reset>Start a new measurement</button>
+    <p>Starts counting again from now. Builds and earlier measurements stay (${(d.sessions || []).length} kept).</p>
   </section>`;
 }
 // 2.44 (Nozza: "cool for humans"): what you've watched in Signal, from this phone only (no requests)
@@ -1699,10 +1732,19 @@ function watchStats(d) {
     <p>${w.videos || 0} videos in your history${w.since ? ` · counting since ${esc(new Date(w.since).toLocaleDateString([], { day: 'numeric', month: 'short' }))}` : ''}</p>
   </section>`;
 }
+// 3.2 (Nozza): Statistics, from Profile: what you've watched (moved out of Diagnostics). Read from the phone, no requests.
+function VStatsScreen(body, setTitle) {
+  setTitle('Statistics');
+  aeroTitleBar(body);
+  return load(body, async () => {
+    const d = await call('vDiagnostics');
+    body.innerHTML = `<h1 class="big">Statistics</h1>${watchStats(d)}`;
+  });
+}
 function VDiagScreen(body, setTitle) {
   setTitle('Diagnostics');
   aeroTitleBar(body);   // 2.42 (Nozza): the title lives in a full aerospace banner, not under it
-  let pulled = false;
+  let pulled = false, selBuild = null;
   const draw = () => load(body, async () => {
     const d = await call('vDiagnostics');
     const row = (k, val) => `<div class="vdiag-row"><span>${esc(k)}</span><b>${esc(String(val))}</b></div>`;
@@ -1710,17 +1752,16 @@ function VDiagScreen(body, setTitle) {
     const hold = d.hold && d.hold.active ? `until ${whenText(d.hold.until)} on ${netName(d.hold.net)} (refusal ${d.hold.n || 1} in a row)` : 'not waiting';
     const a = d.app || {};
     const log = d.log.slice(0, 120).map(e => `<div class="vdiag-log"><time>${esc(new Date(e.t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }))}</time><span>${esc((LOG_TEXT[e.ev] || (() => e.ev))(e))}</span><small>${esc(netName(e.net))}${e.id ? ` · ${esc(e.id)}` : ''}</small></div>`).join('');
-    const days = d.days.map(x => `<tr><th>${esc(x.day.slice(5))}</th>${DAY_COLS.map(([k]) => `<td>${+x[k] || 0}</td>`).join('')}<td>${x.started ? (x.startMs / x.started / 1000).toFixed(1) : '–'}</td></tr>`).join('');
+    const days = (d.builds || []).slice().reverse().map(x => `<tr><th>${esc(x.b || x.v)}</th>${DAY_COLS.map(([k]) => `<td>${+x.c[k] || 0}</td>`).join('')}<td>${x.c.started ? (x.c.startMs / x.c.started / 1000).toFixed(1) : '–'}</td></tr>`).join('');
     body.innerHTML = `<h1 class="big">Diagnostics</h1>
-      ${requestRate(d.days)}
-      ${watchStats(d)}
+      <div data-vbuilds>${buildRate(d, selBuild)}</div>
       <div class="vdiag-top"><button class="vbtn" data-diag-all>Copy all</button><button class="vbtn ghost" data-diag-clear>Clear log</button></div>
       <section class="signal-settings-page"><h2>Right now</h2><div class="vdiag-rows">
         ${row('Connection', netName(d.net))}${row('Player setting', PLAYER_NAMES[d.mode] || d.mode)}${row('Waiting before asking YouTube', hold)}
         ${row('Wi-Fi', conn('wifi'))}${row('Mobile data', conn('cell'))}
         ${row('Wi-Fi check', d.wifiCheck ? `${d.wifiCheck.blocked ? 'Wi-Fi blocked, checking' : 'not needed'}${d.wifiCheck.at ? `, last ${whenText(d.wifiCheck.at)}` : ''}` : 'not needed')}
         ${row('Previews', `${d.quiet.used} of ${d.quiet.max} in the last 10 min${d.quiet.coldUntil > d.now ? ', none until you play something' : ''}`)}</div></section>
-      <section class="signal-settings-page"><h2>Per day</h2><div class="vdiag-table"><table><tr><th></th>${DAY_COLS.map(([, n]) => `<th>${esc(n)}</th>`).join('')}<th>Start s</th></tr>${days || '<tr><td>No days yet</td></tr>'}</table></div></section>
+      <section class="signal-settings-page"><h2>Per build</h2><div class="vdiag-table"><table><tr><th>Build</th>${DAY_COLS.map(([, n]) => `<th>${esc(n)}</th>`).join('')}<th>Start s</th></tr>${days || '<tr><td>No builds counted yet</td></tr>'}</table></div></section>
       <section class="signal-settings-page"><h2>What happened (newest first)</h2>${log || '<p class="hint">Nothing logged yet.</p>'}</section>
       <section class="signal-settings-page"><h2>App and phone</h2><div class="vdiag-rows">
         ${row('Signal', a.version ? `${a.version} (build ${a.build})` : 'preview')}${row('iOS', a.os || '?')}${row('Phone', a.device || '?')}${row('Time zone', d.tz || '?')}
@@ -1735,6 +1776,14 @@ function VDiagScreen(body, setTitle) {
       copyText(text);
     };
     $('[data-diag-clear]', body).onclick = async () => { await call('vClearLog').catch(() => {}); draw(); };
+    // 3.2: the version picker redraws the build card only (no reload), and a new measurement keeps everything else
+    const wire = () => {
+      const box = $('[data-vbuilds]', body); if (!box) return;
+      box.querySelectorAll('[data-vbuild]').forEach(b => { b.onclick = () => { selBuild = b.dataset.vbuild; box.innerHTML = buildRate(d, selBuild); wire(); }; });
+      const rs = $('[data-vsess-reset]', box);
+      if (rs) rs.onclick = async () => { rs.disabled = true; await call('vResetSession').catch(() => {}); draw(); };
+    };
+    wire();
   });
   draw();
   // 2.42: one of the pages that may be pulled down at the top: it reads the numbers again (nothing is asked of YouTube)
@@ -1819,6 +1868,7 @@ function VYouScreen(body) {
       <section class="signal-you-history"><div class="signal-section-title"><button data-go="vhistory">History ${icon('back')}</button></div><div data-profile-history>${historyContent(history)}</div></section>
       <section class="signal-you-library"><h2>Library</h2>
         <button class="vlink" data-go="vsaved">${icon('bookmark')}<span>Saved</span>${icon('back')}</button>
+        <button class="vlink" data-go="vstats">${icon('stats')}<span>Statistics</span>${icon('back')}</button>
         ${acct ? `<button class="vlink" data-go="vplaylist" data-arg="VLLL">${icon('heart')}<span>Liked videos</span>${icon('back')}</button>
           <button class="vlink" data-go="vplaylist" data-arg="VLWL">${icon('clock')}<span>Watch later</span>${icon('back')}</button>
           <button class="vlink" data-vplaylists>${icon('queue')}<span>Your playlists</span><small class="vcount"></small>${icon('back')}</button>` : '<p class="hint">Sign in for your YouTube playlists.</p>'}</section>

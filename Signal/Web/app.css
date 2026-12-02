@@ -2200,3 +2200,32 @@ html.video-only .vsignal-card.vsignal-card { border-bottom-left-radius: 10px; bo
 /* 3.0: Up next's More button (it no longer loads as you scroll) */
 .video-only .watch .wmore, .video-only .wmore { display: flex; justify-content: center; width: calc(100% - 32px); margin: 6px 16px 24px; padding: 13px; background: #FFFF00; color: #101010; font: 750 15px var(--sys); border-radius: 999px; }
 .video-only .wmore[disabled] { opacity: .6; }
+/* 3.2 (Nozza): Diagnostics by build. Same card, tiles and type as the rest of Dark Aerospace (.vrate). */
+.vbuild .vb-chips { display: flex; gap: 8px; overflow-x: auto; margin: 4px -16px 10px; padding: 0 16px; scrollbar-width: none; }
+.vbuild .vb-chips::-webkit-scrollbar { display: none; }
+.vbuild .vb-chips button { flex: none; padding: 8px 13px; border-radius: 999px; background: #080808; color: #fff; box-shadow: inset 0 0 0 1px #35303F; font: 700 13px var(--sys); white-space: nowrap; }
+.vbuild .vb-chips button.on { background: #FFFF00; color: #101010; box-shadow: none; }
+.vbuild .vb-when, .vbuild .vb-sample { margin: 0 0 12px; color: #B8B8B8; font: 500 12px/1.35 var(--sys); }
+.vbuild .vb-sample { margin: 10px 0 0; }
+.vbuild .vb-small { color: #FFD400; font-weight: 700; }
+.vbuild .vrate-main > b.over, .vbuild .vrate-tiles b.over { color: #FF5A4A; }
+.vb-vs { display: block; margin-top: 3px; font: 700 12px var(--sys); color: #B8B8B8; }
+.vb-vs.good { color: #00D975; }
+.vb-vs.bad { color: #FF5A4A; }
+.vrate-tiles .vb-vs { font-size: 11px; }
+.vbuild .vrate-tiles + .vrate-tiles { margin-top: 8px; }
+.vb-cats { margin-top: 14px; display: grid; gap: 7px; }
+.vb-cats > div { display: grid; grid-template-columns: 104px 1fr 44px; align-items: center; gap: 10px; font: 600 12.5px var(--sys); color: #fff; }
+.vb-cats i { height: 8px; border-radius: 4px; background: #080808; box-shadow: inset 0 0 0 1px #35303F; position: relative; overflow: hidden; }
+.vb-cats i::before { content: ''; position: absolute; inset: 0 auto 0 0; width: calc(100% * var(--w)); background: #FFFF00; border-radius: 4px; }
+.vb-cats b { text-align: right; color: #FFFF00; font-variant-numeric: tabular-nums; }
+.vb-graph { margin-top: 16px; }
+.vb-graph h3 { margin: 0 0 6px; font: 700 13px var(--sys); color: #fff; }
+.vb-bars { position: relative; display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; gap: 8px; height: 92px; align-items: end; }
+.vb-bars i { position: relative; display: block; height: 100%; }
+.vb-bars i::before { content: ''; position: absolute; left: 0; right: 0; bottom: 16px; height: max(2px, calc((100% - 34px) * var(--h))); border-radius: 4px 4px 2px 2px; background: #FFFF00; opacity: .55; }
+.vb-bars i.on::before { opacity: 1; background: #FFFFFF; }
+.vb-bars em { position: absolute; left: 0; right: 0; bottom: calc(18px + (100% - 34px) * var(--h)); text-align: center; font: 700 10px var(--sys); font-style: normal; color: #B8B8B8; }
+.vb-bars u { position: absolute; left: 0; right: 0; bottom: 0; text-align: center; text-decoration: none; font: 600 11px var(--sys); color: #7E7990; }
+.vb-bars hr { position: absolute; left: 0; right: 0; bottom: calc(16px + (100% - 34px) * var(--h)); margin: 0; border: 0; border-top: 1.5px dashed #00D975; z-index: 1; }
+.vsession .vbtn { margin-top: 12px; width: 100%; }

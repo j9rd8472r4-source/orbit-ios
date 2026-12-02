@@ -1942,7 +1942,11 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     }
 
     func update(position: Double, duration: Double, playing: Bool, buffering: Bool, behindLive: Double? = nil) {
+        let wasPlaying = self.playing
         self.playing = playing
+        // 3.2 (Nozza): controls shown while paused (or right as play is tapped, before playback reports in) had no hide
+        // timer, so they stayed up; once it plays they go after the usual wait
+        if playing, !wasPlaying || !(hideTimer?.isValid ?? false), shown, more.isHidden, style == .inline || style == .full, !scrubber.isDragging { showControls(true) }
         lastDuration = duration
         progress = duration > 0 ? min(1, position / duration) : 0
         // while scrubbing it shows the drag target. 2.31: "LIVE" only for a live stream (every video said LIVE while it
@@ -2195,7 +2199,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         if captionText != nil { UIView.animate(withDuration: 0.22, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { self.layoutCaption() } }
         scrubber.isUserInteractionEnabled = barVisible
         scrubber.showDot = shown
-        if shown, playing { hideTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in self?.showControls(false) } }
+        if shown, playing { hideTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in self?.showControls(false) } }   // 3.2: 2.5 s (was 3)
     }
     private func keepShowing() { if shown { showControls(true) } }
 
@@ -2792,6 +2796,7 @@ final class Scrubber: UIView {
     // after you let go, the dot stays where you put it until the player gets there (no flick back to the old spot)
     private var heldAt: Double = 0, heldUntil = Date.distantPast
     private func hold(at t: Double) { heldAt = t; heldUntil = Date().addingTimeInterval(1.5) }
+    var isDragging: Bool { dragging }
     var shownPosition: Double { position }   // where the dot is: your finger while dragging, held after letting go
     func set(position: Double, duration: Double) {
         self.duration = duration

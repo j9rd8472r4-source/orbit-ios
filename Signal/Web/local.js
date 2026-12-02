@@ -15,18 +15,42 @@
   const { parseFeed, matchArtists, newest, originalOf, pagePictures } = window.OrbitCore.news, { createLyrics } = window.OrbitCore.lyrics;
 
   // ---- HTTP (see the header). r: { url, method, headers, body, timeout }
+  // 3.2: the same request again within 2 minutes is a duplicate (the last one worked) or a retry (it failed); failures are
+  // counted too. Kept in memory only (keys are the request itself, never saved).
+  const recentReq = new Map();
+  function requestSeen(key, kind) {
+    if (!kind) return;
+    const prev = recentReq.get(key), now = Date.now();
+    if (prev && now - prev.at < 120e3) try { bump(prev.ok ? 'reqDup' : 'reqRetry'); } catch { /* best effort */ }
+    recentReq.delete(key); recentReq.set(key, { at: now, ok: true });
+    if (recentReq.size > 300) recentReq.delete(recentReq.keys().next().value);
+  }
+  function requestFailed(key, kind) {
+    if (!kind) return;
+    const e = recentReq.get(key); if (e) e.ok = false;
+    try { bump('reqFailed'); } catch { /* best effort */ }
+  }
   async function net(url, o = {}) {
-    countRequest(url);
-    const r = await fetch(`net?r=${encodeURIComponent(JSON.stringify({ url, method: o.method || 'GET', headers: o.headers || {}, body: o.body, timeout: o.timeout || 20 }))}`,
+    const kind = countRequest(url), key = `${url}|${o.body ? String(o.body).slice(0, 4000) : ''}`;
+    requestSeen(key, kind);
+    let r;
+    try {
+      r = await fetch(`net?r=${encodeURIComponent(JSON.stringify({ url, method: o.method || 'GET', headers: o.headers || {}, body: o.body, timeout: o.timeout || 20 }))}`,
       { headers: CODE ? { Authorization: `Bearer ${CODE}` } : {} });
-    if (r.status === 599) throw new Error((await r.text()) || 'No connection.');   // the request itself failed (offline, timeout)
+    } catch (e) { requestFailed(key, kind); throw e; }
+    if (r.status === 599) { requestFailed(key, kind); throw new Error((await r.text()) || 'No connection.'); }   // the request itself failed (offline, timeout)
+    if (!r.ok) requestFailed(key, kind);
     return { status: r.status, ok: r.ok, json: () => r.json(), text: () => r.text() };
   }
   const yt = window.OrbitYT.createYT({ net });
   // Signal only: native code reads WebKit's signed-in cookies. The page gets data, never cookies or auth headers.
   async function signed(kind, id = "", extra = null) {
-    if (kind !== 'status') countRequest('signed');
-    const r = await fetch(`orbit://app/signed?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}${extra ? `&data=${encodeURIComponent(JSON.stringify(extra))}` : ""}`);
+    const counted = kind !== 'status' ? countRequest('signed') : null, key = `signed|${kind}|${id}|${extra ? JSON.stringify(extra).slice(0, 4000) : ''}`;
+    requestSeen(key, counted);
+    let r;
+    try { r = await fetch(`orbit://app/signed?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}${extra ? `&data=${encodeURIComponent(JSON.stringify(extra))}` : ""}`); }
+    catch (e) { requestFailed(key, counted); throw e; }
+    if (!r.ok) requestFailed(key, counted);
     const data = await r.json().catch(() => ({}));
     if (!r.ok) {
       // (2.27) the account is kept for hours: a request that says you're no longer signed in makes the next one ask again
@@ -41,11 +65,12 @@
   // Home, channels, signed-in pages), original-title lookups and subscription feeds. Counts only: no ids, titles or URLs.
   // Shown in You › Player, so it's visible whether the request cuts really cut.
   function countRequest(url) {
-    if (!window.VIDEO_ONLY) return;
+    if (!window.VIDEO_ONLY) return null;
     const u = String(url);
     const kind = u === 'signed' ? 'reqPages' : /youtubei\/v1\/player/.test(u) ? 'reqStreams' : /youtube\.com\/oembed/.test(u) ? 'reqTitles'
       : /youtube\.com\/feeds\//.test(u) ? 'reqFeeds' : /youtube\.com\//.test(u) ? 'reqPages' : /^https:\/\/sponsor\.ajay\.app\//.test(u) ? 'reqSegments' : null;
     if (kind) try { bump(kind); } catch { /* counts are best effort (the library may not be loaded yet) */ }
+    return kind;
   }
   // Who's signed in: asked once and kept on the phone for 6 hours (2.27; was 5 minutes in memory, so every launch and
   // every 5 minutes cost a request); forgotten the moment you sign in or out (video.js signalAccountChanged) or a signed
@@ -98,9 +123,12 @@
   };
   // Answers from the catalogue are reused for a while in memory (going back to a screen is instant).
   const memo = new Map();
+  // 3.2: answers reused from memory or the phone (hit) vs asked for (miss), for Diagnostics' cache hit rate
+  const cacheCount = hit => { if (window.VIDEO_ONLY) try { bump(hit ? 'cacheHit' : 'cacheMiss'); } catch { /* best effort */ } };
   const remember = (key, ms, fn) => {
     const hit = memo.get(key);
-    if (hit && Date.now() - hit.at < ms) return hit.p;
+    if (hit && Date.now() - hit.at < ms) { cacheCount(true); return hit.p; }
+    cacheCount(false);
     const p = fn(); memo.set(key, { p, at: Date.now() }); p.catch(() => { if (memo.get(key)?.p === p) memo.delete(key); });
     if (memo.size > 400) memo.delete(memo.keys().next().value);   // going back to a screen reuses its answers
     return p;
@@ -109,7 +137,7 @@
   // 'signal:' keys, all dropped when the account changes (dropSigned).
   const kept = (key, ms, fn) => {
     const c = cacheGet(key), now = Date.now();
-    if (c && now >= c.at && now - c.at < ms) return Promise.resolve(c.data);
+    if (c && now >= c.at && now - c.at < ms) { cacheCount(true); return Promise.resolve(c.data); }
     return remember(key, ms, () => fn().then(d => { cacheSet(key, d); return d; }));
   };
   const forget = key => { memo.delete(key); if (D.cache[key]) { delete D.cache[key]; save(); } };
@@ -376,7 +404,8 @@
   // Playback counts, on this phone only (no titles or ids): what played where, and how often YouTube refused. You > Player.
   const COUNTS = ['signal', 'refused', 'refusedWifi', 'youtube', 'youtubeFailed', 'opened', 'started', 'startMs', 'signalFailed', 'slowStart', 'age', 'unavailable', 'network',
     'videoOpens', 'heldOpens', 'videoLookups', 'missingFormat', 'rateLimited', 'mediaForbidden', 'nativeStartFailed', 'nativeInterrupted',
-    'reqStreams', 'reqPreviews', 'reqPages', 'reqTitles', 'reqFeeds', 'reqSegments', 'reqChat', 'sponsorSkips', 'watchSec'];
+    'reqStreams', 'reqPreviews', 'reqPages', 'reqTitles', 'reqFeeds', 'reqSegments', 'reqChat', 'sponsorSkips', 'watchSec',
+    'reqFailed', 'reqDup', 'reqRetry', 'cacheHit', 'cacheMiss'];   // 3.2: request quality
   // 3.1: the phone's own calendar day (it was UTC, so Melbourne mornings counted as the day before)
   const dayKey = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   function bump(name, by = 1) {
@@ -384,6 +413,15 @@
     const s = D.vStats = D.vStats && typeof D.vStats === 'object' ? D.vStats : {}, k = dayKey();
     s[k] = s[k] || {}; s[k][name] = (s[k][name] || 0) + by;
     for (const old of Object.keys(s).sort().slice(0, -14)) delete s[old];   // two weeks
+    // 3.2 (Nozza): builds ship several times a day, so every count is also kept under the build that made it (version and
+    // build number, from the app), for the last 40 builds, and in the current measurement session (reset by hand)
+    const a = window.APP_INFO || {}, bk = a.version ? `${a.version}+${a.build || ''}` : 'preview';
+    const B = D.vBuilds = D.vBuilds && typeof D.vBuilds === 'object' ? D.vBuilds : {}, now = Date.now();
+    const e = B[bk] = B[bk] || { v: String(a.version || 'preview'), b: String(a.build || ''), first: now, c: {} };
+    e.last = now; e.c[name] = (e.c[name] || 0) + by;
+    const ks = Object.keys(B); if (ks.length > 40) ks.sort((x, y) => B[x].first - B[y].first).slice(0, ks.length - 40).forEach(x => delete B[x]);
+    const S = D.vSession = D.vSession && typeof D.vSession === 'object' && D.vSession.c ? D.vSession : { at: now, build: bk, c: {} };
+    S.c[name] = (S.c[name] || 0) + by;
     save();
   }
   const refused = (epoch, requestNet) => {
@@ -1145,11 +1183,23 @@
           titleLookups10m: (D.vTitleQ || []).filter(t => Date.now() - t < 10 * 60e3).length, home: (cacheGet('signal:home') || cacheGet('vHome') || {}).at || 0, members: Object.keys(D.vMembers || {}).length },
         library: { watched: (D.watched || []).length, saved: (D.savedVideos || []).length, subs: (D.subs || []).length, searches: (D.vsearches || []).length },
         days: days.map(d => ({ day: d, ...D.vStats[d] })),
+        // 3.2: per build (oldest first) and the measurement session; only what was counted on this phone
+        builds: Object.entries(D.vBuilds || {}).map(([key, x]) => ({ key, v: x.v, b: x.b, first: x.first, last: x.last, c: { ...x.c } })).sort((x, y) => x.first - y.first),
+        build: (window.APP_INFO || {}).version ? `${window.APP_INFO.version}+${window.APP_INFO.build || ''}` : 'preview',
+        session: D.vSession ? { at: D.vSession.at, build: D.vSession.build, c: { ...D.vSession.c } } : null,
+        sessions: (D.vSessions || []).slice(),
         log: (D.vLog || []).slice().reverse(),
       };
     },
     vLogEvent(ev, extra) { if (/^[a-zA-Z]{2,24}$/.test(String(ev))) logEv(String(ev), extra && typeof extra === 'object' ? JSON.parse(JSON.stringify(extra).slice(0, 600)) : {}); return null; },
     vClearLog() { D.vLog = []; save(); return null; },
+    // 3.2: start a new measurement session; the old one is kept (last 20) and nothing else is deleted
+    vResetSession() {
+      if (D.vSession && D.vSession.c && Object.keys(D.vSession.c).length) D.vSessions = [...(D.vSessions || []), { ...D.vSession, end: Date.now() }].slice(-20);
+      const a = window.APP_INFO || {};
+      D.vSession = { at: Date.now(), build: a.version ? `${a.version}+${a.build || ''}` : 'preview', c: {} }; save();
+      return { ...D.vSession };
+    },
     vWifiCheck: () => wifiCheck(),
     vPlaybackStats() {
       const since = dayKey(new Date().setDate(new Date().getDate() - 6)), out = Object.fromEntries(COUNTS.map(c => [c, 0]));

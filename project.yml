@@ -94,8 +94,8 @@ targets:
         buildPhase: resources
     settings:
       base:
-        MARKETING_VERSION: "3.1"
-        CURRENT_PROJECT_VERSION: "109"
+        MARKETING_VERSION: "3.2"
+        CURRENT_PROJECT_VERSION: "110"
         PRODUCT_BUNDLE_IDENTIFIER: app.signal.videos
         TARGETED_DEVICE_FAMILY: "1,2"          # iPhone and iPad
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -107,8 +107,8 @@ targets:
         CFBundleDisplayName: Signal
         UIRequiresFullScreen: true             # iPad: no split screen, so it may turn any way
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        CFBundleShortVersionString: "3.1"
-        CFBundleVersion: "109"
+        CFBundleShortVersionString: "3.2"
+        CFBundleVersion: "110"
         UIUserInterfaceStyle: Dark             # 2.34: Dark Aerospace is Signal's only theme (no light or follow-the-phone mode)
         UIBackgroundModes: [audio]
         UILaunchScreen: {}
