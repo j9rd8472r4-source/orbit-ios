@@ -2196,3 +2196,7 @@ html.video-only .vsignal-card.vsignal-card { border-bottom-left-radius: 10px; bo
 .pvs .pv .fx { left: 50%; top: 50%; }
 .video-only .vcust-pick .body { padding: 12px 16px 0; }
 .video-only .vcust-screen .topbar .topbar-title { white-space: nowrap; text-shadow: 2px 0 #13101E, -2px 0 #13101E, 0 2px #13101E, 0 -2px #13101E, 2px 2px #13101E, -2px -2px #13101E, 2px -2px #13101E, -2px 2px #13101E; }
+
+/* 3.0: Up next's More button (it no longer loads as you scroll) */
+.video-only .watch .wmore, .video-only .wmore { display: flex; justify-content: center; width: calc(100% - 32px); margin: 6px 16px 24px; padding: 13px; background: #FFFF00; color: #101010; font: 750 15px var(--sys); border-radius: 999px; }
+.video-only .wmore[disabled] { opacity: .6; }

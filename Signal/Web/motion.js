@@ -259,7 +259,11 @@
   window.SFX = {
     DEFAULTS, prefs, signedIn: false,
     styleOf,
-    set(p) { Object.keys(DEFAULTS).forEach(k => { prefs[k] = (p && typeof p[k] === 'string') ? p[k] : DEFAULTS[k]; }); },
+    set(p) {
+      Object.keys(DEFAULTS).forEach(k => { prefs[k] = (p && typeof p[k] === 'string') ? p[k] : DEFAULTS[k]; });
+      // 3.0: the player draws its own controls, so it gets the player choices (Orbit/PlayerFX.swift; Reduce Motion is read there)
+      if (typeof NATIVE !== 'undefined' && NATIVE) { const pl = {}; ['pn', 'pp', 'auto', 'cc', 'fs', 'seek', 'spd', 'sb', 'buf'].forEach(k => { pl[k] = prefs[k]; }); send('playerFx', { prefs: pl }); }
+    },
     // a Subscribe button changed (toggleSub): animate it if the change didn't start from a touch (unsubscribing, or undoing a failure)
     subChanged(btn, on) { if (btn && btn._sfx) { btn._sfx.want = on; btn._sfx.anim.set(on ? 1 : 0, on); } else if (btn && btn.isConnected && !on) subAnim(btn, false); },
     subAnim, iconAnim

@@ -1,6 +1,6 @@
 // Signal 2.45: the approved motion references (Nozza's design round, 2.12.2026), kept as written so the Customisation
 // previews look exactly like what was picked: BUFX (buffering), SKFX (skip ±10s, hold for 2x, sponsor skip), BTNFX
-// (Subscribe, Like, Dislike, Save) and PLFX (player controls). The real buttons use motion.js; the player uses these in 2.46.
+// (Subscribe, Like, Dislike, Save) and PLFX (player controls). The real buttons use motion.js; the player uses these through player-fx.html (3.0).
 /* BUFX: buffering loaders for the play/pause slot. start(slot)->state, stop(state,slot,done): plays the exit, then done() shows Pause. */
 (function(){
 const Y='#FFFF00',ST=['#FF2020','#FFD500','#00D975','#00CFFF'];let SP=1;

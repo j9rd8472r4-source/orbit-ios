@@ -323,6 +323,15 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             guard let id = body["id"] as? String, let art = body["art"] as? String, art.hasPrefix("https://i.ytimg.com/") || art.hasPrefix("https://i9.ytimg.com/") else { break }
             video.setUpNextArt(id, URL(string: art))
         case "videoAutoplay": video.autoplay = body["on"] as? Bool ?? true   // the page's More › Autoplay (2.21)
+        #if SIGNAL
+        // 3.0: the player's animation choices (Settings › Look › Customisation; Web/motion.js SFX.set)
+        case "playerFx":
+            if let p = body["prefs"] as? [String: Any] {
+                var m: [String: String] = [:]
+                for (k, v) in p { if let v = v as? String, k.count <= 6, v.count <= 12 { m[k] = v } }
+                PlayerFXPrefs.chosen = m
+            }
+        #endif
         // 2.41: the next video for autoplay while the page sleeps (screen off, another app): its stream, looked up by the page
         case "videoNextUp":
             guard let forId = body["forId"] as? String, let v = body["video"] as? [String: Any], let id = v["id"] as? String,

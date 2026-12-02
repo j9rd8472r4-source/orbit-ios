@@ -27,33 +27,15 @@ function showSaved(id, on) {
   markSaved();
 }
 const vtitle = v => `<span data-vt="${esc(v.id)}">${esc(ORIG.get(v.id) || v.title)}</span>`;
-// 2.17: a title is looked up only when its card comes on screen (or near it), not for every card drawn: a Home of 150 cards
-// used to send 150 lookups to YouTube at once. Titles already known are swapped straight away.
-let vtTimer = 0, vtAsk = 0;
-const vtWant = new Set();
-const vtSeen = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
-  for (const e of entries) if (e.isIntersecting) { vtSeen.unobserve(e.target); vtWant.add(e.target); }
-  clearTimeout(vtAsk); vtAsk = setTimeout(fixTitles, 250);
-}, { rootMargin: '300px 0px' }) : null;
+// 3.0 (Nozza): no original-title lookups any more (they were about a sixth of all YouTube requests). Cards show the title
+// YouTube gives; titles already kept on the phone from earlier versions are still used.
+let vtTimer = 0;
 function watchTitles() {
   for (const e of document.querySelectorAll('[data-vt]:not([data-vt-done])')) {
     e.setAttribute('data-vt-done', '');
     const t = ORIG.get(e.dataset.vt);
-    if (t) { if (e.textContent !== t) e.textContent = t; continue; }
-    if (vtSeen) vtSeen.observe(e); else vtWant.add(e);
+    if (t && e.textContent !== t) e.textContent = t;
   }
-  if (!vtSeen) fixTitles();
-}
-async function fixTitles() {
-  const els = [...vtWant].filter(e => e.isConnected);
-  vtWant.clear();
-  if (!els.length) return;
-  const ids = [...new Set(els.map(e => e.dataset.vt))].filter(id => !ORIG.has(id));
-  for (let i = 0; i < ids.length; i += 60) {
-    const got = await call('vTitles', ids.slice(i, i + 60)).catch(() => ({}));
-    for (const [id, t] of Object.entries(got || {})) ORIG.set(id, t);
-  }
-  for (const e of els) { const t = ORIG.get(e.dataset.vt); if (t && e.textContent !== t) e.textContent = t; }
 }
 new MutationObserver(() => { clearTimeout(vtTimer); vtTimer = setTimeout(() => { watchTitles(); markLoaded(); markSaved(); }, 120); }).observe(document.documentElement, { childList: true, subtree: true });
 
@@ -2022,21 +2004,28 @@ function WatchScreen(v) {
         if (field && top) { field.classList.add('wcomment-top'); field.innerHTML = `${avatarImg(top.art, String(top.author || '').replace(/^@/, ''))}<span class="wtop-comment">${esc(top.body)}</span>`; }
         else if (field && r.off) { field.classList.add('wcomment-top'); field.innerHTML = '<span class="wtop-comment">Comments are turned off.</span>'; }
       }).catch(() => {});
-      // Up next never runs out: the next page loads as you near the end.
-      let more = w.relatedMore, busy = false;
-      screen.onscroll = async () => {
-        if (!more || busy || screen.scrollTop + screen.clientHeight < screen.scrollHeight - 900) return;
-        busy = true;
-        try {
-          const r = await call('vRelated', more); more = r.more;
-          if (!isCurrent()) return;
-          const seen = new Set([v.id, ...playback.related.map(y => y.id)]);
-          const fresh = r.videos.filter(x => !seen.has(x.id) && seen.add(x.id));
-          playback.related.push(...fresh);
-          $('.wnext', body).insertAdjacentHTML('beforeend', vlist(fresh));
-        } catch { more = null; }
-        busy = false;
-      };
+      // 3.0 (Nozza): Up next loads more only when you tap More (it used to load as you scrolled near the end)
+      let more = w.relatedMore;
+      screen.onscroll = null;
+      const wn = $('.wnext', body);
+      if (more && wn) {
+        wn.insertAdjacentHTML('afterend', '<button class="vbtn wmore" data-wmore>More</button>');
+        const mb = $('[data-wmore]', body);
+        mb.onclick = async e => {
+          e.stopPropagation();
+          if (mb.disabled) return;
+          mb.disabled = true; mb.textContent = 'Loading…';
+          try {
+            const r = await call('vRelated', more); more = r.more;
+            if (!isCurrent()) return;
+            const seen = new Set([v.id, ...playback.related.map(y => y.id)]);
+            const fresh = r.videos.filter(x => !seen.has(x.id) && seen.add(x.id));
+            playback.related.push(...fresh);
+            wn.insertAdjacentHTML('beforeend', vlist(fresh));
+          } catch { more = null; }
+          if (more) { mb.disabled = false; mb.textContent = 'More'; } else mb.remove();
+        };
+      }
       body.onclick = async e => {
         if (e.target.closest('[data-vreplay]')) return playVideo(me, { replace: true });
         if (e.target.closest('[data-wdesc]')) return showDescription(v, w);
@@ -2063,7 +2052,7 @@ async function toggleSub(ch, btn) {
   paint(!on); buzz(on ? 'light' : 'medium');   // at once; YouTube confirms in the background
   try { await call(on ? 'unsubscribe' : 'subscribe', on ? ch.id : ch); } catch (e) { paint(on); toast(`Couldn't ${on ? 'unsubscribe' : 'subscribe'}: ${e.message}`); return; }
   if (btn) { btn.textContent = on ? 'Subscribe' : 'Subscribed'; btn.classList.toggle('primary', on); }
-  call('vHomeRefresh', true).then(() => videoHomeRedraw && videoHomeRedraw()).catch(() => {});
+  // 3.0 (Nozza): Home isn't reloaded after a subscribe or unsubscribe (one request each); it picks the change up on its next refresh
 }
 
 // A channel, laid out like YouTube's: banner, avatar and name (✓ when verified), handle, subscribers · videos, the about

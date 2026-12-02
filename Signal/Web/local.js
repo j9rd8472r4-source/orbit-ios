@@ -114,7 +114,11 @@
   };
   const forget = key => { memo.delete(key); if (D.cache[key]) { delete D.cache[key]; save(); } };
   const dropComments = () => { for (const k of [...memo.keys()]) if (k.startsWith('vcomments:')) memo.delete(k); };   // yours shows next time
-  const dropSigned = () => { for (const k of Object.keys(D.cache)) if (k.startsWith('signal:')) delete D.cache[k]; for (const k of [...memo.keys()]) if (k.startsWith('signal:')) memo.delete(k); };
+  // 3.0 (Nozza): watch pages are kept 6 hours (was 30 minutes, memory only); the last 10 also on the phone, so reopening a
+  // video after a relaunch sends nothing. Your like or a subscription change drops the pages it affects.
+  const WATCH_KEEP_MS = 6 * 3600e3, WATCH_KEEP_N = 10;
+  const dropWatch = test => { const W = D.wcache || {}; for (const id of Object.keys(W)) if (test(id, W[id].data)) { delete W[id]; memo.delete(`vwatch:${id}`); } save(); };
+  const dropSigned = () => { D.wcache = {}; for (const k of [...memo.keys()]) if (k.startsWith('vwatch:')) memo.delete(k); for (const k of Object.keys(D.cache)) if (k.startsWith('signal:')) delete D.cache[k]; for (const k of [...memo.keys()]) if (k.startsWith('signal:')) memo.delete(k); };
   // Sponsor segments (vSegments): the kinds skipped, and the lookups already made
   const SEGMENT_KINDS = ['sponsor', 'selfpromo', 'interaction'];
   const segCache = new Map();
@@ -553,7 +557,6 @@
   // Watching on purpose = real playing time (a seek or a stall adds nothing): 30 s, or 40% of a short video, 5 s at least.
   // Autoplayed videos and Shorts count for this sitting only; previews never get here.
   const playing = new Map();   // id -> { video, kind, last, sec, done }
-  const TITLE_MAX = 20;   // original-title lookups per 10 minutes (vTitles)
   let vHomeInflight = null;
   const HOME_KEEP_MS = 20 * 60e3;   // (2.27) Home is reused this long across launches (signed in: was 2 minutes; guest: 10)
   // A subscription's public feed, kept on the phone for 30 minutes (only its 6 newest), so relaunching doesn't fetch every
@@ -815,9 +818,15 @@
     },
     // Signed in, the watch page and comments come as you see them on YouTube: your like, your subscription, your
     // comment / reply / like buttons (and your own Up next). Signed out, YouTube's public ones.
-    vWatch: id => remember(`vwatch:${id}`, 30 * 60e3, async () => {
-      if (!await account()) return yt.vwatch(String(id));
-      return window.OrbitYT.watchPage(String(id), await signed('next', '', { videoId: String(id) }));
+    vWatch: id => remember(`vwatch:${id}`, WATCH_KEEP_MS, async () => {
+      const who = (await account()) ? 'signed' : 'guest', W = D.wcache || (D.wcache = {}), c = W[id], now = Date.now();
+      if (c && c.who === who && now >= c.at && now - c.at < WATCH_KEEP_MS) return c.data;
+      const w = who === 'guest' ? await yt.vwatch(String(id)) : window.OrbitYT.watchPage(String(id), await signed('next', '', { videoId: String(id) }));
+      W[id] = { data: w, at: now, who };
+      const ids = Object.keys(W);
+      if (ids.length > WATCH_KEEP_N) ids.sort((a, b) => W[a].at - W[b].at).slice(0, ids.length - WATCH_KEEP_N).forEach(x => delete W[x]);
+      save();
+      return w;
     }).then(w => { harvest(w.related, 'related', String(id)); return { ...w, related: rankNext(window.VIDEO_ONLY ? keepOut(w.related) : w.related, w) }; }),
     // (2.27) the first page starts from the watch page already loaded (its comments token): one request, not two
     vComments: (id, token) => remember(`vcomments:${id}:${token || ''}`, 5 * 60e3, async () => {
@@ -831,7 +840,7 @@
     // 2.31: one page of a live stream's chat (only while its panel is open; video.js waits as long as YouTube asks, 6 s at least)
     vLiveChat: token => { bump('reqChat'); return yt.vlivechat(String(token || '')); },
     // Your account's actions (Signal, signed in). Each throws with YouTube's reason if it fails.
-    async vRate(id, rating) { if (!await account()) throw new Error('Sign in to YouTube to like videos.'); await signed('rate', String(id), { rating }); memo.delete(`vwatch:${id}`);
+    async vRate(id, rating) { if (!await account()) throw new Error('Sign in to YouTube to like videos.'); await signed('rate', String(id), { rating }); dropWatch(x => x === String(id));
       if (T) {
         const v = (watchedOf(String(id)) || {}).v || { id: String(id) };
         if (rating === 'like' && learning()) T.observe(taste(), { kind: 'like', video: v, at: Date.now() });
@@ -1056,11 +1065,11 @@
     },
     async subscribe(ch) {
       if (!/^UC[\w-]{22}$/.test((ch && ch.id) || '')) return false;
-      if (await account()) { await signed('subscribe', ch.id); forget('signal:subs'); forget('signal:homeSubs'); return true; }
+      if (await account()) { await signed('subscribe', ch.id); dropWatch((x, w) => w && w.channelId === ch.id); forget('signal:subs'); forget('signal:homeSubs'); return true; }
       if (!D.subs.some(s => s.id === ch.id)) D.subs.unshift({ id: ch.id, name: String(ch.name || '').slice(0, 200), art: ch.art || null, at: Date.now() });
       save(); return true;
     },
-    async unsubscribe(id) { if (await account()) { await signed('unsubscribe', id); forget('signal:subs'); forget('signal:homeSubs'); return false; } D.subs = D.subs.filter(s => s.id !== id); save(); return false; },
+    async unsubscribe(id) { if (await account()) { await signed('unsubscribe', id); dropWatch((x, w) => w && w.channelId === id); forget('signal:subs'); forget('signal:homeSubs'); return false; } D.subs = D.subs.filter(s => s.id !== id); save(); return false; },
     vAccount: account,
     // (2.27) reused for 5 minutes (your subscriptions' feed: shared with Home); `fresh` (the refresh button) asks again
     vSignedPage: async (id, fresh) => {
@@ -1078,19 +1087,10 @@
     // 2.17: video.js asks only for titles of cards that come on screen (it used to ask for every card drawn, up to 150 per
     // Home), 2 at a time, at most 60 lookups in 10 minutes, and none while YouTube is refusing this connection.
     // 2.27: at most 20 in 10 minutes (was 60), one at a time.
+    // 3.0 (Nozza): never asks YouTube any more; answers only from titles kept by earlier versions.
     async vTitles(ids) {
-      const keep = D.vTitles || (D.vTitles = {});
-      const want = [...new Set((ids || []).map(String))].filter(id => /^[\w-]{11}$/.test(id)).slice(0, 60);
-      const now = Date.now(), spent = (Array.isArray(D.vTitleQ) ? D.vTitleQ : []).filter(t => now - t < 10 * 60e3);
-      const todo = holding() ? [] : want.filter(id => !(id in keep)).slice(0, Math.max(0, TITLE_MAX - spent.length));
-      D.vTitleQ = [...spent, ...todo.map(() => now)];
-      await pool(todo, 1, async id => {
-        const r = await net(`https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`, { timeout: 8 });
-        keep[id] = r.ok ? String((await r.json()).title || '').slice(0, 300) : '';   // '' = no answer (private, removed): keep YouTube's
-      });
-      const ks = Object.keys(keep);
-      if (ks.length > 3000) ks.slice(0, ks.length - 3000).forEach(k => delete keep[k]);
-      save();
+      const keep = D.vTitles || {};
+      const want = [...new Set((ids || []).map(String))].filter(id => /^[\w-]{11}$/.test(id));
       return Object.fromEntries(want.filter(id => keep[id]).map(id => [id, keep[id]]));
     },
     // Dislikes: YouTube hides them; Return YouTube Dislike (what the browser extensions use) estimates them from archived

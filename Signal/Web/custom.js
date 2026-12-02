@@ -2,8 +2,8 @@
 // with the style picked (defaults are Nozza's picks; "Reset to defaults" in the BUTTONS header), each opening a picker
 // with a live preview at the top: tapping a style picks it and plays it on that control; tap the preview to replay;
 // Slow-mo plays it at a quarter speed. Every screen fits without scrolling. The previews run the approved reference code
-// (fxlib.js, loaded the first time a picker opens). The real Subscribe/Like/Dislike/Save use motion.js; the player
-// styles are saved now and drawn by the player from 2.46.
+// (fxlib.js, loaded the first time a picker opens). The real Subscribe/Like/Dislike/Save use motion.js; since 3.0 the
+// player draws its styles with the same code (player-fx.html over the video, Orbit/PlayerFX.swift).
 (() => {
   const ic = d => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const I = {
@@ -93,7 +93,7 @@
     let slow = false, demo = null, kill = null;
     const legend = k === 'buf' ? 'loops · tap to replay' : k === 'sb' ? 'replays every 8 s · × cancels' : k === 'seek' || k === 'spd' ? 'double-tap a side · hold for 2×' : 'tap preview to replay';
     const list = () => groupsOf(c).map(([g, l], i) => `<div class="vcust-ss">${(g || 'Off').toUpperCase()}${i ? '' : `<span>● = default · ${legend}</span>`}</div><div class="vcust-chips">${l.map(([id, n]) => `<button class="vcust-chip${cur(k) === id ? ' on' : ''}" data-vcpick="${id}">${esc(n)}${SFX.DEFAULTS[k] === id ? '<i></i>' : ''}</button>`).join('')}</div>`).join('');
-    const cap = () => { let d = ''; groupsOf(c).forEach(([, l]) => l.forEach(([id, , x]) => { if (id === cur(k)) d = x; })); return `<b>${esc(nameOf(c, cur(k)))}</b><small>${esc(d)}${PCTL[k] || SK[k] ? '<em> · in the player from 2.46</em>' : ''}</small>`; };
+    const cap = () => { let d = ''; groupsOf(c).forEach(([, l]) => l.forEach(([id, , x]) => { if (id === cur(k)) d = x; })); return `<b>${esc(nameOf(c, cur(k)))}</b><small>${esc(d)}</small>`; };
     const isVid = PCTL[k] || k === 'buf', isSk = k === 'seek' || k === 'spd' || k === 'sb';
     body.innerHTML = `<h1 class="big">${esc(c.name)}</h1><div class="vcust-pvw"><div class="pvs${isVid ? ' vid' : ''}${isSk ? ' sk' : ''}" data-ctl="${k}"></div>
       <div class="pvbar"><span class="cap">${cap()}</span><button class="slo" data-slo>Slow-mo</button></div></div><div class="vcust-lst">${list()}</div>`;
