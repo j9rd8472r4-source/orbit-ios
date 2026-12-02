@@ -377,7 +377,8 @@
   const COUNTS = ['signal', 'refused', 'refusedWifi', 'youtube', 'youtubeFailed', 'opened', 'started', 'startMs', 'signalFailed', 'slowStart', 'age', 'unavailable', 'network',
     'videoOpens', 'heldOpens', 'videoLookups', 'missingFormat', 'rateLimited', 'mediaForbidden', 'nativeStartFailed', 'nativeInterrupted',
     'reqStreams', 'reqPreviews', 'reqPages', 'reqTitles', 'reqFeeds', 'reqSegments', 'reqChat', 'sponsorSkips', 'watchSec'];
-  const dayKey = (t = Date.now()) => new Date(t).toISOString().slice(0, 10);
+  // 3.1: the phone's own calendar day (it was UTC, so Melbourne mornings counted as the day before)
+  const dayKey = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   function bump(name, by = 1) {
     if (!COUNTS.includes(name)) return;
     const s = D.vStats = D.vStats && typeof D.vStats === 'object' ? D.vStats : {}, k = dayKey();
@@ -1151,7 +1152,7 @@
     vClearLog() { D.vLog = []; save(); return null; },
     vWifiCheck: () => wifiCheck(),
     vPlaybackStats() {
-      const since = dayKey(Date.now() - 6 * 864e5), out = Object.fromEntries(COUNTS.map(c => [c, 0]));
+      const since = dayKey(new Date().setDate(new Date().getDate() - 6)), out = Object.fromEntries(COUNTS.map(c => [c, 0]));
       for (const [k, day] of Object.entries(D.vStats || {})) if (k >= since) for (const c of COUNTS) out[c] += +day[c] || 0;
       return { ...out, net: netKind, mode: playerMode(), heldUntil: holding() ? D.vRefused.at + holdMs() : 0, heldFor: holding() ? holdMs() : 0, heldNet: holding() ? D.vRefused.net || '' : '' };
     },

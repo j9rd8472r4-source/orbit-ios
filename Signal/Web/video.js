@@ -1651,8 +1651,10 @@ const YT_REQ = ['reqStreams', 'reqPages', 'reqTitles', 'reqFeeds', 'reqChat'];
 // 2.44: watch time as people say it: 45s, 38m, 2h 14m, 31h
 const watchTime = sec => { sec = Math.round(+sec || 0); if (sec < 60) return `${sec}s`; const m = Math.round(sec / 60); if (m < 60) return `${m}m`; const h = Math.floor(m / 60); return h >= 24 ? `${h}h` : `${h}h ${m % 60}m`; };
 const hourName = h => `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'}`;
+// 3.1: a day on the phone's own calendar, n days ago (matches local.js dayKey; was UTC)
+const vDayKey = (n = 0) => { const d = new Date(); d.setDate(d.getDate() - n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 function requestRate(days) {
-  const today = new Date().toISOString().slice(0, 10), since = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10);
+  const today = vDayKey(), since = vDayKey(6);
   const week = (days || []).filter(x => x.day >= since);
   const req = x => YT_REQ.reduce((n, k) => n + (+x[k] || 0), 0);
   const total = week.reduce((n, x) => n + req(x), 0), opens = week.reduce((n, x) => n + (+x.videoOpens || 0), 0);
@@ -1664,7 +1666,7 @@ function requestRate(days) {
   const by = k => week.reduce((n, x) => n + (+x[k] || 0), 0);
   const bars = [];
   for (let i = 6; i >= 0; i--) {
-    const day = new Date(Date.now() - i * 864e5).toISOString().slice(0, 10), x = week.find(y => y.day === day);
+    const day = vDayKey(i), x = week.find(y => y.day === day);
     bars.push({ day, n: x ? req(x) : 0 });
   }
   const max = Math.max(1, ...bars.map(b => b.n));
@@ -1679,10 +1681,10 @@ function requestRate(days) {
 // 2.44 (Nozza: "cool for humans"): what you've watched in Signal, from this phone only (no requests)
 function watchStats(d) {
   const w = d.watch || { total: 0, top: [], hours: [] }, days = d.days || [];
-  const today = new Date().toISOString().slice(0, 10), since = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10);
+  const today = vDayKey(), since = vDayKey(6);
   const sec = day => +((days.find(x => x.day === day) || {}).watchSec) || 0;
   const week = days.filter(x => x.day >= since).reduce((n, x) => n + (+x.watchSec || 0), 0);
-  let streak = 0; for (let i = 0; i < 14 && sec(new Date(Date.now() - i * 864e5).toISOString().slice(0, 10)) >= 60; i++) streak++;
+  let streak = 0; for (let i = 0; i < 14 && sec(vDayKey(i)) >= 60; i++) streak++;
   const skips = days.filter(x => x.day >= since).reduce((n, x) => n + (+x.sponsorSkips || 0), 0);
   const fav = w.top[0], maxTop = Math.max(1, ...w.top.map(t => t.sec));
   const hours = w.hours || [], maxH = Math.max(1, ...hours), peak = hours.some(Boolean) ? hours.indexOf(Math.max(...hours)) : -1;
