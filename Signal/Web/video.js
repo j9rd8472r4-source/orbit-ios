@@ -1578,6 +1578,8 @@ function VSignedListScreen(id) {
   return (body, setTitle) => load(body, async () => {
     const title = id === 'VLWL' ? 'Watch later' : id === 'VLLL' ? 'Liked videos' : id === 'FEnotifications' ? 'Notifications' : 'Playlist';
     setTitle(title);
+    // 2.44 (Nozza): Liked videos and Watch later get Settings' aerospace bar (yellow title beside the outlined back button)
+    if (id === 'VLLL' || id === 'VLWL') aeroTitleBar(body, 'vset-screen vlib-screen');
     const page = await call('vSignedPage', id), list = page.videos || [];
     // like YouTube's playlist page: its first picture behind the title, the count, and Play all
     body.innerHTML = `<div class="pl-head ${list[0] ? 'ambient' : ''}" ${list[0] ? ambient(list[0].art) : ''}>${list[0] ? img(list[0].art) : ''}<h1>${esc(title)}</h1><p class="hint">${list.length} videos</p>
@@ -1589,7 +1591,8 @@ function VSignedListScreen(id) {
 }
 
 function VSavedScreen(body, setTitle) {
-  setTitle('Saved videos');
+  setTitle('Saved');
+  aeroTitleBar(body, 'vset-screen vlib-screen');   // 2.44: the same bar as Settings
   load(body, async () => {
     const saved = await call('vSaved');
     body.innerHTML = `<h1 class="big">Saved on this phone</h1><div class="vfeed">${vlist(saved) || '<p class="hint">Use Save on a video to keep it here.</p>'}</div>`;
@@ -1663,6 +1666,9 @@ const DAY_COLS = [['videoOpens', 'Opened'], ['videoLookups', 'Lookups'], ['refus
 // says whether the request cuts work), per day over the last 7 days, and today, with a bar for each of those days.
 // YouTube requests = stream lookups + pages + titles + feeds + live chat (SponsorBlock isn't YouTube and isn't counted).
 const YT_REQ = ['reqStreams', 'reqPages', 'reqTitles', 'reqFeeds', 'reqChat'];
+// 2.44: watch time as people say it: 45s, 38m, 2h 14m, 31h
+const watchTime = sec => { sec = Math.round(+sec || 0); if (sec < 60) return `${sec}s`; const m = Math.round(sec / 60); if (m < 60) return `${m}m`; const h = Math.floor(m / 60); return h >= 24 ? `${h}h` : `${h}h ${m % 60}m`; };
+const hourName = h => `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'}`;
 function requestRate(days) {
   const today = new Date().toISOString().slice(0, 10), since = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10);
   const week = (days || []).filter(x => x.day >= since);
@@ -1671,6 +1677,8 @@ function requestRate(days) {
   const active = week.filter(x => req(x) > 0).length, now = week.find(x => x.day === today);
   const fmt = n => (n >= 10 || Number.isInteger(n) ? String(Math.round(n)) : n.toFixed(1));
   const perVideo = opens ? fmt(total / opens) : '–', perDay = active ? fmt(total / active) : '–';
+  // 2.44 (Nozza): per hour of watching too (time actually watched, last 7 days; the target is about 50)
+  const watchedH = week.reduce((n, x) => n + (+x.watchSec || 0), 0) / 3600, perHour = watchedH >= 0.05 ? fmt(total / watchedH) : '–';
   const by = k => week.reduce((n, x) => n + (+x[k] || 0), 0);
   const bars = [];
   for (let i = 6; i >= 0; i--) {
@@ -1680,9 +1688,31 @@ function requestRate(days) {
   const max = Math.max(1, ...bars.map(b => b.n));
   return `<section class="vrate" aria-label="Requests to YouTube">
     <div class="vrate-main"><b>${perVideo}</b><span>YouTube requests per video you open<small>last 7 days · ${total} requests, ${opens} videos</small></span></div>
+    <div class="vrate-main vrate-hour"><b>${perHour}</b><span>requests per hour of watching<small>${watchedH >= 0.05 ? `${watchTime(watchedH * 3600)} watched in 7 days · aim for about 50` : 'shows once you’ve watched a little'}</small></span></div>
     <div class="vrate-tiles"><div><b>${perDay}</b><span>a day on average</span></div><div><b>${now ? req(now) : 0}</b><span>today</span></div><div><b>${now ? +now.videoOpens || 0 : 0}</b><span>videos today</span></div></div>
     <div class="vrate-bars">${bars.map(b => `<i style="--h:${(b.n / max).toFixed(3)}" title="${b.day}: ${b.n}"><em>${b.n || ''}</em><u>${'SMTWTFS'[new Date(`${b.day}T12:00:00`).getDay()]}</u></i>`).join('')}</div>
     <p>Streams ${by('reqStreams')} · Pages ${by('reqPages')} · Titles ${by('reqTitles')} · Feeds ${by('reqFeeds')}${by('reqChat') ? ` · Live chat ${by('reqChat')}` : ''}</p>
+  </section>`;
+}
+// 2.44 (Nozza: "cool for humans"): what you've watched in Signal, from this phone only (no requests)
+function watchStats(d) {
+  const w = d.watch || { total: 0, top: [], hours: [] }, days = d.days || [];
+  const today = new Date().toISOString().slice(0, 10), since = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10);
+  const sec = day => +((days.find(x => x.day === day) || {}).watchSec) || 0;
+  const week = days.filter(x => x.day >= since).reduce((n, x) => n + (+x.watchSec || 0), 0);
+  let streak = 0; for (let i = 0; i < 14 && sec(new Date(Date.now() - i * 864e5).toISOString().slice(0, 10)) >= 60; i++) streak++;
+  const skips = days.filter(x => x.day >= since).reduce((n, x) => n + (+x.sponsorSkips || 0), 0);
+  const fav = w.top[0], maxTop = Math.max(1, ...w.top.map(t => t.sec));
+  const hours = w.hours || [], maxH = Math.max(1, ...hours), peak = hours.some(Boolean) ? hours.indexOf(Math.max(...hours)) : -1;
+  return `<section class="vrate vstats" aria-label="Your watching">
+    <h2 class="vstats-title">Your watching</h2>
+    <div class="vrate-tiles"><div><b>${watchTime(sec(today))}</b><span>today</span></div><div><b>${watchTime(week)}</b><span>last 7 days</span></div><div><b>${watchTime(w.total)}</b><span>all time</span></div></div>
+    ${fav ? `<div class="vstats-fav">${avatarImg(fav.art, fav.name)}<span><small>Favourite YouTuber</small><b>${esc(fav.name)}</b><small>${watchTime(fav.sec)} watched</small></span></div>
+    <div class="vstats-top">${w.top.slice(1).map((t, i) => `<div><span><em>${i + 2}</em>${esc(t.name)}</span><i style="--w:${(t.sec / maxTop).toFixed(3)}"></i><b>${watchTime(t.sec)}</b></div>`).join('')}</div>` : '<p>Your favourite YouTuber shows up once you’ve watched a few videos.</p>'}
+    <div class="vstats-hours" aria-label="When you watch">${hours.map((n, h) => `<i class="${h === peak ? 'peak' : ''}" style="--h:${(n / maxH).toFixed(3)}"></i>`).join('')}</div>
+    <div class="vstats-axis"><u>12 am</u><u>6 am</u><u>12 pm</u><u>6 pm</u><u>11 pm</u></div>
+    <div class="vrate-tiles vstats-facts"><div><b>${peak >= 0 ? hourName(peak) : '–'}</b><span>peak hour</span></div><div><b>${streak}</b><span>day streak</span></div><div><b>${skips}</b><span>sponsors skipped (7 days)</span></div></div>
+    <p>${w.videos || 0} videos in your history${w.since ? ` · counting since ${esc(new Date(w.since).toLocaleDateString([], { day: 'numeric', month: 'short' }))}` : ''}</p>
   </section>`;
 }
 function VDiagScreen(body, setTitle) {
@@ -1699,6 +1729,7 @@ function VDiagScreen(body, setTitle) {
     const days = d.days.map(x => `<tr><th>${esc(x.day.slice(5))}</th>${DAY_COLS.map(([k]) => `<td>${+x[k] || 0}</td>`).join('')}<td>${x.started ? (x.startMs / x.started / 1000).toFixed(1) : '–'}</td></tr>`).join('');
     body.innerHTML = `<h1 class="big">Diagnostics</h1>
       ${requestRate(d.days)}
+      ${watchStats(d)}
       <div class="vdiag-top"><button class="vbtn" data-diag-all>Copy all</button><button class="vbtn ghost" data-diag-clear>Clear log</button></div>
       <section class="signal-settings-page"><h2>Right now</h2><div class="vdiag-rows">
         ${row('Connection', netName(d.net))}${row('Player setting', PLAYER_NAMES[d.mode] || d.mode)}${row('Waiting before asking YouTube', hold)}
@@ -1731,7 +1762,7 @@ function VDiagScreen(body, setTitle) {
 function aeroTitleBar(body, cls = 'vset-screen') {
   const scr = body.closest('.screen'), bar = scr && $('.topbar', scr);
   if (!window.VIDEO_ONLY || !bar) return;
-  scr.classList.add(cls); bar.classList.add('aero-head'); bar.dataset.aero = 'home';
+  scr.classList.add(...cls.split(' ')); bar.classList.add('aero-head'); bar.dataset.aero = 'home';
   if (window.signalAero) requestAnimationFrame(() => window.signalAero.attach(bar));
 }
 function VSettingsScreen(body, setTitle) {
@@ -1797,7 +1828,7 @@ function VYouScreen(body) {
     const historyContent = list => list.length ? `<div class="row-scroll">${vlist(list.slice(0, 12), vsmall, false)}</div>` : '<p class="hint">Videos you watch will appear here.</p>';
     body.innerHTML = `<div class="aero-ext" data-aero="profile"><div class="vhead"><div class="vtop signal-you-top"><button data-vaccount>${acct ? 'Accounts' : 'Sign in'} ${icon('back')}</button><span class="head-btns"><button data-go="vnotifications" aria-label="Notifications">${icon('bell')}</button><button data-vsearch aria-label="Search">${icon('search')}</button><button data-go="vsettings" aria-label="Settings">${icon('cog')}</button></span></div></div>
       <div class="signal-you-profile">${avatarImg(null, acct?.name || 'You')}<div><h1>${esc(acct?.name || 'You')}</h1><small>${acct ? 'YouTube account' : 'Watch as a guest'}</small></div></div>
-      <div class="signal-you-links"><button class="btn" data-vaccount>${acct ? 'Manage account' : 'Sign in to YouTube'}</button><button class="btn" data-tab="vsubs">Subscriptions</button></div></div>
+      <div class="signal-you-links"><button class="btn" data-vaccount>${acct ? 'Manage account' : 'Sign in to YouTube'}</button></div></div>
       <section class="signal-you-history"><div class="signal-section-title"><button data-go="vhistory">History ${icon('back')}</button></div><div data-profile-history>${historyContent(history)}</div></section>
       <section class="signal-you-library"><h2>Library</h2>
         <button class="vlink" data-go="vsaved">${icon('bookmark')}<span>Saved</span>${icon('back')}</button>
@@ -2029,7 +2060,6 @@ async function toggleSub(ch, btn) {
   paint(!on); buzz(on ? 'light' : 'medium');   // at once; YouTube confirms in the background
   try { await call(on ? 'unsubscribe' : 'subscribe', on ? ch.id : ch); } catch (e) { paint(on); toast(`Couldn't ${on ? 'unsubscribe' : 'subscribe'}: ${e.message}`); return; }
   if (btn) { btn.textContent = on ? 'Subscribe' : 'Subscribed'; btn.classList.toggle('primary', on); }
-  toast(on ? `Unsubscribed from ${ch.name}` : `Subscribed to ${ch.name}`);
   call('vHomeRefresh', true).then(() => videoHomeRedraw && videoHomeRedraw()).catch(() => {});
 }
 
@@ -2136,6 +2166,25 @@ function VChannelScreen(id) {
       const t = e.target.closest('[data-chtab]');
       if (t) { body.querySelectorAll('[data-chtab]').forEach(b => b.classList.toggle('on', b === t)); t.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); return showTab(t.dataset.chtab); }
       const s = e.target.closest('[data-chsort]'); if (s && sortCtx) return listTab(sortCtx.latest, sortCtx.sorts, s.dataset.chsort, sortCtx.what);
+      // 2.44 (Nozza): the bio opens in place, all of it, pushing the page down by as many lines as it needs; its links
+      // (and the channel's link list) open as usual. "Show less" folds it back.
+      if (e.target.closest('[data-chabout]') && (c.about || (c.links || []).length)) {
+        const at = $('.ch-about', body) || $('.ch-links', body);
+        const chLink = t => esc(t).replace(/\b(https?:\/\/[^\s<]+|www\.[^\s<]+)/g, u => `<button class="vlinkout" data-vopen="${/^http/.test(u) ? u : `https://${u}`}">${u}</button>`);
+        const open = document.createElement('div');
+        open.className = 'ch-about-open';
+        open.innerHTML = `${c.about ? `<p class="vdesc-text">${chLink(c.about)}</p>` : ''}
+          ${(c.links || []).map(u => `<button class="vlink ch-link" data-vopen="${esc(u)}">${icon('link')}<span>${esc(u.replace(/^https?:\/\/(www\.)?/, ''))}</span></button>`).join('')}
+          <button class="ch-less" data-chless>Show less</button>`;
+        at.before(open);
+        body.querySelectorAll('.ch-about, .ch-links').forEach(x => { x.style.display = 'none'; });
+        return null;
+      }
+      if (e.target.closest('[data-chless]')) {
+        $('.ch-about-open', body)?.remove();
+        body.querySelectorAll('.ch-about, .ch-links').forEach(x => { x.style.removeProperty('display'); });
+        return null;
+      }
       if (e.target.closest('[data-chabout]')) {
         openPanel(esc(c.name), `${c.about ? `<p class="vdesc-text">${linkify(c.about)}</p>` : ''}
           ${(c.links || []).length ? `<h3 class="sh">Links</h3>${c.links.map(u => `<button class="vlink" data-vopen="${esc(u)}">${icon('link')}<span>${esc(u.replace(/^https:\/\/(www\.)?/, ''))}</span></button>`).join('')}` : ''}

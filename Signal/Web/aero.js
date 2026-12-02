@@ -79,9 +79,12 @@
 
   // Streak geometry per kind, in the element's own points: left edge at the top and bottom, the pitch and the separator.
   const GEOMETRY = {
-    home: (w, h) => ({ top: w * 542 / 712, bottom: w * 388 / 712, pitch: w * 53 / 712, line: w * 1.2 / 360 }),
-    play: (w, h) => ({ top: w * 265 / 360, bottom: w * 237 / 360, pitch: w * 27 / 360, line: w * 1.2 / 360 }),
-    profile: (w, h) => ({ top: w * 302 / 360, bottom: w * 162 / 360, pitch: w * 28 / 360, line: w * 1.6 / 360 }),
+    // 2.44 (Nozza: on iPad the streaks' angle was different): sized from a phone's width at most (s), and kept at the right
+    // edge, so a wide screen keeps the phone's angle and streak width instead of stretching them flatter. On a phone
+    // (w <= 440) these are exactly the old numbers.
+    home: (w, h, s = Math.min(w, 440)) => ({ top: w - s * 170 / 712, bottom: w - s * 324 / 712, pitch: s * 53 / 712, line: s * 1.2 / 360 }),
+    play: (w, h, s = Math.min(w, 440)) => ({ top: w - s * 95 / 360, bottom: w - s * 123 / 360, pitch: s * 27 / 360, line: s * 1.2 / 360 }),
+    profile: (w, h, s = Math.min(w, 440)) => ({ top: w - s * 58 / 360, bottom: w - s * 198 / 360, pitch: s * 28 / 360, line: s * 1.6 / 360 }),
   };
   const STARS = { home: homeStars, play: playStars, profile: profileStars };
   // reference status-bar keep-outs (clock on the left, iOS indicators on the right), so the native glyphs stay readable
@@ -216,7 +219,7 @@
 
   // ---- the status strip: on screens whose own header doesn't cover the status bar (pushed pages, a scrolled-away
   // header) it keeps the clock and indicators on the dark aerospace field. Not on Shorts or the watch page.
-  let strip = null, pending = 0, sat = null;
+  let strip = null, pending = 0, sat = null, scrolledAt = 0, afterScroll = 0;
   // the status bar's height (the strip's own height reads 0 while it's hidden, which hid it for good: fixed in 2.37)
   const statusHeight = () => (sat == null ? (sat = satOf()) : sat);
   if (typeof addEventListener === 'function') addEventListener('resize', () => { sat = null; });
@@ -229,7 +232,9 @@
     if (s && (s.classList.contains('shorts-screen') || s.classList.contains('watch-screen') || document.documentElement.classList.contains('watching'))) show = false;
     else if (s) {
       const head = s.querySelector('.aero-head, .aero-ext');
-      if (head && head.querySelector(':scope > .aero-deco')) paint(head);   // same size: only re-checks labels over the streaks
+      // same size: only re-checks labels over the streaks. 2.44 (Nozza: Home's header wasn't smooth): not while the page is
+      // scrolling, when measuring Home's labels forced a layout of the whole feed every frame; once it stops instead
+      if (head && head.querySelector(':scope > .aero-deco') && Date.now() - scrolledAt > 220) paint(head);
       if (head) { const r = head.getBoundingClientRect(); if (r.bottom >= statusHeight() - 1 && r.top <= 1) show = false; }
     }
     if (strip.hidden === show) { strip.hidden = !show; if (show) paint(strip); }
@@ -244,7 +249,7 @@
     strip.hidden = true;
     document.body.append(strip);
     attach(strip);
-    document.addEventListener('scroll', () => { soon(); setTimeout(soon, 280); }, { capture: true, passive: true });
+    document.addEventListener('scroll', () => { scrolledAt = Date.now(); soon(); clearTimeout(afterScroll); afterScroll = setTimeout(soon, 280); }, { capture: true, passive: true });
     document.addEventListener('transitionend', soon, true);
     document.addEventListener('click', () => setTimeout(soon, 60), true);
     setInterval(() => { if (!document.hidden) soon(); }, 700);

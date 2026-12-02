@@ -2040,3 +2040,54 @@ html.video-only body::after { display: none; }
 /* ---- every shared video card: square top corners (thumbnails with their own borders are no longer cropped), the
    rounded bottom stays */
 html.video-only .vsignal-card.vsignal-card { border-top-left-radius: 0; border-top-right-radius: 0; }
+/* 2.44 (Nozza): the bottom corners smaller and more subtle (18 to 10 px) */
+html.video-only .vsignal-card.vsignal-card { border-bottom-left-radius: 10px; border-bottom-right-radius: 10px; }
+
+/* =====================================================================================================================
+   Signal 2.44: Profile's single Manage account button, the library pages' bar, iPad cards and streaks, Diagnostics stats,
+   the channel bio opening in place.
+   ===================================================================================================================== */
+/* ---- Saved, Liked videos, Watch later: Settings' bar (yellow title beside Search B's outlined back button); the page's
+   own big title goes, as on Settings */
+.video-only .vset-screen .topbar .back { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 50%;
+  background: #080808; box-shadow: inset 0 0 0 1.3px #FFFF00; color: #FFFF00; }
+.video-only .vset-screen .topbar .back svg { width: 22px; height: 22px; color: #FFFF00; }
+.video-only .vlib-screen .pl-head > h1 { display: none; }
+.video-only .vlib-screen .body > .vfeed:first-child, .video-only .vlib-screen .pl-head { margin-top: 14px; }
+/* ---- the channel bio opened in place (2.44): the whole text, its links, the channel's links, then Show less */
+.video-only .ch-about-open { padding: 2px 14px 4px; }
+.video-only .ch-about-open .vdesc-text { margin: 0 0 6px; color: var(--sub); font-size: 13.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.video-only .ch-about-open .vlinkout { color: #FFFF00; font: inherit; text-align: left; overflow-wrap: anywhere; }
+.video-only .ch-about-open .ch-link { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 0; padding: 5px 0; background: none; box-shadow: none; color: var(--aero-text); font-size: 13.5px; text-align: left; }
+.video-only .ch-about-open .ch-link svg { width: 17px; height: 17px; flex: none; color: var(--sub); }
+.video-only .ch-about-open .ch-link span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.video-only .ch-less { padding: 6px 0 2px; color: var(--aero-text); font: 700 13.5px var(--sys); }
+/* ---- Diagnostics (2.44): requests per hour of watching under per video, and "Your watching" in the same card style */
+.vrate-hour { margin-top: 12px; padding-top: 12px; border-top: 1px solid #35303F; }
+.vrate-hour > b { font-size: 34px; }
+.vstats-title { margin: 0 0 2px; color: #FFFF00; font: 800 17px var(--sys); letter-spacing: -.01em; }
+.vstats .vrate-tiles { margin-top: 10px; }
+.vstats-fav { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 10px 12px; border-radius: 12px; background: #080808; box-shadow: inset 0 0 0 1px #35303F; }
+.vstats-fav .vav { width: 46px; height: 46px; flex: none; box-shadow: 0 0 0 2px #080808, 0 0 0 3.3px #FFFF00; }
+.vstats-fav span { min-width: 0; }
+.vstats-fav b { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 800 18px/1.15 var(--sys); color: #fff; }
+.vstats-fav small { display: block; color: #B8B8B8; font: 600 11.5px/1.3 var(--sys); }
+.vstats-fav small:first-child { color: #FFFF00; text-transform: uppercase; letter-spacing: .06em; font-size: 10.5px; }
+.vstats-top { display: grid; gap: 7px; margin-top: 10px; }
+.vstats-top > div { display: grid; grid-template-columns: minmax(0, 1fr) 70px 58px; align-items: center; gap: 10px; font: 600 13px var(--sys); }
+.vstats-top span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.vstats-top em { display: inline-block; width: 18px; color: #7E7990; font-style: normal; font-weight: 800; }
+.vstats-top i { display: block; height: 6px; border-radius: 3px; background: #35303F; position: relative; overflow: hidden; }
+.vstats-top i::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: calc(100% * var(--w)); border-radius: 3px; background: #FFFF00; }
+.vstats-top b { text-align: right; color: #B8B8B8; font: 700 12px var(--sys); font-variant-numeric: tabular-nums; }
+.vstats-hours { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; height: 44px; margin-top: 16px; align-items: end; }
+.vstats-hours i { display: block; height: max(2px, calc(100% * var(--h))); border-radius: 2px 2px 1px 1px; background: #35303F; }
+.vstats-hours i.peak { background: #FFFF00; }
+.vstats-axis { display: flex; justify-content: space-between; margin-top: 4px; }
+.vstats-axis u { text-decoration: none; font: 600 10px var(--sys); color: #7E7990; }
+/* ---- iPad (2.44, Nozza): cards in a row are equal in height; any extra height goes to the title section and the lower
+   section keeps its compact height, lined up across the columns. One column (phones) is unchanged. */
+.video-only .vfeed > .vsignal-card { display: flex; flex-direction: column; }
+.video-only .vfeed > .vsignal-card > .vsignal-card-info { flex: 1 0 auto; display: flex; flex-direction: column; }
+.video-only .vfeed > .vsignal-card > .vsignal-card-info > b { flex: 1 0 auto; }
+.video-only .vfeed > .vsignal-card > .vsignal-card-info > .vsignal-byline { flex: none; }

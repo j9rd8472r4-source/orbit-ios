@@ -372,7 +372,7 @@
   // Playback counts, on this phone only (no titles or ids): what played where, and how often YouTube refused. You > Player.
   const COUNTS = ['signal', 'refused', 'refusedWifi', 'youtube', 'youtubeFailed', 'opened', 'started', 'startMs', 'signalFailed', 'slowStart', 'age', 'unavailable', 'network',
     'videoOpens', 'heldOpens', 'videoLookups', 'missingFormat', 'rateLimited', 'mediaForbidden', 'nativeStartFailed', 'nativeInterrupted',
-    'reqStreams', 'reqPreviews', 'reqPages', 'reqTitles', 'reqFeeds', 'reqSegments', 'reqChat', 'sponsorSkips'];
+    'reqStreams', 'reqPreviews', 'reqPages', 'reqTitles', 'reqFeeds', 'reqSegments', 'reqChat', 'sponsorSkips', 'watchSec'];
   const dayKey = (t = Date.now()) => new Date(t).toISOString().slice(0, 10);
   function bump(name, by = 1) {
     if (!COUNTS.includes(name)) return;
@@ -1007,7 +1007,21 @@
     // The likeliest next taps' streams, fetched ahead so they start at once (a few at a time).
     vPrefetch(ids) { (ids || []).slice(0, 1).forEach(id => quietStream(String(id)).catch(() => {})); return null; },   // one, quietly
     vProgress(id, pos, dur) {
-      const w = watchedOf(String(id)); if (w) { w.pos = Math.max(0, +pos || 0); if (+dur > 0) w.dur = +dur; save(); }
+      const w = watchedOf(String(id));
+      // 2.44 (Diagnostics stats): time actually watched, on this phone only: per day, per channel and per hour of the
+      // day, from the ~5 s progress reports (a bigger jump is a seek, not watching). No requests.
+      const lastPos = w ? w.pos : null;
+      if (w) { w.pos = Math.max(0, +pos || 0); if (+dur > 0) w.dur = +dur; }
+      const watchedStep = lastPos == null ? 0 : (+pos || 0) - lastPos;
+      if (watchedStep > 0 && watchedStep <= 12) {
+        bump('watchSec', watchedStep);
+        const W = D.vWatch = D.vWatch && typeof D.vWatch === 'object' ? D.vWatch : { total: 0, since: Date.now(), by: {}, hours: [] };
+        W.total += watchedStep;
+        const ch = (w.v && w.v.channel) || '';
+        if (ch) { W.by[ch] = (W.by[ch] || 0) + watchedStep; if (Object.keys(W.by).length > 400) { const keep = Object.entries(W.by).sort((a, b) => b[1] - a[1]).slice(0, 300); W.by = Object.fromEntries(keep); } }
+        const h = new Date().getHours(); W.hours[h] = (W.hours[h] || 0) + watchedStep;
+      }
+      if (w) save();
       const p = learning() && playing.get(String(id));
       if (!p || p.done) return;
       const at = +pos || 0, step = p.last == null ? 0 : at - p.last, d = +dur || 0;
@@ -1113,7 +1127,10 @@
     // for the 14 days kept, and the event log. Ids of videos are included (they stay on this phone unless you copy them).
     vDiagnostics() {
       const days = Object.keys(D.vStats || {}).sort().reverse();
+      const W = D.vWatch || { total: 0, by: {}, hours: [] };
+      const top = Object.entries(W.by || {}).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([name, sec]) => ({ name, sec: Math.round(sec), art: ((D.watched.find(x => x.v && x.v.channel === name) || {}).v || {}).channelArt || '' }));
       return {
+        watch: { total: Math.round(W.total || 0), since: W.since || null, top, hours: Array.from({ length: 24 }, (_, i) => Math.round((W.hours || [])[i] || 0)), videos: D.watched.length },
         now: Date.now(), startedAt: startedAtIso, app: window.APP_INFO || null, ua: (typeof navigator !== 'undefined' && navigator.userAgent) || '',
         tz: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return ''; } })(),
         net: netKind || '?', mode: playerMode(), modeStored: D.vPlayer || 'signal',

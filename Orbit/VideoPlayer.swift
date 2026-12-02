@@ -236,10 +236,11 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     }
     private func showTime() {
         let t = timeline
-        view.update(position: t.p, duration: t.d, playing: playing, buffering: waitingForMedia, behindLive: t.behind)
+        view.update(position: t.p, duration: t.d, playing: playing || resumeAfterSeek, buffering: waitingForMedia || resumeAfterSeek, behindLive: t.behind)
     }
     private func goLive() { if let r = liveRange { seek(to: CMTime(seconds: r.end, preferredTimescale: 600), resume: true) } }
     private var playing: Bool { av.timeControlStatus != .paused }
+    private var resumeAfterSeek = false   // 2.44: a seek that will carry on playing is in progress (shown as loading)
     private var waitingForMedia: Bool {
         active && !scrubbing && !seeking && av.timeControlStatus == .waitingToPlayAtSpecifiedRate
     }
@@ -642,6 +643,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         }
         #endif
         miniPlace = (c.x > b.midX, c.y > b.midY, min(max(r.width, b.width * 0.36), b.width - 16))
+        tick.impactOccurred()   // 2.44 (Nozza): a light tap as it snaps into its corner
         if let p = miniPlace { UserDefaults.standard.set([p.right ? 1.0 : 0, p.bottom ? 1.0 : 0, Double(p.width)], forKey: "videoMiniPlace") }
         layout(animated: true)
     }
@@ -747,7 +749,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + (view.isFull ? 0.5 : 0)) { self.report("action", extra: ["action": name]) }
         }
         let t = timeline
-        view.update(position: t.p, duration: t.d, playing: playing, buffering: false, behindLive: t.behind)
+        view.update(position: t.p, duration: t.d, playing: playing || resumeAfterSeek, buffering: resumeAfterSeek, behindLive: t.behind)
         updateNowPlaying()
     }
 
@@ -822,7 +824,10 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         seekSequence += 1
         let sequence = seekSequence
         seeking = true
-        view.setBuffering(false)
+        // 2.44 (Nozza): letting go of the bar far away while playing shows the loading spinner (the same one a new video
+        // starts with) instead of a Play button that looks like it needs a tap; no extra requests, only what it shows
+        resumeAfterSeek = resume
+        view.setBuffering(resume)
         // Near enough is instant: landing within half a second (the bar) or 2 s (skips) means no download-and-decode up to an exact
         // frame after a far jump. (Exact frames made far skips buffer; "anywhere" could land 5 s off.)
         let tolerance = CMTime(seconds: exact ? 0.5 : 2, preferredTimescale: 600)
@@ -830,6 +835,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             DispatchQueue.main.async {
                 guard let self, self.seekSequence == sequence else { return }
                 self.seeking = false
+                self.resumeAfterSeek = false
                 self.view.showPreview(nil)
                 if finished && resume { self.av.playImmediately(atRate: self.speed) }
                 self.view.setBuffering(self.waitingForMedia)
@@ -1257,10 +1263,20 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = d
     }
 
-    private func loadArtwork(_ url: URL?, for id: String) {
-        guard let url, url.scheme == "https" else { return }
-        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-            guard let data, let image = UIImage(data: data) else { return }
+    private func loadArtwork(_ url: URL?, for id: String, fallback: Bool = true) {
+        // no picture sent at all: the standard thumbnail, so the box is never blank while the video loads
+        guard let url = url ?? URL(string: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg"), url.scheme == "https" else { return }
+        URLSession.shared.dataTask(with: url) { [weak self] data, response, _ in
+            // 2.44 (Nozza: "don't allow this blank loading page"): a thumbnail size a video doesn't have comes back as
+            // YouTube's grey 120 x 90 "no picture" image (with a not-found status). That was the grey box behind the
+            // spinner. It's refused, and the standard thumbnail (every video has one) is used instead.
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 200
+            guard let data, status == 200, let image = UIImage(data: data), image.size.width > 120 else {
+                if fallback, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil {
+                    DispatchQueue.main.async { self?.loadArtwork(URL(string: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg"), for: id, fallback: false) }
+                }
+                return
+            }
             DispatchQueue.main.async {
                 guard let self, self.info?.id == id else { return }
                 self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
