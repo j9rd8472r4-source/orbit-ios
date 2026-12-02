@@ -1878,10 +1878,13 @@ function VResultsScreen(q) {
       $('.vsr-field', bar).onclick = e => openSearch(e.target.closest('.vsr-clear') ? '' : q);
     }
     // 2.42 (Nozza): Results is one of the pages you can pull down at the top: it searches again (one request, yours)
-    let pulled = false;
+    let pulled = false, stopPager = null;
     const draw = (fresh = false) => load(body, async () => {
       setTitle(q);
-      const r = await call(fresh ? 'vSearchAgain' : 'vSearch', q);
+      if (stopPager) { stopPager(); stopPager = null; }
+      const r0 = await call(fresh ? 'vSearchAgain' : 'vSearch', q);
+      const r = { ...r0, videos: [...r0.videos], shorts: [...r0.shorts] };   // pages added below don't touch the kept copy
+      let chipNow = 'all';
       const watched = new Set(r.watched || []);
       const hits = r.channels.length ? `<div class="vchan-hits">${r.channels.map(c => `<button class="vchan-hit" data-go="vchannel" data-arg="${esc(c.id)}">${avatarImg(c.art, c.name)}<span><b>${esc(c.name)}</b><small>${esc(c.subs)}</small></span>${icon('back')}</button>`).join('')}</div>` : '';
       // 2.38: All, Videos, Shorts, Unwatched always (Shorts even when none came back); Live only when something is live
@@ -1908,11 +1911,27 @@ function VResultsScreen(q) {
       const chipButtons = () => (chipRow || body).querySelectorAll('[data-vsr]');
       chipButtons().forEach(b => { b.onclick = () => {
         chipButtons().forEach(x => x.classList.toggle('on', x === b));
+        chipNow = b.dataset.vsr;
         $('.vfeed', body).innerHTML = feed(b.dataset.vsr);
         if (screen) screen.scrollTop = 0;
       }; });
       const vq = $('.vq', body);
       if (window.VIDEO_ONLY && vq) { vq.setAttribute('role', 'button'); vq.onclick = () => openSearch(q); }
+      // 3.1 (Nozza): more results as you near the end, one page per request (a failed page stops it)
+      let more = r0.more;
+      const seen = new Set(r.videos.map(v => v.id)), seenS = new Set(r.shorts.map(v => v.id));
+      const keep = { all: () => true, videos: v => !v.live, unwatched: v => !watched.has(v.id), live: v => v.live };
+      if (more && screen) stopPager = scrollPager(screen, 900, async () => {
+        const feedEl = $('.vfeed', body);
+        if (!more || !feedEl || chipNow === 'shorts') return;
+        const p = await call('vSearchMore', more).catch(() => null);
+        more = p ? p.more : null;
+        if (!p || !feedEl.isConnected) return;
+        const fresh = p.videos.filter(v => v && !seen.has(v.id) && seen.add(v.id));
+        r.videos.push(...fresh);
+        r.shorts.push(...(p.shorts || []).filter(v => v && !seenS.has(v.id) && seenS.add(v.id)));
+        feedEl.insertAdjacentHTML('beforeend', vlist(fresh.filter(keep[chipNow] || keep.all)));
+      });
     });
     const done = draw();
     if (screen && !pulled) { pulled = true; screen.classList.add('vpull-ok'); pullToRefresh(screen, body, () => draw(true)); }
@@ -2086,13 +2105,28 @@ function VChannelScreen(id) {
     const out = $('.ch-body', body);
     let posts = [];
     // a list with Latest / Popular / Oldest (Videos, Live): the first order comes with the tab, the others by token
-    let sortCtx = null;
-    const listTab = async (latest, sorts, order = 'Latest', what = 'videos') => {
-      sortCtx = { latest, sorts, what };
+    let sortCtx = null, stopPager = null;
+    const scroller = body.closest('.screen') || body;
+    const listTab = async (latest, sorts, order = 'Latest', what = 'videos', latestMore = null) => {
+      sortCtx = { latest, sorts, what, latestMore };
+      if (stopPager) { stopPager(); stopPager = null; }
       out.innerHTML = `<div class="ch-sorts">${['Latest', 'Popular', 'Oldest'].filter(s => s === 'Latest' || sorts[s]).map(s => `<button class="${s === order ? 'on' : ''}" data-chsort="${s}">${s}</button>`).join('')}</div><div class="ch-list">${skeleton(window.VIDEO_ONLY ? 'vrows' : undefined)}</div>`;
       try {
-        const list = order === 'Latest' ? latest : await call('vChannelSorted', id, sorts[order]);
-        vrowOwn = true; $('.ch-list', out).innerHTML = vlist(list, vrow) || `<p class="hint">No ${what}.</p>`; vrowOwn = false;
+        let list = latest, more = latestMore;
+        if (order !== 'Latest') { const r = await call('vChannelSorted', id, sorts[order]); list = r.videos; more = r.more; }
+        const box = $('.ch-list', out);
+        if (!box) return;
+        vrowOwn = true; box.innerHTML = vlist(list, vrow) || `<p class="hint">No ${what}.</p>`; vrowOwn = false;
+        // 3.1: Latest, Popular and Oldest keep going as you scroll, a page per request (a failed page stops it)
+        const seen = new Set(list.map(v => v.id));
+        if (more) stopPager = scrollPager(scroller, 900, async () => {
+          if (!more || !box.isConnected) return;
+          const r = await call('vChannelSorted', id, more).catch(() => null);
+          more = r ? r.more : null;
+          if (!r || !box.isConnected) return;
+          const fresh = r.videos.filter(v => v && !seen.has(v.id) && seen.add(v.id));
+          vrowOwn = true; box.insertAdjacentHTML('beforeend', vlist(fresh, vrow)); vrowOwn = false;
+        });
       } catch (e) { $('.ch-list', out).innerHTML = `<p class="hint">${esc(e.message)}</p>`; }
     };
     const shelfRow = (title, html) => `<section class="ch-shelf"><h2 class="sh">${esc(title)}</h2><div class="row-scroll">${html}</div></section>`;
@@ -2112,16 +2146,16 @@ function VChannelScreen(id) {
           out.innerHTML = `<div class="ch-list">${skeleton(window.VIDEO_ONLY ? 'vrows' : undefined)}</div>`;
           const r = await call('vChannelTab', id, paramsOf('Videos') || 'EgZ2aWRlb3PyBgQKAjoA').catch(() => null);
           if (r && r.sorts && (r.sorts.Popular || r.sorts.Oldest)) c.sorts = sorts = r.sorts;
-          if (r && r.videos && r.videos.length > (c.videos || []).length) c.videos = r.videos;
+          if (r && r.videos && r.videos.length > (c.videos || []).length) { c.videos = r.videos; c.more = r.more; }
           if (!$('[data-chtab="Videos"].on', body)) return;   // another tab was opened meanwhile
         }
-        return listTab(c.videos, sorts);
+        return listTab(c.videos, sorts, 'Latest', 'videos', c.more);
       },
       Shorts: async () => {
         const r = await call('vChannelTab', id, paramsOf('Shorts'));
         out.innerHTML = r.shorts.length ? `<div class="ch-shorts">${vlist(r.shorts, (v, ref) => `<button class="vshort-tile" data-vshort="${ref}" data-vid="${esc(v.id)}">${img(v.art)}<span>${vtitle(v)}</span>${v.views ? `<em>${esc(v.views)}</em>` : ''}</button>`)}</div>` : '<p class="hint">No Shorts.</p>';
       },
-      Live: async () => { const r = await call('vChannelTab', id, paramsOf('Live')); return listTab(r.videos, r.sorts, 'Latest', 'streams'); },
+      Live: async () => { const r = await call('vChannelTab', id, paramsOf('Live')); return listTab(r.videos, r.sorts, 'Latest', 'streams', r.more); },
       Playlists: async () => {
         const list = await call('vChannelPlaylists', id);
         out.innerHTML = list.length ? list.map(p => `<button class="ch-playlist" data-go="vplist" data-arg="${esc(p.id)}"><span class="ch-pl-art">${img(p.art)}<em>${icon('queue')}${esc((p.count || '').replace(/\s*videos?$/i, ''))}</em></span>
@@ -2142,6 +2176,7 @@ function VChannelScreen(id) {
       },
     };
     const showTab = async t => {
+      if (stopPager) { stopPager(); stopPager = null; }
       out.innerHTML = skeleton();
       try { await render[t](); } catch (err) { out.innerHTML = `<p class="hint">${esc(err.message)}</p>`; }
     };
@@ -2157,7 +2192,7 @@ function VChannelScreen(id) {
       }
       const t = e.target.closest('[data-chtab]');
       if (t) { body.querySelectorAll('[data-chtab]').forEach(b => b.classList.toggle('on', b === t)); t.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); return showTab(t.dataset.chtab); }
-      const s = e.target.closest('[data-chsort]'); if (s && sortCtx) return listTab(sortCtx.latest, sortCtx.sorts, s.dataset.chsort, sortCtx.what);
+      const s = e.target.closest('[data-chsort]'); if (s && sortCtx) return listTab(sortCtx.latest, sortCtx.sorts, s.dataset.chsort, sortCtx.what, sortCtx.latestMore);
       // 2.44 (Nozza): the bio opens in place, all of it, pushing the page down by as many lines as it needs; its links
       // (and the channel's link list) open as usual. "Show less" folds it back.
       if (e.target.closest('[data-chabout]') && (c.about || (c.links || []).length)) {
@@ -2191,6 +2226,19 @@ function VChannelScreen(id) {
     showTab(first);
   });
   };
+}
+
+// 3.1 (Nozza): a list that keeps loading as you scroll, one page (one request) at a time and only near its end, so a
+// channel's videos go all the way back to its first upload and search results don't run out. Returns a stop function.
+function scrollPager(scroller, near, loadMore) {
+  let busy = false;
+  const h = async () => {
+    if (busy || !scroller.isConnected || scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - near) return;
+    busy = true;
+    try { await loadMore(); } finally { busy = false; }
+  };
+  scroller.addEventListener('scroll', h, { passive: true });
+  return () => scroller.removeEventListener('scroll', h);
 }
 
 // A public playlist (from a channel): its videos, Play all plays them in order.

@@ -512,7 +512,13 @@
       async vsearch(q, params) {
         const j = await vapi('search', /^[\w%=-]{2,40}$/.test(params || '') ? { query: String(q).slice(0, 200), params } : { query: String(q).slice(0, 200) });
         const channels = all(j, 'channelRenderer').map(c => ({ id: c.channelId, name: text(c.title), art: avatar(c.thumbnail), subs: text(c.videoCountText) || text(c.subscriberCountText) })).filter(c => CHANNEL_ID.test(c.id || ''));
-        return { channels: uniq(channels).slice(0, 4), videos: uniq(videosIn(j)), shorts: shortsIn(j).slice(0, 12) };
+        return { channels: uniq(channels).slice(0, 4), videos: uniq(videosIn(j)), shorts: shortsIn(j).slice(0, 12), more: moreToken(j) };
+      },
+      // 3.1: the next page of a search (the token from vsearch, then from the previous page): one request per page
+      async vsearchMore(token) {
+        if (!/^[\w%=-]{10,3000}$/.test(String(token || ''))) throw new Error('bad token');
+        const j = await vapi('search', { continuation: String(token) });
+        return { videos: uniq(videosIn(j)), shorts: shortsIn(j), more: moreToken(j) };
       },
       // The watch page: details, the channel, and what to watch next.
       async vwatch(id) {
@@ -561,7 +567,7 @@
         const attr = all(h, 'attributionViewModel')[0];
         const links = attr ? [...new Set(all(attr, 'url').filter(u => typeof u === 'string').map(u => { try { const x = new URL(u, 'https://www.youtube.com'); return x.searchParams.get('q') || x.href; } catch { return ''; } }).filter(u => /^https:\/\//.test(u)))].slice(0, 10) : [];
         return { id, name, art: avatar(h.image), banner: banner && /^https:/.test(banner.url) ? banner.url : null, handle: parts.find(t => t.startsWith('@')) || '', subs: parts.find(t => /subscriber/.test(t)) || '', count: parts.find(t => /videos?$/.test(t)) || '', about: about.slice(0, 1000), videos, sorts,
-          tabs, verified: /CHECK_CIRCLE|VERIFIED/.test(JSON.stringify(h.title || {})),
+          tabs, verified: /CHECK_CIRCLE|VERIFIED/.test(JSON.stringify(h.title || {})), more: moreToken(j),
           linksText: attr ? `${((attr.text || {}).content || '').trim()} ${((attr.suffix || {}).content || '').trim()}`.trim() : '', links };
       },
       // Any other channel tab by its params (vchannel's tabs): Home's shelves (videos, Shorts, recommended channels),
@@ -576,12 +582,14 @@
           channels: all(s, 'gridChannelRenderer').map(c => ({ id: c.channelId, name: text(c.title), art: avatar(c.thumbnail), subs: text(c.subscriberCountText) || text(c.videoCountText) })).filter(c => CHANNEL_ID.test(c.id || '')),
         })).filter(s => s.title && (s.videos.length || s.channels.length));
         const shortShelves = all(j, 'reelShelfRenderer').map(s => ({ title: text(s.title) || 'Shorts', shorts: shortsIn(s) })).filter(s => s.shorts.length);
-        return { videos: uniq(videosIn(j)).map(v => ({ ...v, channelId: v.channelId || id })), shorts: shortsIn(j), shelves, shortShelves, sorts };
+        return { videos: uniq(videosIn(j)).map(v => ({ ...v, channelId: v.channelId || id })), shorts: shortsIn(j), shelves, shortShelves, sorts, more: moreToken(j) };
       },
-      // A channel's videos in another order (a token from vchannel's sorts).
+      // A channel's videos in another order (a token from vchannel's sorts), or (3.1) the next page of any order (the
+      // `more` token from the page before), so scrolling reaches the channel's very first video.
       async vchannelSorted(id, token) {
+        if (!/^[\w%=-]{10,3000}$/.test(String(token || ''))) throw new Error('bad token');
         const j = await vapi('browse', { continuation: String(token) });
-        return uniq(videosIn(j)).map(v => ({ ...v, channelId: id }));
+        return { videos: uniq(videosIn(j)).map(v => ({ ...v, channelId: id })), more: moreToken(j) };
       },
       async vchannelPlaylists(id) {
         if (!CHANNEL_ID.test(id)) throw new Error('bad id');
