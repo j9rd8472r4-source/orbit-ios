@@ -1976,3 +1976,38 @@ html.video-only body::after { display: none; }
 .vrate-bars em { position: absolute; left: 0; right: 0; bottom: calc(18px + (100% - 32px) * var(--h)); text-align: center; font: 700 10px var(--sys); font-style: normal; color: #B8B8B8; }
 .vrate-bars u { position: absolute; left: 0; right: 0; bottom: 0; text-align: center; text-decoration: none; font: 600 11px var(--sys); color: #7E7990; }
 .vrate p { margin: 12px 0 0; color: #B8B8B8; font: 500 12px var(--sys); }
+
+/* =====================================================================================================================
+   Signal 2.42 (Nozza's follow-up): compact card metadata, YouTube-like card buttons, sticky aerospace bars, Diagnostics
+   banner, comments preview.
+   ===================================================================================================================== */
+/* ---- every card's lower section stays compact: channel on one line (ellipsis), views and age on one line, never wraps */
+.video-only .vsignal-card .vsignal-by { overflow: hidden; }
+.video-only .vsignal-card .vsignal-by > span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.video-only .vsignal-card .vsignal-by small { display: block; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.video-only .vsignal-card .vsignal-by small i { display: inline; white-space: nowrap; }
+.video-only .vsignal-card .vsignal-by small i + i { margin-left: 8px; }
+/* ---- card buttons: filled when on (liked, saved), and YouTube's press shading: a soft round patch behind the icon that
+   grows while pressed and fades as you let go. No shrinking. */
+.video-only .vsignal-card-actions button.on svg { fill: currentColor; animation: vpop .25s ease-out; }
+.video-only :is(.vsignal-card-actions, .wicons) button { position: relative; isolation: isolate; }
+.video-only :is(.vsignal-card-actions, .wicons) button:active { transform: none; }
+.video-only :is(.vsignal-card-actions, .wicons) button::before { content: ''; position: absolute; left: 50%; top: 50%; z-index: -1;
+  width: 38px; height: 38px; margin: -19px 0 0 -19px; border-radius: 50%; background: currentColor; opacity: 0; transform: scale(.55);
+  transition: opacity .38s ease-out, transform .38s ease-out; pointer-events: none; }
+.video-only :is(.vsignal-card-actions, .wicons) button.vpress::before { opacity: .16; transform: scale(1); transition: opacity .1s, transform .16s cubic-bezier(.2, .8, .2, 1); }
+/* ---- a card (and its thumbnail) never shrinks while pressed or held, like YouTube's */
+.video-only .vcard:active .vthumb, .video-only .vcard:active, .video-only .vsignal-card:active { transform: none; }
+/* ---- the comments card previews the most liked comment (its author's picture, two lines), in the field's place */
+.video-only .watch .wcomments .wcomment-field.wcomment-top { align-items: center; }
+.video-only .watch .wcomments .wcomment-top > .vav { width: 32px; height: 32px; flex: none; box-shadow: 0 0 0 2px #FFF000, 0 0 0 3.4px #101010; }
+.video-only .watch .wcomments .wcomment-top > span.wtop-comment { flex: 1; min-width: 0; padding: 0; border-radius: 0; background: none; color: #101010; font: 400 15px/1.35 var(--sys); text-align: left;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; }
+/* ---- 2.42: aerospace bars stay pinned (sticky) like Home's, so they follow the finger and don't jump. The shared
+   ".aero-head { position: relative }" had unpinned them on Settings and Results: the bar scrolled away with the page
+   and moved again on top of that */
+.video-only .topbar.aero-head { position: sticky; top: 0; z-index: 4; }
+/* ---- Diagnostics: its buttons in Profile's "Manage account" style (dark, yellow outline, yellow text, pill) */
+.video-only .vdiag-top .vbtn, .video-only .vdiag-top .vbtn.ghost { height: 40px; padding: 0 20px; border: 0; border-radius: 999px; clip-path: none;
+  background: var(--aero-header); color: var(--aero-brand); box-shadow: inset 0 0 0 1.5px var(--aero-brand); font: 750 15px var(--sys); }
+.video-only .vset-screen .vrate { margin-top: 18px; }

@@ -791,6 +791,7 @@
 
     // ---- videos (the Video tab)
     vSuggest: q => remember(`vsug:${String(q).toLowerCase()}`, 10 * 60e3, () => yt.vsuggest(String(q).slice(0, 100))),
+    vSearchAgain(q) { memo.delete(`vsearch:${String(q).toLowerCase()}`); return calls.vSearch(q); },   // 2.42: pulled down on Results
     vSearch: q => remember(`vsearch:${String(q).toLowerCase()}`, 15 * 60e3, () => yt.vsearch(String(q).slice(0, 200))).then(r => {
       // the first result's picture, for the search page's rows (the last 40 searches)
       const art = r && r.videos && r.videos[0] && r.videos[0].art, k = String(q).trim().toLowerCase();

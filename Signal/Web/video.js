@@ -16,6 +16,11 @@ function markSaved(root = document) {
     const v = fromRef(b.dataset.vref)?.track;
     if (v) b.classList.toggle('on', SAVED.has(v.id));
   });
+  // 2.42: a liked video's thumbs-up is filled on every card too (the like you gave in Signal, kept in WSTATE)
+  root.querySelectorAll('.vsignal-card [data-vaction="rate"][data-vref]').forEach(b => {
+    const v = fromRef(b.dataset.vref)?.track;
+    if (v) b.classList.toggle('on', (WSTATE.get(v.id) || {}).likeStatus === 'LIKE');
+  });
 }
 function showSaved(id, on) {
   if (on) SAVED.add(id); else SAVED.delete(id);
@@ -107,7 +112,9 @@ const avatarImg = (u, name) => `<span class="vav">${esc((typeof name === 'string
 const videoArt = v => window.VIDEO_ONLY ? window.OrbitYT.upgradeVideoThumbnail(v.id, v.art) : v.art;
 // Like YouTube's feed: "422K views" -> "422K", "7 years ago" -> "7 yr ago" (short enough to sit beside the avatar).
 const shortViews = s => String(s || '').replace(/^([\d.,]+\s*[KMB]?)\s*views?$/i, '$1');
-const shortAgo = s => String(s || '').replace(/\byears?\b/, 'yr').replace(/\bmonths?\b/, 'mo').replace(/\bweeks?\b/, 'wk').replace(/\bhours?\b/, 'hr').replace(/\bminutes?\b/, 'min').replace(/\bseconds?\b/, 's');
+// 2.41 (Nozza): compact, so views and age always fit one line: 15m ago, 2h ago, 13d ago, 3w ago, 5mo ago, 1y ago
+const shortAgo = s => String(s || '').replace(/(\d+)\s*(years?|yrs?|y)\b/i, '$1y').replace(/(\d+)\s*(months?|mo)\b/i, '$1mo').replace(/(\d+)\s*(weeks?|wks?|w)\b/i, '$1w')
+  .replace(/(\d+)\s*(days?|d)\b/i, '$1d').replace(/(\d+)\s*(hours?|hrs?|h)\b/i, '$1h').replace(/(\d+)\s*(minutes?|mins?|m)\b/i, '$1m').replace(/(\d+)\s*(seconds?|secs?|s)\b/i, '$1s');
 const cardStats = v => {
   const parts = [v.views && `▷ ${shortViews(v.views)}`, v.ago && shortAgo(v.ago)].filter(Boolean);
   return parts.length ? `<small>${parts.map(p => `<i>${esc(p)}</i>`).join('')}</small>` : '';
@@ -148,6 +155,13 @@ const commentHtml = (c, reply = false) => {
     <div class="vc-acts"><button class="${c.liked ? 'on' : ''}" data-cact="like" aria-label="Like">${icon('thumbup')}<span>${esc(c.likes)}</span></button><button class="${c.disliked ? 'on' : ''}" data-cact="dislike" aria-label="Dislike">${icon('thumbdown')}</button><button data-cact="reply" aria-label="Reply">${icon('comment')}</button></div>
     ${c.replies && c.repliesToken ? `<button class="vc-more" data-creplies>${icon('down')}<span>${c.replies} ${c.replies === 1 ? 'reply' : 'replies'}</span></button>` : ''}<div class="vc-thread"></div></div></div>`;
 };
+// 2.42: the most liked top-level comment of the first page (YouTube's "1.2K" counts read as numbers; ties keep YouTube's order)
+const likeCount = t => { const m = String(t || '').replace(/,/g, '').match(/([\d.]+)\s*([KMB])?/i); return m ? +m[1] * ({ K: 1e3, M: 1e6, B: 1e9 }[(m[2] || '').toUpperCase()] || 1) : 0; };
+function topComment(list) {
+  let best = null;
+  for (const c of list || []) if (c && !c.level && c.body && (!best || likeCount(c.likes) > likeCount(best.likes))) best = c;
+  return best;
+}
 function signInPrompt(why) {
   sheet(`<div class="sheet-title">${esc(why)}<small>Your YouTube account does this.</small></div>`, [['Sign in to YouTube', 'in']], k => { if (k) send('googleSignIn'); });
 }
@@ -419,13 +433,13 @@ async function rateVideo(v, kind) {
   const show = st => {
     w.likeStatus = st;
     const id = CSS.escape(v.id);
-    document.querySelectorAll(`.watch[data-vid="${id}"] [data-vaction="like"], .vshort-page[data-vid="${id}"] [data-vaction="rate"]`).forEach(b => b.classList.toggle('on', st === 'LIKE'));
+    document.querySelectorAll(`.watch[data-vid="${id}"] [data-vaction="like"], .vshort-page[data-vid="${id}"] [data-vaction="rate"], .vsignal-card[data-vid="${id}"] [data-vaction="rate"]`).forEach(b => b.classList.toggle('on', st === 'LIKE'));
     document.querySelectorAll(`.watch[data-vid="${id}"] [data-vaction="dislike"], .vshort-page[data-vid="${id}"] [data-vaction="dislike"]`).forEach(b => b.classList.toggle('on', st === 'DISLIKE'));
     paintVotes(v.id);
   };
   show(now); buzz();   // at once; YouTube confirms in the background
   try { await call('vRate', v.id, rating); } catch (e) { show(cur); return toast(`Couldn't save that: ${e.message}`); }
-  return now === 'LIKE' ? toast('Added to Liked videos') : null;
+  return null;   // 2.42 (Nozza): no "Added to Liked videos" popup: the filled thumb says it
 }
 
 async function videoAction(button) {
@@ -439,7 +453,7 @@ async function videoAction(button) {
     buzz(); showSaved(v.id, !SAVED.has(v.id));
     const on = await call('vToggleSaved', v).catch(() => SAVED.has(v.id) ? false : true);
     showSaved(v.id, on);
-    return toast(on ? 'Saved on this phone' : 'Removed from saved videos');
+    return null;   // 2.42: no popup; the filled bookmark says it
   }
   case 'rate': case 'like': return rateVideo(v, 'like');
   case 'dislike': return rateVideo(v, 'dislike');
@@ -796,7 +810,7 @@ window.orbitVideo = e => {
     const v = VS.v;
     if (e.action === 'comments') showVideoComments(v);
     if (e.action === 'chapters') showChapters(v);
-    if (e.action === 'save') call('vToggleSaved', v).then(on => { showSaved(v.id, on); toast(on ? 'Saved on this phone' : 'Removed from saved videos'); }).catch(err => toast(err.message));
+    if (e.action === 'save') call('vToggleSaved', v).then(on => { showSaved(v.id, on); }).catch(err => toast(err.message));
     if (e.action === 'rate') rateVideo(v, 'like');
     if (e.action === 'dislike') rateVideo(v, 'dislike');
     if (e.action === 'upNext') { const n = $('.screen:not([hidden]) .wnext'); if (n) n.scrollIntoView({ behavior: 'smooth' }); }
@@ -1673,6 +1687,8 @@ function requestRate(days) {
 }
 function VDiagScreen(body, setTitle) {
   setTitle('Diagnostics');
+  aeroTitleBar(body);   // 2.42 (Nozza): the title lives in a full aerospace banner, not under it
+  let pulled = false;
   const draw = () => load(body, async () => {
     const d = await call('vDiagnostics');
     const row = (k, val) => `<div class="vdiag-row"><span>${esc(k)}</span><b>${esc(String(val))}</b></div>`;
@@ -1706,16 +1722,23 @@ function VDiagScreen(body, setTitle) {
     $('[data-diag-clear]', body).onclick = async () => { await call('vClearLog').catch(() => {}); draw(); };
   });
   draw();
+  // 2.42: one of the pages that may be pulled down at the top: it reads the numbers again (nothing is asked of YouTube)
+  const screen = body.closest('.screen');
+  if (screen && !pulled) { pulled = true; screen.classList.add('vpull-ok'); pullToRefresh(screen, body, () => draw()); }
+}
+// 2.41/2.42: a pushed page whose bar is the aerospace header (stars and streaks the whole way, border E under it) with
+// its yellow title beside the outlined back button: Settings and Diagnostics
+function aeroTitleBar(body) {
+  const scr = body.closest('.screen'), bar = scr && $('.topbar', scr);
+  if (!window.VIDEO_ONLY || !bar) return;
+  scr.classList.add('vset-screen'); bar.classList.add('aero-head'); bar.dataset.aero = 'home';
+  if (window.signalAero) requestAnimationFrame(() => window.signalAero.attach(bar));
 }
 function VSettingsScreen(body, setTitle) {
   setTitle('Settings');
   // 2.41 (Nozza's approved design C): the page's own bar is the aerospace header (stars and streaks the whole way,
   // border E under it) with the yellow Settings title beside the outlined back button
-  const scr = body.closest('.screen'), bar = scr && $('.topbar', scr);
-  if (window.VIDEO_ONLY && bar) {
-    scr.classList.add('vset-screen'); bar.classList.add('aero-head'); bar.dataset.aero = 'home';
-    if (window.signalAero) requestAnimationFrame(() => window.signalAero.attach(bar));
-  }
+  aeroTitleBar(body);
   const draw = () => load(body, async () => {
     const [S, sponsors] = await Promise.all([call('vSettings').catch(() => ({})), call('vSponsorsOn').catch(() => true)]);
     const sw = (key, on, ic, label, sub = '') => `<button class="vlink vswitch ${on ? 'on' : ''}" ${key} role="switch" aria-checked="${!!on}">${icon(ic)}<span>${label}${sub ? `<small>${sub}</small>` : ''}</span><i class="vtoggle"></i></button>`;
@@ -1729,10 +1752,7 @@ function VSettingsScreen(body, setTitle) {
         ${sw('data-vhideshorts', S.hideShorts, 'shorts', 'Hide Shorts')}
         ${sw('data-vsetlearn', S.learn !== false, 'bulb', 'Learn from what I watch')}</section>
       ${NATIVE || PREVIEW ? `<section class="signal-settings-page vset-group"><h2>Look</h2>
-        <button class="vlink" data-vicons>${icon('grid')}<span>App icon</span><img class="vicon-now" src="icon-${esc(S.icon || 'AppIcon')}.png" alt="">${icon('back')}</button></section>` : ''}
-      <section class="signal-settings-page vset-group"><h2>About</h2>
-        <p class="hint vversion">${esc(installedVersion())}</p>
-        <p class="hint vattr">Videos and their data come from YouTube. Signal isn't made by or connected to YouTube or Google. <button data-ext="https://www.youtube.com/t/terms">YouTube Terms</button> · <button data-ext="https://policies.google.com/privacy">Google Privacy</button></p></section>`;
+        <button class="vlink" data-vicons>${icon('grid')}<span>App icon</span><img class="vicon-now" src="icon-${esc(S.icon || 'AppIcon')}.png" alt="">${icon('back')}</button></section>` : ''}`;   // 2.42 (Nozza): About is gone (the version is at the foot of Profile), so the page fits without scrolling
     body.querySelectorAll('[data-ext]').forEach(b => { b.onclick = () => send('open', { url: b.dataset.ext }); });
     const flip = b => { const on = !b.classList.contains('on'); b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); buzz(); return on; };
     $('[data-vplayer]', body).onclick = () => playerPanel(draw);
@@ -1841,9 +1861,11 @@ function VResultsScreen(q) {
       bar.insertAdjacentHTML('beforeend', `<div class="vsr-field" role="button" tabindex="0" aria-label="Search"><span>${esc(q)}</span><button class="vsr-clear" aria-label="New search">${icon('close')}</button></div>`);
       $('.vsr-field', bar).onclick = e => openSearch(e.target.closest('.vsr-clear') ? '' : q);
     }
-    return load(body, async () => {
+    // 2.42 (Nozza): Results is one of the pages you can pull down at the top: it searches again (one request, yours)
+    let pulled = false;
+    const draw = (fresh = false) => load(body, async () => {
       setTitle(q);
-      const r = await call('vSearch', q);
+      const r = await call(fresh ? 'vSearchAgain' : 'vSearch', q);
       const watched = new Set(r.watched || []);
       const hits = r.channels.length ? `<div class="vchan-hits">${r.channels.map(c => `<button class="vchan-hit" data-go="vchannel" data-arg="${esc(c.id)}">${avatarImg(c.art, c.name)}<span><b>${esc(c.name)}</b><small>${esc(c.subs)}</small></span>${icon('back')}</button>`).join('')}</div>` : '';
       // 2.38: All, Videos, Shorts, Unwatched always (Shorts even when none came back); Live only when something is live
@@ -1876,6 +1898,9 @@ function VResultsScreen(q) {
       const vq = $('.vq', body);
       if (window.VIDEO_ONLY && vq) { vq.setAttribute('role', 'button'); vq.onclick = () => openSearch(q); }
     });
+    const done = draw();
+    if (screen && !pulled) { pulled = true; screen.classList.add('vpull-ok'); pullToRefresh(screen, body, () => draw(true)); }
+    return done;
   };
 }
 
@@ -1955,7 +1980,14 @@ function WatchScreen(v) {
         if (!vt.likeText && vt.likeN == null) { if (r && r.likes != null) vt.likeN = r.likes; else vt.likeText = '–'; }
         paintVotes(v.id);
       }).catch(() => { const vt = w.votes; if (!vt) return; if (vt.disN == null) vt.disText = '–'; if (!vt.likeText && vt.likeN == null) vt.likeText = '–'; paintVotes(v.id); });
-      if (!isLive) call('vComments', v.id).then(r => { const c = r.comments[0], el = $('.wcomment-first', body); if (c && el) el.innerHTML = `${avatarImg(c.art, c.author)}<span>${esc(c.body)}</span>`; else if (el && r.off) el.textContent = 'Comments are turned off.'; }).catch(() => {});
+      if (!isLive) call('vComments', v.id).then(r => {
+        const c = r.comments[0], el = $('.wcomment-first', body); if (c && el) el.innerHTML = `${avatarImg(c.art, c.author)}<span>${esc(c.body)}</span>`; else if (el && r.off) el.textContent = 'Comments are turned off.';
+        // 2.42 (Nozza, like YouTube's): the comments card previews the most liked top-level comment (its author's picture
+        // and up to two lines), in place of the "Comment…" field; the card and what tapping it does are unchanged
+        const field = $('.wcomments-card .wcomment-field', body), top = topComment(r.comments);
+        if (field && top) { field.classList.add('wcomment-top'); field.innerHTML = `${avatarImg(top.art, String(top.author || '').replace(/^@/, ''))}<span class="wtop-comment">${esc(top.body)}</span>`; }
+        else if (field && r.off) { field.classList.add('wcomment-top'); field.innerHTML = '<span class="wtop-comment">Comments are turned off.</span>'; }
+      }).catch(() => {});
       // Up next never runs out: the next page loads as you near the end.
       let more = w.relatedMore, busy = false;
       screen.onscroll = async () => {
@@ -2183,9 +2215,9 @@ function videoMenu(ref) {
     const card = document.querySelector(`[data-video="${ref}"], [data-vshort="${ref}"]`);
     // nothing playing: "play next / last" just plays it
     if ((act === 'next' || act === 'last') && !(VS && !VS.short)) return playVideo(v);
-    if (act === 'next') { VS.queue.unshift(v); toast('Playing next'); }
-    if (act === 'last') { VS.queue.push(v); toast('Added to the end of the queue'); }
-    if (act === 'save') { const on = await call('vToggleSaved', v); showSaved(v.id, on); toast(on ? 'Saved on this phone' : 'Removed from saved videos'); }
+    if (act === 'next') { VS.queue.unshift(v); }   // 2.42: no "added to…" popups
+    if (act === 'last') { VS.queue.push(v); }
+    if (act === 'save') { const on = await call('vToggleSaved', v); showSaved(v.id, on); }
     if (act === 'share') send('share', { videoId: v.id });
     if (act === 'autoplay') { window.orbitVideo({ event: 'autoplay', on: !vAutoOn }); if (NATIVE) send('videoAutoplay', { on: vAutoOn }); toast(vAutoOn ? 'Autoplay is on' : 'Autoplay is off'); }
     if (act === 'channel') go('vchannel', v.channelId);
@@ -2346,6 +2378,18 @@ document.addEventListener('scroll', e => {
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopPreview(); else schedulePreview(); });
 
 // ---------------------------------------------------------------- taps
+// 2.42 (Nozza's recording of YouTube): the buttons under a card's title (and the watch page's) shade while pressed: a soft
+// round patch grows behind the icon, then fades as you let go, even on a quick tap
+document.addEventListener('pointerdown', e => {
+  const b = e.target.closest && e.target.closest('.vsignal-card-actions button, .wicons button');
+  if (!b) return;
+  b.classList.remove('vpress-out'); b.classList.add('vpress');
+  const up = () => {
+    removeEventListener('pointerup', up, true); removeEventListener('pointercancel', up, true);
+    setTimeout(() => { b.classList.remove('vpress'); b.classList.add('vpress-out'); setTimeout(() => b.classList.remove('vpress-out'), 380); }, 90);
+  };
+  addEventListener('pointerup', up, true); addEventListener('pointercancel', up, true);
+}, true);
 document.addEventListener('click', e => {
   const action = e.target.closest('[data-vaction]');
   if (action) { e.stopPropagation(); videoAction(action).catch(err => toast(err.message)); return; }
