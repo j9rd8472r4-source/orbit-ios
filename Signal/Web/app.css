@@ -1868,9 +1868,7 @@ html.video-only body::after { display: none; }
 /* ---- the search page: the aerospace field over the status bar, the bar, then border E; history and suggestions on
    black with no panels or dividers; the same icon shapes, now yellow; selectively bold */
 .video-only #vsearchpage { background: #080808; }
-.video-only .vsp-status { position: relative; flex: none; height: var(--sat); overflow: hidden; background: var(--aero-header); }
 .video-only .vsp-top { position: relative; gap: 10px; padding: 6px 14px 12px 12px; background: var(--aero-header); }
-.video-only .vsp-top::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--aero-border); pointer-events: none; }
 .video-only .vsp-list { background: #080808; }
 .video-only :is(.vsp-ic, .vsp-fill), .video-only :is(.vsp-ic, .vsp-fill) svg { color: #FFFF00; }
 .video-only .vsp-q { color: #FFFFFF; font-weight: 400; }
@@ -1879,7 +1877,7 @@ html.video-only body::after { display: none; }
 
 /* ---- results: the filters exactly as Home's category navigation (yellow pill when chosen), border E closing the header */
 .video-only .vsr-chips { gap: 6px; padding: 6px 12px 10px; overflow-x: auto; scrollbar-width: none;
-  background: linear-gradient(90deg, #FF2020 0 25%, #FFD500 25% 50%, #00D975 50% 75%, #00CFFF 75% 100%) left bottom / 100% 2px no-repeat, var(--aero-header); }
+  background: none; }
 .video-only .vsr-chips button { flex: none; padding: 7px 12px 8px; border-radius: 999px; color: var(--aero-brand); background: none; font: 700 16px/1 var(--sys); letter-spacing: -.01em; }
 .video-only .vsr-chips button.on { background: var(--aero-brand); color: var(--aero-ink); }
 
@@ -1906,3 +1904,30 @@ html.video-only body::after { display: none; }
    under them (under search, on the right edge), so switching Home ↔ Profile leaves the two icons still */
 .video-only .aero-ext .signal-you-top .head-btns { position: relative; }
 .video-only .aero-ext .signal-you-top .head-btns [data-go="vsettings"] { position: absolute; right: 0; top: calc(100% + 6px); }
+
+/* =====================================================================================================================
+   Signal 2.39 (Nozza): the two search pages matched to the approved designs; Profile's cog works again.
+   ===================================================================================================================== */
+/* ---- Profile: the cog's own row sat under the profile row, which took its taps; the top row now stays on top */
+.video-only .aero-ext > .vhead { z-index: 3; }
+
+/* ---- both search pages: one aerospace header (aero.js, Home's geometry) from the top of the screen to border E */
+.video-only .vsp-head { position: relative; flex: none; padding-top: var(--sat); background: var(--aero-header); }
+.video-only #vsearchpage .vsp-head .vsp-top { position: relative; padding: 6px 14px 14px 12px; background: none; }
+.video-only .topbar.vsr-bar { flex-wrap: wrap; align-items: center; height: auto; padding: calc(var(--sat) + 6px) 14px 0 12px; row-gap: 6px; }
+.video-only .topbar.vsr-bar .vsr-chips { flex: 0 0 calc(100% + 26px); margin: 0 -14px 0 -12px; padding: 0 12px 10px; }
+.video-only .screen:has(.vsr-bar) .body > .vsr-chips { display: none; }
+
+/* ---- the clear ✕: bright yellow, full strength, a little heavier */
+.video-only :is(.vsp-clear, .vsr-bar .vsr-clear), .video-only :is(.vsp-clear, .vsr-bar .vsr-field .vsr-clear) svg { color: #FFFF00; opacity: 1; }
+.video-only :is(.vsp-clear, .vsr-bar .vsr-field .vsr-clear) svg { stroke-width: 3; }
+
+/* ---- Search entry: "Search YouTube" bold, still muted grey */
+.video-only .vsp-top input::placeholder { color: #7E7990; font-weight: 700; }
+
+/* ---- Results: the channel result like the watch page's channel: the avatar's yellow outer ring, a yellow chevron, and
+   the thin inset divider under it */
+.video-only .vchan-hits { position: relative; margin: 0 0 14px; padding: 4px 0 12px; }
+.video-only .vchan-hits::after { content: ''; position: absolute; bottom: 0; left: 13px; right: 13px; height: 1px; background: #35303F; pointer-events: none; }
+.video-only .vchan-hit .vav { box-shadow: 0 0 0 2.5px #080808, 0 0 0 3.8px #FFFF00; }
+.video-only .vchan-hit svg { color: #FFFF00; }

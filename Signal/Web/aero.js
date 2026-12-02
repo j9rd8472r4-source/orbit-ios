@@ -151,7 +151,7 @@
   // (Profile's Accounts pill and account buttons are opaque, so they keep their own colours.)
   function markBands(el, kind, w, h) {
     const g = GEOMETRY[kind](w, h), box = el.getBoundingClientRect();
-    if (kind === 'home') fitMore(el, g, box, h);
+    if (kind === 'home') { fitMore(el, g, box, h); fitInside(el.querySelector('.vsr-chips button[data-vsr="unwatched"]'), g, box, h); }
     el.querySelectorAll('.head-btns button, .vtopics button').forEach(b => {
       const r = b.getBoundingClientRect();
       if (!r.width) return;
@@ -179,6 +179,28 @@
     if (shift === current) return;
     more.dataset.aeroShift = shift;
     if (shift) more.style.transform = `translateX(${shift}px)`; else more.style.removeProperty('transform');
+  }
+
+  // 2.39 (Nozza): the results' "Unwatched" sits wholly on the streaks too. Its left end ran onto the dark field (black
+  // text there is unreadable), so it moves right just enough that its upper left corner (the closest point to the red
+  // streak's left edge) clears it; if that would push its right end past the cyan streak, it centres in the band.
+  function fitInside(label, g, box, h) {
+    if (!label) return;
+    const r = label.getBoundingClientRect();
+    if (!r.width) return;
+    const range = document.createRange(); range.selectNodeContents(label);
+    const text = range.getBoundingClientRect().width ? range.getBoundingClientRect() : r;
+    const current = +label.dataset.aeroShift || 0;
+    const leftAt = y => g.top + (g.bottom - g.top) * y / h;
+    const top = text.top - box.top, bottom = text.bottom - box.top;
+    const left = text.left - current - box.left, right = text.right - current - box.left;
+    let shift = Math.max(0, leftAt(top) + MORE_CLEARANCE - left);
+    const room = leftAt(bottom) + 4 * g.pitch - MORE_CLEARANCE - right;
+    if (shift > room) shift = Math.max(0, (shift + room) / 2);
+    shift = Math.round(shift);
+    if (shift === current) return;
+    label.dataset.aeroShift = shift;
+    if (shift) label.style.transform = `translateX(${shift}px)`; else label.style.removeProperty('transform');
   }
 
   const watched = new WeakSet();

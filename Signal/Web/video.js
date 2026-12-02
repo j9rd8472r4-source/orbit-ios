@@ -913,12 +913,14 @@ function openSearch(initial = '') {
   if (!el) { el = document.createElement('section'); el.id = 'vsearchpage'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Search'); document.body.append(el); }
   // 2.38 (Nozza's combined follow-up): the aerospace field over the status bar, border E under the bar, the outlined back
   // button, and the shared search field (no icon inside; a yellow ✕ on the right while there's text)
-  el.innerHTML = `${window.VIDEO_ONLY ? '<div class="vsp-status" data-aero="play" aria-hidden="true"></div>' : ''}<form class="vsp-top" autocomplete="off"><button type="button" class="vsp-back" aria-label="Back">${icon('back')}</button><span class="vsp-field"><input type="search" placeholder="Search YouTube" enterkeyhint="search" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Search YouTube"><button type="button" class="vsp-clear" aria-label="Clear" hidden>${icon('close')}</button></span></form><div class="vsp-list" role="listbox"></div>`;
+  // 2.39 (Nozza): one aerospace header from the top of the screen through the bar (stars and streaks all the way), ending
+  // at border E, like Home's
+  el.innerHTML = `${window.VIDEO_ONLY ? '<div class="vsp-head aero-head" data-aero="home">' : ''}<form class="vsp-top" autocomplete="off"><button type="button" class="vsp-back" aria-label="Back">${icon('back')}</button><span class="vsp-field"><input type="search" placeholder="Search YouTube" enterkeyhint="search" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Search YouTube"><button type="button" class="vsp-clear" aria-label="Clear" hidden>${icon('close')}</button></span></form>${window.VIDEO_ONLY ? '</div>' : ''}<div class="vsp-list" role="listbox"></div>`;
   el.hidden = false;
   const input = $('input', el), list = $('.vsp-list', el), clear = $('.vsp-clear', el);
   input.value = initial;
   clear.hidden = !initial;
-  if (window.signalAero && $('.vsp-status', el)) requestAnimationFrame(() => window.signalAero.attach($('.vsp-status', el)));
+  if (window.signalAero && $('.vsp-head', el)) requestAnimationFrame(() => window.signalAero.attach($('.vsp-head', el)));
   input.focus();   // in the tap itself, so iOS brings the keyboard up
   requestAnimationFrame(() => el.classList.add('open'));
   const close = () => { input.blur(); el.classList.remove('open'); setTimeout(() => { if (!el.classList.contains('open')) el.hidden = true; }, 200); };
@@ -1741,8 +1743,18 @@ function VResultsScreen(q) {
       body.innerHTML = `<h1 class="title left vq">${esc(q)}</h1>
         ${window.VIDEO_ONLY ? `<div class="vtopics vsr-chips">${CHIPS.map(([k, n], i) => `<button class="${i ? '' : 'on'}" data-vsr="${k}">${n}</button>`).join('')}</div>` : ''}
         <div class="vfeed">${feed('all')}</div>`;
-      body.querySelectorAll('[data-vsr]').forEach(b => { b.onclick = () => {
-        body.querySelectorAll('[data-vsr]').forEach(x => x.classList.toggle('on', x === b));
+      // 2.39 (Nozza): the filters join the bar, so the header (status bar, field, filters) is one aerospace header like
+      // Home's: stars and streaks all the way down to border E, labels over the streaks in black
+      const chipRow = $('.vsr-chips', body);
+      if (window.VIDEO_ONLY && bar && chipRow) {
+        bar.querySelectorAll('.vsr-chips').forEach(x => x.remove());
+        bar.append(chipRow);
+        bar.classList.add('aero-head'); bar.dataset.aero = 'home';
+        if (window.signalAero) requestAnimationFrame(() => window.signalAero.attach(bar));
+      }
+      const chipButtons = () => (chipRow || body).querySelectorAll('[data-vsr]');
+      chipButtons().forEach(b => { b.onclick = () => {
+        chipButtons().forEach(x => x.classList.toggle('on', x === b));
         $('.vfeed', body).innerHTML = feed(b.dataset.vsr);
         if (screen) screen.scrollTop = 0;
       }; });
