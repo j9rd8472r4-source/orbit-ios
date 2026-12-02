@@ -995,6 +995,14 @@
       const wifiBack = !!s.wifiBack; delete s.wifiBack;
       return { wifiBack, url: s.url, start: s.live ? 0 : resumeAt(old), live: s.live, duration: w.dur, storyboard: s.storyboard || null, captions: s.captions || null };
     },
+    // 2.41: autoplay's next video, got ready as you leave the app (video.js prepareAutoNext): its stream through the same
+    // cache as a play, so if you come back first and autoplay plays it, no second lookup is made
+    async vAutoStream(v) {
+      v = vslim(v);
+      if (playerMode() === 'youtube' || wifiEmbed() || holding()) return null;
+      const s = await videoStream(v.id);
+      return { url: s.url, start: s.live ? 0 : resumeAt(watchedOf(v.id)), live: !!s.live };
+    },
     // The likeliest next taps' streams, fetched ahead so they start at once (a few at a time).
     vPrefetch(ids) { (ids || []).slice(0, 1).forEach(id => quietStream(String(id)).catch(() => {})); return null; },   // one, quietly
     vProgress(id, pos, dur) {

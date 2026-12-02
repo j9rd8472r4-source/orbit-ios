@@ -58,7 +58,50 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     }()
     private var lastMini: CGRect = .zero
     // How far the mini player's bottom sits above the safe area's bottom: the tab bar's top edge (2.22; was 92)
-    static let miniLift: CGFloat = 68   // Signal's floating tab bar: 56 pt tall, 8 pt above the safe area; 4 pt clear of it
+    // 2.41 (Nozza, YouTube's height): the bar's top is ~38 pt above the safe area's bottom on a phone; the card now sits
+    // just clear of it (6 pt), not 30 pt up (68 was measured for an older, taller bar)
+    static let miniLift: CGFloat = 44
+    // 2.41, like YouTube's: pushed into the side of the screen, the mini player tucks away there (it keeps playing) and a
+    // small tab with a chevron stays on that edge; tap the tab, or pull it out, to bring the video back
+    private var stashedRight: Bool?
+    private lazy var stashTab: UIButton = {
+        let b = UIButton(type: .system)
+        b.setImage(UIImage(systemName: "chevron.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .heavy)), for: .normal)
+        b.tintColor = VideoView.red
+        b.backgroundColor = UIColor(red: 0x13 / 255, green: 0x10 / 255, blue: 0x1E / 255, alpha: 0.94)
+        b.layer.borderColor = VideoView.red.withAlphaComponent(0.9).cgColor; b.layer.borderWidth = 1.3
+        b.layer.cornerRadius = 10
+        b.accessibilityLabel = "Show the video"
+        b.addAction(UIAction { [weak self] _ in self?.unstash() }, for: .touchUpInside)
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(stashPulled(_:)))
+        b.addGestureRecognizer(pan)
+        return b
+    }()
+    @objc private func stashPulled(_ g: UIPanGestureRecognizer) {
+        guard let right = stashedRight, g.state == .ended || g.state == .changed else { return }
+        let dx = g.translation(in: stashTab).x
+        if right ? dx < -24 : dx > 24 { g.isEnabled = false; g.isEnabled = true; unstash() }
+    }
+    private func unstash() {
+        guard stashedRight != nil else { return }
+        stashedRight = nil
+        tick.impactOccurred()
+        layout(animated: true)
+    }
+    private func placeStashTab(_ card: CGRect?) {
+        guard let web else { return }
+        guard let card, let right = stashedRight else {
+            if stashTab.superview != nil { UIView.animate(withDuration: 0.2, animations: { self.stashTab.alpha = 0 }) { _ in if self.stashedRight == nil { self.stashTab.removeFromSuperview() } } }
+            return
+        }
+        if stashTab.superview !== web { stashTab.alpha = 0; web.addSubview(stashTab) }
+        web.bringSubviewToFront(stashTab)
+        let w: CGFloat = 26, h: CGFloat = min(64, card.height)
+        stashTab.setImage(UIImage(systemName: right ? "chevron.left" : "chevron.right", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .heavy)), for: .normal)
+        stashTab.layer.maskedCorners = right ? [.layerMinXMinYCorner, .layerMinXMaxYCorner] : [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+        stashTab.frame = CGRect(x: right ? web.bounds.width - w + 1 : -1, y: card.midY - h / 2, width: w, height: h)
+        UIView.animate(withDuration: 0.25, delay: 0.1) { self.stashTab.alpha = 1 }
+    }
     private var pipOn = false, restoring = false
 
     // The mini player's place: where the page last put it, else where it goes on this screen (above the tab bar).
@@ -140,7 +183,18 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         // Back in the app: picture in picture ends at once and the video snaps back into its place on the page (the
         // watch page's box, or the mini bar), never full screen. PiP is for while you're outside the app.
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.pip?.canStartPictureInPictureAutomaticallyFromInline = true   // leaving the app: now it may
+            guard let self else { return }
+            self.pip?.canStartPictureInPictureAutomaticallyFromInline = self.mayAutoPip   // leaving the app: now it may
+            // 2.41: going away (screen off, another app) while a video plays with autoplay on: the page gets the next video
+            // ready now, while it can still run (one stream lookup, the same one autoplay makes anyway, then reused)
+            if self.active, self.autoplay, !self.isLive, self.mode != .short, self.unavailable == nil, self.playing,
+               self.nextUp?.forId != self.info?.id { self.report("away") }
+        }
+        // 2.41: iOS reads this as the app leaves; set only in willResignActive it sometimes came too late (no PiP). Now it is
+        // also on through didEnterBackground, and off again the moment the app is back.
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            if self.mayAutoPip { self.pip?.canStartPictureInPictureAutomaticallyFromInline = true }
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.pip?.canStartPictureInPictureAutomaticallyFromInline = false   // back in the app: never by itself here
@@ -151,6 +205,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         }
     }
     private var returning = false
+    // picture in picture may start by itself as you leave: a video of the player's own, not a Short, not tucked away
+    private var mayAutoPip: Bool { active && mode != .short && unavailable == nil && stashedRight == nil }
     // "PiP on" with no PiP window: the flag is cleared and the video goes back into its place
     private func clearStalePip() {
         guard pipOn, pip?.isPictureInPictureActive != true, !restoring else { return }
@@ -233,6 +289,16 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             guard let self else { return }
             if self.mode == .short { self.av.seek(to: .zero); self.av.play(); return }   // Shorts loop, like YouTube
+            // 2.41: screen off or in another app the page is asleep and can't start the next video, so autoplay stopped
+            // there. The page hands over the next video (its stream already looked up) when you leave the app, and the
+            // player starts it itself; the page catches up when it wakes ("autoNext").
+            if self.autoplay, UIApplication.shared.applicationState != .active, let n = self.nextUp, n.forId == self.info?.id {
+                let from = self.info?.id ?? ""
+                self.nextUp = nil
+                self.play(n.info, url: n.url, start: n.start, live: n.live)
+                self.report("autoNext", extra: ["from": from])
+                return
+            }
             self.view.showControls(true)
             self.report("ended")
         }
@@ -377,7 +443,11 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         // Signal 2.20: leaving the app from the mini player (Home tab etc.), its video stays where it is while iOS takes it
         // into picture in picture; hiding it right then could end the PiP before it began.
         let pipAway = pipOn && mode == .mini && UIApplication.shared.applicationState != .active
-        guard active, mode != .hidden || !pageKnowsLayout, !pipOn || pipBox || pipAway else { placeBehind(web, false); view.isHidden = true; return }
+        guard active, mode != .hidden || !pageKnowsLayout, !pipOn || pipBox || pipAway else {
+            if !pipAway { stashedRight = nil; placeStashTab(nil) }
+            placeBehind(web, false); view.isHidden = true; return
+        }
+        if fullController != nil || mode != .mini { stashedRight = nil; placeStashTab(nil) }
         if mode == .short, pageKnowsLayout {
             placeBehind(web, true)
             view.isHidden = false
@@ -393,6 +463,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             // full screen in its own landscape screen: the video fills it; the page underneath isn't touched
             if view.superview !== fc.view { fc.view.addSubview(view) }
             view.isHidden = false
+            // 2.41: while a finger pulls it down, the pull owns where it is. Any relayout during the pull (the controls
+            // hiding, the page reporting, the home indicator) used to put it straight back, so it never moved down.
+            if view.dragging { return }
             view.transform = .identity
             view.frame = fc.view.bounds
             view.style = .full
@@ -405,8 +478,10 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             style = .full; frame = b
         } else if mode == .mini {
             style = .mini
-            frame = placedMini(b, web.safeAreaInsets) ?? CGRect(x: max(0, rect.minX), y: rect.minY, width: min(rect.width, b.width), height: rect.height)
-            lastMini = frame
+            var f = placedMini(b, web.safeAreaInsets) ?? CGRect(x: max(0, rect.minX), y: rect.minY, width: min(rect.width, b.width), height: rect.height)
+            lastMini = f
+            if let right = stashedRight { f.origin.x = right ? b.width + 8 : -f.width - 8 }   // tucked away past that edge
+            frame = f
         } else {
             // Always the screen's width at 16:9 under the status bar: a size the page measured while the phone was
             // sideways (just before leaving full screen) must never stick.
@@ -415,8 +490,11 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             let w = b.width >= 1100 ? b.width - 418 : b.width   // the page's video column (app.css --wcol)
             frame = fits ? rect : CGRect(x: 0, y: web.safeAreaInsets.top, width: w, height: (w * 9 / 16).rounded())
         }
+        if view.dragging, view.isFull, style == .full { return }   // 2.41: the pull down owns it (as in its own screen above)
         view.isHidden = false
         web.bringSubviewToFront(view)
+        if style != .mini { stashedRight = nil }
+        placeStashTab(style == .mini ? frame : nil)
         view.baseRotation = 0; view.fullInsets = nil
         let apply = { self.view.transform = .identity; self.view.frame = frame; self.view.style = style; self.view.layoutIfNeeded() }
         if animated, !view.frame.isEmpty {
@@ -531,6 +609,15 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     private func miniMoved(_ r: CGRect) {
         guard let web else { return }
         let b = web.bounds
+        #if SIGNAL
+        // 2.41: let go (or flung) a third of the way past a side: it tucks away on that side
+        if r.maxX > b.width + r.width * 0.33 || r.minX < -r.width * 0.33 {
+            stashedRight = r.midX > b.midX
+            tick.impactOccurred()
+            layout(animated: true)
+            return
+        }
+        #endif
         miniPlace = (r.midX > b.midX, r.midY > b.midY, min(max(r.width, b.width * 0.36), b.width - 16))
         if let p = miniPlace { UserDefaults.standard.set([p.right ? 1.0 : 0, p.bottom ? 1.0 : 0, Double(p.width)], forKey: "videoMiniPlace") }
         layout(animated: true)
@@ -772,6 +859,12 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     // "More videos" (full screen): the lists from the page.
     func showMore(_ sections: [MoreVideosView.Section]) { view.showMore(sections) }
 
+    // 2.41: the video autoplay goes to next, ready to start without the page (Web/video.js prepareAutoNext)
+    private var nextUp: (forId: String, info: Info, url: URL, start: Double, live: Bool)?
+    func setNextUp(forId: String, info: Info, url: URL, start: Double, live: Bool) {
+        guard active, self.info?.id == forId else { return }
+        nextUp = (forId, info, url, start, live)
+    }
     // Autoplay (the page's setting; it tells us with each video and when it changes).
     var autoplay = true { didSet { view.setAutoplay(autoplay) } }
 
@@ -1475,6 +1568,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         }
     }
     var miniTarget: (() -> CGRect)?   // where the mini player sits (VideoPlayer)
+    var dragging: Bool { dragPan.state == .began || dragPan.state == .changed }
     private var dragStart: CGRect = .zero
     private var shown = true, playing = true, progress: Double = 0, autoplayOn = true
 
@@ -1542,6 +1636,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         addSubview(pipNote)
         speedBadge.text = "2×  ▸▸"; speedBadge.font = Self.display(16); speedBadge.textColor = .white; speedBadge.textAlignment = .center
         speedBadge.backgroundColor = UIColor.black.withAlphaComponent(0.55); speedBadge.alpha = 0
+        Self.badgeStyle(speedBadge)
         addSubview(speedBadge)
         line.backgroundColor = UIColor.white.withAlphaComponent(0.3); lineFill.backgroundColor = Self.red
         line.addSubview(lineFill); addSubview(line)
@@ -1551,6 +1646,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         addSubview(spinner)
         skipLabel.textColor = .white; skipLabel.font = Self.display(16); skipLabel.textAlignment = .center
         skipLabel.backgroundColor = UIColor.black.withAlphaComponent(0.55); skipLabel.alpha = 0
+        Self.badgeStyle(skipLabel)
         addSubview(skipLabel)
         zoomBadge.textColor = .white; zoomBadge.font = .systemFont(ofSize: 13, weight: .semibold); zoomBadge.textAlignment = .center
         zoomBadge.backgroundColor = UIColor.black.withAlphaComponent(0.55); zoomBadge.alpha = 0
@@ -1942,11 +2038,31 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         onAction?(.seekBy(dir * 10))
         let n = Int(skipTotal)
         skipLabel.text = dir < 0 ? "‹‹  −\(n) SECONDS" : "+\(n) SECONDS  ››"
-        let w: CGFloat = 170
-        skipLabel.frame = CGRect(x: dir < 0 ? bounds.width * 0.18 - w / 2 : bounds.width * 0.82 - w / 2, y: bounds.midY - 17, width: w, height: 34)
+        placeSkipLabel(dir)
         skipLabel.layer.removeAllAnimations()
         skipLabel.alpha = 1
         UIView.animate(withDuration: 0.3, delay: 0.7, options: [.allowUserInteraction]) { self.skipLabel.alpha = 0 }
+    }
+
+    // 2.41: the skip badge fits its text (+10, +20 … +120 SECONDS never clip) and is the app's capsule, centred on its side
+    private func placeSkipLabel(_ dir: Double) {
+        let w = max(150, skipLabel.intrinsicContentSize.width + 32), h: CGFloat = 36
+        let cx = dir < 0 ? bounds.width * 0.2 : bounds.width * 0.8
+        skipLabel.frame = CGRect(x: min(max(8, cx - w / 2), bounds.width - 8 - w), y: bounds.midY - h / 2, width: w, height: h)
+        #if SIGNAL
+        skipLabel.layer.cornerRadius = h / 2
+        #endif
+    }
+    // 2.41 (Nozza): the double-tap skip and the 2× hold badges in Signal's look, like its other pills: a dark capsule
+    // (#13101E) with a thin yellow outline and yellow bold text
+    static func badgeStyle(_ l: UILabel) {
+        #if SIGNAL
+        l.backgroundColor = UIColor(red: 0x13 / 255, green: 0x10 / 255, blue: 0x1E / 255, alpha: 0.88)
+        l.textColor = red
+        l.font = .systemFont(ofSize: 15, weight: .heavy)
+        l.layer.borderColor = red.cgColor; l.layer.borderWidth = 1.5
+        l.layer.cornerRadius = 18; l.clipsToBounds = true
+        #endif
     }
 
     @objc private func sponsorNow() { onAction?(.segmentSkip) }
@@ -1996,8 +2112,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             guard let self else { return }
             shown = min(seconds, shown + 10)
             self.skipLabel.text = "+\(shown) SECONDS  ››"
-            let w: CGFloat = 170
-            self.skipLabel.frame = CGRect(x: self.bounds.width * 0.82 - w / 2, y: self.bounds.midY - 17, width: w, height: 34)
+            self.placeSkipLabel(1)
             self.skipLabel.layer.removeAllAnimations()
             self.skipLabel.alpha = 1
             if shown >= seconds {
@@ -2151,11 +2266,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
                 // far enough: straight out of full screen from where it is (no spring back up first); else back up
                 if t.y > 60 || v.y > 700 { onAction?(.minimise) } else { reset() }
             case .mini where miniCard:
-                if abs(v.x) > 2200 {   // flung off the side: closed
-                    UIView.animate(withDuration: 0.18, animations: { self.alpha = 0 }) { _ in self.transform = .identity; self.alpha = 1; self.onAction?(.close) }
-                } else {
-                    onAction?(.miniMoved(frame.offsetBy(dx: v.x * 0.12, dy: v.y * 0.12)))   // VideoPlayer snaps it to the nearest corner
-                }
+                // VideoPlayer snaps it to the nearest corner, or (2.41, like YouTube's) tucks it into the side it was pushed or
+                // flung into; the ✕ closes it
+                onAction?(.miniMoved(frame.offsetBy(dx: v.x * 0.12, dy: v.y * 0.12)))
             case .mini:
                 if t.y < -30 || v.y < -500 { reset(); onAction?(.expand) }
                 else if abs(t.x) > 90 || abs(v.x) > 800 || t.y > 40 {
@@ -2238,7 +2351,11 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         pipNote.frame = CGRect(x: b.midX - ps.width / 2, y: b.midY - ps.height / 2, width: ps.width, height: ps.height)
         let sw = speedBadge.intrinsicContentSize.width + 28
         speedBadge.frame = CGRect(x: b.midX - sw / 2, y: style == .full ? max(16, safeAreaInsets.top) : 12, width: sw, height: 32)
+        #if SIGNAL
+        speedBadge.layer.cornerRadius = 16
+        #else
         maskCut(speedBadge, 8)
+        #endif
         for v in [surface, poster] as [UIView] { v.transform = .identity }   // frames are set unzoomed
         if miniCard {
             // Signal's card, like YouTube's: all video, pause top left and ✕ top right on it, the progress line along the bottom
@@ -2719,6 +2836,10 @@ final class MoreVideosView: UIView, UIGestureRecognizerDelegate {
         shade.colors = [UIColor.black.withAlphaComponent(0.8).cgColor, UIColor.black.withAlphaComponent(0.45).cgColor, UIColor.black.withAlphaComponent(0.8).cgColor]
         layer.addSublayer(shade)
         title.text = "More videos"; title.textColor = VideoView.bone; title.font = VideoView.display(24)
+        #if SIGNAL
+        title.textColor = .white; title.font = .systemFont(ofSize: 24, weight: .heavy)
+        close.tintColor = VideoView.red   // the yellow ✕, like the search pages
+        #endif
         close.accessibilityLabel = "Close"
         close.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .touchUpInside)
         chips.showsHorizontalScrollIndicator = false
@@ -2769,8 +2890,18 @@ final class MoreVideosView: UIView, UIGestureRecognizerDelegate {
             b.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
             b.contentEdgeInsets = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
             let on = i == chosen
+            #if SIGNAL
+            // 2.41 (Nozza): Home's filters: yellow capsule with black text when chosen; the others dark with a thin yellow
+            // outline and yellow text (the profile's buttons), so they read over the video
+            b.round = true
+            b.titleLabel?.font = .systemFont(ofSize: 15, weight: .bold)
+            b.backgroundColor = on ? VideoView.red : UIColor(red: 0x13 / 255, green: 0x10 / 255, blue: 0x1E / 255, alpha: 0.85)
+            b.setTitleColor(on ? UIColor(white: 0.063, alpha: 1) : VideoView.red, for: .normal)
+            b.layer.borderColor = VideoView.red.cgColor; b.layer.borderWidth = on ? 0 : 1.5
+            #else
             b.backgroundColor = on ? VideoView.bone : UIColor.white.withAlphaComponent(0.16)
             b.setTitleColor(on ? .black : VideoView.bone, for: .normal)
+            #endif
             b.addAction(UIAction { [weak self] _ in self?.chosen = i; self?.build() }, for: .touchUpInside)
             chips.addSubview(b)
         }

@@ -323,6 +323,13 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             guard let id = body["id"] as? String, let art = body["art"] as? String, art.hasPrefix("https://i.ytimg.com/") || art.hasPrefix("https://i9.ytimg.com/") else { break }
             video.setUpNextArt(id, URL(string: art))
         case "videoAutoplay": video.autoplay = body["on"] as? Bool ?? true   // the page's More › Autoplay (2.21)
+        // 2.41: the next video for autoplay while the page sleeps (screen off, another app): its stream, looked up by the page
+        case "videoNextUp":
+            guard let forId = body["forId"] as? String, let v = body["video"] as? [String: Any], let id = v["id"] as? String,
+                  id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil,
+                  let s = body["url"] as? String, let url = URL(string: s), url.scheme == "https" else { break }
+            let info = VideoPlayer.Info(id: id, title: v["title"] as? String ?? "", channel: v["channel"] as? String ?? "", art: (v["art"] as? String).flatMap { URL(string: $0) }, generation: int("generation"))
+            video.setNextUp(forId: forId, info: info, url: url, start: (body["start"] as? NSNumber)?.doubleValue ?? 0, live: body["live"] as? Bool ?? false)
         case "videoChapters":
             guard let id = body["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { break }
             let list = (body["chapters"] as? [[String: Any]] ?? []).prefix(100).compactMap { c -> (String, Double)? in

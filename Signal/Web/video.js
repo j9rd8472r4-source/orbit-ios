@@ -453,7 +453,7 @@ let VS = null;
 let nextVideoGeneration = 0;
 let vAutoOn = true;
 call('vSettings').then(s => { vAutoOn = s.autoplay; }).catch(() => {});
-async function playVideo(v, { replace = false, queue = null, fromBack = false, auto = false, retried = false, preparedEmbed = null } = {}) {
+async function playVideo(v, { replace = false, queue = null, fromBack = false, auto = false, retried = false, preparedEmbed = null, adopted = null } = {}) {
   if (!v || !v.id) return;
   stopPreview();
   closePanel();
@@ -461,12 +461,24 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
   const previous = VS;
   const back = previous ? (fromBack ? previous.back.slice(0, -1) : [...previous.back, previous.v].slice(-30)) : [];
   const remaining = queue || (replace && previous?.queue[0]?.id === v.id ? previous.queue.slice(1) : []);
-  // inARow: videos started by autoplay since you last chose one (it stops after 3, like YouTube asking if you're still there)
-  const playback = VS = { v, generation: ++nextVideoGeneration, related: [], queue: remaining, back, inARow: auto ? (previous?.inARow || 0) + 1 : 0 };
+  // inARow: videos started by autoplay since you last chose one (2.41: it stops after 12, taste.js AUTOPLAY_RUN)
+  // adopted (2.41): the app already started this one itself (autoplay while the page slept), with the number given then
+  const playback = VS = { v, generation: adopted ? adopted.generation : ++nextVideoGeneration, related: [], queue: remaining, back, inARow: auto ? (previous?.inARow || 0) + 1 : 0 };
   playback.tapped = performance.now();
   playback.retried = retried;
   setTimeout(() => stuck(playback), 12e3);   // the start check (below)
-  if (!replace || !onWatch) {
+  // 2.41: autoplay while the video is small (the mini player, or the app away): it stays small, like YouTube's, and its
+  // Up next list loads quietly (the same request its watch page makes) so autoplay can carry on after it
+  const stayMini = auto && !onWatch;
+  if (stayMini) {
+    call('vWatch', v.id).then(w => {
+      if (VS !== playback || !w) return;
+      const seen = new Set([v.id]);
+      playback.related = (w.related || []).filter(item => !seen.has(item.id) && seen.add(item.id));
+      WSTATE.set(v.id, { ...w, related: playback.related });
+      if ((playback.related || [])[0]) send('videoUpNext', { id: v.id, art: safeImg(videoArt(playback.related[0])) || '' });
+    }).catch(() => {});
+  } else if (!replace || !onWatch) {
     // one watch page at a time, like YouTube: an older one in the stack goes, so minimising lands where you came from
     const s = stacks[tab];
     for (let i = s.length - 1; i > 0; i--) if ($('.watch', s[i].el)) { s[i].el.remove(); s.splice(i, 1); }
@@ -482,7 +494,7 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
     refreshHomeSubDots();
     if (r.embed) return openEmbed(playback, r);
     if (r.wifiBack) toast('Wi-Fi works again for Signal');
-    send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel, art: (v.art || '').split('#')[0] }, generation: playback.generation, url: r.url, start: r.start, live: r.live, autoplay: vAutoOn });
+    if (!adopted) send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel, art: (v.art || '').split('#')[0] }, generation: playback.generation, url: r.url, start: r.start, live: r.live, autoplay: vAutoOn });
       // the app's player owns the video box now (it shows its own poster): the page's thumbnail behind it goes, so
       // nothing peeks out when the video moves (pulling it up, turning full screen)
       if (VS && VS.v.id === v.id) document.documentElement.classList.add('vnative-on');
@@ -491,7 +503,7 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
       // 2.38: YouTube's caption tracks for the CC button and the Captions menu (the app fetches one only when it's turned on)
       if (VS && VS.v.id === v.id && r.captions) send('videoCaptions', { id: v.id, ...r.captions });
   } catch (e) {
-    if (VS !== playback) return;
+    if (VS !== playback || adopted) return;   // (adopted: it's already playing in the app)
     if (e.members) { membersKnown.add(v.id); v.members = true; document.querySelectorAll(`[data-vid="${CSS.escape(v.id)}"] .vthumb`).forEach(t => { if (!$('.vmembers', t)) t.insertAdjacentHTML('afterbegin', badge(v)); }); }
     playback.failed = true;
     showUnplayable(playback, e.members ? 'Members only' : e.message, e.diag || null, e.kind);
@@ -663,17 +675,45 @@ async function playNextVideo(automatic = false) {
   const current = VS;
   if (!current || current.short) return;
   if (current.queue.length) return playVideo(current.queue[0], { replace: true });
+  if (automatic && current.autoNext) return playVideo(current.autoNext.v, { replace: true, auto: true });   // already chosen (and its stream saved)
   const candidates = current.related.filter(v => v.id !== current.v.id);
   const [resume, allowed] = await Promise.all([
     call('vResume', candidates.map(v => v.id)).catch(() => ({})),
     window.VIDEO_ONLY ? call('vAllowedRecommendations', candidates).catch(() => []) : candidates,
   ]);
   if (VS !== current) return;
-  const next = allowed.find(v => !(resume[v.id] >= 0.9));
-  if (!next) return;
-  // by itself: only the first Up next card you'd see, only if taste.js allows it (not live, not disliked, not finished, not 4 in a row)
-  if (automatic && !(await call('vMayAutoplay', next, current.inARow).catch(() => false))) return;
-  if (VS === current) playVideo(next, { replace: true, auto: automatic });
+  const unfinished = allowed.filter(v => !(resume[v.id] >= 0.9));
+  // by itself: the first Up next card taste.js allows (not live, not disliked, not finished lately). 2.41: it used to
+  // look at the first card only and stop there if that one wasn't allowed, so autoplay often did nothing at all
+  const next = automatic ? await firstAutoplayable(unfinished, current.inARow) : unfinished[0];
+  if (!next || VS !== current) return;
+  playVideo(next, { replace: true, auto: automatic });
+}
+async function firstAutoplayable(list, inARow) {
+  for (const v of list.slice(0, 8)) if (await call('vMayAutoplay', v, inARow).catch(() => false)) return v;
+  return null;
+}
+// 2.41: leaving the app (screen off, another app) while a video plays: the page will be asleep when it ends, so the next
+// video is chosen now and its stream looked up (once: autoplay reuses it later if you come back first), and the app
+// starts it by itself at the end
+async function prepareAutoNext() {
+  const current = VS;
+  if (!current || current.short || current.embed || !vAutoOn || current.autoNext) return;
+  let next = current.queue[0] || null;
+  if (!next) {
+    const candidates = current.related.filter(v => v.id !== current.v.id);
+    const [resume, allowed] = await Promise.all([
+      call('vResume', candidates.map(v => v.id)).catch(() => ({})),
+      window.VIDEO_ONLY ? call('vAllowedRecommendations', candidates).catch(() => []) : candidates,
+    ]);
+    next = await firstAutoplayable(allowed.filter(v => !(resume[v.id] >= 0.9)), (current.inARow || 0) + 1);
+  }
+  if (!next || VS !== current) return;
+  const r = await call('vAutoStream', next).catch(() => null);
+  if (!r || !r.url || VS !== current) return;
+  const generation = ++nextVideoGeneration;
+  current.autoNext = { v: next, generation };
+  send('videoNextUp', { forId: current.v.id, video: { id: next.id, title: ORIG.get(next.id) || next.title, channel: next.channel, art: (next.art || '').split('#')[0] }, generation, url: r.url, start: r.start, live: r.live });
 }
 // From the app: progress | ended | next | previous | minimise | expand | closed | error
 window.orbitVideo = e => {
@@ -683,6 +723,16 @@ window.orbitVideo = e => {
   // 2.28: except while YouTube's player has the video: opening it closes Signal's player first (a retry after Signal's
   // player failed or was refused, same video), and that close used to drop the new YouTube player, leaving a black box.
   if (e.event === 'closed' && VS && VS.v.id === e.id && !VS.short && !VS.embed) { document.documentElement.classList.remove('shorts-live', 'pip-on'); VS = null; closePanel(); videoLayout(); refreshBars(); return; }
+  // 2.41: the app started the next video by itself while the page slept: the page catches up (its watch page, history,
+  // Up next) without asking for the stream again
+  if (e.event === 'autoNext') {
+    const p = VS;
+    if (p && p.v.id === e.from && p.autoNext && p.autoNext.v.id === e.id && p.autoNext.generation === e.generation) {
+      playVideo(p.autoNext.v, { replace: true, auto: true, adopted: p.autoNext });
+    }
+    return;
+  }
+  if (e.event === 'away' && VS && VS.v.id === e.id) { prepareAutoNext().catch(() => {}); return; }
   if (e.generation != null && VS?.generation !== e.generation) return;
   // its position is moving: it plays, so the start check (stuck) leaves it alone even if the "started" report was missed
   // (2.10: a playing video was restarted from 0:00 twelve seconds in, around a turn to full screen and back)
@@ -1595,6 +1645,32 @@ const LOG_TEXT = {
   youtubePlayerError: e => `YouTube's player error ${e.code}`,
 };
 const DAY_COLS = [['videoOpens', 'Opened'], ['videoLookups', 'Lookups'], ['refused', 'Blocked'], ['refusedWifi', 'on Wi-Fi'], ['heldOpens', 'While waiting'], ['reqPreviews', 'Previews'], ['reqPages', 'Pages'], ['reqTitles', 'Titles'], ['nativeStartFailed', "Didn't start"], ['slowStart', 'Slow'], ['unavailable', 'Unavailable'], ['network', 'No connection']];
+// 2.41: how many requests Signal sends YouTube, averaged, at the top of Diagnostics: per video you open (the unit that
+// says whether the request cuts work), per day over the last 7 days, and today, with a bar for each of those days.
+// YouTube requests = stream lookups + pages + titles + feeds + live chat (SponsorBlock isn't YouTube and isn't counted).
+const YT_REQ = ['reqStreams', 'reqPages', 'reqTitles', 'reqFeeds', 'reqChat'];
+function requestRate(days) {
+  const today = new Date().toISOString().slice(0, 10), since = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10);
+  const week = (days || []).filter(x => x.day >= since);
+  const req = x => YT_REQ.reduce((n, k) => n + (+x[k] || 0), 0);
+  const total = week.reduce((n, x) => n + req(x), 0), opens = week.reduce((n, x) => n + (+x.videoOpens || 0), 0);
+  const active = week.filter(x => req(x) > 0).length, now = week.find(x => x.day === today);
+  const fmt = n => (n >= 10 || Number.isInteger(n) ? String(Math.round(n)) : n.toFixed(1));
+  const perVideo = opens ? fmt(total / opens) : '–', perDay = active ? fmt(total / active) : '–';
+  const by = k => week.reduce((n, x) => n + (+x[k] || 0), 0);
+  const bars = [];
+  for (let i = 6; i >= 0; i--) {
+    const day = new Date(Date.now() - i * 864e5).toISOString().slice(0, 10), x = week.find(y => y.day === day);
+    bars.push({ day, n: x ? req(x) : 0 });
+  }
+  const max = Math.max(1, ...bars.map(b => b.n));
+  return `<section class="vrate" aria-label="Requests to YouTube">
+    <div class="vrate-main"><b>${perVideo}</b><span>YouTube requests per video you open<small>last 7 days · ${total} requests, ${opens} videos</small></span></div>
+    <div class="vrate-tiles"><div><b>${perDay}</b><span>a day on average</span></div><div><b>${now ? req(now) : 0}</b><span>today</span></div><div><b>${now ? +now.videoOpens || 0 : 0}</b><span>videos today</span></div></div>
+    <div class="vrate-bars">${bars.map(b => `<i style="--h:${(b.n / max).toFixed(3)}" title="${b.day}: ${b.n}"><em>${b.n || ''}</em><u>${'SMTWTFS'[new Date(`${b.day}T12:00:00`).getDay()]}</u></i>`).join('')}</div>
+    <p>Streams ${by('reqStreams')} · Pages ${by('reqPages')} · Titles ${by('reqTitles')} · Feeds ${by('reqFeeds')}${by('reqChat') ? ` · Live chat ${by('reqChat')}` : ''}</p>
+  </section>`;
+}
 function VDiagScreen(body, setTitle) {
   setTitle('Diagnostics');
   const draw = () => load(body, async () => {
@@ -1606,6 +1682,7 @@ function VDiagScreen(body, setTitle) {
     const log = d.log.slice(0, 120).map(e => `<div class="vdiag-log"><time>${esc(new Date(e.t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }))}</time><span>${esc((LOG_TEXT[e.ev] || (() => e.ev))(e))}</span><small>${esc(netName(e.net))}${e.id ? ` · ${esc(e.id)}` : ''}</small></div>`).join('');
     const days = d.days.map(x => `<tr><th>${esc(x.day.slice(5))}</th>${DAY_COLS.map(([k]) => `<td>${+x[k] || 0}</td>`).join('')}<td>${x.started ? (x.startMs / x.started / 1000).toFixed(1) : '–'}</td></tr>`).join('');
     body.innerHTML = `<h1 class="big">Diagnostics</h1>
+      ${requestRate(d.days)}
       <div class="vdiag-top"><button class="vbtn" data-diag-all>Copy all</button><button class="vbtn ghost" data-diag-clear>Clear log</button></div>
       <section class="signal-settings-page"><h2>Right now</h2><div class="vdiag-rows">
         ${row('Connection', netName(d.net))}${row('Player setting', PLAYER_NAMES[d.mode] || d.mode)}${row('Waiting before asking YouTube', hold)}
@@ -1632,6 +1709,13 @@ function VDiagScreen(body, setTitle) {
 }
 function VSettingsScreen(body, setTitle) {
   setTitle('Settings');
+  // 2.41 (Nozza's approved design C): the page's own bar is the aerospace header (stars and streaks the whole way,
+  // border E under it) with the yellow Settings title beside the outlined back button
+  const scr = body.closest('.screen'), bar = scr && $('.topbar', scr);
+  if (window.VIDEO_ONLY && bar) {
+    scr.classList.add('vset-screen'); bar.classList.add('aero-head'); bar.dataset.aero = 'home';
+    if (window.signalAero) requestAnimationFrame(() => window.signalAero.attach(bar));
+  }
   const draw = () => load(body, async () => {
     const [S, sponsors] = await Promise.all([call('vSettings').catch(() => ({})), call('vSponsorsOn').catch(() => true)]);
     const sw = (key, on, ic, label, sub = '') => `<button class="vlink vswitch ${on ? 'on' : ''}" ${key} role="switch" aria-checked="${!!on}">${icon(ic)}<span>${label}${sub ? `<small>${sub}</small>` : ''}</span><i class="vtoggle"></i></button>`;
@@ -1700,6 +1784,7 @@ function VYouScreen(body) {
         ${acct ? `<button class="vlink" data-go="vplaylist" data-arg="VLLL">${icon('heart')}<span>Liked videos</span>${icon('back')}</button>
           <button class="vlink" data-go="vplaylist" data-arg="VLWL">${icon('clock')}<span>Watch later</span>${icon('back')}</button>
           <button class="vlink" data-vplaylists>${icon('queue')}<span>Your playlists</span><small class="vcount"></small>${icon('back')}</button>` : '<p class="hint">Sign in for your YouTube playlists.</p>'}</section>
+      <p class="vyou-version">${esc(window.APP_INFO && window.APP_INFO.version ? `Signal ${window.APP_INFO.version}` : 'Signal preview')}</p>
 `;
     body.querySelectorAll('[data-vaccount]').forEach(b => { b.onclick = () => send('googleSignIn'); });
     // Your playlists and the icon choices live behind one row each, so the whole screen fits without scrolling.

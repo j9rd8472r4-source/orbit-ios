@@ -209,9 +209,12 @@
   }
 
   // May the first Up next card start by itself when a video ends? Not live, not disliked, not finished lately, and not
-  // more than 3 in a row without you touching anything.
+  // a long run in a row (AUTOPLAY_RUN) without you touching anything.
+  // 2.41: autoplay keeps going like YouTube's for a long run (it stopped after 3 in a row, which read as autoplay not
+  // working); after this many videos nobody chose, it waits for you
+  const AUTOPLAY_RUN = 12;
   function mayAutoplay(v, ctx, inARow) {
-    if (!v || !v.id || v.live || v.short || inARow >= 3) return false;
+    if (!v || !v.id || v.live || v.short || inARow >= AUTOPLAY_RUN) return false;
     if (ctx.profile.disliked.includes(v.id) || quitTwice(ctx.profile, creatorOf(v), ctx.now)) return false;
     const done = ctx.finished && ctx.finished.get(v.id);
     return !(done && ctx.now - done < FINISHED_TTL);

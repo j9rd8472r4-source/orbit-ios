@@ -1931,3 +1931,48 @@ html.video-only body::after { display: none; }
 .video-only .vchan-hits::after { content: ''; position: absolute; bottom: 0; left: 13px; right: 13px; height: 1px; background: #35303F; pointer-events: none; }
 .video-only .vchan-hit .vav { box-shadow: 0 0 0 2.5px #080808, 0 0 0 3.8px #FFFF00; }
 .video-only .vchan-hit svg { color: #FFFF00; }
+
+/* =====================================================================================================================
+   Signal 2.41: Settings matched to Nozza's approved design C. The page's bar is the aerospace header (stars and streaks
+   the whole way, border E under it), the yellow title sits beside the outlined back button, yellow section headings,
+   and the grouped panels turn yellow (#FFF000) with black text, icons and subtle inset dividers.
+   ===================================================================================================================== */
+.video-only .vset-screen .topbar.aero-head { height: auto; gap: 14px; padding: calc(var(--sat) + 14px) 16px 18px; background: var(--aero-header); }
+.video-only .vset-screen .topbar .topbar-title { flex: 1; opacity: 1; padding: 0; text-align: left; color: #FFFF00; font: 800 32px/1.1 var(--sys); letter-spacing: -.02em; text-transform: none; overflow: visible; }
+.video-only .vset-screen .body > h1.big { display: none; }
+.video-only .vset-screen .signal-settings-page.vset-group:first-of-type > h2 { margin-top: 18px; }
+.video-only .vset-screen .signal-settings-page.vset-group > h2 { color: #FFFF00; }
+.video-only .vset-screen .signal-settings-page.vset-group > :not(h2) { position: relative; background: #FFF000; color: #101010; }
+.video-only .vset-screen .signal-settings-page.vset-group > :not(h2) + :not(h2) { border-top: 0; }
+.video-only .vset-screen .signal-settings-page.vset-group > :not(h2) + :not(h2)::before { content: ''; position: absolute; left: 14px; right: 14px; top: 0; height: 1px; background: rgba(16, 16, 16, .16); pointer-events: none; }
+.video-only .vset-screen .signal-settings-page.vset-group .vlink { color: #101010; }
+.video-only .vset-screen .signal-settings-page.vset-group .vlink > svg { color: #101010; }
+.video-only .vset-screen .signal-settings-page.vset-group .vlink > svg:last-child { color: #101010; opacity: .55; }
+.video-only .vset-screen .signal-settings-page.vset-group :is(.vlink small, .vlink small.vcount) { color: #4A4636; }
+.video-only .vset-screen .signal-settings-page.vset-group > p.hint { color: #2B2918; }
+.video-only .vset-screen .signal-settings-page.vset-group > p.hint button { color: #101010; }
+/* switches on yellow: off is a dark outline with a dark knob, on is solid black with a yellow knob */
+.video-only .vset-screen .signal-settings-page.vset-group .vtoggle { background: rgba(16, 16, 16, .1); box-shadow: inset 0 0 0 1.5px #101010; }
+.video-only .vset-screen .signal-settings-page.vset-group .vtoggle::after { background: #101010; }
+.video-only .vset-screen .signal-settings-page.vset-group .vswitch.on .vtoggle { background: #101010; box-shadow: none; }
+.video-only .vset-screen .signal-settings-page.vset-group .vswitch.on .vtoggle::after { background: #FFF000; }
+/* 2.41: the version, small and faint at the foot of the profile page */
+.vyou-version { margin: 22px 0 8px; text-align: center; color: rgba(255, 255, 255, .32); font: 500 11px var(--sys); letter-spacing: .02em; }
+/* 2.41: Diagnostics › requests to YouTube, averaged (video.js requestRate) */
+.vrate { margin: 4px 16px 14px; padding: 16px 16px 14px; border-radius: 16px; background: #13101E; position: relative; overflow: hidden; color: #fff; }
+.vrate::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: var(--aero-border, linear-gradient(90deg, #FF2020 0 25%, #FFD400 25% 50%, #00D26A 50% 75%, #00C8FF 75%)); }
+.vrate-main { display: flex; align-items: center; gap: 14px; }
+.vrate-main > b { font: 800 46px/1 var(--sys); color: #FFFF00; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.vrate-main span { font: 700 15px/1.25 var(--sys); }
+.vrate-main small { display: block; margin-top: 3px; color: #B8B8B8; font: 500 12px var(--sys); }
+.vrate-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
+.vrate-tiles > div { padding: 10px 10px 9px; border-radius: 12px; background: #080808; box-shadow: inset 0 0 0 1px #35303F; }
+.vrate-tiles b { display: block; font: 800 22px/1.1 var(--sys); color: #FFFF00; font-variant-numeric: tabular-nums; }
+.vrate-tiles span { display: block; margin-top: 3px; color: #B8B8B8; font: 600 11.5px/1.25 var(--sys); }
+.vrate-bars { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; height: 78px; margin-top: 14px; align-items: end; }
+.vrate-bars i { position: relative; display: block; height: 100%; }
+.vrate-bars i::before { content: ''; position: absolute; left: 0; right: 0; bottom: 16px; height: max(2px, calc((100% - 32px) * var(--h))); border-radius: 4px 4px 2px 2px; background: #FFFF00; }
+.vrate-bars i:last-child::before { background: #FFFFFF; }
+.vrate-bars em { position: absolute; left: 0; right: 0; bottom: calc(18px + (100% - 32px) * var(--h)); text-align: center; font: 700 10px var(--sys); font-style: normal; color: #B8B8B8; }
+.vrate-bars u { position: absolute; left: 0; right: 0; bottom: 0; text-align: center; text-decoration: none; font: 600 11px var(--sys); color: #7E7990; }
+.vrate p { margin: 12px 0 0; color: #B8B8B8; font: 500 12px var(--sys); }
