@@ -387,6 +387,26 @@ function likeBurst(host, x, y) {
   buzz('medium');
 }
 
+// Signal 2.37: the like and dislike counts under the thumbs on the watch page. Likes are YouTube's own (as shown); dislikes
+// come from Return YouTube Dislike (the one lookup the page already made). Nothing is invented: unknown is a dash, and
+// while it loads the space stays empty. Your own like or dislike moves an exact count by one.
+function paintVotes(id) {
+  const w = WSTATE.get(id), vt = w && w.votes;
+  if (!vt) return;
+  const st = w.likeStatus || 'INDIFFERENT';
+  const adj = (n, mine) => Math.max(0, n + (st === mine ? 1 : 0) - (vt.was === mine ? 1 : 0));
+  const like = vt.likeN != null ? compact(adj(vt.likeN, 'LIKE')) : vt.likeText;
+  const dis = vt.disN != null ? compact(adj(vt.disN, 'DISLIKE')) : vt.disText;
+  document.querySelectorAll(`.watch[data-vid="${CSS.escape(id)}"]`).forEach(page => {
+    for (const [act, text, label] of [['like', like, 'Like'], ['dislike', dis, 'Dislike']]) {
+      const c = $(`[data-wcount="${act}"]`, page);
+      if (!c) continue;
+      c.textContent = text;
+      c.closest('button').setAttribute('aria-label', text && text !== '–' ? `${label}, ${text}` : label);
+    }
+  });
+}
+
 // Like / dislike a video with your account (tap again to undo). The watch page shows which you chose.
 const WSTATE = new Map();   // video id -> its watch details (likeStatus is kept up to date here)
 async function rateVideo(v, kind) {
@@ -401,6 +421,7 @@ async function rateVideo(v, kind) {
     const id = CSS.escape(v.id);
     document.querySelectorAll(`.watch[data-vid="${id}"] [data-vaction="like"], .vshort-page[data-vid="${id}"] [data-vaction="rate"]`).forEach(b => b.classList.toggle('on', st === 'LIKE'));
     document.querySelectorAll(`.watch[data-vid="${id}"] [data-vaction="dislike"], .vshort-page[data-vid="${id}"] [data-vaction="dislike"]`).forEach(b => b.classList.toggle('on', st === 'DISLIKE'));
+    paintVotes(v.id);
   };
   show(now); buzz();   // at once; YouTube confirms in the background
   try { await call('vRate', v.id, rating); } catch (e) { show(cur); return toast(`Couldn't save that: ${e.message}`); }
@@ -1756,13 +1777,13 @@ function WatchScreen(v) {
         // line; the channel's picture and Subscribe on the left of one row with the actions as icons on the right; the
         // comments card with a "Comment…" field.
         const likesOn = w.likeStatus === 'LIKE', dislikesOn = w.likeStatus === 'DISLIKE';
-        const ib = (act, glyph, label, on = false) => `<button class="${on ? 'on' : ''}" data-vaction="${act}" data-vref="${watchRef}" aria-label="${label}">${icon(glyph)}</button>`;
+        const ib = (act, glyph, label, on = false, count = false) => `<button class="${on ? 'on' : ''}${count ? ' wcounted' : ''}" data-vaction="${act}" data-vref="${watchRef}" aria-label="${label}">${icon(glyph)}${count ? `<span class="wcount" data-wcount="${act}" aria-hidden="true"></span>` : ''}</button>`;
         const metaLine = [w.handle || w.channel, w.likes && /\d/.test(w.likes) ? `${w.likes} likes` : '', (w.shortViews || w.views || '').replace(/(\d)\s*K\b/, '$1k'), isLive ? '' : w.ago || w.date].filter(Boolean).join('  ');
         body.innerHTML = `<div class="watch" data-vid="${esc(v.id)}">${poster}
         ${head(w.title || v.title, metaLine)}
         <div class="wrow">${w.channelId ? `<button class="wrow-ch" data-go="vchannel" data-arg="${esc(w.channelId)}" aria-label="${esc(w.channel)}">${avatarImg(w.channelArt, w.channel)}</button>
           <button class="wsub ${subbed ? 'on' : ''}" data-vsub>${subbed ? 'Subscribed' : 'Subscribe'}</button>` : ''}
-          <span class="wicons">${ib('like', 'likeO', 'Like', likesOn)}${ib('dislike', 'dislikeO', 'Dislike', dislikesOn)}${ib('share', 'shareO', 'Share')}${ib('save', 'bookmarkO', 'Save')}${ib('more', 'more', 'More')}</span></div>
+          <span class="wicons">${ib('like', 'likeO', 'Like', likesOn, true)}${ib('dislike', 'dislikeO', 'Dislike', dislikesOn, true)}${ib('share', 'shareO', 'Share')}${ib('save', 'bookmarkO', 'Save')}${ib('more', 'more', 'More')}</span></div>
         ${isLive && w.liveChat ? `<button class="wcomments wcomments-card wlive-chat" data-wlivechat><span><b>Live chat</b><small>${icon('live')}Live</small></span>
           <span class="wcomment-field"><span>Tap to follow the chat</span></span></button>` : `<button class="wcomments wcomments-card" data-vaction="comments" data-vref="${watchRef}"><span><b>Comments</b><small>${esc((w.commentsCount || '').replace(/\s*Comments?$/i, ''))}</small></span>
           <span class="wcomment-field"><span class="vav wme">?</span><span>Comment…</span></span></button>`}
@@ -1771,6 +1792,8 @@ function WatchScreen(v) {
         const lc = $('[data-wlivechat]', body); if (lc) lc.onclick = () => showLiveChat(w);
         call('vAccount').then(a => { const me = $('.wme', body); if (me && a && a.name) me.textContent = a.name.trim().charAt(0).toUpperCase(); else if (me) me.textContent = ''; }).catch(() => {});
         markSaved(body);
+        w.votes = { was: w.likeStatus || 'INDIFFERENT', likeText: w.likes && /\d/.test(w.likes) ? w.likes : '', likeN: /^\d+$/.test(w.likes || '') ? +w.likes : null, disText: '', disN: null };
+        paintVotes(v.id);
       } else
       body.innerHTML = `<div class="watch" data-vid="${esc(v.id)}">${poster}
         ${head(w.title || v.title, [w.shortViews || w.views, w.ago || w.date].filter(Boolean).join('  '))}
@@ -1783,7 +1806,14 @@ function WatchScreen(v) {
       if (playback?.v.id === v.id && playback.diag) placeDiag(playback);   // 2.29: the failure box survives the page filling in
       // The first comment on the card, like YouTube.
       // dislikes, like the browser extensions (Return YouTube Dislike)
-      call('vVotes', v.id).then(r => { const el = $('.wdis', body); if (el && r && r.dislikes != null) el.textContent = compact(r.dislikes); }).catch(() => {});
+      call('vVotes', v.id).then(r => {
+        const el = $('.wdis', body); if (el && r && r.dislikes != null) el.textContent = compact(r.dislikes);
+        const vt = w.votes;
+        if (!vt) return;
+        if (r && r.dislikes != null) vt.disN = r.dislikes; else vt.disText = '–';
+        if (!vt.likeText && vt.likeN == null) { if (r && r.likes != null) vt.likeN = r.likes; else vt.likeText = '–'; }
+        paintVotes(v.id);
+      }).catch(() => { const vt = w.votes; if (!vt) return; if (vt.disN == null) vt.disText = '–'; if (!vt.likeText && vt.likeN == null) vt.likeText = '–'; paintVotes(v.id); });
       if (!isLive) call('vComments', v.id).then(r => { const c = r.comments[0], el = $('.wcomment-first', body); if (c && el) el.innerHTML = `${avatarImg(c.art, c.author)}<span>${esc(c.body)}</span>`; else if (el && r.off) el.textContent = 'Comments are turned off.'; }).catch(() => {});
       // Up next never runs out: the next page loads as you near the end.
       let more = w.relatedMore, busy = false;

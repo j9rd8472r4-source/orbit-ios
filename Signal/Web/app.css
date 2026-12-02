@@ -1785,3 +1785,31 @@ html.video-only body::after { display: none; }
 #vsplash.track { display: block; background: #000; }
 #vsplash.track .track-draw { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; aspect-ratio: auto; opacity: 0; }
 #vsplash.track .track-draw.on { opacity: 1; }
+
+/* =====================================================================================================================
+   Signal 2.37: card and playback contrast (Nozza's approved patch, SIGNAL_Card_and_Playback_Contrast_Update.zip).
+   Targeted only: everything else stays as 2.34-2.36 approved it.
+   ===================================================================================================================== */
+/* ---- video cards (Home and the watch page's suggestions), "E: subtle two-tone": the title on #FFFF00, the channel,
+   numbers and actions on #FFF000; no line, gap or gradient between them; same type, icons, spacing and corners */
+.video-only :is(.vfeed, .wnext) > .vsignal-card .vsignal-card-info { background: #FFFF00; padding-bottom: 0; }
+.video-only :is(.vfeed, .wnext) > .vsignal-card .vsignal-byline { margin: 5px -15px 0; padding: 5px 15px 14px; background: #FFF000; }
+
+/* ---- watch page, "F: thin inset divider": title and actions both on #080808, one 1 pt #35303F line 13 pt in from each
+   edge between the meta line and the channel/Subscribe/actions row */
+.video-only .watch .wrow { position: relative; margin-top: 11px; padding-top: 14px; padding-bottom: 22px; }
+.video-only .watch .wrow::before { content: ''; position: absolute; top: 0; left: 13px; right: 13px; height: 1px; background: #35303F; pointer-events: none; }
+
+/* ---- three outlined elements only: one thin outer ring with a small clearance (like Profile's avatar) */
+.video-only .watch .wrow-ch .vav { box-shadow: 0 0 0 2.5px #080808, 0 0 0 3.8px #FFFF00; }
+.video-only .watch :is(.wsub, .wsub.on) { box-shadow: 0 0 0 2.5px #080808, 0 0 0 3.8px #FFFF00, 4px 4px 0 3.8px #000; }
+.video-only .watch .wcomments .wcomment-field > span.wme { background: #FFFF00; color: #101010; box-shadow: 0 0 0 2px #FFF000, 0 0 0 3.4px #101010; }
+
+/* ---- comments: heading on #FFFF00, the composer on #FFF000 (no line or gap), the field #13101E with white text */
+.video-only .watch .wcomments { overflow: hidden; }
+.video-only .watch .wcomments .wcomment-field { margin: 4px -16px -16px; padding: 8px 16px 16px; background: #FFF000; }
+
+/* ---- like and dislike counts, centred under their thumbs: bold yellow 10.5 pt, 5 pt below the icon; the icons keep
+   their places and size (the row only gains room underneath) */
+.video-only .wicons button.wcounted { position: relative; }
+.video-only .wicons .wcount { position: absolute; left: 50%; top: calc(50% + 12px + 5px); transform: translateX(-50%); color: #FFFF00; font: 700 10.5px/1 var(--sys); letter-spacing: 0; white-space: nowrap; pointer-events: none; }
