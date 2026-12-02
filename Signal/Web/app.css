@@ -1420,7 +1420,7 @@ img.pl-art { object-fit: cover; }
 .vbtn.ghost { background: var(--panel-2); color: inherit; }
 .vpanel-foot:has(.vbtn) { display: flex; gap: 8px; }
 .vpanel-foot .vbtn { flex: 1; }
-.vdiag { margin: 10px 12px; padding: 12px 14px; border-radius: 12px; background: var(--panel-2); border: 1px solid rgba(255, 194, 26, .35); }
+.vdiag { margin: 10px 12px; padding: 12px 14px; border-radius: 12px; background: var(--panel-2); border: 1px solid rgba(255, 255, 0, .35); }
 .vdiag > b { display: block; font-size: 15px; }
 .vdiag > p { margin: 4px 0 10px; color: var(--dim, #9a948a); font-size: 13px; }
 .vdiag-actions { display: flex; gap: 8px; }
@@ -1560,7 +1560,7 @@ html.video-only body::after { content: ''; position: fixed; top: 0; left: 0; rig
 .video-only .vplay { background: var(--y); color: var(--ink); box-shadow: none; }
 .video-only .vsr-bar .vsr-field, .video-only .vsr-bar .vsr-field :is(span, svg) { color: var(--sel-pill-text); }
 /* the start screen keeps its look, in the icon's yellow */
-#vsplash { --accent: #ffc21a; }
+#vsplash { --accent: #ffff00; }   /* 2.34: the Dark Aerospace brand yellow */
 /* Shorts stay full-bleed black: no yellow strip over them */
 html.video-only:has(.screen.shorts-screen:not([hidden])) body::after { display: none; }
 
