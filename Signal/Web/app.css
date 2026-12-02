@@ -2011,3 +2011,32 @@ html.video-only body::after { display: none; }
 .video-only .vdiag-top .vbtn, .video-only .vdiag-top .vbtn.ghost { height: 40px; padding: 0 20px; border: 0; border-radius: 999px; clip-path: none;
   background: var(--aero-header); color: var(--aero-brand); box-shadow: inset 0 0 0 1.5px var(--aero-brand); font: 750 15px var(--sys); }
 .video-only .vset-screen .vrate { margin-top: 18px; }
+
+/* =====================================================================================================================
+   Signal 2.43: Nozza's channel page (SIGNAL_Channel_Compact_Header_Final.zip, option C, thinner) and square-topped cards.
+   Channel pages only reuse the approved pieces: the aerospace header (aero.js, Home geometry), Search B's outlined back
+   button, Playback's Subscribe ring, Home's category pills. Profile, Home, Search, Settings and Playback are untouched.
+   ===================================================================================================================== */
+/* ---- the compact strip: the status area plus the back row only (about 34 pt), then border E; no title row */
+.video-only .vch-screen .topbar.aero-head { height: auto; gap: 0; padding: var(--sat) 12px 4px; background: var(--aero-header); }
+.video-only .vch-screen .topbar .topbar-title { display: none; }
+.video-only .vch-screen .topbar .back { position: relative; display: grid; place-items: center; width: 36px; height: 36px; flex: none; margin: -4px 0 0; border-radius: 50%;
+  background: #080808; box-shadow: inset 0 0 0 1.3px #FFFF00; color: #FFFF00; }
+.video-only .vch-screen .topbar .back::before { content: ''; position: absolute; inset: -4px; }   /* the 44 pt hit target stays */
+.video-only .vch-screen .topbar .back svg { width: 22px; height: 22px; color: #FFFF00; }
+.video-only .vch-screen .ch-banner { margin-top: 8px; }
+/* ---- avatar: one yellow ring with dark clearance (Playback's treatment); its size is unchanged */
+.video-only .vch-screen .ch-head .vav { box-shadow: 0 0 0 2.5px #080808, 0 0 0 3.8px #FFFF00; }
+/* ---- Subscribe / Subscribed: Playback's yellow button with its single yellow outer ring and shadow */
+.video-only .vch-screen :is(.ch-sub, .ch-sub.on) { box-shadow: 0 0 0 2.5px #080808, 0 0 0 3.8px #FFFF00, 4px 4px 0 3.8px #000; }
+/* ---- tabs: Home's category navigation (yellow pill with black text when chosen, yellow text otherwise, no underline) */
+.video-only .vch-screen .ch-tabs { gap: 6px; padding: 8px 12px 10px; }
+.video-only .vch-screen .ch-tabs button { padding: 7px 12px 8px; border-radius: 999px; color: var(--aero-brand); background: none; font: 700 16px/1 var(--sys); letter-spacing: -.01em; }
+.video-only .vch-screen .ch-tabs button.on { background: var(--aero-brand); color: var(--aero-ink); }
+.video-only .vch-screen .ch-tabs button::after, .video-only .vch-screen .ch-tabs button.on::after { display: none; }
+/* ---- section headings yellow; carousels keep their layout and white / grey text */
+.video-only .vch-screen :is(.ch-shelf .sh, .ch-shelf h2) { color: #FFFF00; }
+
+/* ---- every shared video card: square top corners (thumbnails with their own borders are no longer cropped), the
+   rounded bottom stays */
+html.video-only .vsignal-card.vsignal-card { border-top-left-radius: 0; border-top-right-radius: 0; }

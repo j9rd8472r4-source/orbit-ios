@@ -64,6 +64,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     // 2.41, like YouTube's: pushed into the side of the screen, the mini player tucks away there (it keeps playing) and a
     // small tab with a chevron stays on that edge; tap the tab, or pull it out, to bring the video back
     private var stashedRight: Bool?
+    private var settleFling: CGPoint = .zero   // 2.43: the let-go speed the next mini layout starts its glide with
     private lazy var stashTab: UIButton = {
         let b = UIButton(type: .system)
         b.setImage(UIImage(systemName: "chevron.left", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .heavy)), for: .normal)
@@ -491,13 +492,25 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             frame = fits ? rect : CGRect(x: 0, y: web.safeAreaInsets.top, width: w, height: (w * 9 / 16).rounded())
         }
         if view.dragging, view.isFull, style == .full { return }   // 2.41: the pull down owns it (as in its own screen above)
+        // 2.43: the same for the mini player: a relayout mid-drag (the page reporting, the controls fading) put it back in
+        // its corner under your finger for a frame, so it jumped between there and the finger
+        if view.dragging, style == .mini, view.style == .mini { return }
         view.isHidden = false
         web.bringSubviewToFront(view)
         if style != .mini { stashedRight = nil }
         placeStashTab(style == .mini ? frame : nil)
         view.baseRotation = 0; view.fullInsets = nil
         let apply = { self.view.transform = .identity; self.view.frame = frame; self.view.style = style; self.view.layoutIfNeeded() }
-        if animated, !view.frame.isEmpty {
+        let fling = settleFling; settleFling = .zero
+        if animated, !view.frame.isEmpty, style == .mini, view.style == .mini {
+            // 2.43, like YouTube's: from where you let go it carries on at your finger's speed and eases into place,
+            // without a bounce (spring velocity is in "whole distances per second")
+            let from = CGPoint(x: view.frame.midX, y: view.frame.midY), to = CGPoint(x: frame.midX, y: frame.midY)
+            let d = hypot(to.x - from.x, to.y - from.y)
+            let along = d > 1 ? (fling.x * (to.x - from.x) + fling.y * (to.y - from.y)) / d : 0
+            UIView.animate(withDuration: 0.5, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: d > 1 ? min(8, max(0, along / d)) : 0,
+                           options: [.beginFromCurrentState, .allowUserInteraction], animations: apply)
+        } else if animated, !view.frame.isEmpty {
             UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 0.88, initialSpringVelocity: 0.2, options: [.beginFromCurrentState, .allowUserInteraction], animations: apply)
         } else { apply() }
     }
@@ -609,16 +622,26 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     private func miniMoved(_ r: CGRect) {
         guard let web else { return }
         let b = web.bounds
+        let v = view.miniFling; view.miniFling = .zero
+        settleFling = v
+        // 2.43, like YouTube's: a slow let-go settles in the corner nearest where it is; a real flick decides the
+        // corner by where it would coast to (0.15 s of the finger's speed), not by a jump across the screen
+        let fast = hypot(v.x, v.y) > 250
+        let c = CGPoint(x: r.midX + (fast ? v.x * 0.15 : 0), y: r.midY + (fast ? v.y * 0.15 : 0))
         #if SIGNAL
-        // 2.41: let go (or flung) a third of the way past a side: it tucks away on that side
-        if r.maxX > b.width + r.width * 0.33 || r.minX < -r.width * 0.33 {
-            stashedRight = r.midX > b.midX
+        // 2.41: pushed a third of the way past a side, it tucks away there. 2.43: a flick only tucks it away when it's
+        // already at that side and the flick is hard and mostly sideways
+        let sideways = abs(v.x) > abs(v.y) * 1.5 && abs(v.x) > 1300
+        let outRight = r.maxX > b.width + r.width * 0.33 || (sideways && v.x > 0 && r.maxX > b.width - 12)
+        let outLeft = r.minX < -r.width * 0.33 || (sideways && v.x < 0 && r.minX < 12)
+        if outRight || outLeft {
+            stashedRight = outRight
             tick.impactOccurred()
             layout(animated: true)
             return
         }
         #endif
-        miniPlace = (r.midX > b.midX, r.midY > b.midY, min(max(r.width, b.width * 0.36), b.width - 16))
+        miniPlace = (c.x > b.midX, c.y > b.midY, min(max(r.width, b.width * 0.36), b.width - 16))
         if let p = miniPlace { UserDefaults.standard.set([p.right ? 1.0 : 0, p.bottom ? 1.0 : 0, Double(p.width)], forKey: "videoMiniPlace") }
         layout(animated: true)
     }
@@ -1569,6 +1592,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     }
     var miniTarget: (() -> CGRect)?   // where the mini player sits (VideoPlayer)
     var dragging: Bool { dragPan.state == .began || dragPan.state == .changed }
+    var miniFling: CGPoint = .zero   // the finger's speed as the mini player was let go (2.43)
     private var dragStart: CGRect = .zero
     private var shown = true, playing = true, progress: Double = 0, autoplayOn = true
 
@@ -2268,7 +2292,10 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             case .mini where miniCard:
                 // VideoPlayer snaps it to the nearest corner, or (2.41, like YouTube's) tucks it into the side it was pushed or
                 // flung into; the ✕ closes it
-                onAction?(.miniMoved(frame.offsetBy(dx: v.x * 0.12, dy: v.y * 0.12)))
+                // 2.43: where it is now and the finger's speed; VideoPlayer carries it on at that speed (it used to stop
+                // dead and then spring from rest, and a small flick threw it to the far corner or into the side)
+                miniFling = v
+                onAction?(.miniMoved(frame))
             case .mini:
                 if t.y < -30 || v.y < -500 { reset(); onAction?(.expand) }
                 else if abs(t.x) > 90 || abs(v.x) > 800 || t.y > 40 {

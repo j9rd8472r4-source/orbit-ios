@@ -1728,10 +1728,10 @@ function VDiagScreen(body, setTitle) {
 }
 // 2.41/2.42: a pushed page whose bar is the aerospace header (stars and streaks the whole way, border E under it) with
 // its yellow title beside the outlined back button: Settings and Diagnostics
-function aeroTitleBar(body) {
+function aeroTitleBar(body, cls = 'vset-screen') {
   const scr = body.closest('.screen'), bar = scr && $('.topbar', scr);
   if (!window.VIDEO_ONLY || !bar) return;
-  scr.classList.add('vset-screen'); bar.classList.add('aero-head'); bar.dataset.aero = 'home';
+  scr.classList.add(cls); bar.classList.add('aero-head'); bar.dataset.aero = 'home';
   if (window.signalAero) requestAnimationFrame(() => window.signalAero.attach(bar));
 }
 function VSettingsScreen(body, setTitle) {
@@ -2037,7 +2037,11 @@ async function toggleSub(ch, btn) {
 // line and the links line (both open About with the links), Subscribe, then the tabs the channel really has (Home,
 // Videos, Shorts, Live, Playlists, Posts; Shorts hidden with Hide Shorts). It opens on Home: the channel's own shelves.
 function VChannelScreen(id) {
-  return (body, setTitle) => load(body, async () => {
+  return (body, setTitle) => {
+  // 2.43 (Nozza's channel design C, thinner): a compact aerospace strip through the outlined back button only, border E,
+  // then the channel's own artwork; no title row in the bar
+  aeroTitleBar(body, 'vch-screen');
+  return load(body, async () => {
     const [c, subs] = await Promise.all([call('vChannel', id), call('subs').catch(() => [])]);
     setTitle(c.name);
     if (!window.VIDEO_ONLY) {
@@ -2145,6 +2149,7 @@ function VChannelScreen(id) {
     };
     showTab(first);
   });
+  };
 }
 
 // A public playlist (from a channel): its videos, Play all plays them in order.
