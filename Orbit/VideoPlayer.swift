@@ -1582,6 +1582,8 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         }, for: .touchUpInside)
         chapterPill.addAction(UIAction { [weak self] _ in self?.onAction?(.chapters) }, for: .touchUpInside)
         more.onClose = { [weak self] in self?.hideMore() }
+        more.onPull = { [weak self] p in self?.liftVideo(p) }
+        more.onPullClose = { [weak self] v in self?.hideMore(velocity: v) }
         more.onPick = { [weak self] id in self?.onAction?(.pick(id)) }
 
         let tap = { (b: UIButton, a: Action, keep: Bool) in b.addAction(UIAction { [weak self] _ in self?.onAction?(a); if keep { self?.keepShowing() } }, for: .touchUpInside) }
@@ -1841,21 +1843,33 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         guard style == .full else { return }
         more.show(sections)
         if morePulling || !more.isHidden { return }   // already under the finger or open: just fill it in
-        more.alpha = 0
         more.isHidden = false
         showControls(false)
-        // 2.38: it rises from the bottom as it fades up (the way a pull up brings it)
-        more.transform = CGAffineTransform(translationX: 0, y: bounds.height * 0.35)
-        UIView.animate(withDuration: 0.38, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0.2, options: [.allowUserInteraction]) {
-            self.more.alpha = 1; self.more.transform = .identity
+        // 2.40: the same movement as a pull up, played by itself: the panel rises from below as the video lifts
+        pullMore(0)
+        pullMore(1, settle: true)
+    }
+    func hideMore(velocity: CGFloat = 0) {
+        guard !more.isHidden else { return }
+        // 2.40, like YouTube's: the panel slides down out of view as the video settles back, carrying on at the speed your
+        // finger let go with (no fade, so it stays solid the whole way)
+        let remaining = max(1, moreTravel - more.transform.ty)
+        UIView.animate(withDuration: 0.34, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: max(0, velocity / remaining),
+                       options: [.beginFromCurrentState, .allowUserInteraction], animations: {
+            self.more.transform = CGAffineTransform(translationX: 0, y: self.moreTravel + 40); self.liftVideo(0)
+        }) { _ in
+            guard self.more.transform.ty >= self.moreTravel else { return }   // reopened meanwhile
+            self.more.isHidden = true; self.more.alpha = 0; self.more.transform = .identity
         }
     }
-    func hideMore() {
-        guard !more.isHidden else { return }
-        // 2.38: it goes back down (from wherever a pull down has it)
-        UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseIn, .beginFromCurrentState], animations: {
-            self.more.alpha = 0; self.more.transform = CGAffineTransform(translationX: 0, y: self.bounds.height * 0.6)
-        }) { _ in self.more.isHidden = true; self.more.transform = .identity }
+
+    // 2.40: "More videos" travels this far between hidden and open, and the video lifts with it (a third as far), so the
+    // two move as one under your finger, like YouTube's full-screen panel
+    private var moreTravel: CGFloat { max(160, bounds.height * 0.62) }
+    private func liftVideo(_ p: CGFloat) {
+        guard p > 0.001 else { applyZoom(); return }   // back where it was (with any zoom it had)
+        let t = CGAffineTransform(translationX: 0, y: -moreTravel * 0.3 * p)
+        surface.transform = t; poster.transform = t
     }
 
     // MARK: showing and hiding
@@ -2013,16 +2027,26 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     }
 
     // "More videos" part way up (0 hidden, 1 open), following a pull up; settle: spring the rest of the way
-    private func pullMore(_ p: CGFloat, settle: Bool = false) {
+    // 2.40: one for one with the finger (2.38 moved it at half speed and faded it, which felt loose); past the top it
+    // gives a little. settle: spring the rest of the way at the speed the finger let go with.
+    private func pullMore(_ p: CGFloat, settle: Bool = false, velocity: CGFloat = 0) {
         more.isHidden = false
-        let apply = { self.more.alpha = min(1, p * 1.6); self.more.transform = CGAffineTransform(translationX: 0, y: self.bounds.height * 0.5 * (1 - p)) }
-        if settle { UIView.animate(withDuration: 0.34, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0.3, options: [.allowUserInteraction, .beginFromCurrentState], animations: apply) }
-        else { apply() }
+        let q = p > 1 ? 1 + (p - 1) * 0.15 : max(0, p)
+        let apply = {
+            self.more.alpha = min(1, q * 5)
+            self.more.transform = CGAffineTransform(translationX: 0, y: self.moreTravel * (1 - q))
+            self.liftVideo(min(1, q))
+        }
+        if settle {
+            let remaining = max(1, abs(more.transform.ty - moreTravel * (1 - q)))
+            UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: max(0, velocity / remaining),
+                           options: [.allowUserInteraction, .beginFromCurrentState], animations: apply)
+        } else { apply() }
     }
     // a pull up let go too early: back down, and a late answer from the page won't open it
-    private func dropPull() {
+    private func dropPull(velocity: CGFloat = 0) {
         if moreAwaiting { moreDeclined = true }
-        hideMore()
+        hideMore(velocity: velocity)
     }
 
     @objc private func drag(_ g: UIPanGestureRecognizer) {
@@ -2081,8 +2105,8 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
                         morePulling = true; showControls(false)
                         if more.isHidden { moreAwaiting = true; moreDeclined = false; onAction?(.upNext) }
                     }
-                    transform = CGAffineTransform(rotationAngle: baseRotation).translatedBy(x: 0, y: max(-40, t.y * 0.12))
-                    pullMore(min(1, -t.y / max(120, bounds.height * 0.45)))
+                    transform = CGAffineTransform(rotationAngle: baseRotation)
+                    pullMore(-t.y / moreTravel)
                 }
             case .mini:
                 // Signal's card moves anywhere, like picture in picture; Orbit's bar slides away to close
@@ -2105,7 +2129,8 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             case .full where morePulling:
                 morePulling = false
                 reset()
-                if t.y < -60 || v.y < -600 { pullMore(1, settle: true) } else { dropPull() }
+                // open if it's a third of the way or flicked up; otherwise back down, both at the finger's speed
+                if (t.y < -moreTravel / 3 && v.y < 300) || v.y < -500 { pullMore(1, settle: true, velocity: -v.y) } else { dropPull(velocity: max(0, v.y)) }
             case .full:
                 // far enough: straight out of full screen from where it is (no spring back up first); else back up
                 if t.y > 60 || v.y > 700 { onAction?(.minimise) } else { reset() }
@@ -2156,7 +2181,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
     private func styleChanged() {
         let mini = style == .mini, short = style == .short, full = style == .full
-        if !full { more.isHidden = true }
+        if !full { more.isHidden = true; more.transform = .identity; liftVideo(0) }
         pinch.isEnabled = mini
         zoomPinch.isEnabled = style == .inline || full
         if mini || short { resetZoom() }
@@ -2186,7 +2211,8 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         updateControlGlyphs()
         #endif
         chrome.frame = b
-        more.frame = b
+        if more.transform.isIdentity { more.frame = b } else { more.bounds = CGRect(origin: .zero, size: b.size); more.center = CGPoint(x: b.midX, y: b.midY) }
+        more.travel = moreTravel
         let uw = unlock.intrinsicContentSize.width
         unlock.frame = CGRect(x: b.midX - uw / 2, y: b.height - 64, width: uw, height: 38)
         lockCatcher.frame = b
@@ -2659,6 +2685,9 @@ final class MoreVideosView: UIView, UIGestureRecognizerDelegate {
 
     var onPick: ((String) -> Void)?
     var onClose: (() -> Void)?
+    var onPull: ((CGFloat) -> Void)?         // 2.40: how open while pulled down (1 open, 0 gone): the video settles with it
+    var onPullClose: ((CGFloat) -> Void)?    // let go far enough: close, carrying on at this speed
+    var travel: CGFloat = 400                // how far down counts as all the way (VideoView's moreTravel)
     private var sections: [Section] = []
     private var chosen = 0
     private let shade = CAGradientLayer()
@@ -2697,14 +2726,15 @@ final class MoreVideosView: UIView, UIGestureRecognizerDelegate {
             // the cards and chips stop scrolling: this is a pull, not a scroll
             for sv in [cards, chips] { sv.panGestureRecognizer.isEnabled = false; sv.panGestureRecognizer.isEnabled = true }
         case .changed:
-            let d = max(0, t.y)
+            // 2.40: one for one, solid (no fade), with a little give if pushed up past open
+            let d = t.y >= 0 ? t.y : t.y * 0.15
             transform = CGAffineTransform(translationX: 0, y: d)
-            alpha = 1 - min(0.7, d / max(200, bounds.height))
-        case .ended where t.y > 70 || v.y > 600:
-            onClose?()   // VideoView.hideMore carries on down from here
+            onPull?(1 - max(0, d) / max(1, travel))
+        case .ended where (t.y > travel / 4 && v.y > -300) || v.y > 500:
+            onPullClose?(max(0, v.y))   // VideoView.hideMore carries on down from here at the finger's speed
         default:
-            UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0.2, options: [.allowUserInteraction, .beginFromCurrentState]) {
-                self.transform = .identity; self.alpha = 1
+            UIView.animate(withDuration: 0.38, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                self.transform = .identity; self.onPull?(1)
             }
         }
     }

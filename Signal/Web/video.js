@@ -1149,12 +1149,23 @@ function pullToRefresh(screen, area, onRefresh) {
     mark.style.setProperty('--p', Math.min(1, px / AT).toFixed(3));
     mark.classList.toggle('ready', px >= AT);
   };
+  // 2.40 (Nozza: "it hits a wall at the top"): like YouTube's, a pull can start mid-gesture. Scrolling up to the top and
+  // carrying on down with the same finger turns into the pull from wherever the top was reached; no letting go first.
+  const canPull = () => !busy && screen.scrollTop <= 0 && !document.documentElement.classList.contains('watching');
+  let lastY = null, fingers = 0;
   screen.addEventListener('touchstart', e => {
-    y0 = !busy && screen.scrollTop <= 0 && !document.documentElement.classList.contains('watching') ? e.touches[0].clientY : null; d = 0;
+    fingers = e.touches.length;
+    lastY = e.touches[0].clientY;
+    y0 = canPull() ? lastY : null; d = 0;
   }, { passive: true });
   screen.addEventListener('touchmove', e => {
-    if (y0 == null) return;
-    const dy = e.touches[0].clientY - y0;
+    const y = e.touches[0].clientY, down = lastY != null && y > lastY;
+    lastY = y;
+    if (y0 == null) {
+      if (fingers === 1 && down && canPull()) { y0 = y; d = 0; }   // reached the top while still dragging: pull from here
+      return;
+    }
+    const dy = y - y0;
     if (!d && dy < -4) { y0 = null; return; }   // scrolling the feed, not pulling
     if (!d && dy <= 0) return;                    // finger jitter before it goes anywhere
     if (e.cancelable) e.preventDefault();         // no rubber band: the header stays where it is
@@ -1163,6 +1174,24 @@ function pullToRefresh(screen, area, onRefresh) {
     if (was < AT && d >= AT) buzz();
     set(d, false);
   }, { passive: false });
+  // A fling that reaches the top lands softly instead of stopping dead: the feed dips by a little (more for a faster
+  // fling, at most 36 px) and springs back, like iOS's own bounce. Only with no finger down and nothing pulling.
+  let lastTop = screen.scrollTop, lastAt = performance.now(), speed = 0, landing = 0;
+  screen.addEventListener('scroll', () => {
+    const now = performance.now(), top = screen.scrollTop, dt = Math.max(1, now - lastAt);
+    speed = (lastTop - top) / dt;   // px per ms, upward positive
+    const hit = top <= 0 && lastTop > 0;
+    lastTop = top; lastAt = now;
+    if (!hit || y0 != null || busy || fingers > 0 || speed < 0.6 || landing) return;
+    const dip = Math.round(Math.min(36, speed * 14));
+    area.style.transition = 'transform .14s cubic-bezier(.2,.7,.3,1)';
+    area.style.transform = `translateY(${dip}px)`;
+    landing = setTimeout(() => {
+      if (y0 != null || busy) { landing = 0; return; }   // a pull took over: it owns the feed's position now
+      area.style.transition = 'transform .38s cubic-bezier(.2,.8,.2,1)'; area.style.transform = '';
+      setTimeout(() => { landing = 0; if (y0 == null && !busy) area.style.transition = ''; }, 400);
+    }, 140);
+  }, { passive: true });
   const end = async () => {
     if (y0 == null) return;
     y0 = null;
@@ -1170,8 +1199,9 @@ function pullToRefresh(screen, area, onRefresh) {
     busy = true; mark.classList.add('busy'); set(AT, true);
     try { await onRefresh(); } finally { busy = false; mark.classList.remove('busy'); set(0, true); }
   };
-  screen.addEventListener('touchend', end, { passive: true });
-  screen.addEventListener('touchcancel', end, { passive: true });
+  const lift = e => { fingers = e.touches.length; if (!fingers) lastY = null; end(); };
+  screen.addEventListener('touchend', lift, { passive: true });
+  screen.addEventListener('touchcancel', lift, { passive: true });
 }
 
 // Home › Subs, laid out like YouTube's: your channels in a row (a dot on those with uploads you haven't seen) and All,
