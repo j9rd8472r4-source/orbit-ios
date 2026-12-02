@@ -1813,3 +1813,9 @@ html.video-only body::after { display: none; }
    their places and size (the row only gains room underneath) */
 .video-only .wicons button.wcounted { position: relative; }
 .video-only .wicons .wcount { position: absolute; left: 50%; top: calc(50% + 12px + 5px); transform: translateX(-50%); color: #FFFF00; font: 700 10.5px/1 var(--sys); letter-spacing: 0; white-space: nowrap; pointer-events: none; }
+
+/* 2.37: while you scroll, the header follows your finger exactly (no easing lag); only the settle at the end animates */
+.video-only :is(.vhead, .topbar).hdr-live { transition: none; }
+.video-only :is(.vhead, .topbar) { transition: transform .2s cubic-bezier(.2, .8, .2, 1), background .2s; }
+/* 2.37 fix: Home's header stays pinned (sticky) as in 2.33; 2.34's shared aerospace rule had made it scroll away */
+.video-only .vhead.aero-head { position: sticky; top: 0; }

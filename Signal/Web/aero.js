@@ -194,7 +194,10 @@
 
   // ---- the status strip: on screens whose own header doesn't cover the status bar (pushed pages, a scrolled-away
   // header) it keeps the clock and indicators on the dark aerospace field. Not on Shorts or the watch page.
-  let strip = null, pending = 0;
+  let strip = null, pending = 0, sat = null;
+  // the status bar's height (the strip's own height reads 0 while it's hidden, which hid it for good: fixed in 2.37)
+  const statusHeight = () => (sat == null ? (sat = satOf()) : sat);
+  if (typeof addEventListener === 'function') addEventListener('resize', () => { sat = null; });
   function check() {
     pending = 0;
     if (!strip) return;
@@ -205,7 +208,7 @@
     else if (s) {
       const head = s.querySelector('.aero-head, .aero-ext');
       if (head && head.querySelector(':scope > .aero-deco')) paint(head);   // same size: only re-checks labels over the streaks
-      if (head) { const r = head.getBoundingClientRect(); if (r.bottom >= strip.offsetHeight - 1 && r.top <= 1) show = false; }
+      if (head) { const r = head.getBoundingClientRect(); if (r.bottom >= statusHeight() - 1 && r.top <= 1) show = false; }
     }
     if (strip.hidden === show) { strip.hidden = !show; if (show) paint(strip); }
   }

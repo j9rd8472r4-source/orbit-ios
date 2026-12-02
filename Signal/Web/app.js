@@ -339,6 +339,37 @@ function show() {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
 }
 function hideHeaderOnScroll(screen, header) {
+  // Signal 2.37: like YouTube's, the header follows your finger: it slides up by exactly as much as you scroll down and
+  // back by as much as you scroll up (however hard or slowly), never further than its own height, and at the top of the
+  // page it simply scrolls with the page. When the scrolling stops halfway, it settles to fully shown or fully hidden.
+  // (Before: a hard switch, hidden the moment you moved down and shown the moment you moved up, so it jumped.)
+  if (window.VIDEO_ONLY) {
+    let lastY = 0, offset = 0, settle = 0;
+    const el = () => (typeof header === 'string' ? $(header, screen) : header);
+    const heightOf = h => (h === screen ? ($('.vhead', screen)?.offsetHeight || 0) : h.offsetHeight);
+    const put = (h, value, live) => {
+      offset = value;
+      h.classList.toggle('hdr-live', live);
+      if (value < 0) h.style.setProperty('--header-shift', `${value}px`); else h.style.removeProperty('--header-shift');
+      screen.classList.toggle('hdr-away', value < 0);
+    };
+    screen.addEventListener('scroll', () => {
+      const h = el();
+      if (!h) return;
+      const bottom = Math.max(0, screen.scrollHeight - screen.clientHeight);
+      const y = Math.max(0, Math.min(screen.scrollTop, bottom)), H = heightOf(h);
+      const dy = y - lastY;
+      lastY = y;
+      if (!H) return;
+      put(h, Math.max(-H, -y, Math.min(0, offset - dy)), true);
+      clearTimeout(settle);
+      settle = setTimeout(() => {
+        const to = offset > -H / 2 ? 0 : -H;   // the nearer end: shown (0) or hidden (-H)
+        put(h, Math.max(to, -lastY, -H), false);
+      }, 140);
+    }, { passive: true });
+    return;
+  }
   let lastY = 0;
   screen.addEventListener('scroll', () => {
     const h = typeof header === 'string' ? $(header, screen) : header;
