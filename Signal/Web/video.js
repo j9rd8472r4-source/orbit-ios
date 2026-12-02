@@ -61,15 +61,24 @@ document.addEventListener('load', e => {
 }, true);
 function markLoaded() { document.querySelectorAll(fadeSel).forEach(img => { if (!img.classList.contains('in') && img.complete && img.naturalWidth) loaded(img); }); }
 function splashDone() { const el = $('#vsplash'); if (!el || el.classList.contains('out')) return; el.classList.add('out'); setTimeout(() => el.remove(), 400); }
-// Startup, 2.25 "Concentric": the Track Beacon S draws itself (yellow, dark, yellow stripes), then its waves (centred on
-// the S's curves) fade in, on warm black, centred at 60% of the width (signal-loader.svg; it shows the still mark with
-// Reduce Motion). 1.8 s on its own clock, then Home; it never waits on loading. It makes no sound (other apps keep playing).
+// Startup, 2.36 "Shoot from Black" (Nozza's pick; signal-loader.svg, full screen): pure black, the stars fade in, white
+// flares shoot up the four header streaks across the bottom-right corner, the striped S draws and its waves pop, then it
+// fades (one 3.2 s run). Its first frame must be blank: the picture is inserted only now and stays hidden until it has
+// loaded, so its animation is shown from t=0, never partway through. 3.1 s on its own clock, then Home; it never waits on
+// loading. Reduce Motion shows the still mark briefly. It makes no sound (other apps keep playing).
+// (2.25-2.35: "Concentric", the Track Beacon S drawing itself.)
 if (window.VIDEO_ONLY && !window.signalReloaded) {   // 2.22: not when iOS had stopped the page and the app put it back
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const addSplash = () => {
     if ($('#vsplash')) return;
-    document.body.insertAdjacentHTML('beforeend', `<div id="vsplash" class="track" aria-hidden="true"><img class="track-draw" src="signal-loader.svg" alt="" draggable="false"></div>`);
-    setTimeout(splashDone, still ? 500 : 1800);
+    document.body.insertAdjacentHTML('beforeend', `<div id="vsplash" class="track" aria-hidden="true"><img class="track-draw" alt="" draggable="false"></div>`);
+    const pic = $('#vsplash .track-draw');
+    let shown = false;
+    const show = () => { if (shown) return; shown = true; pic.classList.add('on'); setTimeout(splashDone, still ? 700 : 3100); };
+    pic.addEventListener('load', show, { once: true });
+    pic.addEventListener('error', () => splashDone(), { once: true });
+    pic.src = 'signal-loader.svg';
+    setTimeout(() => { if (!shown) splashDone(); }, 4000);   // never stuck on black
   };
   if (document.body) addSplash(); else document.addEventListener('DOMContentLoaded', addSplash, { once: true });
 }

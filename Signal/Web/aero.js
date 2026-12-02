@@ -151,6 +151,7 @@
   // (Profile's Accounts pill and account buttons are opaque, so they keep their own colours.)
   function markBands(el, kind, w, h) {
     const g = GEOMETRY[kind](w, h), box = el.getBoundingClientRect();
+    if (kind === 'home') fitMore(el, g, box, h);
     el.querySelectorAll('.head-btns button, .vtopics button').forEach(b => {
       const r = b.getBoundingClientRect();
       if (!r.width) return;
@@ -158,6 +159,26 @@
       const left = g.top + (g.bottom - g.top) * y / h;
       b.classList.toggle('aero-on-band', x >= left && x <= left + 4 * g.pitch);
     });
+  }
+
+  // 2.36 (Nozza): Home's "More" sits wholly on the streaks. Its right end used to run past the cyan streak onto the dark
+  // field, where its ink text was hard to read. It moves left just enough that the whole label (its lower right corner
+  // is the closest point to the diagonal edge) stays inside the streaks with clearance; same type, colour and height.
+  const MORE_CLEARANCE = 8;
+  function fitMore(el, g, box, h) {
+    const more = el.querySelector('.vtopics button[data-vfilter="More"]');
+    if (!more) return;
+    const r = more.getBoundingClientRect();
+    if (!r.width) return;   // hidden for now: keep where it is
+    const range = document.createRange(); range.selectNodeContents(more);
+    const text = range.getBoundingClientRect().width ? range.getBoundingClientRect() : r;
+    const current = +more.dataset.aeroShift || 0;   // measured with any shift already applied
+    const edgeAt = y => g.top + (g.bottom - g.top) * y / h + 4 * g.pitch;   // the cyan streak's right edge
+    const bottom = text.bottom - box.top, right = text.right - current - box.left;
+    const shift = Math.round(Math.min(0, edgeAt(bottom) - MORE_CLEARANCE - right));
+    if (shift === current) return;
+    more.dataset.aeroShift = shift;
+    if (shift) more.style.transform = `translateX(${shift}px)`; else more.style.removeProperty('transform');
   }
 
   const watched = new WeakSet();
@@ -183,6 +204,7 @@
     if (s && (s.classList.contains('shorts-screen') || s.classList.contains('watch-screen') || document.documentElement.classList.contains('watching'))) show = false;
     else if (s) {
       const head = s.querySelector('.aero-head, .aero-ext');
+      if (head && head.querySelector(':scope > .aero-deco')) paint(head);   // same size: only re-checks labels over the streaks
       if (head) { const r = head.getBoundingClientRect(); if (r.bottom >= strip.offsetHeight - 1 && r.top <= 1) show = false; }
     }
     if (strip.hidden === show) { strip.hidden = !show; if (show) paint(strip); }
@@ -201,6 +223,8 @@
     document.addEventListener('transitionend', soon, true);
     document.addEventListener('click', () => setTimeout(soon, 60), true);
     setInterval(() => { if (!document.hidden) soon(); }, 700);
+    // the bundled Inter arrives a moment after the first paint and widens the labels: look again once it's in
+    if (document.fonts) { document.fonts.ready.then(soon); document.fonts.addEventListener('loadingdone', soon); }
     // headers drawn by the screens (Home, Profile, the watch page) are picked up as they're inserted
     const scan = root => {
       if (root.nodeType !== 1) return;

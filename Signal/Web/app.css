@@ -1779,3 +1779,9 @@ html.video-only body::after { display: none; }
 .video-only #toast { background: var(--aero-header); color: var(--aero-text); box-shadow: inset 0 0 0 1px var(--line); }
 .video-only #toast .toast-act { color: var(--aero-brand); }
 .video-only #vmini-slot { background: var(--aero-feed); }
+
+/* ---- 2.36 start screen "Shoot from Black": the animated picture fills the screen (it crops itself, xMidYMid slice) on
+   pure black, hidden until loaded so its first frame is the blank start (video.js) */
+#vsplash.track { display: block; background: #000; }
+#vsplash.track .track-draw { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; aspect-ratio: auto; opacity: 0; }
+#vsplash.track .track-draw.on { opacity: 1; }
