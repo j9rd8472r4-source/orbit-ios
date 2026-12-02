@@ -2091,3 +2091,108 @@ html.video-only .vsignal-card.vsignal-card { border-bottom-left-radius: 10px; bo
 .video-only .vfeed > .vsignal-card > .vsignal-card-info { flex: 1 0 auto; display: flex; flex-direction: column; }
 .video-only .vfeed > .vsignal-card > .vsignal-card-info > b { flex: 1 0 auto; }
 .video-only .vfeed > .vsignal-card > .vsignal-card-info > .vsignal-byline { flex: none; }
+
+/* 2.45 motion pack (Nozza's design round): Subscribe State C, and the layers motion.js lays over a button while it plays.
+   Subscribed: #080808 fill, #FFFF00 label with an outline check before it, the yellow outer ring kept. Its side padding
+   gives up the check's room, so the button is the same width it was. */
+.video-only :is(.wsub, .ch-sub)[data-vsub] { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+.video-only .ch-sub[data-vsub] { display: flex; }
+.video-only :is(.wsub, .ch-sub)[data-vsub].on { background: #080808; color: #FFFF00; animation: none; }
+.video-only .wsub[data-vsub].on { padding-left: 8px; padding-right: 8px; }
+.video-only :is(.wsub, .ch-sub)[data-vsub].on::before { content: ''; flex: none; width: 15px; height: 11.7px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-1.5 -1.5 18 14'%3E%3Cpath d='M0 6l5 5 10-11' fill='none' stroke='%23FFFF00' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; }
+.sfx-sub { position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; }
+.sfx-inner { position: absolute; overflow: hidden; }
+.sfx-inner.sfx-p3d { overflow: visible; perspective: 420px; }
+.sfx-p3d .sfx-face { backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.sfx-face { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; border-radius: inherit; white-space: nowrap; }
+.sfx-yl { background: #FFFF00; color: #101010; }
+.sfx-dk { background: #080808; color: #FFFF00; }
+.sfx-grp { display: flex; align-items: center; gap: 7px; }
+.sfx-ck { display: block; flex: none; width: 15px; height: 11.7px; overflow: visible; }
+.sfx-bands { position: absolute; left: 0; display: flex; opacity: 0; z-index: 2; }
+.sfx-bands i { flex: 1; }
+.sfx-clip { position: absolute; inset: 0; z-index: 2; }
+.sfx-frame { position: absolute; }
+.sfx-ring { position: absolute; inset: -1.3px; border: 1.3px solid #FFFF00; border-radius: 999px; opacity: 0; }
+.sfx-fx { position: absolute; inset: 0; z-index: 3; }
+.sfx-pt { position: absolute; border-radius: 50%; opacity: 0; will-change: transform, opacity; }
+.sfx-spk { position: absolute; opacity: 0; clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%); }
+.sfx-sat { position: absolute; left: 0; top: 0; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; background: #FFFF00; box-shadow: 0 0 6px #FFFF00; opacity: 0; z-index: 4; offset-rotate: 0deg; offset-anchor: center; }
+.sfx-icw { position: absolute; left: 50%; top: 50%; pointer-events: none; }
+.video-only .wicons .sfx-icw > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.sfx-ifx { position: absolute; left: 50%; top: 50%; width: 0; height: 0; z-index: 3; }
+.sfx-osat { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: #FFFF00; box-shadow: 0 0 5px #FFFF00; opacity: 0; }
+.video-only .wicons button.sfx-busy > svg { visibility: hidden; }
+
+/* 2.45 Settings › Look › Customisation (custom.js): compact rows so all 12 fit without scrolling, Reset in the BUTTONS header */
+.video-only .vcust-screen .signal-settings-page.vset-group > h2 { display: flex; align-items: center; justify-content: space-between; margin: 12px 0 7px; }
+.video-only .vcust-screen .signal-settings-page.vset-group .vlink { padding-top: 8.5px; padding-bottom: 8.5px; }
+.video-only .vcust-screen .vlink > small.vcount { margin-left: auto; white-space: nowrap; }
+.vcust-reset { font: 700 13px var(--sys); color: #101010; background: #FFFF00; border-radius: 999px; padding: 5px 12px; letter-spacing: 0; text-transform: none; }
+/* a picker: the live preview stays on top, the styles as chips under it */
+.vcust-pvw { padding: 4px 0 6px; }
+.vcust-pvw .pvbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 8px; }
+.vcust-pvw .cap { min-width: 0; }
+.vcust-pvw .cap b { display: block; color: #fff; font: 700 14px var(--sys); }
+.vcust-pvw .cap small { display: block; color: #8d88a0; font: 500 12.5px/1.3 var(--sys); margin-top: 1px; }
+.vcust-pvw .cap em { font-style: normal; color: #6f6a80; }
+.vcust-pvw .slo { flex: none; white-space: nowrap; font: 600 13px var(--sys); color: #B8B8B8; border: 1px solid #2a2638; background: #0f0d18; border-radius: 999px; padding: 6px 12px; }
+.vcust-pvw .slo.on { background: #FFFF00; color: #101010; border-color: #FFFF00; }
+.vcust-ss { display: flex; justify-content: space-between; align-items: baseline; font: 800 12px var(--sys); color: #FFFF00; margin: 9px 0 5px; letter-spacing: .04em; }
+.vcust-ss span { font: 500 11px var(--sys); color: #6f6a80; letter-spacing: 0; }
+.vcust-chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.video-only .vcust-chip { height: 29px; border-radius: 11px; background: #FFFF00; color: #101010; font: 700 13px/1 var(--sys); display: flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap; border: 2px solid #FFFF00; text-align: center; }
+.video-only .vcust-chip.on { background: #101010; color: #FFFF00; }
+.vcust-chip i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .7; }
+/* the reference preview stages (fxlib.js), as approved */
+.pvs, .pvs * { box-sizing: border-box; }
+.pvs { height: 150px; border-radius: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; overflow: hidden; position: relative; background: radial-gradient(120% 100% at 50% 0, #2a2536, #0d0b14); background-color: #0d0b14; user-select: none; -webkit-user-select: none; }
+.pvs.vid { background: radial-gradient(120% 90% at 30% 20%, #6b6458 0, #3a352c 45%, #17140f 100%); }
+.pvs.vid[data-ctl=buf] { background: #000; }
+.pvs.sk { height: auto; display: block; padding: 0; background: #000; }
+.pvs.sk .skbox { width: 100%; }
+.pvs .bfp { display: flex; align-items: center; gap: 54px; transform: scale(1.3); }
+.pvs .bfp .slot { position: relative; width: 64px; height: 64px; }
+.pvs .scaler { transform-origin: center; flex: none; }
+.pvs .stagebtn { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; border-radius: 26px; }
+.pvs .xbtn { position: relative; width: 341.3px; height: 50.3px; border: 1.3px solid #FFFF00; border-radius: 25.15px; background: #080808; transition: transform .14s cubic-bezier(.3, .7, .4, 1); }
+.pvs .down { transform: scale(.965); }
+.pvs .inner { position: absolute; inset: 4.35px; border-radius: 19.5px; overflow: hidden; }
+.pvs .inner.p3d { overflow: visible; perspective: 420px; }
+.pvs .face { position: absolute; inset: 0; border-radius: 19.5px; display: flex; align-items: center; justify-content: center; font: 700 15px/1 Arial, Helvetica, sans-serif; }
+.pvs .yl { background: #FFFF00; color: #101010; }
+.pvs .dk { color: #FFFF00; }
+.pvs .dk .grp { display: flex; align-items: center; gap: 10px; margin-left: 5px; }
+.pvs .ck { width: 18px; height: 14px; overflow: visible; display: block; margin-top: -1px; }
+.pvs .ring { position: absolute; inset: -1.3px; border: 1.3px solid #FFFF00; border-radius: 999px; opacity: 0; pointer-events: none; }
+.pvs .fx { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; z-index: 3; }
+.pvs .xbtn > .fx { width: 100%; height: 100%; }
+.pvs .pt { position: absolute; border-radius: 50%; opacity: 0; will-change: transform, opacity; }
+.pvs .spk { position: absolute; opacity: 0; clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%); }
+.pvs .sat { position: absolute; left: 0; top: 0; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; background: #FFFF00; box-shadow: 0 0 6px #FFFF00; opacity: 0; pointer-events: none; z-index: 4; offset-path: path('M169.35 -0.65 H314.85 A24.5 24.5 0 0 1 314.85 48.35 H23.85 A24.5 24.5 0 0 1 23.85 -0.65 Z'); offset-rotate: 0deg; offset-anchor: center; }
+.pvs .icons { display: flex; gap: 34px; align-items: flex-start; justify-content: center; }
+.pvs .icb { background: none; border: 0; padding: 4px; min-width: 48px; min-height: 48px; display: flex; flex-direction: column; align-items: center; gap: 4px; color: #fff; font: 600 14px/1 var(--sys); touch-action: manipulation; -webkit-tap-highlight-color: transparent; border-radius: 10px; transform: none; }
+.pvs .icw { position: relative; width: 28px; height: 28px; display: block; transition: transform .14s; }
+.pvs .icb.down .icw { transform: scale(.88); }
+.pvs .icw svg { position: absolute; inset: 0; width: 28px; height: 28px; overflow: visible; }
+.pvs .icw .f { opacity: 0; }
+.pvs .icw .fx { left: 14px; top: 14px; }
+.pvs .icw .osat { position: absolute; left: 14px; top: 14px; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: #FFFF00; box-shadow: 0 0 5px #FFFF00; opacity: 0; }
+.pvs .cnt { height: 14px; overflow: hidden; display: block; font-variant-numeric: tabular-nums; }
+.pvs .cnt span { display: block; }
+.pvs .clipfx { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.pvs .bands { position: absolute; top: -12px; bottom: -12px; left: 0; width: 96px; display: flex; opacity: 0; z-index: 2; pointer-events: none; }
+.pvs .bands i { flex: 1; }
+.pvs .p3d .face { backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.pvs[data-show=sub] .icons { display: none; }
+.pvs[data-show=like] .scaler, .pvs[data-show=like] [data-k=save] { display: none; }
+.pvs[data-show=save] .scaler, .pvs[data-show=save] [data-k=like], .pvs[data-show=save] [data-k=dislike] { display: none; }
+.pvs[data-show=like] .icons, .pvs[data-show=save] .icons { transform: scale(1.6); }
+.pvs .pv { display: flex; gap: 46px; align-items: center; justify-content: center; transform: scale(1.45); }
+.pvs .pv button { position: relative; border: 0; background: none; padding: 0; width: 56px; height: 56px; display: flex; align-items: center; justify-content: center; -webkit-tap-highlight-color: transparent; transform: none; }
+.pvs .pv svg { display: block; overflow: visible; }
+.pvs .pv .g { display: flex; align-items: center; justify-content: center; filter: drop-shadow(0 1px 2px #000a); }
+.pvs .pv .fx { left: 50%; top: 50%; }
+.video-only .vcust-pick .body { padding: 12px 16px 0; }
+.video-only .vcust-screen .topbar .topbar-title { white-space: nowrap; text-shadow: 2px 0 #13101E, -2px 0 #13101E, 0 2px #13101E, 0 -2px #13101E, 2px 2px #13101E, -2px -2px #13101E, 2px -2px #13101E, -2px 2px #13101E; }

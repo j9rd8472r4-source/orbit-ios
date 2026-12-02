@@ -1765,6 +1765,8 @@ function aeroTitleBar(body, cls = 'vset-screen') {
   scr.classList.add(...cls.split(' ')); bar.classList.add('aero-head'); bar.dataset.aero = 'home';
   if (window.signalAero) requestAnimationFrame(() => window.signalAero.attach(bar));
 }
+// 2.45: how many Customisation styles differ from the defaults (Nozza's picks)
+const fxCount = () => { if (!window.SFX) return 'Defaults'; const n = Object.keys(SFX.DEFAULTS).filter(k => SFX.prefs[k] !== SFX.DEFAULTS[k]).length; return n ? `${n} changed` : 'Defaults'; };
 function VSettingsScreen(body, setTitle) {
   setTitle('Settings');
   // 2.41 (Nozza's approved design C): the page's own bar is the aerospace header (stars and streaks the whole way,
@@ -1782,8 +1784,9 @@ function VSettingsScreen(body, setTitle) {
       <section class="signal-settings-page vset-group"><h2>Home</h2>
         ${sw('data-vhideshorts', S.hideShorts, 'shorts', 'Hide Shorts')}
         ${sw('data-vsetlearn', S.learn !== false, 'bulb', 'Learn from what I watch')}</section>
-      ${NATIVE || PREVIEW ? `<section class="signal-settings-page vset-group"><h2>Look</h2>
-        <button class="vlink" data-vicons>${icon('grid')}<span>App icon</span><img class="vicon-now" src="icon-${esc(S.icon || 'AppIcon')}.png" alt="">${icon('back')}</button></section>` : ''}`;   // 2.42 (Nozza): About is gone (the version is at the foot of Profile), so the page fits without scrolling
+      <section class="signal-settings-page vset-group"><h2>Look</h2>
+        ${NATIVE || PREVIEW ? `<button class="vlink" data-vicons>${icon('grid')}<span>App icon</span><img class="vicon-now" src="icon-${esc(S.icon || 'AppIcon')}.png" alt="">${icon('back')}</button>` : ''}
+        <button class="vlink" data-go="vcustom"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" fill="currentColor"/><path d="M19 15l.7 2.3L22 18l-2.3.7L19 21l-.7-2.3L16 18l2.3-.7z" fill="currentColor"/></svg><span>Customisation</span><small class="vcount">${fxCount()}</small>${icon('back')}</button></section>`;   // 2.45: the motion pack's styles (custom.js)   // 2.42 (Nozza): About is gone (the version is at the foot of Profile), so the page fits without scrolling
     body.querySelectorAll('[data-ext]').forEach(b => { b.onclick = () => send('open', { url: b.dataset.ext }); });
     const flip = b => { const on = !b.classList.contains('on'); b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); buzz(); return on; };
     $('[data-vplayer]', body).onclick = () => playerPanel(draw);
@@ -1987,7 +1990,7 @@ function WatchScreen(v) {
         <div class="wnext">${vlist(w.related) || '<p class="hint">Nothing suggested.</p>'}</div></div>`;
         if (isLive) { const h = $('.whead', body); if (h) h.insertAdjacentHTML('afterbegin', '<span class="wlive-badge"><i></i>LIVE</span>'); }
         const lc = $('[data-wlivechat]', body); if (lc) lc.onclick = () => showLiveChat(w);
-        call('vAccount').then(a => { const me = $('.wme', body); if (me && a && a.name) me.textContent = a.name.trim().charAt(0).toUpperCase(); else if (me) me.textContent = ''; }).catch(() => {});
+        call('vAccount').then(a => { if (window.SFX) SFX.signedIn = !!a; const me = $('.wme', body); if (me && a && a.name) me.textContent = a.name.trim().charAt(0).toUpperCase(); else if (me) me.textContent = ''; }).catch(() => {});
         markSaved(body);
         w.votes = { was: w.likeStatus || 'INDIFFERENT', likeText: w.likes && /\d/.test(w.likes) ? w.likes : '', likeN: /^\d+$/.test(w.likes || '') ? +w.likes : null, disText: '', disN: null };
         paintVotes(v.id);
@@ -2056,7 +2059,7 @@ async function toggleSub(ch, btn) {
   // what the button shows is the truth (signed in it comes from YouTube); a failure says why instead of doing nothing
   const on = btn ? /Subscribed/.test(btn.textContent) : (await call('subs')).some(s => s.id === ch.id);
   if (on && !(await confirmBox(`Unsubscribe from ${ch.name}?`, 'Their new videos stop showing in your feed.', 'Unsubscribe'))) return;
-  const paint = sub => { if (btn) { btn.textContent = sub ? 'Subscribed' : 'Subscribe'; btn.classList.toggle('on', sub); btn.classList.toggle('primary', !sub); } };
+  const paint = sub => { if (btn) { if (window.SFX) SFX.subChanged(btn, sub); btn.textContent = sub ? 'Subscribed' : 'Subscribe'; btn.classList.toggle('on', sub); btn.classList.toggle('primary', !sub); } };   // 2.45: SFX plays the change (motion.js)
   paint(!on); buzz(on ? 'light' : 'medium');   // at once; YouTube confirms in the background
   try { await call(on ? 'unsubscribe' : 'subscribe', on ? ch.id : ch); } catch (e) { paint(on); toast(`Couldn't ${on ? 'unsubscribe' : 'subscribe'}: ${e.message}`); return; }
   if (btn) { btn.textContent = on ? 'Subscribe' : 'Subscribed'; btn.classList.toggle('primary', on); }

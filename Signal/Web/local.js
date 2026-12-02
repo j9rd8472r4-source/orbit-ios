@@ -1158,6 +1158,9 @@
     setVIcon(name) { if (/^[A-Za-z]{2,20}$/.test(name || '')) { D.vIcon = name; save(); } return D.vIcon; },
     setVLearn(on) { D.vLearn = !!on; save(); return D.vLearn; },
     setVAutoplay(on) { D.vAutoplay = !!on; save(); return D.vAutoplay; },
+    // 2.45: Settings › Look › Customisation, the motion style picked for each control (motion.js has the defaults)
+    vFx: () => Object.assign({}, D.vFx || {}),
+    setVFx(map) { const out = {}; for (const [k, v] of Object.entries(map || {})) if (/^[a-z]{2,6}$/.test(k) && /^[a-z]{2,12}$/.test(v)) out[k] = v; D.vFx = out; save(); return Object.assign({}, out); },
     async vHomeMore(token) {
       const epoch = recommendationEpoch;
       if (!token || !await account() || epoch !== recommendationEpoch) return { videos: [], more: null };
