@@ -22,7 +22,7 @@ struct OrbitApp: App {
                     .ignoresSafeArea()
                     .background(Color.appBg.ignoresSafeArea())
                     #if !VIDEOS
-                    .preferredColorScheme(.dark)   // Orbit is always dark; Videos follows the device
+                    .preferredColorScheme(.dark)   // Orbit and Signal (2.34 Dark Aerospace, its only theme) are always dark; Videos follows the device
                     #endif
                     .tint(Color.orbitAccent)
                 #if !SIGNAL && !VIDEOS

@@ -1,0 +1,152 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<!-- Signal 3.0: the player's animation layer. A see-through page over the native video (Orbit/PlayerFX.swift) that plays
+     the approved player motion with the preview code itself (fxlib.js: PLFX, SKFX, BUFX). No network, no media, no
+     touches except the sponsor chip's × and UNDO. -->
+<style>
+@font-face { font-family: Inter; src: url(inter.ttf); font-weight: 100 900; }
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; pointer-events: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.pt { position: absolute; border-radius: 50%; opacity: 0; }
+.spk { position: absolute; opacity: 0; clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%); }
+.cb { position: absolute; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.cb svg { display: block; overflow: visible; }
+.cb .g { display: flex; align-items: center; justify-content: center; filter: drop-shadow(0 1px 2px #000a); }
+.cb .fx { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; z-index: 3; }
+#sk.skv { position: absolute; inset: 0; background: none; overflow: hidden; cursor: default; touch-action: auto; }
+#sk .scene { background: none; }
+#sk .scene:before, #sk .scene:after { display: none; }
+#sk .sbc { pointer-events: auto; }
+.slot { position: absolute; width: 64px; height: 64px; margin: -32px; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="sk" class="skv"><div class="sk-in"><div class="scene"></div><div class="ov"></div></div></div>
+<div id="ctl"></div>
+<script src="fxlib.js"></script>
+<script>
+(() => {
+  const post = m => { try { window.webkit.messageHandlers.pfx.postMessage(m); } catch (e) {} };
+  const W = 844, H = 390;
+  const sk = document.getElementById('sk'), inn = sk.querySelector('.sk-in'), ov = sk.querySelector('.ov'), ctlL = document.getElementById('ctl');
+  let k = 1, oy = 0, vw = 390, vh = 219;
+  // the reference stage (844 × 390) spans the video's width, centred top to bottom
+  function size(w, h) { vw = w; vh = h; k = w / W; oy = (h - H * k) / 2; inn.style.transform = `translate(0px,${oy}px) scale(${k})`; }
+  size(innerWidth || 390, innerHeight || 219);
+
+  // ---- player controls (PLFX): the new icon over the native one while it animates ----
+  function ctl(key, style, x, y, sz, on) {
+    const F = PLFX.FX[style], I = PLFX.ICON[key];
+    if (!F || !I) return;
+    const st = { auto: on, playing: on, cc: on, fs: on };
+    const b = document.createElement('div'); b.className = 'cb';
+    const box = sz + 16;
+    b.style.cssText = `left:${x - box / 2}px;top:${y - box / 2}px;width:${box}px;height:${box}px`;
+    b.innerHTML = `<span class="g">${I(st)[0]}</span><span class="fx"></span>`;
+    const s = b.querySelector('svg'); s.setAttribute('width', sz); s.setAttribute('height', sz);
+    ctlL.appendChild(b);
+    F.f(b, b.querySelector('.g'), b.querySelector('.fx'), sz, on, key);
+    setTimeout(() => b.remove(), 760);
+  }
+
+  // ---- skip ±10 s (SKFX.SEEK): stacks per tap, out 0.9 s after the last ----
+  let cur = null;
+  function seekOut(o) { if (cur === o) cur = null; clearTimeout(o.timer); const a = o.st.out(o.el, o.dir); const rm = () => o.el.remove(); if (a) a.onfinish = rm; else setTimeout(rm, 300); }
+  function seek(style, d, total, first) {
+    const st = SKFX.SEEK[style] || SKFX.SEEK.plain;
+    if (cur && (first || cur.dir !== d || cur.st !== st)) seekOut(cur);
+    let isFirst = false;
+    if (!cur) { isFirst = true; cur = { dir: d, el: st.make(ov, d), st }; }
+    cur.st.hit(cur.el, d, total, isFirst, ov);
+    clearTimeout(cur.timer); const me = cur; cur.timer = setTimeout(() => seekOut(me), 900);
+  }
+
+  // ---- hold for 2× (SKFX.SPEED) ----
+  let hs = null;
+  function spdOn(style) { if (hs) return; const st = SKFX.SPEED[style] || SKFX.SPEED.plain; hs = { st, s: st.on(ov) }; }
+  function spdOff() { if (!hs) return; hs.st.off(hs.s); hs = null; }
+
+  // ---- sponsor skip (SKFX.SPON): countdown with ×, the skip, "Skipped 1:04" with UNDO ----
+  let sp = null;
+  function hot() {
+    if (!sp || !sp.e.isConnected) { post({ t: 'hot' }); return; }
+    const r = sp.e.getBoundingClientRect();
+    post({ t: 'hot', x: r.left, y: r.top, w: r.width, h: r.height });
+  }
+  function place(e, right, midY) {
+    if (e.style.right !== '0px') e.style.right = Math.max(0, (vw - right) / k) + 'px';
+    e.style.top = ((midY - oy) / k) + 'px';
+  }
+  function chip(style, right, midY) {
+    const st = SKFX.SPON[style] || SKFX.SPON.plain;
+    if (sp && sp.st === st) return sp;
+    if (sp) end(true);
+    const e = st.make(ov); place(e, right, midY);
+    const me = sp = { st, e, n: 0, done: false };
+    e.addEventListener('pointerdown', ev => {
+      ev.stopPropagation(); ev.preventDefault();
+      const t = ev.target.closest('.sbx,.sbu');
+      if (t && t.classList.contains('sbx')) { post({ t: 'keep' }); end(); }
+      else if (t) { post({ t: 'undo' }); end(); }
+      else if (!me.done) post({ t: 'now' });
+    });
+    setTimeout(hot, 300);
+    return me;
+  }
+  function sbCount(style, n, right, midY) {
+    const c = chip(style, right, midY);
+    if (c.done) return;
+    if (c.n === n) return;
+    c.st.tick(c.e, n, !c.n, ov); c.n = n;
+    hot();
+  }
+  function sbSkip(style, secs, right, midY, x0, x1, p0, p1) {
+    let c = sp && !sp.done ? sp : null;
+    if (!c) { c = chip(style, right, midY); c.st.tick(c.e, 1, true, ov); }
+    c.done = true;
+    const bx = p => (x0 + p * (x1 - x0)) / k;
+    c.st.skip(c.e, ov, { p0, p1, bx });
+    clearTimeout(c.t);
+    c.t = setTimeout(() => { if (sp !== c) return; c.st.result(c.e, secs); hot(); c.t = setTimeout(() => { if (sp === c) end(); }, 2600); }, c.st === SKFX.SPON.plain ? 0 : 300);
+  }
+  function end(now) {
+    const c = sp; if (!c) return;
+    sp = null; clearTimeout(c.t); post({ t: 'hot' });
+    if (now) { c.e.remove(); return; }
+    const a = c.st.out(c.e); if (a) a.onfinish = () => c.e.remove(); else c.e.remove();
+  }
+
+  // ---- buffering (BUFX) in the play/pause slot; its exit hands over into the icon popping in ----
+  let bf = null;
+  function bufKill() { if (!bf) return; if (bf.s && bf.s.iv) clearInterval(bf.s.iv); bf.slot.remove(); bf = null; }
+  function bufOn(style, x, y, sz) {
+    if (bf && bf.style === style && !bf.stopping) return;
+    bufKill();
+    const st = BUFX.STY[style] || BUFX.STY.plain;
+    const slot = document.createElement('div'); slot.className = 'slot';
+    slot.style.left = x + 'px'; slot.style.top = y + 'px'; slot.style.transform = `scale(${sz / 44})`;
+    document.body.appendChild(slot);
+    bf = { style, st, slot, s: st.start(slot) };
+  }
+  function bufOff(playing, show) {
+    const b = bf; if (!b || b.stopping) return;
+    b.stopping = true;
+    if (b.s && b.s.iv) clearInterval(b.s.iv);
+    b.st.stop(b.s, b.slot, anim => {
+      if (bf !== b) return;
+      if (!show) { post({ t: 'bufDone' }); setTimeout(() => { if (bf === b) bufKill(); }, 420); return; }
+      const icon = playing ? BUFX.pause : PLFX.ICON.play({ playing: false })[0];
+      const p = document.createElement('div');
+      p.style.cssText = 'position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px;filter:drop-shadow(0 1px 2px #000a)';
+      p.innerHTML = icon; b.slot.appendChild(p);
+      const fin = () => { post({ t: 'bufDone' }); setTimeout(() => { if (bf === b) bufKill(); }, 60); };
+      if (anim) p.animate([{ transform: 'scale(.3)', opacity: 0 }, { transform: 'scale(1.15)', opacity: 1, offset: .6 }, { transform: 'scale(1)', opacity: 1 }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' }).onfinish = fin;
+      else fin();
+    });
+  }
+
+  window.PFX = { size, ctl, seek, spdOn, spdOff, sbCount, sbSkip, sbEnd: () => end(), bufOn, bufOff, bufKill };
+  post({ t: 'ready' });
+})();
+</script>
+</body></html>

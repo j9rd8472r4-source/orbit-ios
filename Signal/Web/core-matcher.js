@@ -135,7 +135,29 @@ function arrangeSearch(query, songs, top) {
   return { songs: [pinned, ...list.filter(s => s.id !== pinned.id)], artist: null, topSong: pinned };
 }
 
-module.exports = { arrangeSearch, rankSearch, norm, coreTitle, coverage, durationScore, scoreCandidate, rankCandidates, pickOfficial, verifyResolved, CONFIDENT, ACCEPTABLE };
+// A song from another catalogue (an imported Spotify playlist) -> the same song among YouTube Music song results, or null.
+// Spotify's " - Remastered 2011" style suffixes are set aside; then most of the title's words, an artist and the length
+// must agree, and a live / remix / cover version is never taken for a song that isn't one.
+function pickSongMatch(target, songs) {
+  const title = String(target.title || '').replace(/\s+-\s+[^-]*\b(remaster(ed)?|mono|stereo|deluxe|bonus track|single version|radio edit|\d{4} mix)\b.*$/i, '');
+  const want = { ...target, title };
+  const names = (target.artists || []).map(a => a.name || a).filter(Boolean);
+  let best = null;
+  for (const s of songs || []) {
+    if (!s || !s.id) continue;
+    const t = coverage(coreTitle(title), s.title), back = coverage(coreTitle(s.title), title);
+    const theirs = (s.artists || []).map(a => a.name || a).filter(Boolean);
+    let artist = 0;
+    for (const n of names) for (const m of theirs) artist = Math.max(artist, coverage(n, m), coverage(m, n));
+    const dur = durationScore(target.duration, s.duration);
+    if (t < 0.75 || artist < 0.5 || dur === 0 || variantPenalty(want, s.title).hits.length) continue;
+    const score = 0.4 * t + 0.2 * back + 0.25 * artist + 0.15 * dur;
+    if (!best || score > best.score) best = { song: s, score };
+  }
+  return best && best.score >= 0.7 ? best.song : null;
+}
+
+module.exports = { pickSongMatch, arrangeSearch, rankSearch, norm, coreTitle, coverage, durationScore, scoreCandidate, rankCandidates, pickOfficial, verifyResolved, CONFIDENT, ACCEPTABLE };
 
 ;(window.OrbitCore = window.OrbitCore || {}).matcher = module.exports;
 })();
