@@ -342,6 +342,19 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             }
             video.setHeat(id, heat, Array(marks))
         // Scrub previews (Web/video.js, from YouTube's storyboard): the sprite sheets and how frames sit in them.
+        case "videoCaptions":   // 2.38: the video's caption tracks (YouTube's timedtext addresses only)
+            guard let id = body["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { break }
+            let tracks = (body["tracks"] as? [[String: Any]] ?? []).prefix(40).compactMap { t -> VideoPlayer.CaptionTrack? in
+                guard let s = t["url"] as? String, s.hasPrefix("https://www.youtube.com/api/timedtext?"), let url = URL(string: s) else { return nil }
+                return VideoPlayer.CaptionTrack(url: url, lang: t["lang"] as? String ?? "", name: t["name"] as? String ?? "Captions",
+                                                asr: t["asr"] as? Bool ?? false, translatable: t["translatable"] as? Bool ?? false)
+            }
+            let langs = (body["langs"] as? [[String: Any]] ?? []).prefix(200).compactMap { l -> VideoPlayer.CaptionLang? in
+                guard let code = l["code"] as? String, code.range(of: #"^[A-Za-z-]{2,12}$"#, options: .regularExpression) != nil,
+                      let name = l["name"] as? String, !name.isEmpty else { return nil }
+                return VideoPlayer.CaptionLang(code: code, name: name)
+            }
+            video.setCaptions(id, Array(tracks), Array(langs))
         case "videoStoryboard":
             guard let id = body["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { break }
             let urls = (body["urls"] as? [String] ?? []).prefix(80).compactMap { s -> URL? in

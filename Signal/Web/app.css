@@ -1835,3 +1835,74 @@ html.video-only body::after { display: none; }
 .video-only .signal-settings-page.vset-group .vlink > svg:first-child { color: #FFFF00; }
 .video-only .signal-settings-page.vset-group .vlink > svg:last-child { color: #B8B8B8; }
 .video-only .signal-settings-page.vset-group .vswitch.on .vtoggle { background: #FFFF00; }
+
+/* =====================================================================================================================
+   Signal 2.38: Nozza's combined follow-up (SIGNAL_Combined_Followup_Fixes.zip): Profile, Settings, Search, Results.
+   Reuses the approved Dark Aerospace pieces; nothing else changes.
+   ===================================================================================================================== */
+/* ---- pushed pages don't rubber-band past their ends (the header was dragged down over a blank strip); Home keeps its
+   own pull to refresh */
+.video-only .screen { overscroll-behavior-y: none; }
+
+/* ---- the outlined back button (Search, Results, Settings): dark circle, thin yellow outline, yellow chevron */
+.video-only :is(.vsp-back, .topbar.vsr-bar .back, .screen:has(.signal-settings-page) .topbar .back) {
+  display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 50%;
+  background: #080808; box-shadow: inset 0 0 0 1.3px #FFFF00; color: #FFFF00; }
+.video-only :is(.vsp-back, .topbar.vsr-bar .back, .screen:has(.signal-settings-page) .topbar .back) svg { width: 22px; height: 22px; color: #FFFF00; }
+
+/* ---- the shared search field: #13101E fill, yellow outline, muted placeholder, no icon inside, yellow ✕ on the right */
+.video-only .vsp-field { position: relative; flex: 1; min-width: 0; display: flex; }
+.video-only .vsp-top input, .video-only .vsr-bar .vsr-field {
+  flex: 1; min-width: 0; height: 40px; padding: 0 44px 0 16px; border: 0; border-radius: 20px;
+  background: #13101E; box-shadow: inset 0 0 0 1.5px #FFFF00; color: #FFFFFF; font: 17px var(--sys); }
+.video-only .vsp-top input:focus { box-shadow: inset 0 0 0 1.5px #FFFF00; }
+.video-only .vsp-top input::placeholder { color: #7E7990; }
+.video-only .vsp-top input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
+.video-only :is(.vsp-clear, .vsr-bar .vsr-clear) { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); display: grid; place-items: center; width: 36px; height: 36px; color: #FFFF00; background: none; }
+.video-only :is(.vsp-clear, .vsr-bar .vsr-clear)[hidden] { display: none; }
+.video-only :is(.vsp-clear, .vsr-bar .vsr-clear) svg { width: 18px; height: 18px; color: #FFFF00; stroke-width: 2.6; }
+.video-only .vsr-bar .vsr-field { position: relative; display: flex; align-items: center; cursor: pointer; }
+.video-only .vsr-bar .vsr-field span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #FFFFFF; }
+.video-only .vsr-bar { gap: 10px; padding-right: 14px; }
+
+/* ---- the search page: the aerospace field over the status bar, the bar, then border E; history and suggestions on
+   black with no panels or dividers; the same icon shapes, now yellow; selectively bold */
+.video-only #vsearchpage { background: #080808; }
+.video-only .vsp-status { position: relative; flex: none; height: var(--sat); overflow: hidden; background: var(--aero-header); }
+.video-only .vsp-top { position: relative; gap: 10px; padding: 6px 14px 12px 12px; background: var(--aero-header); }
+.video-only .vsp-top::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--aero-border); pointer-events: none; }
+.video-only .vsp-list { background: #080808; }
+.video-only :is(.vsp-ic, .vsp-fill), .video-only :is(.vsp-ic, .vsp-fill) svg { color: #FFFF00; }
+.video-only .vsp-q { color: #FFFFFF; font-weight: 400; }
+.video-only .vsp-q b { font-weight: 700; }
+.video-only .vsp-empty { color: #B8B8B8; }
+
+/* ---- results: the filters exactly as Home's category navigation (yellow pill when chosen), border E closing the header */
+.video-only .vsr-chips { gap: 6px; padding: 6px 12px 10px; overflow-x: auto; scrollbar-width: none;
+  background: linear-gradient(90deg, #FF2020 0 25%, #FFD500 25% 50%, #00D975 50% 75%, #00CFFF 75% 100%) left bottom / 100% 2px no-repeat, var(--aero-header); }
+.video-only .vsr-chips button { flex: none; padding: 7px 12px 8px; border-radius: 999px; color: var(--aero-brand); background: none; font: 700 16px/1 var(--sys); letter-spacing: -.01em; }
+.video-only .vsr-chips button.on { background: var(--aero-brand); color: var(--aero-ink); }
+
+/* ---- Profile: a thin dark outline inside the yellow buttons (Accounts, Saved, Liked videos, Watch later, Your
+   playlists): a yellow rim, the dark line, the yellow fill. Shape, fill, text, icons and spacing unchanged. */
+.video-only .aero-ext .signal-you-top > button,
+.video-only .signal-you-library .vlink { box-shadow: inset 0 0 0 2px #FFFF00, inset 0 0 0 3.4px #101010; }
+
+/* ---- a video's ⋯ menu (2.38, Nozza): the aerospace sheet: #13101E, border E along its top edge, a small handle, white
+   rows split by thin #35303F lines like Settings' panels; Remove from history keeps its warning colour */
+.video-only #sheet .sheet-card.vmenu { position: relative; overflow: hidden; padding: 14px 0 calc(var(--sab) + 6px); background: #13101E; color: #FFFFFF; border-radius: 22px 22px 0 0; box-shadow: none; }
+.video-only #sheet .sheet-card.vmenu::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--aero-border); }
+.video-only .vmenu .vmenu-grab { display: block; width: 38px; height: 4px; margin: 0 auto 8px; border-radius: 2px; background: #35303F; }
+.video-only .vmenu .sheet-item { padding: 14px 20px; color: #FFFFFF; font: 600 16px var(--sys); text-align: left; }
+.video-only .vmenu .sheet-item + .sheet-item { border-top: 1px solid #35303F; }
+.video-only .vmenu .sheet-item:active { background: #35303F; }
+.video-only .vmenu .sheet-item.danger { color: #FF6B6B; }
+
+/* ---- Profile's "History ›": the chevron centred on the word's height (it sat high: an inline icon on the text baseline) */
+.video-only .signal-section-title button { display: inline-flex; align-items: center; gap: 6px; line-height: 1.1; }
+.video-only .signal-section-title button svg { display: block; flex: none; width: 16px; height: 16px; }
+
+/* ---- Profile (2.38, Nozza): the bell and search sit exactly where Home's do, and the cog drops onto its own row right
+   under them (under search, on the right edge), so switching Home ↔ Profile leaves the two icons still */
+.video-only .aero-ext .signal-you-top .head-btns { position: relative; }
+.video-only .aero-ext .signal-you-top .head-btns [data-go="vsettings"] { position: absolute; right: 0; top: calc(100% + 6px); }

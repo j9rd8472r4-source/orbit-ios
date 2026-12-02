@@ -993,7 +993,7 @@
       if (!s) return { embed: true, why, start: v.live ? 0 : resumeAt(old), duration: w.dur };
       bump('signal');
       const wifiBack = !!s.wifiBack; delete s.wifiBack;
-      return { wifiBack, url: s.url, start: s.live ? 0 : resumeAt(old), live: s.live, duration: w.dur, storyboard: s.storyboard || null };
+      return { wifiBack, url: s.url, start: s.live ? 0 : resumeAt(old), live: s.live, duration: w.dur, storyboard: s.storyboard || null, captions: s.captions || null };
     },
     // The likeliest next taps' streams, fetched ahead so they start at once (a few at a time).
     vPrefetch(ids) { (ids || []).slice(0, 1).forEach(id => quietStream(String(id)).catch(() => {})); return null; },   // one, quietly

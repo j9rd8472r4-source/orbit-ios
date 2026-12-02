@@ -203,6 +203,20 @@
     const urls = Array.from({ length: sheets }, (_, i) => base.replace('$L', String(lv - 1)).replace('$N', s[6] || '').replace('$M', String(i)) + (s[7] ? `&sigh=${encodeURIComponent(s[7])}` : ''));
     return { urls, w, h, count, cols, rows, interval: interval > 0 ? interval : 0 };
   }
+  // 2.38: the video's caption tracks, from the same player answer (YouTube's stream carries none, which is why Signal's
+  // captions never showed): each track's own timedtext address, asked for as json3 only when you turn that track on.
+  function captionsOf(j) {
+    const r = (((j || {}).captions || {}).playerCaptionsTracklistRenderer) || {};
+    const abs = u => (typeof u === 'string' && u.startsWith('/api/timedtext') ? `https://www.youtube.com${u}` : u);
+    const tracks = (r.captionTracks || []).map(t => ({ ...t, baseUrl: abs(t.baseUrl) }))
+      .filter(t => /^https:\/\/www\.youtube\.com\/api\/timedtext\?/.test(t.baseUrl || ''))
+      .slice(0, 40)
+      .map(t => ({ url: t.baseUrl.replace(/&fmt=[^&]*/, ''), lang: String(t.languageCode || ''), name: text(t.name) || String(t.languageCode || 'Captions'), asr: t.kind === 'asr', translatable: !!t.isTranslatable }));
+    if (!tracks.length) return null;
+    const langs = (r.translationLanguages || []).map(l => ({ code: String(l.languageCode || ''), name: text(l.languageName) }))
+      .filter(l => /^[A-Za-z-]{2,12}$/.test(l.code) && l.name).slice(0, 200);
+    return { tracks, langs };
+  }
   // New uploads, for the dots on Subscriptions (like YouTube's): channels with a recent video (the last 7 days) that you
   // haven't watched (`watched`, a Set of ids) or looked at (`seen`: { channelId: [video ids], from opening the channel }).
   const ageDays = v => {
@@ -626,8 +640,8 @@
     const sd = (j && j.streamingData) || {}, d = (j && j.videoDetails) || {};
     if (!/^https:\/\//.test(sd.hlsManifestUrl || '')) throw Object.assign(new Error('No playable stream for this video.'), { missingFormat: true });
     const expire = +(/\/expire\/(\d+)/.exec(sd.hlsManifestUrl) || [])[1] || Math.floor(Date.now() / 1000) + 3600;
-    return { url: sd.hlsManifestUrl, expire, duration: +d.lengthSeconds || null, live: !!d.isLive, storyboard: storyboardOf(j) };
+    return { url: sd.hlsManifestUrl, expire, duration: +d.lengthSeconds || null, live: !!d.isLive, storyboard: storyboardOf(j), captions: captionsOf(j) };
   }
-  const out = { createYT, newUploads, diversify, moreToken, streamOf, upgradeVideoThumbnail, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { liveChatOf, liveChatToken, sortsIn, descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
+  const out = { createYT, newUploads, diversify, moreToken, streamOf, upgradeVideoThumbnail, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { captionsOf, liveChatOf, liveChatToken, sortsIn, descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitYT = out;
 })(typeof window !== 'undefined' ? window : globalThis);

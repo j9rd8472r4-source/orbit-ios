@@ -488,6 +488,8 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
       if (VS && VS.v.id === v.id) document.documentElement.classList.add('vnative-on');
       // scrub previews (YouTube's storyboard frames): the app fetches the sheets now, so dragging shows frames at once
       if (VS && VS.v.id === v.id && r.storyboard) send('videoStoryboard', { id: v.id, ...r.storyboard });
+      // 2.38: YouTube's caption tracks for the CC button and the Captions menu (the app fetches one only when it's turned on)
+      if (VS && VS.v.id === v.id && r.captions) send('videoCaptions', { id: v.id, ...r.captions });
   } catch (e) {
     if (VS !== playback) return;
     if (e.members) { membersKnown.add(v.id); v.members = true; document.querySelectorAll(`[data-vid="${CSS.escape(v.id)}"] .vthumb`).forEach(t => { if (!$('.vmembers', t)) t.insertAdjacentHTML('afterbegin', badge(v)); }); }
@@ -909,10 +911,14 @@ function openSearch(initial = '') {
   stopPreview();
   let el = $('#vsearchpage');
   if (!el) { el = document.createElement('section'); el.id = 'vsearchpage'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Search'); document.body.append(el); }
-  el.innerHTML = `<form class="vsp-top" autocomplete="off"><button type="button" class="vsp-back" aria-label="Back">${icon('back')}</button><input type="search" placeholder="Search YouTube" enterkeyhint="search" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Search YouTube"></form><div class="vsp-list" role="listbox"></div>`;
+  // 2.38 (Nozza's combined follow-up): the aerospace field over the status bar, border E under the bar, the outlined back
+  // button, and the shared search field (no icon inside; a yellow ✕ on the right while there's text)
+  el.innerHTML = `${window.VIDEO_ONLY ? '<div class="vsp-status" data-aero="play" aria-hidden="true"></div>' : ''}<form class="vsp-top" autocomplete="off"><button type="button" class="vsp-back" aria-label="Back">${icon('back')}</button><span class="vsp-field"><input type="search" placeholder="Search YouTube" enterkeyhint="search" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Search YouTube"><button type="button" class="vsp-clear" aria-label="Clear" hidden>${icon('close')}</button></span></form><div class="vsp-list" role="listbox"></div>`;
   el.hidden = false;
-  const input = $('input', el), list = $('.vsp-list', el);
+  const input = $('input', el), list = $('.vsp-list', el), clear = $('.vsp-clear', el);
   input.value = initial;
+  clear.hidden = !initial;
+  if (window.signalAero && $('.vsp-status', el)) requestAnimationFrame(() => window.signalAero.attach($('.vsp-status', el)));
   input.focus();   // in the tap itself, so iOS brings the keyboard up
   requestAnimationFrame(() => el.classList.add('open'));
   const close = () => { input.blur(); el.classList.remove('open'); setTimeout(() => { if (!el.classList.contains('open')) el.hidden = true; }, 200); };
@@ -922,17 +928,24 @@ function openSearch(initial = '') {
     if (tab !== 'video') switchTab('video');
     go('vresults', q);
   };
-  const row = (r, past) => `<div class="vsp-row" role="option" data-spq="${esc(r.q)}" ${past ? 'data-past' : ''}><span class="vsp-ic">${icon(past ? 'clock' : 'search')}</span><span class="vsp-q">${esc(r.q)}</span>${r.art ? `<img class="vsp-art" src="${esc(r.art)}" alt="" loading="lazy">` : ''}<button type="button" class="vsp-fill" data-fill="${esc(r.q)}" aria-label="Edit “${esc(r.q)}”">${FILL_ARROW}</button></div>`;
+  // selectively bold, like YouTube's: what you've typed stays regular and the rest of the suggestion is bold
+  const words = (text, typed) => {
+    const t = typed.trim();
+    if (!t) return esc(text);
+    return text.toLowerCase().startsWith(t.toLowerCase()) ? `${esc(text.slice(0, t.length))}<b>${esc(text.slice(t.length))}</b>` : `<b>${esc(text)}</b>`;
+  };
+  const row = (r, past, typed = '') => `<div class="vsp-row" role="option" data-spq="${esc(r.q)}" ${past ? 'data-past' : ''}><span class="vsp-ic">${icon(past ? 'clock' : 'search')}</span><span class="vsp-q">${words(r.q, typed)}</span>${r.art ? `<img class="vsp-art" src="${esc(r.art)}" alt="" loading="lazy">` : ''}<button type="button" class="vsp-fill" data-fill="${esc(r.q)}" aria-label="Edit “${esc(r.q)}”">${FILL_ARROW}</button></div>`;
   let asked = 0;
   const show = async () => {
     const q = input.value, mine = ++asked;
     const r = await call('vSearchPanel', q).catch(() => ({ past: [], suggestions: [] }));
     if (mine !== asked || !el.classList.contains('open') && el.hidden) return;
-    list.innerHTML = [...r.past.map(x => row(x, true)), ...r.suggestions.map(x => row(x, false))].join('')
+    list.innerHTML = [...r.past.map(x => row(x, true, q)), ...r.suggestions.map(x => row(x, false, q))].join('')
       || (q.trim() ? '' : '<p class="hint vsp-empty">Your searches will appear here.</p>');
   };
   let typing = 0;
-  input.oninput = () => { clearTimeout(typing); typing = setTimeout(show, input.value.trim() ? 110 : 0); };
+  input.oninput = () => { clear.hidden = !input.value; clearTimeout(typing); typing = setTimeout(show, input.value.trim() ? 110 : 0); };
+  clear.onclick = () => { input.value = ''; clear.hidden = true; input.focus(); show(); };
   $('form', el).onsubmit = e => { e.preventDefault(); run(input.value); };
   $('.vsp-back', el).onclick = close;
   let pressTimer = 0, pressed = false;
@@ -949,7 +962,7 @@ function openSearch(initial = '') {
   list.onclick = e => {
     if (pressed) { pressed = false; return; }
     const f = e.target.closest('[data-fill]');
-    if (f) { input.value = `${f.dataset.fill} `; input.focus(); show(); return; }
+    if (f) { input.value = `${f.dataset.fill} `; clear.hidden = false; input.focus(); show(); return; }
     const r = e.target.closest('[data-spq]'); if (r) run(r.dataset.spq);
   };
   show();
@@ -1707,18 +1720,19 @@ function VResultsScreen(q) {
     if (window.VIDEO_ONLY && bar && !$('.vsr-field', bar)) {
       bar.classList.add('vsr-bar');
       const t = $('.topbar-title', bar); if (t) t.remove();
-      bar.insertAdjacentHTML('beforeend', `<button class="vsr-field" aria-label="Search">${icon('search')}<span>${esc(q)}</span></button><button class="vsr-clear" aria-label="New search">${icon('close')}</button>`);
-      $('.vsr-field', bar).onclick = () => openSearch(q);
-      $('.vsr-clear', bar).onclick = () => openSearch('');
+      // 2.38: the same field as the search page: no icon inside, the query, and the yellow ✕ inside on the right
+      bar.insertAdjacentHTML('beforeend', `<div class="vsr-field" role="button" tabindex="0" aria-label="Search"><span>${esc(q)}</span><button class="vsr-clear" aria-label="New search">${icon('close')}</button></div>`);
+      $('.vsr-field', bar).onclick = e => openSearch(e.target.closest('.vsr-clear') ? '' : q);
     }
     return load(body, async () => {
       setTitle(q);
       const r = await call('vSearch', q);
       const watched = new Set(r.watched || []);
       const hits = r.channels.length ? `<div class="vchan-hits">${r.channels.map(c => `<button class="vchan-hit" data-go="vchannel" data-arg="${esc(c.id)}">${avatarImg(c.art, c.name)}<span><b>${esc(c.name)}</b><small>${esc(c.subs)}</small></span>${icon('back')}</button>`).join('')}</div>` : '';
-      const CHIPS = [['all', 'All'], ['videos', 'Videos'], ...(r.shorts.length ? [['shorts', 'Shorts']] : []), ['unwatched', 'Unwatched'], ...(r.videos.some(v => v.live) ? [['live', 'Live']] : [])];
+      // 2.38: All, Videos, Shorts, Unwatched always (Shorts even when none came back); Live only when something is live
+      const CHIPS = [['all', 'All'], ['videos', 'Videos'], ['shorts', 'Shorts'], ['unwatched', 'Unwatched'], ...(r.videos.some(v => v.live) ? [['live', 'Live']] : [])];
       const feed = chip => {
-        if (chip === 'shorts') return `<div class="vshorts-grid">${shortsRail(r.shorts, 'vsearch-rail vsearch-all-shorts')}</div>`;
+        if (chip === 'shorts') return r.shorts.length ? `<div class="vshorts-grid">${shortsRail(r.shorts, 'vsearch-rail vsearch-all-shorts')}</div>` : '<p class="hint">No Shorts for this search.</p>';
         if (chip === 'videos') return vlist(r.videos.filter(v => !v.live)) || '<p class="hint">No videos found.</p>';
         if (chip === 'unwatched') return vlist(r.videos.filter(v => !watched.has(v.id))) || '<p class="hint">You\'ve watched all of these.</p>';
         if (chip === 'live') return vlist(r.videos.filter(v => v.live)) || '<p class="hint">Nothing live.</p>';
@@ -2030,15 +2044,15 @@ function VHistoryScreen(body, setTitle) {
 function videoMenu(ref) {
   const r = fromRef(ref); if (!r || !r.track) return;
   const v = r.track;
-  const items = [['Play next in queue', 'next'], ['Play last in queue', 'last'], ['Save on this phone', 'save'], ['Share', 'share'],
-    ...(v.channelId ? [['Go to channel', 'channel']] : []),
+  // 2.38 (Nozza): no title, Autoplay, Save on this phone, Share, Go to channel or Open in YouTube here any more (each is
+  // on the card, the watch page or the player already); the menu is drawn in the aerospace theme (app.css)
+  const items = [['Play next in queue', 'next'], ['Play last in queue', 'last'],
+    ...(window.VIDEO_ONLY ? [] : [['Save on this phone', 'save'], ['Share', 'share'], ...(v.channelId ? [['Go to channel', 'channel']] : [])]),
     ['Not interested', 'nope'], ...(v.channelId ? [["Don't recommend channel", 'nochannel']] : []),
     ...(v.pos != null || v.at ? [['Remove from history', 'forget', 'danger']] : []),
-    ['Open in YouTube', 'yt'], ['Report', 'report']];
-  // 2.21: the watch page's More also holds Autoplay (its pill gave way to the icon row; Signal's player has its own switch)
-  if (window.VIDEO_ONLY && VS && VS.v.id === v.id && !VS.short) items.unshift([`Autoplay: ${vAutoOn ? 'on' : 'off'}`, 'autoplay']);
+    ...(window.VIDEO_ONLY ? [] : [['Open in YouTube', 'yt']]), ['Report', 'report']];
   buzz('medium');
-  sheet(`<div class="sheet-title">${vtitle(v)}${v.channel ? `<small>${esc(v.channel)}</small>` : ''}</div>`, items, async act => {
+  sheet(window.VIDEO_ONLY ? '<span class="vmenu-grab" aria-hidden="true"></span>' : `<div class="sheet-title">${vtitle(v)}${v.channel ? `<small>${esc(v.channel)}</small>` : ''}</div>`, items, async act => {
     const card = document.querySelector(`[data-video="${ref}"], [data-vshort="${ref}"]`);
     // nothing playing: "play next / last" just plays it
     if ((act === 'next' || act === 'last') && !(VS && !VS.short)) return playVideo(v);

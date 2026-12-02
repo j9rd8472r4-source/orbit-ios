@@ -1,4 +1,5 @@
 import AVKit
+import MediaAccessibility
 import MediaPlayer
 import UIKit
 import WebKit
@@ -95,6 +96,10 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         view.tag = PageView.floatTag   // the page keeps it on top of itself (WebShell.swift PageView)
         view.onAction = { [weak self] in self?.handle($0) }
         view.miniTarget = { [weak self] in self?.miniRect() ?? .zero }
+        // 2.38: captions follow the picture closely (a tenth of a second); does nothing while captions are off
+        av.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.1, preferredTimescale: 600), queue: .main) { [weak self] t in
+            self?.tickCaptions(t.seconds)
+        }
         av.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] _ in
             guard let self, self.active else { return }
             self.showTime()
@@ -220,7 +225,10 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         currentURL = url; usedHDFirst = !plain
         let asset = plain ? AVURLAsset(url: url) : (warmAssets.removeValue(forKey: url.absoluteString) ?? HDFirstLoader.shared.asset(for: url))
         let item = AVPlayerItem(asset: asset)
+        if ytCaptions.id != info.id { ytCaptions = ("", [], []) }
+        captionsOff(remember: false)
         loadCaptionOptions(item)
+        if ytCaptions.id == info.id, captionsWanted, let t = defaultTrack() { useTrack(t, translate: nil, announce: false) }
         if let old = endObserver { NotificationCenter.default.removeObserver(old) }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             guard let self else { return }
@@ -594,7 +602,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         case .expand: report("expand")
         case .close: close()
         case .settings: settings()
-        case .captions: captionMenu()   // 2.21: the CC button on the player
+        case .captions: toggleCaptions()   // 2.38: the CC button turns captions on or off, like YouTube's (the gear has the menu)
         case .segmentSkip: skipSegment(now: true)
         case .segmentKeep: keepSegment()
         case .autoplay:
@@ -771,7 +779,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             PlayerMenu.Row(title: "Quality", value: qualityValue, submenu: true, icon: "slider.horizontal.3") { [weak self] in self?.qualityMenu() },
             PlayerMenu.Row(title: "Speed", value: speedName, submenu: true, icon: "speedometer") { [weak self] in self?.speedMenu() },
         ]
-        if !captionOptions.isEmpty {
+        if !captionOptions.isEmpty || !ytCaptions.tracks.isEmpty {
             rows.append(PlayerMenu.Row(title: "Captions", value: captionName, submenu: true, icon: "captions.bubble") { [weak self] in self?.captionMenu() })
         }
         if audioOptions.count > 1 {
@@ -833,7 +841,13 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     // Captions: the video's own subtitle tracks (in the HLS stream); Off is first.
     private var captionOptions: [AVMediaSelectionOption] = []
     private var captionChoice: AVMediaSelectionOption?
-    private var captionName: String { captionChoice?.displayName ?? "Off" }
+    private var captionName: String {
+        if let t = ccTrack {
+            if let code = ccTranslate { return "\(ytCaptions.langs.first { $0.code == code }?.name ?? code) (auto-translated)" }
+            return t.name
+        }
+        return captionChoice?.displayName ?? "Off"
+    }
 
     private func loadCaptionOptions(_ item: AVPlayerItem) {
         captionOptions = []; captionChoice = nil
@@ -863,22 +877,153 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
                 guard let self, self.av.currentItem === item else { return }
                 self.captionOptions = group?.options ?? []
                 self.captionChoice = nil
+                self.refreshCC()
             }
         }
     }
 
+    // MARK: - Captions from YouTube (2.38)
+    // YouTube's stream carries no subtitles, so the old menu only ever offered "Off". The page now passes the video's caption
+    // tracks (the same player answer); a track is fetched (json3) only when it's turned on, and drawn over the video.
+    struct CaptionTrack { let url: URL; let lang: String; let name: String; let asr: Bool; let translatable: Bool }
+    struct CaptionLang { let code: String; let name: String }
+    private struct Cue { let start: Double; let end: Double; let text: String }
+    private var ytCaptions: (id: String, tracks: [CaptionTrack], langs: [CaptionLang]) = ("", [], [])
+    private var ccTrack: CaptionTrack?, ccTranslate: String?
+    private var cues: [Cue] = [], shownCaption = "", cueLoad = 0
+    private static let ccKey = "signal.captionsOn"   // on or off carries over to the next video, like YouTube
+    private var captionsWanted: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.ccKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.ccKey) }
+    }
+
+    func setCaptions(_ id: String, _ tracks: [CaptionTrack], _ langs: [CaptionLang]) {
+        guard ytCaptions.id != id else { return }
+        ytCaptions = (id, tracks, langs)
+        if info?.id == id, captionsWanted, ccTrack == nil, let t = defaultTrack() { useTrack(t, translate: nil, announce: false) }
+        refreshCC()
+    }
+
+    // The phone's language first (a real track before an automatic one), then any real track, then the first.
+    private func defaultTrack() -> CaptionTrack? {
+        let t = ytCaptions.tracks
+        let mine = Locale.preferredLanguages.map { String($0.prefix(2)).lowercased() }
+        for code in mine {
+            if let x = t.first(where: { !$0.asr && $0.lang.lowercased().hasPrefix(code) }) { return x }
+            if let x = t.first(where: { $0.asr && $0.lang.lowercased().hasPrefix(code) }) { return x }
+        }
+        return t.first { !$0.asr } ?? t.first
+    }
+
+    private func refreshCC() {
+        view.setCC(on: ccTrack != nil || captionChoice != nil, available: !ytCaptions.tracks.isEmpty || !captionOptions.isEmpty)
+    }
+
+    // The CC button, like YouTube's: one tap turns captions on (the usual track) or off.
+    private func toggleCaptions() {
+        if ccTrack != nil || captionChoice != nil {
+            captionsOff(remember: true)
+            view.note("Captions off")
+        } else if let t = defaultTrack() {
+            useTrack(t, translate: nil, announce: true)
+        } else if let option = captionOptions.first, let item = av.currentItem, let group = legibleGroup(item) {
+            item.select(option, in: group); captionChoice = option; captionsWanted = true; refreshCC()
+            view.note(option.displayName)
+        } else {
+            view.note("No captions for this video")
+        }
+    }
+
+    private func captionsOff(remember: Bool) {
+        ccTrack = nil; ccTranslate = nil; cues = []; cueLoad += 1
+        if let item = av.currentItem, captionChoice != nil, let group = legibleGroup(item) { item.select(nil, in: group) }
+        captionChoice = nil
+        if remember { captionsWanted = false }
+        shownCaption = ""; view.setCaption(nil)
+        refreshCC()
+    }
+
+    private func useTrack(_ t: CaptionTrack, translate: String?, announce: Bool) {
+        if let item = av.currentItem, captionChoice != nil, let group = legibleGroup(item) { item.select(nil, in: group); captionChoice = nil }
+        ccTrack = t; ccTranslate = translate; cues = []; captionsWanted = true
+        shownCaption = ""; view.setCaption(nil)
+        refreshCC()
+        if announce { view.note(captionName) }
+        cueLoad += 1
+        let load = cueLoad, id = info?.id
+        var text = t.url.absoluteString + "&fmt=json3"
+        if let translate { text += "&tlang=\(translate)" }
+        guard let url = URL(string: text) else { return }
+        URLSession.shared.dataTask(with: url) { [weak self] data, response, _ in
+            let ok = ((response as? HTTPURLResponse)?.statusCode ?? 0) == 200
+            let parsed = ok ? Self.parseCues(data) : []
+            DispatchQueue.main.async {
+                guard let self, self.cueLoad == load, self.info?.id == id else { return }
+                self.cues = parsed
+                if parsed.isEmpty { self.view.note("Captions didn't load"); self.captionsOff(remember: false) }
+                else { self.tickCaptions(self.av.currentTime().seconds) }
+            }
+        }.resume()
+    }
+
+    // YouTube's json3: events with a start, a length and pieces of text (automatic captions add line breaks as events of
+    // their own, which are skipped).
+    private static func parseCues(_ data: Data?) -> [Cue] {
+        guard let data, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let events = json["events"] as? [[String: Any]] else { return [] }
+        var out: [Cue] = []
+        for e in events {
+            guard let segs = e["segs"] as? [[String: Any]] else { continue }
+            let text = segs.compactMap { $0["utf8"] as? String }.joined()
+            let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { continue }
+            let start = ((e["tStartMs"] as? NSNumber)?.doubleValue ?? 0) / 1000
+            let length = ((e["dDurationMs"] as? NSNumber)?.doubleValue ?? 0) / 1000
+            out.append(Cue(start: start, end: start + max(0.3, length), text: clean))
+        }
+        return out.sorted { $0.start < $1.start }
+    }
+
+    // What's on screen now: the cues covering this moment, at most the last two lines' worth, like YouTube's.
+    private func tickCaptions(_ t: Double) {
+        guard !cues.isEmpty, t.isFinite else { return }
+        let now = cues.filter { $0.start <= t && t < $0.end }.suffix(2).map(\.text)
+        let lines = now.joined(separator: "\n").components(separatedBy: "\n").suffix(3).joined(separator: "\n")
+        guard lines != shownCaption else { return }
+        shownCaption = lines
+        view.setCaption(lines.isEmpty ? nil : lines)
+    }
+
+    // 2.38, like YouTube's: Turn off captions, the tracks (a tick on the one showing), Auto-translate.
     private func captionMenu() {
-        var rows = [PlayerMenu.Row(title: "Off", checked: captionChoice == nil) { [weak self] in
-            guard let self, let item = self.av.currentItem, let group = self.legibleGroup(item) else { return }
-            item.select(nil, in: group); self.captionChoice = nil
-        }]
+        let off = ccTrack == nil && captionChoice == nil
+        var rows = [PlayerMenu.Row(title: "Turn off captions", checked: off) { [weak self] in self?.captionsOff(remember: true) }]
+        for t in ytCaptions.tracks {
+            rows.append(PlayerMenu.Row(title: t.name, checked: ccTrack?.url == t.url && ccTranslate == nil) { [weak self] in
+                self?.useTrack(t, translate: nil, announce: false)
+            })
+        }
         for option in captionOptions {
             rows.append(PlayerMenu.Row(title: option.displayName, checked: captionChoice == option) { [weak self] in
                 guard let self, let item = self.av.currentItem, let group = self.legibleGroup(item) else { return }
-                item.select(option, in: group); self.captionChoice = option
+                self.captionsOff(remember: false)
+                item.select(option, in: group); self.captionChoice = option; self.captionsWanted = true; self.refreshCC()
             })
         }
+        if !ytCaptions.langs.isEmpty, ytCaptions.tracks.contains(where: { $0.translatable }) {
+            let value = ccTranslate.flatMap { code in ytCaptions.langs.first { $0.code == code }?.name }
+            rows.append(PlayerMenu.Row(title: "Auto-translate", value: value, submenu: true) { [weak self] in self?.translateMenu() })
+        }
         menu(rows, title: "Captions")
+    }
+
+    // Auto-translate: YouTube translates the track that's on (or the usual one) into the language you pick.
+    private func translateMenu() {
+        let base = (ccTrack?.translatable == true ? ccTrack : nil) ?? ytCaptions.tracks.first { $0.translatable && !$0.asr } ?? ytCaptions.tracks.first { $0.translatable }
+        guard let base else { return }
+        menu(ytCaptions.langs.map { l in
+            PlayerMenu.Row(title: l.name, checked: ccTranslate == l.code) { [weak self] in self?.useTrack(base, translate: l.code, announce: false) }
+        }, title: "Auto-translate")
     }
 
     private var audioOptions: [AVMediaSelectionOption] = []
@@ -1195,6 +1340,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     // the fingers while pinching moves it; past an edge it gives a little and springs back; a flick keeps it gliding.
     private var zoomAnchor = CGPoint.zero   // the picture's point under the fingers when the pinch began, in unzoomed terms
     private let zoomBadge = UILabel()
+    // 2.38: captions over the video (VideoPlayer feeds the lines) and YouTube's boxed CC icon, filled while they're on
+    private let captionLabel = UILabel()
+    private var captionText: String?
     // 2.25: why this video can't play, in the box (VideoPlayer.showUnavailable)
     private let unavailableBox = UIStackView(), unavailableText = UILabel(), unavailableDim = UIView()
     private let unavailableOpen = CutButton(type: .system)
@@ -1362,6 +1510,10 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         unlock.setImage(UIImage(systemName: "lock.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold)), for: .normal)
         unlock.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
         for v in [minimise, titleLabel, channelLabel, autoplay, route, cc, gear, prev, playPause, nextButton, timePill, chapterPill, fullButton, actions, moreVideos] as [UIView] { chrome.addSubview(v) }
+        captionLabel.numberOfLines = 0; captionLabel.textAlignment = .center; captionLabel.isHidden = true
+        captionLabel.isUserInteractionEnabled = false
+        addSubview(captionLabel)
+        cc.setImage(Self.ccImage(filled: false), for: .normal)
         addSubview(chrome)
         // The bar sits outside the controls: on the watch page it stays as a thin line (chapter gaps and all) when they
         // hide, and you can drag it any time; full screen it hides with them.
@@ -1491,6 +1643,58 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
+    // a short message in the pill at the top (the zoom readout's): "Captions off", the track's name…
+    func note(_ text: String) { showZoomBadge(text, hideAfter: 1.4) }
+
+    func setCC(on: Bool, available: Bool) {
+        cc.setImage(Self.ccImage(filled: on), for: .normal)
+        cc.alpha = available ? 1 : 0.55
+        cc.accessibilityValue = on ? "On" : "Off"
+    }
+
+    // YouTube's CC mark: a rounded box with "CC" in it, outlined (off) or filled with the letters cut out (on)
+    static func ccImage(filled: Bool) -> UIImage {
+        let size = CGSize(width: 24, height: 18)
+        let image = UIGraphicsImageRenderer(size: size).image { ctx in
+            let box = CGRect(origin: .zero, size: size).insetBy(dx: 1.2, dy: 1.2)
+            let path = UIBezierPath(roundedRect: box, cornerRadius: 3.5)
+            UIColor.black.setFill(); UIColor.black.setStroke()
+            if filled { path.fill() } else { path.lineWidth = 2; path.stroke() }
+            let font = UIFont.systemFont(ofSize: 9.5, weight: .heavy)
+            let text = NSAttributedString(string: "CC", attributes: [.font: font, .foregroundColor: UIColor.black, .kern: -0.2])
+            let t = text.size()
+            if filled { ctx.cgContext.setBlendMode(.clear) }
+            text.draw(at: CGPoint(x: (size.width - t.width) / 2, y: (size.height - t.height) / 2))
+        }
+        return image.withRenderingMode(.alwaysTemplate)
+    }
+
+    // The lines showing now (nil: none), white on dark boxes per line like YouTube's, in the phone's caption font and size
+    // (Settings › Accessibility › Subtitles & Captioning)
+    func setCaption(_ text: String?) {
+        captionText = text
+        guard let text, !text.isEmpty else { captionLabel.isHidden = true; return }
+        let base: CGFloat = style == .full ? 19 : 15
+        let size = base * max(0.6, min(2, MACaptionAppearanceGetRelativeCharacterSize(.user, nil)))
+        let descriptor = MACaptionAppearanceCopyFontDescriptorForStyle(.user, nil, .default).takeRetainedValue()
+        let font: UIFont = CTFontCreateWithFontDescriptor(descriptor, size, nil) as UIFont
+        let para = NSMutableParagraphStyle(); para.alignment = .center; para.lineSpacing = 2
+        captionLabel.attributedText = NSAttributedString(string: text, attributes: [
+            .font: font, .foregroundColor: UIColor.white, .backgroundColor: UIColor.black.withAlphaComponent(0.75), .paragraphStyle: para])
+        captionLabel.isHidden = !(style == .inline || style == .full) || inPip
+        setNeedsLayout()
+    }
+
+    // captions: bottom centre, lifted above the time and the bar while the controls show
+    private func layoutCaption() {
+        guard captionText != nil else { return }
+        let b = bounds, maxW = b.width * (style == .full ? 0.8 : 0.9)
+        let fit = captionLabel.sizeThatFits(CGSize(width: maxW, height: .greatestFiniteMagnitude))
+        let lift: CGFloat = shown ? (style == .full ? 96 : 58) : (style == .full ? 30 : 14)
+        let w = min(maxW, fit.width)
+        captionLabel.frame = CGRect(x: b.midX - w / 2, y: b.height - lift - fit.height, width: w, height: fit.height)
+    }
+
     func setTitle(_ title: String, channel: String) { resetZoom(); zoomBadge.alpha = 0; titleLabel.text = title; channelLabel.text = channel; miniTitle.text = title; miniChannel.text = channel; poster.image = nil }
     func setPoster(_ image: UIImage) { poster.image = image }
 
@@ -1575,6 +1779,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     func setPip(_ on: Bool) {
         guard on != inPip else { return }
         inPip = on
+        if captionText != nil { setCaption(captionText) }
         setBuffering(buffering)
         pipNote.isHidden = !on
         surface.isHidden = on; poster.isHidden = on
@@ -1666,6 +1871,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             self.scrubber.alpha = barVisible ? 1 : 0
         }
         chrome.isUserInteractionEnabled = shown
+        if captionText != nil { UIView.animate(withDuration: 0.22, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) { self.layoutCaption() } }
         scrubber.isUserInteractionEnabled = barVisible
         scrubber.showDot = shown
         if shown, playing { hideTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in self?.showControls(false) } }
@@ -1954,6 +2160,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         pinch.isEnabled = mini
         zoomPinch.isEnabled = style == .inline || full
         if mini || short { resetZoom() }
+        if captionText != nil { setCaption(captionText) }   // size for this style; hidden in the mini player and Shorts
         for v in [miniTitle, miniChannel, miniPlay, miniClose] as [UIView] { v.isHidden = !mini }
         chrome.isHidden = mini || short
         line.isHidden = !mini
@@ -2027,6 +2234,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         }
         let zw = zoomBadge.intrinsicContentSize.width + 24
         zoomBadge.frame = CGRect(x: b.midX - zw / 2, y: style == .full ? max(14, safeAreaInsets.top) : 10, width: zw, height: 30)
+        layoutCaption()
         // a Short fills its screen; shrunk above its comments it shows whole (letterboxed), like YouTube
         if style == .short {
             let small = b.height < (window?.bounds.height ?? .infinity) * 0.6
