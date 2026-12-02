@@ -1182,6 +1182,8 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     private let miniPlay = VideoView.icon("pause.fill", 20), miniClose = VideoView.icon("xmark", 18)
     private var hideTimer: Timer?
     private let more = MoreVideosView()
+    // 2.38: pulling up in full screen opens "More videos" under your finger (the lists are asked for as the pull starts)
+    private var morePulling = false, moreAwaiting = false, moreDeclined = false
     private lazy var dragPan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
     private lazy var pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
     // 2.24: pinch to zoom the video (watch page and full screen), like the reference: a "1.8×" readout while pinching,
@@ -1189,6 +1191,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     private lazy var zoomPinch = UIPinchGestureRecognizer(target: self, action: #selector(zoomPinched(_:)))
     private lazy var zoomPan = UIPanGestureRecognizer(target: self, action: #selector(zoomPanned(_:)))
     private var zoom: CGFloat = 1, zoomShift = CGPoint.zero, zoomStart: CGFloat = 1, shiftStart = CGPoint.zero
+    // 2.38, like YouTube's: the picture grows from between your fingers (the spot under them stays under them) and moving
+    // the fingers while pinching moves it; past an edge it gives a little and springs back; a flick keeps it gliding.
+    private var zoomAnchor = CGPoint.zero   // the picture's point under the fingers when the pinch began, in unzoomed terms
     private let zoomBadge = UILabel()
     // 2.25: why this video can't play, in the box (VideoPlayer.showUnavailable)
     private let unavailableBox = UIStackView(), unavailableText = UILabel(), unavailableDim = UIView()
@@ -1202,6 +1207,12 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         let vr = surface.playerLayer.videoRect, b = bounds
         guard vr.width > 1, vr.height > 1 else { return 1 }
         return max(b.width / vr.width, b.height / vr.height)
+    }
+
+    // Past the edge: it follows a third as far, so the edge is felt but nothing jumps.
+    private func rubberShift(_ p: CGPoint) -> CGPoint {
+        let c = clampShift(p)
+        return CGPoint(x: c.x + (p.x - c.x) * 0.3, y: c.y + (p.y - c.y) * 0.3)
     }
 
     private func clampShift(_ p: CGPoint) -> CGPoint {
@@ -1240,15 +1251,23 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         switch g.state {
         case .began:
             zoomStart = zoom; shiftStart = zoomShift
+            let f = g.location(in: self), c = surface.center
+            zoomAnchor = CGPoint(x: (f.x - c.x - zoomShift.x) / max(zoom, 0.01), y: (f.y - c.y - zoomShift.y) / max(zoom, 0.01))
             showControls(false)
         case .changed:
-            zoom = min(8, max(0.85, zoomStart * g.scale))   // a little under 1 while pinching, then it springs back
-            zoomShift = clampShift(CGPoint(x: shiftStart.x * zoom / max(zoomStart, 0.01), y: shiftStart.y * zoom / max(zoomStart, 0.01)))
+            // a little under 1 or over 6 while pinching (it resists more the further you go), then it springs back
+            let raw = zoomStart * g.scale
+            zoom = raw < 1 ? max(0.8, 1 - (1 - raw) * 0.5) : raw > 6 ? 6 + (raw - 6) * 0.25 : raw
+            guard g.numberOfTouches >= 2 else { applyZoom(); return }   // a finger lifted: hold still until the pinch ends
+            let f = g.location(in: self), c = surface.center
+            let wanted = CGPoint(x: f.x - c.x - zoomAnchor.x * zoom, y: f.y - c.y - zoomAnchor.y * zoom)
+            zoomShift = zoom > 1 ? rubberShift(wanted) : .zero
             applyZoom()
             showZoomBadge(String(format: "%.1f×", max(1, zoom)), hideAfter: nil)
         case .ended, .cancelled, .failed:
             let fill = fillZoom
             var note: String?
+            zoom = min(6, zoom)
             if zoom < 1.08 {
                 if zoomStart > 1.001 || zoom < 1 { note = "Original" }
                 zoom = 1; zoomShift = .zero
@@ -1264,12 +1283,21 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
     @objc private func zoomPanned(_ g: UIPanGestureRecognizer) {
         guard zoomed else { return }
+        let t = g.translation(in: self)
+        let pinching = zoomPinch.state == .began || zoomPinch.state == .changed
         switch g.state {
         case .began: shiftStart = zoomShift
         case .changed:
-            let t = g.translation(in: self)
-            zoomShift = clampShift(CGPoint(x: shiftStart.x + t.x, y: shiftStart.y + t.y))
+            // while pinching, the pinch moves it (from the fingers); this pan picks up from there afterwards without a jump
+            if pinching { shiftStart = CGPoint(x: zoomShift.x - t.x, y: zoomShift.y - t.y); return }
+            zoomShift = rubberShift(CGPoint(x: shiftStart.x + t.x, y: shiftStart.y + t.y))
             applyZoom()
+        case .ended, .cancelled:
+            guard !pinching else { return }
+            // a flick glides on and eases to a stop, inside the edges
+            let v = g.velocity(in: self)
+            zoomShift = clampShift(CGPoint(x: zoomShift.x + v.x * 0.18, y: zoomShift.y + v.y * 0.18))
+            UIView.animate(withDuration: 0.45, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState]) { self.applyZoom() }
         default: break
         }
     }
@@ -1603,21 +1631,25 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
     // "More videos" (full screen only): the controls step aside while it's open; the video keeps playing behind it.
     func showMore(_ sections: [MoreVideosView.Section]) {
+        moreAwaiting = false
+        if moreDeclined { moreDeclined = false; return }   // the pull up was let go before the lists came
         guard style == .full else { return }
         more.show(sections)
+        if morePulling || !more.isHidden { return }   // already under the finger or open: just fill it in
         more.alpha = 0
         more.isHidden = false
         showControls(false)
-        // 2.22, like the reference: it slides in from the right as it fades up
-        more.transform = CGAffineTransform(translationX: bounds.width * 0.35, y: 0)
+        // 2.38: it rises from the bottom as it fades up (the way a pull up brings it)
+        more.transform = CGAffineTransform(translationX: 0, y: bounds.height * 0.35)
         UIView.animate(withDuration: 0.38, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0.2, options: [.allowUserInteraction]) {
             self.more.alpha = 1; self.more.transform = .identity
         }
     }
     func hideMore() {
         guard !more.isHidden else { return }
-        UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseIn], animations: {
-            self.more.alpha = 0; self.more.transform = CGAffineTransform(translationX: self.bounds.width * 0.3, y: 0)
+        // 2.38: it goes back down (from wherever a pull down has it)
+        UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseIn, .beginFromCurrentState], animations: {
+            self.more.alpha = 0; self.more.transform = CGAffineTransform(translationX: 0, y: self.bounds.height * 0.6)
         }) { _ in self.more.isHidden = true; self.more.transform = .identity }
     }
 
@@ -1774,6 +1806,19 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
+    // "More videos" part way up (0 hidden, 1 open), following a pull up; settle: spring the rest of the way
+    private func pullMore(_ p: CGFloat, settle: Bool = false) {
+        more.isHidden = false
+        let apply = { self.more.alpha = min(1, p * 1.6); self.more.transform = CGAffineTransform(translationX: 0, y: self.bounds.height * 0.5 * (1 - p)) }
+        if settle { UIView.animate(withDuration: 0.34, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0.3, options: [.allowUserInteraction, .beginFromCurrentState], animations: apply) }
+        else { apply() }
+    }
+    // a pull up let go too early: back down, and a late answer from the page won't open it
+    private func dropPull() {
+        if moreAwaiting { moreDeclined = true }
+        hideMore()
+    }
+
     @objc private func drag(_ g: UIPanGestureRecognizer) {
         // turned (iPhone full screen): the finger read in the video's own terms, so "down" is down as you see it
         let unturn = CGAffineTransform(rotationAngle: -baseRotation)
@@ -1798,6 +1843,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         switch g.state {
         case .began:
             dragStart = frame
+            morePulling = false
             if style == .inline { showControls(false) }
         case .changed:
             switch style {
@@ -1817,9 +1863,21 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
                     tellPage(0)
                 }
             case .full:
-                // 2.22: the screen follows your finger down and shrinks a little, like the reference, before it lets go
-                let d = max(0, t.y), sc = 1 - min(0.14, d / 1400)
-                transform = CGAffineTransform(rotationAngle: baseRotation).translatedBy(x: 0, y: d * 0.6).scaledBy(x: sc, y: sc)
+                if t.y >= 0 || !morePulling && t.y > -8 {
+                    // 2.38, like YouTube's: the whole video comes down with your finger, one for one, shrinking as it goes,
+                    // before it leaves full screen (2.22 moved it 0.6× and barely shrank it)
+                    let d = max(0, t.y), sc = 1 - min(0.3, d / 900)
+                    transform = CGAffineTransform(rotationAngle: baseRotation).translatedBy(x: 0, y: d).scaledBy(x: sc, y: sc)
+                    if morePulling { pullMore(0) }
+                } else {
+                    // 2.38: pulling up is the "More videos" button: the video lifts a little and the lists rise under your finger
+                    if !morePulling {
+                        morePulling = true; showControls(false)
+                        if more.isHidden { moreAwaiting = true; moreDeclined = false; onAction?(.upNext) }
+                    }
+                    transform = CGAffineTransform(rotationAngle: baseRotation).translatedBy(x: 0, y: max(-40, t.y * 0.12))
+                    pullMore(min(1, -t.y / max(120, bounds.height * 0.45)))
+                }
             case .mini:
                 // Signal's card moves anywhere, like picture in picture; Orbit's bar slides away to close
                 if miniCard { transform = CGAffineTransform(translationX: t.x, y: t.y) }
@@ -1838,6 +1896,10 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
                     tellPage(0)
                     spring({ self.frame = self.dragStart; self.transform = .identity }, { self.showControls(true) })
                 }
+            case .full where morePulling:
+                morePulling = false
+                reset()
+                if t.y < -60 || v.y < -600 { pullMore(1, settle: true) } else { dropPull() }
             case .full:
                 // far enough: straight out of full screen from where it is (no spring back up first); else back up
                 if t.y > 60 || v.y > 700 { onAction?(.minimise) } else { reset() }
@@ -1855,6 +1917,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             case .short: reset()
             }
         case .cancelled, .failed:
+            if morePulling { morePulling = false; dropPull() }
             if style == .inline { tellPage(0); spring({ self.frame = self.dragStart; self.transform = .identity }, nil) } else { reset() }
         default: break
         }
@@ -2382,7 +2445,7 @@ final class SpeedControl: UIView {
 // "More videos" in full screen, like YouTube's: over the video, which keeps playing (the layer is see-through), chips
 // to choose a list (All, From <channel>, Related, For you) and a row of cards to swipe through. Tapping one plays it.
 // The lists come from the page (Web/video.js sendMoreVideos), already checked in WebShell.
-final class MoreVideosView: UIView {
+final class MoreVideosView: UIView, UIGestureRecognizerDelegate {
     struct Item { let id, title, channel, meta, duration: String; let art, avatar: URL? }
     struct Section { let title: String; let items: [Item] }
 
@@ -2393,9 +2456,13 @@ final class MoreVideosView: UIView {
     private let shade = CAGradientLayer()
     private let title = UILabel(), close = VideoView.icon("xmark", 20)
     private let chips = UIScrollView(), cards = UIScrollView()
+    // 2.38: pulling down anywhere on it closes it, following your finger (sideways still scrolls the cards)
+    private lazy var closePan = UIPanGestureRecognizer(target: self, action: #selector(pulled(_:)))
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        closePan.delegate = self
+        addGestureRecognizer(closePan)
         shade.colors = [UIColor.black.withAlphaComponent(0.8).cgColor, UIColor.black.withAlphaComponent(0.45).cgColor, UIColor.black.withAlphaComponent(0.8).cgColor]
         layer.addSublayer(shade)
         title.text = "More videos"; title.textColor = VideoView.bone; title.font = VideoView.display(24)
@@ -2407,6 +2474,32 @@ final class MoreVideosView: UIView {
         for v in [title, close, chips, cards] as [UIView] { addSubview(v) }
     }
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard g === closePan else { return super.gestureRecognizerShouldBegin(g) }
+        let v = closePan.velocity(in: self)
+        return v.y > 0 && v.y > abs(v.x)
+    }
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { g === closePan }
+
+    @objc private func pulled(_ g: UIPanGestureRecognizer) {
+        let t = g.translation(in: self), v = g.velocity(in: self)
+        switch g.state {
+        case .began:
+            // the cards and chips stop scrolling: this is a pull, not a scroll
+            for sv in [cards, chips] { sv.panGestureRecognizer.isEnabled = false; sv.panGestureRecognizer.isEnabled = true }
+        case .changed:
+            let d = max(0, t.y)
+            transform = CGAffineTransform(translationX: 0, y: d)
+            alpha = 1 - min(0.7, d / max(200, bounds.height))
+        case .ended where t.y > 70 || v.y > 600:
+            onClose?()   // VideoView.hideMore carries on down from here
+        default:
+            UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0.2, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                self.transform = .identity; self.alpha = 1
+            }
+        }
+    }
 
     func show(_ list: [Section]) {
         sections = list.filter { !$0.items.isEmpty }
