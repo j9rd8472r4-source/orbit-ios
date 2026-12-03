@@ -603,6 +603,27 @@ const openOnYouTube = id => { call('vCount', 'opened').catch(() => {}); send('op
 // belong to another network) or Open on YouTube (an age gate, or YouTube says it isn't available). Bot-check refusals never
 // get here: they go to YouTube's player (openEmbed).
 const PROBLEM_ACTION = { age: 'youtube', unavailable: 'youtube', network: 'retry', refused: 'youtube' };
+// 3.9: play pressed on a video whose stream address has expired (paused for hours; YouTube's addresses last about 6):
+// one normal lookup for a fresh address, and the app's player carries on from the same spot. Not shown as a problem. A
+// wait after a block still applies (vPlay says so, like any play).
+async function refreshStaleStream(e) {
+  const playback = VS;
+  if (!playback || playback.v.id !== e.id || playback.embed || playback.short || playback.refreshing) return;
+  playback.refreshing = true;
+  const v = playback.v, at = Math.max(0, +e.position || 0);
+  call('vLogEvent', 'staleResume', { id: v.id, at: Math.round(at) }).catch(() => {});
+  try {
+    await call('forgetStream', v.id).catch(() => {});
+    const r = await prioritisePlay(call('vPlay', v, { continued: true }));
+    if (VS !== playback) return;
+    if (r.embed) return openEmbed(playback, r);
+    send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel, art: (v.art || '').split('#')[0] }, generation: playback.generation, url: r.url, start: r.live ? 0 : at, live: r.live, autoplay: vAutoOn });
+  } catch (err) {
+    if (VS !== playback) return;
+    playback.failed = true;
+    showUnplayable(playback, err.message, err.diag || null, err.kind);
+  } finally { playback.refreshing = false; }
+}
 function showProblem(message, action, id) {
   const v = VS && id && VS.v.id === id ? VS.v : null;
   if (action === 'retry' && v) { const queue = VS.queue; return toast(message, 'Try again', () => playVideo(v, { replace: true, queue })); }
@@ -758,6 +779,7 @@ window.orbitVideo = e => {
   }
   // (Home isn't redrawn here any more: the feed reshuffled under you every time a video closed)
   if (e.event === 'closed' && (!VS || (VS.v.id === e.id && !VS.embed))) { document.documentElement.classList.remove('shorts-live'); VS = null; closePanel(); videoLayout(); refreshBars(); }
+  if (e.event === 'staleResume') refreshStaleStream(e);
   if (e.event === 'error') {
     if (!VS || VS.v.id !== e.id || VS.embed || VS.failed) return;
     VS.failed = true;
@@ -1657,6 +1679,7 @@ async function playerPanel(redraw) {
 const LOG_TEXT = {
   launch: e => `App opened${e.version ? ` (${e.version})` : ''}`, net: e => `Connection: ${netName(e.from)} → ${netName(e.to)}`,
   lookup: e => (e.ok ? `Stream lookup OK${e.ms ? ` in ${e.ms} ms` : ''}${e.source ? ' (' + e.source + ')' : e.quiet ? ' (background)' : ''}` : `Stream lookup failed${e.source ? ' (' + e.source + ')' : e.quiet ? ' (background)' : ''}: ${DIAG_KIND[e.kind] || e.kind}${e.msg ? ` "${e.msg}"` : ''}`),
+  staleResume: e => `Stream address expired after a long pause: fresh one asked for, from ${Math.floor((e.at || 0) / 60)}:${String((e.at || 0) % 60).padStart(2, '0')}`,
   settle: e => `First stream lookup waits ${(e.ms / 1000).toFixed(1)} s for startup requests to finish`,
   hold: e => `Waiting ${e.minutes} min before asking again (refusal ${e.n} in a row)`, play: e => (e.ok ? `Played in ${e.player === 'youtube' ? "YouTube's player" : 'Signal'}` : `Couldn't play: ${DIAG_KIND[e.kind] || e.kind}`),
   failed: e => `Shown as failed: ${e.msg || e.kind}`, wifiBack: () => 'Wi-Fi works again', wifiCheck: e => `Checked Wi-Fi with ${e.id}`, started: e => `First picture after ${(e.ms / 1000).toFixed(1)} s`,

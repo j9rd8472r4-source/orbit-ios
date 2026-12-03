@@ -281,6 +281,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         // plain address (the TV fetches it itself). If the reordered list ever fails, it plays again from the plain one.
         let plain = airPlayActive
         currentURL = url; usedHDFirst = !plain
+        urlAt = Date(); needsFresh = false; lastGoodPosition = 0
         let asset = plain ? AVURLAsset(url: url) : (warmAssets.removeValue(forKey: url.absoluteString) ?? HDFirstLoader.shared.asset(for: url))
         let item = AVPlayerItem(asset: asset)
         if ytCaptions.id != info.id { ytCaptions = ("", [], []) }
@@ -348,6 +349,33 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     // ---- speed: pre-warming and the HD-first stream list
     private var startedReported = false
     private var currentURL: URL?, usedHDFirst = false, startWhenReady = false, lastStart: Double = 0, airPlayOverride = false
+    // 3.9: YouTube's stream addresses stop working after about 6 hours. A video paused overnight and played in the morning
+    // asked the dead address again, failed, and looked like a block. Now pressing play on an old address asks the page for
+    // a fresh one first ("staleResume": one normal lookup, same position). Nothing happens until you press play.
+    private var urlAt = Date(), needsFresh = false, playPressedAt = Date.distantPast
+    private func streamStale() -> Bool {
+        if needsFresh { return true }
+        if let u = currentURL?.absoluteString,
+           let r = u.range(of: #"[?&/]expire[=/](\d{9,11})"#, options: .regularExpression),
+           let t = Double(u[r].filter(\.isNumber)) {
+            return Date().timeIntervalSince1970 > t - 600   // 10 minutes to spare
+        }
+        return Date().timeIntervalSince(urlAt) > 5 * 3600
+    }
+    /// true: play was pressed on an expired address, and the page is fetching a fresh one (the press is handled)
+    private func refreshIfStale() -> Bool {
+        playPressedAt = Date()
+        guard !playing, streamStale() else { return false }
+        return askFresh()
+    }
+    private func askFresh() -> Bool {
+        guard active, info != nil, mode != .short, unavailable == nil else { return false }
+        av.pause()
+        view.setBuffering(true)
+        report("staleResume", extra: ["position": needsFresh ? lastGoodPosition : position])
+        return true
+    }
+    private var lastGoodPosition: Double = 0
     private var airPlayActive: Bool { airPlayOverride || AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay } }
     private var warmAssets: [String: AVURLAsset] = [:], warmOrder: [String] = []
     // The page's likeliest next taps (Web/video.js: a finger on a card, the first cards, the previewing one): their stream
@@ -422,9 +450,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     // The lock screen, Control Center and headphones (routed here by Player while a video is open).
     func remote(_ command: Command) {
         switch command {
-        case .play: av.play()
+        case .play: if !refreshIfStale() { av.play() }
         case .pause: av.pause()
-        case .toggle: if playing { av.pause() } else { av.play() }
+        case .toggle: if playing { av.pause() } else if !refreshIfStale() { av.play() }
         case .next: report("next")
         case .previous: seek(to: .zero)
         case .seek(let s): seek(to: CMTime(seconds: s, preferredTimescale: 600))
@@ -693,7 +721,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         }
         switch action {
         case .openYouTube: report("openYouTube")
-        case .toggle: if playing { av.pause() } else { if !isLive, duration > 0, position >= duration - 0.5 { av.seek(to: .zero) }; av.play() }
+        case .toggle: if playing { av.pause() } else if !refreshIfStale() { if !isLive, duration > 0, position >= duration - 0.5 { av.seek(to: .zero) }; av.play() }
         case .goLive: goLive()
         case .seekBy(let s):
             // Taps in a row add up from where the last one aimed (the player may not have got there yet). Live: never past live.
@@ -1253,6 +1281,15 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
 
     private func failed(_ item: AVPlayerItem) {
         guard active, av.currentItem === item, !failureReported else { return }
+        // 3.9: an address that has expired (or a 403 after a long pause) isn't a block: the next press of play gets a fresh
+        // one. If play was just pressed, ask for it now; otherwise wait quietly (nothing is fetched while the phone is locked).
+        if startedReported, mode != .short, unavailable == nil, streamStale() || (mediaForbidden(item) && Date().timeIntervalSince(urlAt) > 3600) {
+            lastGoodPosition = max(lastGoodPosition, position)
+            needsFresh = true
+            view.setBuffering(false)
+            if Date().timeIntervalSince(playPressedAt) < 15 { _ = askFresh() }
+            return
+        }
         failureReported = true
         let denied = mediaForbidden(item)
         let message = denied ? "YouTube declined this video stream." : "This video couldn't play."
