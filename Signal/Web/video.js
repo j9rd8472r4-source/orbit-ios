@@ -233,7 +233,8 @@ function showLiveChat(w) {
 // opts (a channel post's comments): { fetch: token => page, title } — the same panel, threads and sorts as a video's
 async function showVideoComments(v, opts = {}) {
   const fetchC = opts.fetch || (tok => call('vComments', v.id, tok));
-  const signedIn = !!(await call('vAccount').catch(() => null));
+  let signedIn;
+  try { signedIn = !!(await call('vActionAccount')); } catch (e) { return toast(e.message); }
   const body = openPanel(esc(opts.title || 'Comments'), `<div class="vc-sorts"><button class="on" data-csort="Top">Top</button>${opts.fetch ? '' : '<button data-csort="Timed">Timed</button>'}<button data-csort="Newest">Newest</button></div><div class="vc-list">${skeleton('comments')}</div>`,
     `<div class="vc-replying" hidden><span></span><button data-cnoreply aria-label="Cancel reply">×</button></div>
      <form class="vc-compose" autocomplete="off"><input placeholder="${signedIn ? 'Add a comment…' : 'Sign in to comment'}" maxlength="10000" enterkeyhint="send"><button>Post</button></form>`);
@@ -320,9 +321,10 @@ async function showVideoComments(v, opts = {}) {
       return null;
     }
     const act = e.target.closest('[data-cact]'); if (!act) return null;
-    if (act.dataset.cact === 'reply') return c.replyParams ? setReply(c) : signInPrompt('Sign in to reply');
+    if (act.dataset.cact === 'reply') return c.replyParams ? setReply(c) : signedIn ? toast('Replies are unavailable for this comment.') : signInPrompt('Sign in to reply');
     const like = act.dataset.cact === 'like', on = like ? c.liked : c.disliked;
     const token = like ? (on ? c.act.unlike : c.act.like) : (on ? c.act.undislike : c.act.dislike);
+    if (!token && signedIn) return toast('Rating is unavailable for this comment.');
     if (!token) return signInPrompt(`Sign in to ${like ? 'like' : 'dislike'} comments`);
     const before = [c.liked, c.disliked];
     if (c.firstLiked === undefined) c.firstLiked = c.liked;
@@ -406,7 +408,9 @@ function paintVotes(id) {
 // Like / dislike a video with your account (tap again to undo). The watch page shows which you chose.
 const WSTATE = new Map();   // video id -> its watch details (likeStatus is kept up to date here)
 async function rateVideo(v, kind) {
-  if (!(await call('vAccount').catch(() => null))) return signInPrompt(`Sign in to ${kind} videos`);
+  try {
+    if (!await call('vActionAccount')) return signInPrompt(`Sign in to ${kind} videos`);
+  } catch (e) { return toast(e.message); }
   let w = WSTATE.get(v.id);
   if (!w) WSTATE.set(v.id, w = {});   // a Short (no watch page): its like is remembered here
   const cur = w.likeStatus || 'INDIFFERENT';
@@ -485,7 +489,7 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
   if (!NATIVE) return toast('Videos play in the iPhone app.');
   loadSegments(playback);
   try {
-    const r = preparedEmbed || await call('vPlay', v, { auto, continued: retried });
+    const r = preparedEmbed || await prioritisePlay(call('vPlay', v, { auto, continued: retried }));
     if (VS !== playback) return;
     refreshHomeSubDots();
     if (r.embed) return openEmbed(playback, r);
@@ -523,10 +527,8 @@ function showUnplayable(playback, message, diag = null, kind = '') {
 }
 // ---- 2.29 diagnostics. On a video that fails: a box under it says what happened in plain words, with Try again, Details
 // (everything Signal knows about that failure) and Copy (for Claude). Settings › Diagnostics has the whole picture.
-// 2.31: the quiet Wi-Fi check (local.js wifiCheck) found Wi-Fi works again (the notification says it too)
-if (window.VIDEO_ONLY) window.addEventListener('signal-wifi-back', () => toast('Wi-Fi works again for Signal'));
 const DIAG_KIND = {
-  refused: 'YouTube refused this connection (its bot check).', held: "Signal is waiting before asking YouTube again on this connection.",
+  refused: 'YouTube requested sign-in.', held: "Signal is waiting before asking YouTube again on this connection.",
   members: 'Members only.', rateLimited: 'YouTube said too many requests.', missingFormat: "YouTube didn't send a playable version.", age: 'Age-restricted.',
   unavailable: "YouTube says this video isn't available.", network: "Couldn't reach YouTube.", player: "The video didn't start in Signal's player.",
 };
@@ -556,9 +558,9 @@ function placeDiag(playback) {
   if (!d || VS !== playback) return;
   // 2.31: members-only videos say so plainly (no Try again: it can't work), with a way to join on YouTube
   const members = d.kind === 'members' || /members-only|members only|join this channel/i.test(`${d.raw || ''} ${d.message || ''}`);
-  const blocked = !members && (d.kind === 'refused' || d.kind === 'held');
+  const paused = d.heldUntil > Date.now();
   const tip = members ? 'Join the channel on YouTube to watch it.'
-    : blocked ? (d.net === 'wifi' ? "Turn Wi-Fi off and play it on mobile data. You'll get a notification once Wi-Fi works again." : 'Try again later, or on another connection.')
+    : paused ? `Try again after ${new Date(d.heldUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`
     : d.kind === 'network' ? 'Check your connection, then try again.' : d.kind === 'age' || d.kind === 'unavailable' ? 'Open it on YouTube instead.' : 'Try again.';
   const box = `<div class="vdiag${members ? ' members' : ''}"><b>${esc(members ? 'Members only' : d.message || DIAG_KIND[d.kind] || "This video can't play.")}</b><p>${esc(tip)}</p>
     <div class="vdiag-actions">${members ? '<button data-diag-yt>Open on YouTube</button>' : '<button data-diag-retry>Try again</button>'}<button data-diag-more>Details</button><button data-diag-copy>Copy</button></div></div>`;
@@ -570,7 +572,7 @@ function placeDiag(playback) {
   const yt = $('[data-diag-yt]', b);
   if (yt) yt.onclick = () => send('open', { url: `https://www.youtube.com/watch?v=${encodeURIComponent(playback.v.id)}` });
   const retry = $('[data-diag-retry]', b);
-  if (retry) retry.onclick = async () => { if (blocked) await call('vClearHold').catch(() => {}); playVideo(playback.v, { replace: true, queue: playback.queue, retried: true }); };
+  if (retry) retry.onclick = () => { if (Date.now() < d.heldUntil) return toast(tip); playVideo(playback.v, { replace: true, queue: playback.queue, retried: true }); };
 }
 // The start check, 12 s after a tap with nothing playing (a black box and no message, 2.8 and before):
 // - Signal's player: its stream address is dropped and the video starts once more with a fresh one (an address from
@@ -805,7 +807,7 @@ const moreSeen = new Map();   // id -> video, for the pick
 let morePlayback = null;
 async function sendMoreVideos() {
   const playback = VS, v = playback.v, w = WSTATE.get(v.id) || {};
-  const [chan, home] = await Promise.all([w.channelId ? call('vChannel', w.channelId).catch(() => null) : null, call('vHomeCached').catch(() => null)]);
+  const [chan, home] = await Promise.all([w.channelId ? optionalLoad(() => VS === playback, () => call('vChannel', w.channelId)).catch(() => null) : null, call('vHomeCached').catch(() => null)]);
   if (VS !== playback) return;
   const keep = l => (l || []).filter(x => x && x.id && x.id !== v.id && !x.short);
   const groups = [keep(playback.related), keep(chan && chan.videos), keep(home && home.forYou)];
@@ -1062,6 +1064,11 @@ function VideoScreen(body) {
     if (filter) {
       homeFilter = filter.dataset.vfilter; body.querySelectorAll('[data-vfilter]').forEach(b => b.classList.toggle('on', b === filter)); draw(lastHome, lastSearches); observeCards();
       schedulePreview();
+      // 3.8: right after launch Home leaves your subscriptions for later; opening Subs fetches them now
+      if (homeFilter === 'Subs' && lastHome && lastHome.partial) {
+        const before = lastHome;
+        call('vHomeExtras').then(h => { if (h && lastHome === before && body.isConnected) { draw(h, lastSearches); observeCards(); } }).catch(() => {});
+      }
     }
     if (e.target.closest('[data-vrefresh]')) refresh(true);
   });
@@ -1299,16 +1306,32 @@ const TOPICS = {
   Learning: { id: 'UCtFRv9O2AHqOZjjynzrv-xg', icon: 'bulb' },
   'Fashion & Beauty': { id: 'UCrpQ4p1Ql_hG8rKXIKM1MOQ', icon: 'hanger' },
 };
-async function topicShelves(name) {
+let optionalTail = Promise.resolve(), pendingVideoPlay = Promise.resolve();
+function optionalLoad(current, load) {
+  const work = optionalTail.then(async () => {
+    let prior;
+    do { prior = pendingVideoPlay; await prior; } while (prior !== pendingVideoPlay);
+    if (current()) return load();
+    return null;
+  });
+  optionalTail = work.catch(() => {});
+  return work;
+}
+function prioritisePlay(request) {
+  const prior = pendingVideoPlay;
+  pendingVideoPlay = Promise.allSettled([prior, request]);
+  return request;
+}
+async function topicShelves(name, current) {
   const t = TOPICS[name];
   // Music and Live: yours first (from what you watch), then YouTube's own page as a little discovery at the end
-  const mine = name === 'Music' || name === 'Live' ? await call('vTasteTopic', name).catch(() => null) : null;
+  const mine = name === 'Music' || name === 'Live' ? await optionalLoad(current, () => call('vTasteTopic', name)).catch(() => null) : null;
   if (mine && mine.length) {
-    const page = t.id ? await call('vDestination', t.id).catch(() => null) : null;
+    const page = t.id ? await optionalLoad(current, () => call('vDestination', t.id)).catch(() => null) : null;
     const ids = new Set(mine.flatMap(s => s.videos.map(v => v.id)));
     return [...mine, ...((page && page.shelves) || []).slice(0, 2).map(s => ({ ...s, videos: s.videos.filter(v => !ids.has(v.id)) }))].filter(s => s.videos.length);
   }
-  const [page, extra] = await Promise.all([t.id ? call('vDestination', t.id) : null, t.query || t.extra ? call('vSearch', t.query || t.extra).then(r => r.videos).catch(() => []) : []]);
+  const [page, extra] = await Promise.all([t.id ? optionalLoad(current, () => call('vDestination', t.id)) : null, t.query || t.extra ? optionalLoad(current, () => call('vSearch', t.query || t.extra)).then(r => r?.videos || []).catch(() => []) : []]);
   const shelves = (page && page.shelves) || [];
   if (extra.length) shelves.push({ title: t.query ? name : 'More music videos', videos: extra });
   return shelves.filter(s => s.videos.length);
@@ -1316,8 +1339,10 @@ async function topicShelves(name) {
 async function topicInto(el, name) {
   el.innerHTML = skeleton();
   try {
-    const shelves = await topicShelves(name);
-    if (!el.isConnected) return;
+    const marker = el.firstChild;
+    const current = () => el.isConnected && !el.closest('[hidden]') && el.firstChild === marker;
+    const shelves = await topicShelves(name, current);
+    if (!current()) return;
     el.innerHTML = shelves.map((s, i) => (i === 0 ? `<h2 class="sh">${esc(s.title)}</h2>${vlist(s.videos.slice(0, 8))}` : `<section class="ch-shelf"><h2 class="sh">${esc(s.title)}</h2><div class="row-scroll">${vlist(s.videos.slice(0, 12), vsmall)}</div></section>`)).join('')
       || `<p class="hint">Nothing in ${esc(name)} right now.</p>`;
     schedulePreview();
@@ -1543,7 +1568,7 @@ async function playShort(v, el) {
   videoLayout();
   if (!NATIVE) return;
   try {
-    const r = await call('vPlay', v, { short: true });
+    const r = await prioritisePlay(call('vPlay', v, { short: true }));
     if (VS !== playback) return;
     refreshHomeSubDots();
     // Shorts swipe in Signal's player only; in YouTube's player a Short opens on its own watch page
@@ -1610,7 +1635,7 @@ async function playerPanel(redraw) {
   const problems = st ? [st.missingFormat && `${st.missingFormat} missing Signal's video format`, st.rateLimited && `${st.rateLimited} rate limited`, st.nativeStartFailed && `${st.nativeStartFailed} failed to start in Signal`, st.nativeInterrupted && `${st.nativeInterrupted} stopped during playback`, st.mediaForbidden && `${st.mediaForbidden} media requests were denied (403)`, st.signalFailed && `${st.signalFailed} earlier native failures`, st.slowStart && `${st.slowStart} exceeded the start check`, st.age && `${st.age} age-restricted`, st.unavailable && `${st.unavailable} unavailable`, st.network && `${st.network} couldn't reach YouTube`, st.youtubeFailed && `${st.youtubeFailed} didn't play in YouTube's player`].filter(Boolean) : [];
   const counts = st ? `Last 7 days: ${st.videoOpens} videos opened, ${st.refused} blocked by YouTube${st.refused ? ` (${st.refusedWifi} on Wi-Fi)` : ''}, ${st.heldOpens} opened while Signal was waiting.${avg}${problems.length ? ` Also: ${problems.join('; ')}.` : ''} More in Settings › Diagnostics.` : '';
   const sent = '';
-  const held = st && st.heldUntil ? `<p class="hint vplayer-held">YouTube is blocking Signal on ${st.heldNet === 'wifi' ? 'Wi-Fi' : st.heldNet === 'cell' ? 'mobile data' : 'this connection'}. Signal asks again at ${time(st.heldUntil)}. <button data-vretry>Try now</button></p>` : '';
+  const held = st && st.heldUntil ? `<p class="hint vplayer-held">Signal paused stream requests until ${time(st.heldUntil)}.</p>` : '';
   const panel = openPanel('Player', `<div class="vplayer-choices" role="radiogroup">${Object.keys(PLAYER_NAMES).map(k => `<button role="radio" aria-checked="${k === S.player}" class="${k === S.player ? 'on' : ''}" data-vpmode="${k}"><b>${PLAYER_NAMES[k]}${k === 'signal' ? ' <em>default</em>' : ''}</b><small>${PLAYER_ABOUT[k]}</small></button>`).join('')}</div>${held}<button class="vlink vswitch ${sponsors ? 'on' : ''}" data-vsponsors role="switch" aria-checked="${!!sponsors}">${icon('next')}<span>Skip sponsor segments<small>Sponsor reads, self-promotion and subscribe reminders other viewers marked (SponsorBlock). One lookup per video you open.${st && st.reqSegments ? ` ${st.reqSegments} lookups, ${st.sponsorSkips || 0} skips in the last 7 days.` : ''}</small></span><i class="vtoggle"></i></button><p class="hint">${counts}</p>${sent ? `<p class="hint">${sent}</p>` : ''}`);
   $('[data-vsponsors]', panel).onclick = e => {
     const b = e.currentTarget, on = !b.classList.contains('on');
@@ -1621,15 +1646,9 @@ async function playerPanel(redraw) {
   panel.querySelectorAll('[data-vpmode]').forEach(b => { b.onclick = async () => {
     const mode = await call('setVPlayer', b.dataset.vpmode).catch(() => S.player);
     panel.querySelectorAll('[data-vpmode]').forEach(x => { const on = x.dataset.vpmode === mode; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
-    const h = $('.vplayer-held', panel); if (h) h.remove();
     buzz(); redraw();
   }; });
-  const retry = $('[data-vretry]', panel);
-  if (retry) {
-    const note = retry.parentElement;
-    setTimeout(() => note.remove(), Math.max(0, st.heldUntil - Date.now()));
-    retry.onclick = async () => { await call('vClearHold').catch(() => {}); note.remove(); toast('Signal will ask YouTube on the next video'); };
-  }
+
 }
 // 2.24: Settings, behind the cog on the You tab (it used to sit at the bottom of the page). Only Signal's own settings:
 // playback, Home, the app icon, and about (version, the YouTube note and its terms).
@@ -1637,7 +1656,8 @@ async function playerPanel(redraw) {
 // with Copy all (a readable summary plus the raw data, for Claude) and Clear log.
 const LOG_TEXT = {
   launch: e => `App opened${e.version ? ` (${e.version})` : ''}`, net: e => `Connection: ${netName(e.from)} → ${netName(e.to)}`,
-  lookup: e => (e.ok ? `Stream lookup OK${e.ms ? ` in ${e.ms} ms` : ''}${e.quiet ? ' (preview)' : ''}` : `Stream lookup failed${e.quiet ? ' (preview)' : ''}: ${DIAG_KIND[e.kind] || e.kind}${e.msg ? ` "${e.msg}"` : ''}`),
+  lookup: e => (e.ok ? `Stream lookup OK${e.ms ? ` in ${e.ms} ms` : ''}${e.source ? ' (' + e.source + ')' : e.quiet ? ' (background)' : ''}` : `Stream lookup failed${e.source ? ' (' + e.source + ')' : e.quiet ? ' (background)' : ''}: ${DIAG_KIND[e.kind] || e.kind}${e.msg ? ` "${e.msg}"` : ''}`),
+  settle: e => `First stream lookup waits ${(e.ms / 1000).toFixed(1)} s for startup requests to finish`,
   hold: e => `Waiting ${e.minutes} min before asking again (refusal ${e.n} in a row)`, play: e => (e.ok ? `Played in ${e.player === 'youtube' ? "YouTube's player" : 'Signal'}` : `Couldn't play: ${DIAG_KIND[e.kind] || e.kind}`),
   failed: e => `Shown as failed: ${e.msg || e.kind}`, wifiBack: () => 'Wi-Fi works again', wifiCheck: e => `Checked Wi-Fi with ${e.id}`, started: e => `First picture after ${(e.ms / 1000).toFixed(1)} s`,
   slowStart: e => `Nothing playing after 12 s${e.retried ? ' (second try)' : ''}`, playerError: e => `Signal's player stopped${e.afterStart ? ' during playback' : ' before starting'}${e.forbidden ? ' (403)' : ''}${e.msg ? `: ${e.msg}` : ''}`,
@@ -1666,7 +1686,7 @@ function buildFigures(c) {
     failed: +c.reqFailed || 0, dup: +c.reqDup || 0, retry: +c.reqRetry || 0, previews: +c.reqPreviews || 0, segments: +c.reqSegments || 0, refused: +c.refused || 0 };
 }
 const fig = n => (n == null ? '–' : n >= 10 || Number.isInteger(n) ? String(Math.round(n)) : n.toFixed(1));
-const buildName = x => (x.key === 'preview' ? 'Preview' : `${x.v}${x.b ? ` (${x.b})` : ''}`);
+const buildName = x => (x.key === 'preview' ? 'Preview' : (x.v || x.key.split('+')[0]));
 // the change from the build before, as a percentage; fewer requests is better (green), more is worse (red)
 function vsPrev(cur, prev, lowerBetter = true) {
   if (cur == null || prev == null || !prev) return '<small class="vb-vs">no earlier build to compare</small>';
@@ -1676,14 +1696,15 @@ function vsPrev(cur, prev, lowerBetter = true) {
 const sampleText = f => `${f.opens} video${f.opens === 1 ? '' : 's'} · ${watchTime(f.hours * 3600)} watched · ${f.total} requests${f.opens < 5 || f.hours < 0.25 ? ' · <b class="vb-small">small sample</b>' : ''}`;
 function buildRate(d, selKey) {
   const builds = (d.builds || []).filter(x => Object.keys(x.c || {}).length);
-  if (!builds.length) return `<section class="vrate vbuild"><h2 class="vstats-title">By build</h2><p>Nothing counted yet for this build (${esc(String(d.build || 'preview').replace(/\+(.*)$/, ' ($1)'))}). Numbers appear as you use Signal; builds before 3.2 weren’t counted per build.</p></section>`;
+  if (!builds.length) return `<section class="vrate vbuild"><h2 class="vstats-title">By build</h2><p>Nothing counted yet for this build (${esc(buildName({ key: d.build || 'preview' }))}). Numbers appear as you use Signal; builds before 3.2 weren’t counted per build.</p></section>`;
   const i = Math.max(0, builds.findIndex(x => x.key === selKey) >= 0 ? builds.findIndex(x => x.key === selKey) : builds.length - 1);
   const cur = builds[i], prev = builds[i - 1], f = buildFigures(cur.c), p = prev ? buildFigures(prev.c) : null;
+  const measuresOverlap = Number(cur.b) >= 112 || Object.prototype.hasOwnProperty.call(cur.c, 'reqOverlap');
   const chips = builds.slice().reverse().map(x => `<button class="${x.key === cur.key ? 'on' : ''}" data-vbuild="${esc(x.key)}">${esc(buildName(x))}${x.key === d.build ? ' · this' : ''}</button>`).join('');
   const recent = builds.slice(Math.max(0, i - 7), i + 1).map(x => ({ x, f: buildFigures(x.c) }));
   const graph = (title, val, target) => {
     const vals = recent.map(r => val(r.f)), max = Math.max(1, target || 0, ...vals.filter(v => v != null));
-    return `<div class="vb-graph"><h3>${title}</h3><div class="vb-bars">${target ? `<hr style="--h:${(target / max).toFixed(3)}" title="aim ${target}">` : ''}${recent.map((r, k) => `<i class="${r.x.key === cur.key ? 'on' : ''}" style="--h:${((vals[k] || 0) / max).toFixed(3)}"><em>${vals[k] == null ? '–' : esc(fig(vals[k]))}</em><u>${esc(r.x.b || r.x.v)}</u></i>`).join('')}</div></div>`;
+    return `<div class="vb-graph"><h3>${title}</h3><div class="vb-bars">${target ? `<hr style="--h:${(target / max).toFixed(3)}" title="aim ${target}">` : ''}${recent.map((r, k) => `<i class="${r.x.key === cur.key ? 'on' : ''}" style="--h:${((vals[k] || 0) / max).toFixed(3)}"><em>${vals[k] == null ? '–' : esc(fig(vals[k]))}</em><u>${esc(buildName(r.x))}</u></i>`).join('')}</div></div>`;
   };
   const cats = BUILD_CATS.map(([k, n]) => [n, +cur.c[k] || 0]), maxCat = Math.max(1, ...cats.map(c => c[1]));
   const s = d.session, sf = s ? buildFigures(s.c) : null;
@@ -1696,15 +1717,17 @@ function buildRate(d, selKey) {
     <p class="vb-sample">Sample: ${sampleText(f)}</p>
     <div class="vrate-tiles"><div><b>${f.total}</b><span>YouTube requests${vsPrev(f.total, p && p.total)}</span></div><div><b>${f.opens}</b><span>videos opened</span></div><div><b>${watchTime(f.hours * 3600)}</b><span>watched</span></div></div>
     <div class="vrate-tiles"><div><b>${f.playback}</b><span>playback (stream lookups${f.previews ? `, ${f.previews} previews` : ''})</span></div><div><b>${f.other}</b><span>everything else</span></div><div><b>${f.hitRate == null ? '–' : `${Math.round(f.hitRate * 100)}%`}</b><span>cache hits (${f.hits} of ${f.hits + f.misses})</span></div></div>
-    <div class="vrate-tiles"><div><b>${f.failed}</b><span>failed${f.total ? ` (${Math.round(f.failed / f.total * 100)}%)` : ''}</span></div><div><b>${f.dup}</b><span>duplicates (same request within 2 min)</span></div><div><b>${f.retry}</b><span>retries after a failure</span></div></div>
+    <div class="vrate-tiles"><div><b>${f.failed}</b><span>failed${f.total ? ` (${Math.round(f.failed / f.total * 100)}%)` : ''}</span></div><div><b>${f.dup}</b><span>${esc(measuresOverlap ? d.labels.duplicates : d.labels.legacyDuplicates)}</span></div><div><b>${f.retry}</b><span>retries after a failure</span></div></div>
+    <p>${esc(d.labels.overlap)}: ${measuresOverlap ? (+cur.c.reqOverlap || 0) : esc(d.labels.unmeasured)}</p>
     <div class="vb-cats">${cats.map(([n, v]) => `<div><span>${esc(n)}</span><i style="--w:${(v / maxCat).toFixed(3)}"></i><b>${v}</b></div>`).join('')}</div>
-    <p>Also: SponsorBlock ${f.segments} (not YouTube) · blocked by YouTube ${f.refused}</p>
+    <p>Also: SponsorBlock ${f.segments} (not YouTube) · blocked by YouTube ${f.refused}${cur.c.videoLookups ? ` (${fig(100 * f.refused / cur.c.videoLookups)} per 100 stream lookups)` : ''}</p>
+    ${cur.pages ? '<div class="vb-cats">' + Object.entries(cur.pages).sort((a,b) => b[1] - a[1]).map(([label, count]) => `<div><span>${esc(label)}</span><i></i><b>${esc(String(count))}</b></div>`).join('') + '</div>' : ''}
     ${graph('Requests per video, by build', r => r.perVideo)}
     ${graph('Requests per watch hour, by build', r => r.perHour, 50)}
   </section>
   <section class="vrate vbuild vsession" aria-label="Measurement session">
     <h2 class="vstats-title">This measurement</h2>
-    ${s ? `<p class="vb-when">Since ${esc(whenText(s.at))}${s.build ? ` (started on ${esc(s.build.replace('+', ' build '))})` : ''}</p>
+    ${s ? `<p class="vb-when">Since ${esc(whenText(s.at))}${s.build ? ` (started on ${esc(buildName({ key: s.build }))})` : ''}</p>
     <div class="vrate-tiles"><div><b>${fig(sf.perVideo)}</b><span>requests per video</span></div><div><b class="${sf.perHour != null && sf.perHour <= 50 ? '' : 'over'}">${fig(sf.perHour)}</b><span>per watch hour (aim 50)</span></div><div><b>${sf.total}</b><span>requests</span></div></div>
     <p class="vb-sample">Sample: ${sampleText(sf)}</p>` : '<p>No measurement yet.</p>'}
     <button class="vbtn ghost" data-vsess-reset>Start a new measurement</button>
@@ -1749,18 +1772,18 @@ function VDiagScreen(body, setTitle) {
     const d = await call('vDiagnostics');
     const row = (k, val) => `<div class="vdiag-row"><span>${esc(k)}</span><b>${esc(String(val))}</b></div>`;
     const conn = n => { const x = (d.networks || {})[n] || {}; return `played ${whenText(x.ok)}, blocked ${whenText(x.refused)}`; };
-    const hold = d.hold && d.hold.active ? `until ${whenText(d.hold.until)} on ${netName(d.hold.net)} (refusal ${d.hold.n || 1} in a row)` : 'not waiting';
+    const hold = d.hold && d.hold.active ? `until ${whenText(d.hold.until)}` : 'not waiting';
     const a = d.app || {};
     const log = d.log.slice(0, 120).map(e => `<div class="vdiag-log"><time>${esc(new Date(e.t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }))}</time><span>${esc((LOG_TEXT[e.ev] || (() => e.ev))(e))}</span><small>${esc(netName(e.net))}${e.id ? ` · ${esc(e.id)}` : ''}</small></div>`).join('');
-    const days = (d.builds || []).slice().reverse().map(x => `<tr><th>${esc(x.b || x.v)}</th>${DAY_COLS.map(([k]) => `<td>${+x.c[k] || 0}</td>`).join('')}<td>${x.c.started ? (x.c.startMs / x.c.started / 1000).toFixed(1) : '–'}</td></tr>`).join('');
+    const days = (d.builds || []).slice().reverse().map(x => `<tr><th>${esc(buildName(x))}</th>${DAY_COLS.map(([k]) => `<td>${+x.c[k] || 0}</td>`).join('')}<td>${x.c.started ? (x.c.startMs / x.c.started / 1000).toFixed(1) : '–'}</td></tr>`).join('');
     body.innerHTML = `<h1 class="big">Diagnostics</h1>
       <div data-vbuilds>${buildRate(d, selBuild)}</div>
       <div class="vdiag-top"><button class="vbtn" data-diag-all>Copy all</button><button class="vbtn ghost" data-diag-clear>Clear log</button></div>
       <section class="signal-settings-page"><h2>Right now</h2><div class="vdiag-rows">
         ${row('Connection', netName(d.net))}${row('Player setting', PLAYER_NAMES[d.mode] || d.mode)}${row('Waiting before asking YouTube', hold)}
         ${row('Wi-Fi', conn('wifi'))}${row('Mobile data', conn('cell'))}
-        ${row('Wi-Fi check', d.wifiCheck ? `${d.wifiCheck.blocked ? 'Wi-Fi blocked, checking' : 'not needed'}${d.wifiCheck.at ? `, last ${whenText(d.wifiCheck.at)}` : ''}` : 'not needed')}
-        ${row('Previews', `${d.quiet.used} of ${d.quiet.max} in the last 10 min${d.quiet.coldUntil > d.now ? ', none until you play something' : ''}`)}</div></section>
+        ${row('Previews', 'Cached streams only')}${row('Wi-Fi recovery', 'Checked on the next play')}
+        ${[1, 5, 60].map((minutes, i) => row(`Requests in the last ${minutes} min`, d.recentRequests[i])).join('')}</div></section>
       <section class="signal-settings-page"><h2>Per build</h2><div class="vdiag-table"><table><tr><th>Build</th>${DAY_COLS.map(([, n]) => `<th>${esc(n)}</th>`).join('')}<th>Start s</th></tr>${days || '<tr><td>No builds counted yet</td></tr>'}</table></div></section>
       <section class="signal-settings-page"><h2>What happened (newest first)</h2>${log || '<p class="hint">Nothing logged yet.</p>'}</section>
       <section class="signal-settings-page"><h2>App and phone</h2><div class="vdiag-rows">
@@ -1858,9 +1881,11 @@ function VYouScreen(body) {
   // Account refreshes can replace the header, so bind scrolling once to the screen.
   hideHeaderOnScroll(screen, screen);
   const draw = () => load(body, async () => {
-    const historyRequest = call('vHistory').catch(() => []);
-    const [S, acct, history] = await Promise.all([call('vSettings').catch(() => ({})), call('vAccount'), call('vHistory', true).catch(() => [])]);
-    const playlists = acct ? call('vSignedPage', 'FEplaylist_aggregation').then(r => r.playlists).catch(() => []) : Promise.resolve([]);
+    const acct = await call('vProfileAccount');
+    // 3.8: built hidden at launch, so only the history kept on the phone; YouTube's copy when you open You (switchTab)
+    const historyRequest = call('vHistory', tab !== 'vyou').catch(() => []);
+    const [S, history] = await Promise.all([call('vSettings').catch(() => ({})), call('vHistory', true).catch(() => [])]);
+    const playlistCount = acct ? await call('vPlaylistCount') : null;
     const historyContent = list => list.length ? `<div class="row-scroll">${vlist(list.slice(0, 12), vsmall, false)}</div>` : '<p class="hint">Videos you watch will appear here.</p>';
     body.innerHTML = `<div class="aero-ext" data-aero="profile"><div class="vhead"><div class="vtop signal-you-top"><button data-vaccount>${acct ? 'Accounts' : 'Sign in'} ${icon('back')}</button><span class="head-btns"><button data-go="vnotifications" aria-label="Notifications">${icon('bell')}</button><button data-vsearch aria-label="Search">${icon('search')}</button><button data-go="vsettings" aria-label="Settings">${icon('cog')}</button></span></div></div>
       <div class="signal-you-profile">${avatarImg(null, acct?.name || 'You')}<div><h1>${esc(acct?.name || 'You')}</h1><small>${acct ? 'YouTube account' : 'Watch as a guest'}</small></div></div>
@@ -1874,13 +1899,28 @@ function VYouScreen(body) {
           <button class="vlink" data-vplaylists>${icon('queue')}<span>Your playlists</span><small class="vcount"></small>${icon('back')}</button>` : '<p class="hint">Sign in for your YouTube playlists.</p>'}</section>
       <p class="vyou-version">${esc(window.APP_INFO && window.APP_INFO.version ? `Signal ${window.APP_INFO.version}` : 'Signal preview')}</p>
 `;
-    body.querySelectorAll('[data-vaccount]').forEach(b => { b.onclick = () => send('googleSignIn'); });
+    let checkingAccount = false;
+    body.querySelectorAll('[data-vaccount]').forEach(b => { b.onclick = async () => {
+      if (checkingAccount) return;
+      checkingAccount = true;
+      try {
+        if (!acct && await call('vProfileAccount', true)) {
+          if (body.isConnected) draw();
+        } else if (body.isConnected) send('googleSignIn');
+      } finally { checkingAccount = false; }
+    }; });
     // Your playlists and the icon choices live behind one row each, so the whole screen fits without scrolling.
     const pls = $('[data-vplaylists]', body);
     if (pls) {
-      playlists.then(list => { $('.vcount', pls).textContent = list.length || ''; });
+      $('.vcount', pls).textContent = playlistCount ?? '';
       pls.onclick = async () => {
-        const list = await playlists;
+        if (pls.disabled) return;
+        pls.disabled = true;
+        let list;
+        try { list = (await call('vSignedPage', 'FEplaylist_aggregation')).playlists || []; }
+        catch { if (pls.isConnected) toast('Could not load playlists. Tap to retry.'); return; }
+        finally { pls.disabled = false; }
+        $('.vcount', pls).textContent = list.length;
         if (!pls.isConnected || tab !== 'vyou') return;
         openPanel('Your playlists', list.map(p => `<button class="vlink" data-go="vplaylist" data-arg="${esc(p.id)}">${icon('video')}<span>${esc(p.title)}</span>${icon('back')}</button>`).join('') || '<p class="hint">No playlists found.</p>');
       };
@@ -2017,7 +2057,7 @@ function WatchScreen(v) {
       }
       WSTATE.set(v.id, w);
       const isLive = !!(w.live || v.live);
-      if (!isLive) call('vComments', v.id).catch(() => {});   // warm: the first page is ready when you open the comments (a live stream shows its chat instead)
+      // The visible comment card below loads the first page once.   // warm: the first page is ready when you open the comments (a live stream shows its chat instead)
       if (NATIVE && (w.chapters || []).length) send('videoChapters', { id: v.id, chapters: w.chapters.map(c => ({ title: c.title, start: c.start })) });
       if (NATIVE && (w.related || [])[0]) send('videoUpNext', { id: v.id, art: safeImg(videoArt(w.related[0])) || '' });   // 2.22: "More videos" picture
       if (NATIVE && (w.heat || []).length) send('videoHeat', { id: v.id, heat: w.heat, replayed: w.replayed || [] });
@@ -2488,7 +2528,6 @@ async function startPreview(card) {
   // the taps and drags on the preview never reach the card (which would open the video), except a plain tap on the picture
   box.addEventListener('click', e => { if (e.target.closest('[data-vpvsound]')) return; if (e.target.closest('.vpv-seek') || Date.now() - dragEnded < 400) { e.stopPropagation(); e.preventDefault(); } }, true);
   const r = await call('vPreview', id).catch(() => null);
-  if (r && r.url && NATIVE) send('videoWarm', { url: r.url });
   if (pv !== preview) return;
   if (!r || !preview.card.isConnected) {
     if (!r) pvWarm.set(id, { retryAt: Date.now() + 30000 });   // 2.26: no preview yet (just started, or the budget): wait, don't ask every 5 s

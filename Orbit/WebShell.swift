@@ -709,7 +709,7 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
                 self.inFlight.removeValue(forKey: key)
                 if (error as? URLError)?.code == .cancelled { return }   // WebKit stopped it (see stop)
                 if let http = response as? HTTPURLResponse, let data {
-                    self.reply(task, http.statusCode, http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream", data)
+                    self.reply(task, http.statusCode, http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream", data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"))
                 } else {
                     let timedOut = (error as? URLError)?.code == .timedOut
                     self.reply(task, 599, "text/plain", Data((timedOut ? "Timed out." : "No connection.").utf8))
@@ -720,9 +720,11 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         request.resume()
     }
 
-    private func reply(_ task: WKURLSchemeTask, _ status: Int, _ type: String, _ data: Data) {
+    private func reply(_ task: WKURLSchemeTask, _ status: Int, _ type: String, _ data: Data, retryAfter: String? = nil) {
+        var headers = ["Content-Type": type, "Cache-Control": "no-store"]
+        headers["Retry-After"] = retryAfter
         guard live.remove(ObjectIdentifier(task)) != nil, let url = task.request.url,
-              let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": type, "Cache-Control": "no-store"]) else { return }
+              let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers) else { return }
         task.didReceive(response)
         task.didReceive(data)
         task.didFinish()
