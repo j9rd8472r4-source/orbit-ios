@@ -13,14 +13,20 @@ export function transformWatchResponseStream(
   let inString = false
   let escaped = false
   let entryStart = -1
+  const source = body.getReader()
+  let ended = false
 
-  const consume = (controller: TransformStreamDefaultController<Uint8Array>) => {
+  const take = () => {
     for (; scan < buffer.length; scan++) {
       const char = buffer[scan]
       if (entryStart < 0) {
         if (/\s|\[|\]|,/.test(char)) {
-          controller.enqueue(encoder.encode(char))
-          continue
+          let end = scan + 1
+          while (end < buffer.length && /\s|\[|\]|,/.test(buffer[end])) end++
+          const prefix = buffer.slice(scan, end)
+          buffer = buffer.slice(end)
+          scan = 0
+          return encoder.encode(prefix)
         }
         if (char !== '{') throw new Error('Unexpected get_watch array entry')
         entryStart = scan
@@ -36,8 +42,10 @@ export function transformWatchResponseStream(
       else if (char === '}' || char === ']') {
         if (--depth === 0) {
           const result = transform(`[${buffer.slice(entryStart, scan + 1)}]`)
-          controller.enqueue(encoder.encode(result.slice(1, -1)))
+          buffer = buffer.slice(scan + 1)
+          scan = 0
           entryStart = -1
+          return encoder.encode(result.slice(1, -1))
         }
       }
     }
@@ -51,15 +59,32 @@ export function transformWatchResponseStream(
     }
   }
 
-  return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      buffer += decoder.decode(chunk, { stream: true })
-      consume(controller)
+  // Yield each entry on demand. If YouTube sends player and watch-next
+  // together, a large watch-next parse must not delay the player bytes.
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        for (;;) {
+          const next = take()
+          if (next) {
+            controller.enqueue(next)
+            return
+          }
+          if (ended) {
+            if (entryStart >= 0) throw new Error('Incomplete get_watch array entry')
+            controller.close()
+            source.releaseLock()
+            return
+          }
+          const chunk = await source.read()
+          ended = chunk.done
+          buffer += ended ? decoder.decode() : decoder.decode(chunk.value, { stream: true })
+        }
+      } catch (error) {
+        controller.error(error)
+        void source.cancel(error).catch(() => {})
+      }
     },
-    flush(controller) {
-      buffer += decoder.decode()
-      consume(controller)
-      if (entryStart >= 0) throw new Error('Incomplete get_watch array entry')
-    },
-  }))
+    cancel(reason) { return source.cancel(reason) },
+  }, { highWaterMark: 0 })
 }

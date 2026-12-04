@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { runInNewContext } from 'node:vm'
 import test from 'node:test'
-import { diagnosticEvent, DIAGNOSTIC_LIMIT, DIAGNOSTIC_RETENTION, retainedDiagnostics } from '../lib/signal-diagnostics-data.ts'
+import { diagnosticEvent, DIAGNOSTIC_LIMIT, DIAGNOSTIC_RETENTION, retainedDiagnostics, summarizeVideoStartup } from '../lib/signal-diagnostics-data.ts'
 
 const now = Date.UTC(2026, 11, 4)
 
@@ -93,16 +93,113 @@ test('an ad marker on repeated playing events stays separate from content start'
   ])
 })
 
-test('the Expo config retains the 4.x identity and exports build 402 consistently', () => {
+test('the Expo config retains the 4.x identity and exports build 403 consistently', () => {
   const source = readFileSync(new URL('../app.config.ts', import.meta.url), 'utf8')
   const javascript = stripTypeScriptTypes(source).replace(/^import .*\r?\n/gm, '')
   const vm = { module: {}, version: '0.7.11', versionCode: 91 }
   runInNewContext(javascript, vm)
   const config = vm.module.exports({ config: { extra: { upstream: true } } })
   assert.equal(config.ios.bundleIdentifier, 'app.signal.noutube')
-  assert.equal(config.ios.version, '4.2')
-  assert.equal(config.ios.buildNumber, '402')
+  assert.equal(config.ios.version, '4.3')
+  assert.equal(config.ios.buildNumber, '403')
   assert.equal(config.extra.signalVersion, config.ios.version)
   assert.equal(config.extra.signalBuild, config.ios.buildNumber)
   assert.equal(config.extra.upstream, true)
+})
+
+test('startup summaries keep exact frames and never count fallback playback or failures as frames', () => {
+  const cold = { cohort: 'cold', route: 'in-page', result: 'frame', stages: { firstFrame: 1100 } }
+  const samples = [
+    cold, { ...cold, stages: { firstFrame: 2100, privateUrl: 'secret' }, target: 'private', hinted: true },
+    { ...cold, result: 'unsupported', stages: { playing: 900 } },
+    { ...cold, cohort: 'subsequent', stages: { firstFrame: 950 } },
+  ].map((sample) => diagnosticEvent('video-startup', sample, now))
+  assert.equal(JSON.stringify(samples).includes('private'), false)
+  assert.deepEqual(summarizeVideoStartup(samples), {
+    cold: { attempts: 3, measuredFrames: 2, medianMs: 1600, worstMs: 2100 },
+    subsequent: { attempts: 1, measuredFrames: 1, medianMs: 950, worstMs: 950 },
+    connectionHintSent: { attempts: 1, measuredFrames: 1, medianMs: 2100, worstMs: 2100 },
+    noConnectionHint: { attempts: 3, measuredFrames: 2, medianMs: 1025, worstMs: 1100 },
+  })
+})
+
+test('a video tap survives a document navigation and counts the matching compositor frame', () => {
+  const javascript = stripTypeScriptTypes(readFileSync(new URL('../content/signal-video-startup.ts', import.meta.url), 'utf8'))
+    .replace(/^import .*\r?\n/gm, '')
+    .replace(/^export /gm, '')
+  const events = []
+  const session = new Map()
+  const target = 'abc123XYZ_0'
+  class Anchor {
+    href = `https://m.youtube.com/watch?v=${target}`
+    origin = 'https://m.youtube.com'
+  }
+  function documentFixture(url, timeOrigin, startTime = 0) {
+    const location = new URL(url)
+    const handlers = new Map()
+    let time = startTime
+    let frame
+    let activeVideoId = 'old123XYZ_0'
+    let ended = false
+    class Video {
+      isConnected = true
+      paused = false
+      seeking = false
+      readyState = 4
+      currentTime = 0
+      closest() {
+        return { getPlayerResponse: () => ({ videoDetails: { videoId: activeVideoId } }), classList: { contains: () => false } }
+      }
+      requestVideoFrameCallback(callback) { frame = callback; return 1 }
+      cancelVideoFrameCallback() { frame = undefined }
+    }
+    const window = {
+      NouTubeSignalStartup: { traceTimeoutMs: 30000, hintIntervalMs: 20000, secondaryWaitMs: 1200 },
+      addEventListener: (name, fn) => { if (name === 'pagehide') handlers.set(name, fn) },
+    }
+    window.top = window
+    runInNewContext(javascript + '\ninstallSignalVideoStartup()', {
+      window, location, URL, HTMLAnchorElement: Anchor, HTMLVideoElement: Video,
+      performance: { timeOrigin, now: () => time },
+      document: { visibilityState: 'visible', addEventListener: (name, fn) => handlers.set(name, fn) },
+      sessionStorage: {
+        getItem: (key) => session.get(key) ?? null, setItem: (key, value) => session.set(key, value),
+        removeItem: (key) => session.delete(key),
+      },
+      emit: (_, data) => events.push(data), setTimeout: () => 1, clearTimeout: () => {},
+    })
+    const video = new Video()
+    return {
+      fire(name, t, data = {}) {
+        time = t
+        if (name === 'pagehide') ended = true
+        handlers.get(name)?.({ type: name, target: video, timeStamp: t, ...data })
+      },
+      setId(id) { activeVideoId = id },
+      frame(t, metadata) { time = t; assert.equal(ended, false); frame(t, metadata) },
+      video,
+    }
+  }
+  const home = documentFixture('https://m.youtube.com/', 10000)
+  const tap = { isTrusted: true, isPrimary: true, button: 0, composedPath: () => [new Anchor()] }
+  home.fire('pointerup', 100, tap)
+  home.fire('click', 130, tap)
+  home.fire('pagehide', 140)
+  const watch = documentFixture(`https://m.youtube.com/watch?v=${target}`, 10200, 5)
+  watch.fire('loadstart', 200)
+  watch.frame(300, { expectedDisplayTime: 305, mediaTime: 20 })
+  assert.equal(events.length, 0)
+  watch.setId(target)
+  watch.fire('loadedmetadata', 400)
+  watch.fire('playing', 440)
+  watch.frame(490, { expectedDisplayTime: 500, mediaTime: 0 })
+  watch.video.currentTime = 0.55
+  watch.fire('timeupdate', 1100)
+  assert.equal(events.length, 1)
+  assert.equal(events[0].kind, 'video-startup')
+  const report = diagnosticEvent('video-startup', events[0].value, now)
+  assert.deepEqual(report.value, {
+    route: 'document', cohort: 'cold', result: 'frame', hinted: false,
+    stages: { navigation: 100, buffering: 300, playerReady: 500, playing: 540, firstFrame: 600, continuous: 1200 },
+  })
 })

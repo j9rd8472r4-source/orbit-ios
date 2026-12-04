@@ -3,11 +3,12 @@ import Constants from 'expo-constants'
 import { Platform } from 'react-native'
 import { File, Paths } from 'expo-file-system'
 import { shareAsync } from 'expo-sharing'
-import { diagnosticEvent, retainedDiagnostics, DIAGNOSTIC_LIMIT, type DiagnosticEvent } from './signal-diagnostics-data'
+import { diagnosticEvent, retainedDiagnostics, summarizeVideoStartup, DIAGNOSTIC_LIMIT, type DiagnosticEvent } from './signal-diagnostics-data'
 
 const key = 'signal:diagnostics:v1'
 const enabled = Platform.OS === 'ios'
 export const signalVersion: string | undefined = Constants.expoConfig?.extra?.signalVersion
+export const signalVideoStartup = Constants.expoConfig?.extra?.signalVideoStartup
 const signalBuild: string | undefined = Constants.expoConfig?.extra?.signalBuild
 let events: DiagnosticEvent[] = []
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -71,8 +72,9 @@ export async function exportSignalDiagnostics(blockAds: boolean) {
   await flushSignalDiagnostics()
   const now = Date.now()
   const config = Constants.expoConfig
+  const retained = retainedDiagnostics(events, now)
   const report = {
-    schema: 2,
+    schema: 3,
     exportedAt: new Date(now).toISOString(),
     version: signalVersion ?? config?.version,
     build: config?.extra?.signalBuild ?? config?.ios?.buildNumber,
@@ -81,7 +83,8 @@ export async function exportSignalDiagnostics(blockAds: boolean) {
     droppedInProcess,
     storageIssue,
     eventLimit: DIAGNOSTIC_LIMIT,
-    events: retainedDiagnostics(events, now),
+    videoStartup: summarizeVideoStartup(retained.filter((event) => event.build === signalBuild)),
+    events: retained,
   }
   const file = new File(Paths.cache, `Signal-diagnostics-${now}.json`)
   try {

@@ -8,17 +8,24 @@ import {
   filterSearchResponse,
   transformBrowseResponse,
   transformGetWatchResponse,
-  transformPlayerResponse,
   transformReelResponse,
   transformSearchResponse,
 } from '@/lib/intercept'
 import { transformWatchResponseStream } from '@/lib/watch-response-stream'
 import { noAdFetchArgs, noAdRequestBody } from './no-ad-request'
 import { isSignalPlaybackRequest, signalMetric } from './signal-diagnostics'
+import { noteSignalPlayerResponse } from './signal-video-startup'
+
+const observedPlayerFilter: typeof filterBrowseResponse = (data, _, options) => {
+  noteSignalPlayerResponse(data)
+  return filterPlayerResponse(data, options)
+}
+const playerTextFilter: typeof transformBrowseResponse = (text, _, options) =>
+  JSON.stringify(observedPlayerFilter(JSON.parse(text), undefined, options))
 
 const textFilters: Record<string, typeof transformBrowseResponse> = {
   browse: transformBrowseResponse,
-  get_watch: (text, _, options) => transformGetWatchResponse(text, options),
+  get_watch: (text, _, options) => transformGetWatchResponse(text, options, noteSignalPlayerResponse),
   next: transformBrowseResponse,
   reel: transformReelResponse,
   search: transformSearchResponse,
@@ -26,7 +33,7 @@ const textFilters: Record<string, typeof transformBrowseResponse> = {
 
 const jsonFilters: Record<string, typeof filterBrowseResponse> = {
   browse: filterBrowseResponse,
-  get_watch: (data, _, options) => filterGetWatchResponse(data, options),
+  get_watch: (data, _, options) => filterGetWatchResponse(data, options, noteSignalPlayerResponse),
   next: filterBrowseResponse,
   reel: filterReelResponse,
   search: filterSearchResponse,
@@ -88,7 +95,10 @@ export function intercept() {
   const filterInitialPlayerResponse = (value: any) => {
     try {
       if (value && typeof value === 'object') {
-        instrumentedFilter('player', () => filterPlayerResponse(value, playerOptions()))
+        instrumentedFilter('player', () => {
+          noteSignalPlayerResponse(value)
+          return filterPlayerResponse(value, playerOptions())
+        })
       }
     } catch (error) {
       console.error('NouScript initialPlayerResponse:', error)
@@ -146,6 +156,7 @@ export function intercept() {
     if (!match) return winFetch(...args)
     const start = performance.now()
     const res = await winFetch(...(needsRequestFilter ? await noAdFetchArgs(args) : args))
+    const headersAt = watchRequest ? performance.now() : undefined
     if (match[1] === 'search') signalMetric('search-response', performance.now() - start)
     else if (watchRequest) signalMetric('watch-response', performance.now() - start)
     // Relative to the page, as fetch itself resolves it: without a base a relative
@@ -162,7 +173,8 @@ export function intercept() {
       headers.delete('content-encoding')
       return new Response(
         transformWatchResponseStream(res.body, (text) =>
-          instrumentedFilter('get_watch', () => transformGetWatchResponse(text, options))),
+          instrumentedFilter('get_watch', () =>
+            transformGetWatchResponse(text, options, (player) => noteSignalPlayerResponse(player, headersAt)))),
         { status: res.status, statusText: res.statusText, headers },
       )
     }
@@ -173,7 +185,12 @@ export function intercept() {
     headers.delete('content-encoding')
     const responseInit = { status: res.status, statusText: res.statusText, headers }
     try {
-      const filter = textFilters[match[1]] ?? transformPlayerResponse
+      if (watchRequest && match[1] === 'player') {
+        const data = JSON.parse(text)
+        noteSignalPlayerResponse(data, headersAt)
+        return new Response(instrumentedFilter('player', () => JSON.stringify(filterPlayerResponse(data, options))), responseInit)
+      }
+      const filter = textFilters[match[1]] ?? playerTextFilter
       return new Response(instrumentedFilter(match[1], () => filter(text, blocklist, options)), responseInit)
     } catch (error) {
       console.error('NouScript:', error)
@@ -220,10 +237,10 @@ export function intercept() {
       try {
         if (this.responseType === 'json') {
           const data = responseGetter.call(this)
-          const filter = jsonFilters[match[1]] ?? ((data, _, options) => filterPlayerResponse(data, options))
+          const filter = jsonFilters[match[1]] ?? observedPlayerFilter
           filteredJson = data == null ? data : instrumentedFilter(match[1], () => filter(data, blocklist, options))
         } else {
-          const filter = textFilters[match[1]] ?? transformPlayerResponse
+          const filter = textFilters[match[1]] ?? playerTextFilter
           const raw = textGetter.call(this)
           filteredText = instrumentedFilter(match[1], () => filter(raw, blocklist, options))
         }

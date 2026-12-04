@@ -1,3 +1,5 @@
+import { noteSignalWatchNavigation } from './signal-video-startup'
+
 function isWatch(href: string): boolean {
   try {
     return new URL(href, location.href).pathname.startsWith('/watch')
@@ -32,10 +34,18 @@ export function installWatchNavigation() {
   root.__noutubeWatchNavInit = true
 
   const originalPushState = history.pushState
+  const originalReplaceState = history.replaceState
+  history.replaceState = function (this: History, ...args: any[]) {
+    const result = originalReplaceState.apply(this, args as any)
+    noteSignalWatchNavigation(location.href)
+    return result
+  } as any
   history.pushState = function (this: History, ...args: any[]) {
     if (isEnabled() && isWatch(location.href) && isWatch(resolveHistoryUrl(args[2]))) {
       return history.replaceState.apply(this, args as any)
     }
-    return originalPushState.apply(this, args as any)
+    const result = originalPushState.apply(this, args as any)
+    noteSignalWatchNavigation(location.href)
+    return result
   } as any
 }

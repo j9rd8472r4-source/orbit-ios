@@ -20,13 +20,16 @@ interface TransformOptions {
 
 const blocksAds = (options: TransformOptions) => options.blockAds !== false
 
-export function transformGetWatchResponse(text: string, options: TransformOptions = {}) {
-  return JSON.stringify(filterGetWatchResponse(JSON.parse(text), options))
+export function transformGetWatchResponse(text: string, options: TransformOptions = {}, onPlayer?: (player: any) => void) {
+  return JSON.stringify(filterGetWatchResponse(JSON.parse(text), options, onPlayer))
 }
 
-export function filterGetWatchResponse(data: any, options: TransformOptions = {}) {
+export function filterGetWatchResponse(data: any, options: TransformOptions = {}, onPlayer?: (player: any) => void) {
   for (const entry of data) {
-    if (entry.playerResponse) filterPlayerResponse(entry.playerResponse, options)
+    if (entry.playerResponse) {
+      onPlayer?.(entry.playerResponse)
+      filterPlayerResponse(entry.playerResponse, options)
+    }
   }
   rewriteOriginalTitles(data, options)
   return data

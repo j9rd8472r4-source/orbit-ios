@@ -40,3 +40,20 @@ it('does not release an incomplete player response', async () => {
   } })
   await expect(new Response(transformWatchResponseStream(body, transformGetWatchResponse)).text()).rejects.toThrow('Incomplete')
 })
+
+it('hands the player to the consumer without transforming same-chunk watch-next', async () => {
+  const calls: string[] = []
+  const body = new Response('[{"playerResponse":{"playerAds":[{}]}},{"watchNextResponse":{"contents":[]}}]').body!
+  const reader = transformWatchResponseStream(body, (value) => {
+    calls.push(value)
+    return transformGetWatchResponse(value)
+  }).getReader()
+  const decoder = new TextDecoder()
+  expect(decoder.decode((await reader.read()).value)).toBe('[')
+  expect(decoder.decode((await reader.read()).value)).toBe('{"playerResponse":{}}')
+  expect(calls).toHaveLength(1)
+  expect(decoder.decode((await reader.read()).value)).toBe(',')
+  expect(decoder.decode((await reader.read()).value)).toContain('watchNextResponse')
+  expect(calls).toHaveLength(2)
+  await reader.cancel()
+})

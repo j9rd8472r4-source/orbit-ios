@@ -15,7 +15,7 @@ import { advanceQueue, trackQueuePlaying } from '@/lib/queue'
 import { getLastPlaying } from '@/lib/last-playing'
 import { normalizeUrl } from '@/lib/url'
 import { showToast } from '@/lib/toast'
-import { recordSignalDiagnostic } from '@/lib/signal-diagnostics'
+import { recordSignalDiagnostic, signalVideoStartup } from '@/lib/signal-diagnostics'
 import { clsx, isAndroid, isIos, isWeb, nIf } from '@/lib/utils'
 import type { WebviewTag } from 'electron'
 import { NouHeader } from '../header/NouHeader'
@@ -1302,7 +1302,7 @@ export const MainPageContent: React.FC<{ contentJs: string; onFirstNavigationFin
                   scrollEventMode: hideToolbarWhenScrolled ? 'edge' : autoHideHeader ? 'delta' : 'off',
                   scrollEventThreshold: headerHeight / 2,
                 } as const : {})}
-                scriptOnStart={`window.isAndroid = true;\nwindow.NouTubeSignalDiagnostics = ${isIos};\n${splitRolePrelude(splitWatchView, 'browse')}\n${preludeJs}\n${contentJs}`}
+                scriptOnStart={`window.isAndroid = true;\nwindow.NouTubeSignalDiagnostics = ${isIos};\nwindow.NouTubeSignalStartup = ${JSON.stringify(isIos ? signalVideoStartup ?? null : null)};\n${splitRolePrelude(splitWatchView, 'browse')}\n${preludeJs}\n${contentJs}`}
                 userScriptsOnStart={userScriptsOnStart}
                 onLoad={onLoad}
                 onMessage={onNativeMessage}

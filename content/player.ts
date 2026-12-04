@@ -7,6 +7,7 @@ import { playbackRates } from '../lib/playback-rate'
 import { applyCaptionFontScale } from './captions'
 import { applyAutoplayPolicy } from './autoplay'
 import { bindPlayerMedia, isPreviewPlayback, readPlayerProgress } from './player-progress'
+import { afterSignalStartup } from './signal-video-startup'
 
 export let player: any
 let curVideoId = ''
@@ -158,11 +159,9 @@ function extendPlaybackQuality(player: any) {
 
 function applySavedPlaybackQuality(player: any) {
   const playbackQuality = getSavedPlaybackQuality()
+  if (playbackQuality === 'auto') return
   try {
     const availableQualities = player.getAvailableQualityLevels?.()
-    if (playbackQuality === 'auto') {
-      return
-    }
     if (Array.isArray(availableQualities) && !availableQualities.includes(playbackQuality)) {
       // Let player fall back natively
     }
@@ -368,6 +367,7 @@ export function handleVideoPlayer(el: any) {
     if (media.sync() && [1, 2, 3].includes(el.getPlayerState?.())) recordNow()
   }
   el.__nouSyncMedia = syncMedia
+  let cancelSecondary = () => {}
   const onStateChange = async (state: number) => {
     if (!isCurrent()) return
     syncMedia()
@@ -385,6 +385,7 @@ export function handleVideoPlayer(el: any) {
     // the resume point or advance the queue, and it must not be unmuted or take
     // over the media notification.
     if (isPreviewPlayback(document.location, videoDetails.videoId)) {
+      cancelSecondary()
       if (document.location.pathname == '/') {
         el.pauseVideo()
       }
@@ -413,26 +414,26 @@ export function handleVideoPlayer(el: any) {
       const thumb = thumbnail?.thumbnails?.at(-1)
       duration = +lengthSeconds
       title = _title
-      window.NouTubeI?.notify(title, author, duration, thumb?.url || '')
+      const deferArtwork = Boolean(window.NouTubeIOS)
+      window.NouTubeI?.notify(title, author, duration, deferArtwork ? '' : thumb?.url || '')
       curVideoId = videoId
-
-      if (window.NouTubeI) {
-        renderPlayOriginalAudioBtn()
-
-        hideLiveChat()
-        if (playabilityStatus?.liveStreamability) {
-          showLiveChatButton(curVideoId)
-        } else if (videoDetails.isLiveContent) {
-          void showLiveChatReplayButton(curVideoId)
-        }
-      }
 
       applySavedPlaybackRate(el)
       applySavedPlaybackQuality(el)
 
       clearSkipSegments()
       skipSegments = { videoId: '', segments: [] }
-      if (isSponsorBlockEnabled()) {
+      cancelSecondary()
+      const runSecondary = async () => {
+        if (!isCurrent() || curVideoId !== videoId || isPreview()) return
+        if (window.NouTubeI) {
+          if (deferArtwork && thumb?.url) window.NouTubeI.notify(title, author, duration, thumb.url)
+          renderPlayOriginalAudioBtn()
+          hideLiveChat()
+          if (playabilityStatus?.liveStreamability) showLiveChatButton(videoId)
+          else if (videoDetails.isLiveContent) void showLiveChatReplayButton(videoId)
+        }
+        if (!isSponsorBlockEnabled()) return
         try {
           const nextSkipSegments = await getSkipSegments(videoId)
           // A previous request may finish after the user has navigated to a new
@@ -446,11 +447,19 @@ export function handleVideoPlayer(el: any) {
           log('failed to load SponsorBlock segments', error)
         }
       }
+      if (deferArtwork) {
+        cancelSecondary = afterSignalStartup(getVideoElement(el), () => {
+          void runSecondary().catch((error) => log('deferred playback setup failed', error))
+        })
+      } else {
+        await runSecondary()
+      }
     }
   }
   el.addEventListener('onStateChange', onStateChange)
   el.__nouPlayerCleanup = () => {
     active = false
+    cancelSecondary()
     media.dispose()
     // YouTube can remove its player API before we observe the replacement.
     // The inactive guard above already makes any remaining callbacks inert.

@@ -22,9 +22,11 @@ import { guardMediaSessionHandlers, installBackgroundGuard } from './background-
 import { installSplitView, navigateWatch, setMuted, setNativeMini } from './split-view'
 import { installPlayerGestures } from './player-gestures'
 import { checkSignalHomeContent, observeSignalPlayback } from './signal-diagnostics'
+import { installSignalVideoStartup } from './signal-video-startup'
 
 try {
   observeSignalPlayback()
+  installSignalVideoStartup()
   if ((window as any).NouTubePreferH264) {
     installH264ify()
   }
