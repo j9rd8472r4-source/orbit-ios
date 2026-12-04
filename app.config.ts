@@ -1,7 +1,7 @@
 import 'ts-node/register'
 
 import { ExpoConfig } from 'expo/config'
-import { version, versionCode, buildNumber, iosVersion } from './package.json'
+import { version, versionCode } from './package.json'
 
 const intentFilters = [
   {
@@ -17,7 +17,8 @@ const intentFilters = [
 
 module.exports = ({ config }: { config: ExpoConfig }) => {
   return {
-    name: 'NouTube',
+    // Signal 4.0: NouTube built as Signal (own bundle id so Signal 3.x stays installed).
+    name: 'Signal',
     slug: 'noutube',
     version,
     icon: './assets/images/icon.png',
@@ -25,11 +26,10 @@ module.exports = ({ config }: { config: ExpoConfig }) => {
     userInterfaceStyle: 'automatic',
     ios: {
       supportsTablet: true,
-      bundleIdentifier: 'jp.nonbili.noutube',
-      appleTeamId: 'NXW8RMPV8L',
-      // Pinned so new builds stay on the same TestFlight version; review may still be required.
-      version: iosVersion,
-      buildNumber,
+      bundleIdentifier: 'app.signal.noutube',
+      // Unsigned build; Sideloadly signs it with the installer's Apple ID.
+      version: '4.0',
+      buildNumber: '400',
       infoPlist: {
         // The player keeps going with the screen off and on the lock screen.
         UIBackgroundModes: ['audio'],
