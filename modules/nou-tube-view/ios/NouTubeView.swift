@@ -1,6 +1,7 @@
 import ExpoModulesCore
 import WebKit
 import AVFoundation
+import Network
 
 // Hosts YouTube itself; anything else is handed to the system browser, matching
 // the Android view's shouldOverrideUrlLoading.
@@ -60,6 +61,11 @@ public final class NouTubeView: ExpoView, WKNavigationDelegate, WKUIDelegate, WK
   private var lastBrightness = UIScreen.main.brightness
   private var pipWakeFrames: Int?
   private let refreshControl = UIRefreshControl()
+  private var signalNetworkMonitor: NWPathMonitor?
+  private var lastSignalNetwork: String?
+  private var initialURLRequested = false
+  private var lastSignalProgressAt: TimeInterval = 0
+  private var lastSignalProgress: Double?
 
   public required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -151,6 +157,7 @@ public final class NouTubeView: ExpoView, WKNavigationDelegate, WKUIDelegate, WK
   private static let sharedProcessPool = WKProcessPool()
 
   deinit {
+    signalNetworkMonitor?.cancel()
     appStateObservers.forEach(NotificationCenter.default.removeObserver)
     urlObservation?.invalidate()
     webView.configuration.userContentController.removeScriptMessageHandler(forName: "nouTube")
@@ -375,15 +382,25 @@ public final class NouTubeView: ExpoView, WKNavigationDelegate, WKUIDelegate, WK
     case "notifyProgress":
       guard let body = dict["body"] as? [String: Any] else { return }
       let playing = body["playing"] as? Bool ?? false
+      let position = body["pos"] as? Double ?? 0
       if playing {
         // Idempotent: the session is configured once, on the first play that
         // gets this far, and left alone afterwards.
         NouNowPlaying.shared.activateAudioSession()
       }
+      if signalNetworkMonitor != nil {
+        let now = ProcessInfo.processInfo.systemUptime
+        if playing, let previous = lastSignalProgress,
+           position > previous, now - lastSignalProgressAt >= 60 {
+          lastSignalProgressAt = now
+          emit("signal-metric", ["kind": "playback-progress"])
+        }
+        lastSignalProgress = playing ? position : nil
+      }
       NouNowPlaying.shared.updateProgress(
         view: self,
         playing: playing,
-        position: body["pos"] as? Double ?? 0
+        position: position
       )
       UIApplication.shared.isIdleTimerDisabled = playing
       recoverPictureInPictureIfNeeded(playing: playing, frames: body["frames"] as? Int ?? -1)
@@ -456,10 +473,36 @@ public final class NouTubeView: ExpoView, WKNavigationDelegate, WKUIDelegate, WK
   }
 
   public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    emit("signal-metric", ["kind": "navigation-commit"])
+    if webView.url?.host?.hasPrefix("accounts.google.") == true {
+      emit("signal-metric", ["kind": "auth-page"])
+    }
     emitUrlIfChanged()
   }
 
+  public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    emit("signal-metric", ["kind": "navigation-start"])
+  }
+
+  public func webView(
+    _ webView: WKWebView,
+    decidePolicyFor navigationResponse: WKNavigationResponse,
+    decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+  ) {
+    if navigationResponse.isForMainFrame,
+       let status = (navigationResponse.response as? HTTPURLResponse)?.statusCode,
+       (400...599).contains(status) {
+      emit("signal-metric", ["kind": "navigation-http", "value": status])
+    }
+    decisionHandler(.allow)
+  }
+
+  public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    emit("signal-metric", ["kind": "web-process-ended"])
+  }
+
   public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    emit("signal-metric", ["kind": "navigation-finish"])
     refreshControl.endRefreshing()
     emitUrlIfChanged()
     // The overlay outlives the failed load, so a page that does come up has to
@@ -488,6 +531,7 @@ public final class NouTubeView: ExpoView, WKNavigationDelegate, WKUIDelegate, WK
     // A cancelled navigation is what every in-page link looks like once the
     // next one supersedes it; it is not something to show the user.
     guard nsError.code != NSURLErrorCancelled else { return }
+    emit("signal-metric", ["kind": "navigation-error", "value": nsError.code])
     let proxy = NouProxy.shared.snapshot()
     if proxy.enabled, !(error is NouProxyError) {
       // Failed subresource activity during an incomplete edit should not
@@ -536,6 +580,31 @@ public final class NouTubeView: ExpoView, WKNavigationDelegate, WKUIDelegate, WK
   }
 
   // MARK: - native surface
+
+  func loadInitialUrl(_ url: String) {
+    if signalNetworkMonitor == nil {
+      let monitor = NWPathMonitor()
+      monitor.pathUpdateHandler = { [weak self] path in
+        let kind: String
+        if path.status != .satisfied { kind = "OFFLINE" }
+        else if path.usesInterfaceType(.wifi) { kind = "WIFI" }
+        else if path.usesInterfaceType(.cellular) { kind = "CELLULAR" }
+        else if path.usesInterfaceType(.wiredEthernet) { kind = "WIRED" }
+        else { kind = "OTHER" }
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.lastSignalNetwork != kind else { return }
+          self.lastSignalNetwork = kind
+          self.emit("signal-metric", ["kind": "network", "value": kind])
+        }
+      }
+      signalNetworkMonitor = monitor
+      monitor.start(queue: DispatchQueue.global(qos: .utility))
+    }
+    guard !initialURLRequested, !webView.isLoading,
+          webView.url == nil || webView.url?.absoluteString == "about:blank" else { return }
+    initialURLRequested = true
+    loadUrl(url)
+  }
 
   func loadUrl(_ url: String) {
     guard let parsed = URL(string: url) else { return }

@@ -10,6 +10,7 @@ import {
 } from '@/lib/intercept'
 import { transformWatchResponseStream } from '@/lib/watch-response-stream'
 import { noAdFetchArgs, noAdRequestBody } from './no-ad-request'
+import { isSignalPlaybackRequest, signalMetric } from './signal-diagnostics'
 
 const adsBlocked = () => window.NouTube?.getSettings?.()?.blockAds !== false
 
@@ -98,7 +99,9 @@ export function intercept() {
     let res = await winFetch(...((window as any).NouTubeNoAdRequests && adsBlocked() ? await noAdFetchArgs(args) : args))
     // Relative to the page, as fetch itself resolves it: without a base a relative
     // url throws here and turns a response that arrived fine into a rejection.
-    const match = new URL(url, location.origin).pathname.match(RE_INTERCEPT)
+    const parsed = new URL(url, location.origin)
+    const match = parsed.pathname.match(RE_INTERCEPT)
+    if (res.status >= 400 && isSignalPlaybackRequest(parsed)) signalMetric('player-http', res.status)
     const blocklist = window.NouTube?.getBlocklist?.()
     const settings = window.NouTube?.getSettings?.()
     const options = {
@@ -212,6 +215,13 @@ export function intercept() {
       responseText: { configurable: true, get: () => read(true) },
     })
     // Preserve async and optional authentication arguments, including sync XHR.
-    return xhrOpen.apply(this, args as Parameters<typeof xhrOpen>)
+    const result = xhrOpen.apply(this, args as Parameters<typeof xhrOpen>)
+    this.removeEventListener('loadend', observePlayerHttp)
+    if (isSignalPlaybackRequest(parsed)) this.addEventListener('loadend', observePlayerHttp, { once: true })
+    return result
   }
+}
+
+function observePlayerHttp(this: XMLHttpRequest) {
+  if (this.status >= 400) signalMetric('player-http', this.status)
 }

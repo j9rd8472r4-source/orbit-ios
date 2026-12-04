@@ -15,6 +15,7 @@ import { advanceQueue, trackQueuePlaying } from '@/lib/queue'
 import { getLastPlaying } from '@/lib/last-playing'
 import { normalizeUrl } from '@/lib/url'
 import { showToast } from '@/lib/toast'
+import { recordSignalDiagnostic } from '@/lib/signal-diagnostics'
 import { clsx, isAndroid, isIos, isWeb, nIf } from '@/lib/utils'
 import type { WebviewTag } from 'electron'
 import { NouHeader } from '../header/NouHeader'
@@ -893,6 +894,10 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
   const onNativeMessage = async (e: { nativeEvent: { payload: string } }) => {
     const { payload } = e.nativeEvent
     const { type, data } = typeof payload == 'string' ? JSON.parse(payload) : payload
+    if (isIos && type === 'signal-metric') {
+      recordSignalDiagnostic(data?.kind, data?.value)
+      return
+    }
     onMessage(type, data, 'browse')
   }
 
@@ -919,6 +924,13 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
       // A link can arrive before this view mounts. The URL observer sends
       // watch links to the player, so the browsing view needs Home underneath.
       const browseUrl = isSplitWatchEnabled() && isWatchUrl(url) ? 'https://m.youtube.com/' : url
+      if (isIos) {
+        recordSignalDiagnostic('shell-mounted')
+        void webview.loadInitialUrl(watchLoadUrl(browseUrl)).catch(() => {
+          webview.loadUrl(watchLoadUrl(ui$.url.get() || 'https://m.youtube.com/'))
+        })
+        return
+      }
       ;(async () => {
         try {
           const location = await webview.executeJavaScript('document.location.href')
@@ -1265,7 +1277,7 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
                 useragent={userAgent}
                 pullToRefreshEnabled={pullToRefreshEnabled}
                 textZoom={defaultZoom}
-                scriptOnStart={`window.isAndroid = true;\n${splitRolePrelude(splitWatchView, 'browse')}\n${preludeJs}\n${contentJs}`}
+                scriptOnStart={`window.isAndroid = true;\nwindow.NouTubeSignalDiagnostics = ${isIos};\n${splitRolePrelude(splitWatchView, 'browse')}\n${preludeJs}\n${contentJs}`}
                 userScriptsOnStart={userScriptsOnStart}
                 onLoad={onLoad}
                 onMessage={onNativeMessage}

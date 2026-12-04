@@ -2,7 +2,8 @@ import { BackHandler, View, useWindowDimensions } from 'react-native'
 import { version } from '../../package.json'
 import { version as desktopVersion } from '../../desktop/package.json'
 import { useCallback, useEffect, useRef } from 'react'
-import { isWeb } from '@/lib/utils'
+import { isIos, isWeb } from '@/lib/utils'
+import { signalVersion } from '@/lib/signal-diagnostics'
 import { useValue } from '@legendapp/state/react'
 import { BaseModal } from './BaseModal'
 import { ui$ } from '@/states/ui'
@@ -21,7 +22,7 @@ export const SettingsModal = () => {
   useModalFocusReturn(settingsModalOpen)
 
   const isNarrowNative = !isWeb && width < 768
-  const appVersion = isWeb ? desktopVersion : version
+  const appVersion = isWeb ? desktopVersion : isIos ? signalVersion ?? version : version
 
   const closeSettingsChildren = useCallback(() => {
     ui$.sleepTimerModalOpen.set(false)

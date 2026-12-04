@@ -16,8 +16,10 @@ const intentFilters = [
 ]
 
 module.exports = ({ config }: { config: ExpoConfig }) => {
+  const signalVersion = '4.1'
+  const signalBuild = '401'
   return {
-    // Signal 4.0: NouTube built as Signal (own bundle id so Signal 3.x stays installed).
+    // The NouTube-based iOS builds share an identity separate from Signal 3.x.
     name: 'Signal',
     slug: 'noutube',
     version,
@@ -28,8 +30,8 @@ module.exports = ({ config }: { config: ExpoConfig }) => {
       supportsTablet: true,
       bundleIdentifier: 'app.signal.noutube',
       // Unsigned build; Sideloadly signs it with the installer's Apple ID.
-      version: '4.0',
-      buildNumber: '400',
+      version: signalVersion,
+      buildNumber: signalBuild,
       infoPlist: {
         // The player keeps going with the screen off and on the lock screen.
         UIBackgroundModes: ['audio'],
@@ -101,5 +103,6 @@ module.exports = ({ config }: { config: ExpoConfig }) => {
     experiments: {
       typedRoutes: true,
     },
+    extra: { ...config.extra, signalVersion, signalBuild },
   }
 }

@@ -21,8 +21,10 @@ import { installEncodedAuthorNameFix } from './author-names'
 import { guardMediaSessionHandlers, installBackgroundGuard } from './background-guard'
 import { installSplitView, navigateWatch, setMuted, setNativeMini } from './split-view'
 import { installPlayerGestures } from './player-gestures'
+import { checkSignalHomeContent, observeSignalPlayback } from './signal-diagnostics'
 
 try {
+  observeSignalPlayback()
   if ((window as any).NouTubePreferH264) {
     installH264ify()
   }
@@ -76,6 +78,7 @@ try {
 }
 
 async function initObserver() {
+  checkSignalHomeContent()
   const player = document.querySelector('#movie_player')
   if (player) {
     handleVideoPlayer(player)
@@ -86,6 +89,7 @@ async function initObserver() {
     // session. handleVideoPlayer ignores an element it has already bound.
     handleMutations(mutations)
     handleDialogs()
+    checkSignalHomeContent()
   })
   observer.observe(document.documentElement, {
     childList: true,

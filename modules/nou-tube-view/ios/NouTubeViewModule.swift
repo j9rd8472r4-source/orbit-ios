@@ -179,6 +179,10 @@ public final class NouTubeViewModule: Module {
         view.loadUrl(url)
       }
 
+      AsyncFunction("loadInitialUrl") { (view: NouTubeView, url: String) in
+        view.loadInitialUrl(url)
+      }
+
       AsyncFunction("claimMediaSession") { (view: NouTubeView) in
         NouNowPlaying.shared.claim(view)
       }

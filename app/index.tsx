@@ -1,10 +1,11 @@
-import { BackHandler } from 'react-native'
+import { AppState, BackHandler, Button, Text, View } from 'react-native'
 import { useEffect, useRef, useState } from 'react'
 import { useObserveEffect } from '@legendapp/state/react'
 import { ui$ } from '@/states/ui'
 import { handleSplitBack } from '@/lib/split-view'
 import { openSharedUrl } from '@/lib/page'
 import { Asset } from 'expo-asset'
+import { File } from 'expo-file-system'
 import { useIncomingShare } from '@/lib/incoming-share'
 import { parseSharedUrl } from '@/lib/share-intent'
 import * as Linking from 'expo-linking'
@@ -15,6 +16,7 @@ import { settings$ } from '@/states/settings'
 import { syncNativeSettings } from '@/lib/native-settings'
 import { sleepTimer$ } from '@/states/sleep-timer'
 import { showToast } from '@/lib/toast'
+import { flushSignalDiagnostics, markSignalLaunch, recordSignalDiagnostic } from '@/lib/signal-diagnostics'
 import { t } from 'i18next'
 import { addSleepTimerListener, getNativeSleepTimerRemainingMs, hasSleepTimerNativeSupport } from '@/lib/sleep-timer-native'
 
@@ -25,6 +27,39 @@ import { addSleepTimerListener, getNativeSleepTimerRemainingMs, hasSleepTimerNat
 // event is always a fresh tap -- even of a link already watched -- and is never
 // filtered.
 let lastHandledDeepLink: string | null = null
+let cachedScript: Promise<string> | undefined
+
+function loadContentScript() {
+  return cachedScript ??= (async () => {
+    const start = performance.now()
+    const [{ localUri }] = await Asset.loadAsync(require('../assets/scripts/main.bjs'))
+    recordSignalDiagnostic('asset-ready', performance.now() - start)
+    if (!localUri) throw new Error('Missing content script')
+
+    // Read the local iOS asset directly, avoiding the React Native fetch bridge.
+    let script = ''
+    if (isIos && localUri.startsWith('file:')) {
+      script = await new File(localUri).text().catch(() => '')
+    }
+    if (!script) {
+      const response = await fetch(localUri)
+      if (!response.ok && response.status !== 0) throw new Error('Could not read content script')
+      script = await response.text()
+    }
+    if (!script.trim()) throw new Error('Empty content script')
+    recordSignalDiagnostic('script-ready', performance.now() - start)
+    return script
+  })().catch((error) => {
+    cachedScript = undefined
+    recordSignalDiagnostic('script-failed')
+    throw error
+  })
+}
+
+if (isIos) {
+  markSignalLaunch()
+  void loadContentScript().catch(() => {})
+}
 
 function openDeepLink(url: string) {
   lastHandledDeepLink = url
@@ -33,6 +68,8 @@ function openDeepLink(url: string) {
 
 export default function HomeScreen() {
   const [scriptOnStart, setScriptOnStart] = useState('')
+  const [scriptFailed, setScriptFailed] = useState(false)
+  const [scriptAttempt, setScriptAttempt] = useState(0)
   const { resolvedSharedPayloads, clearSharedPayloads, isResolving } = useIncomingShare()
   const handledPayloadKeyRef = useRef<string | null>(null)
 
@@ -67,15 +104,28 @@ export default function HomeScreen() {
   }, [resolvedSharedPayloads, isResolving, clearSharedPayloads])
 
   useEffect(() => {
-    ;(async () => {
-      const [{ localUri }] = await Asset.loadAsync(require('../assets/scripts/main.bjs'))
-      if (localUri) {
-        const res = await fetch(localUri)
-        const content = await res.text()
-        setScriptOnStart(content)
-      }
-    })()
+    let cancelled = false
+    void loadContentScript().then((script) => {
+      if (!cancelled) setScriptOnStart(script)
+    }).catch(() => {
+      if (!cancelled) setScriptFailed(true)
+    })
+    return () => { cancelled = true }
+  }, [scriptAttempt])
 
+  useEffect(() => {
+    if (!isIos) return
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') recordSignalDiagnostic('active')
+      if (state === 'background') {
+        recordSignalDiagnostic('background')
+        void flushSignalDiagnostics()
+      }
+    })
+    return () => subscription.remove()
+  }, [])
+
+  useEffect(() => {
     // @ts-expect-error
     NouTubeViewModule.addListener('log', (evt) => {
       console.log('[kotlin]', evt.msg)
@@ -150,5 +200,16 @@ export default function HomeScreen() {
     }
   })
 
+  if (scriptFailed) {
+    return (
+      <View className="flex-1 items-center justify-center gap-2">
+        <Text className="text-zinc-900 dark:text-white">Signal could not load its player files.</Text>
+        <Button title="Retry" onPress={() => {
+          setScriptFailed(false)
+          setScriptAttempt((attempt) => attempt + 1)
+        }} />
+      </View>
+    )
+  }
   return nIf(scriptOnStart, <MainPage contentJs={scriptOnStart} />)
 }

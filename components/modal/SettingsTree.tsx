@@ -1,6 +1,7 @@
 import { Pressable, ScrollView, View, useColorScheme } from 'react-native'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useState } from 'react'
-import { clsx, isWeb, nIf } from '@/lib/utils'
+import { clsx, isIos, isWeb, nIf } from '@/lib/utils'
+import { exportSignalDiagnostics } from '@/lib/signal-diagnostics'
 import { useValue } from '@legendapp/state/react'
 import { auth$ } from '@/states/auth'
 import { settings$ } from '@/states/settings'
@@ -318,7 +319,7 @@ export const SettingsTree = forwardRef<
                   description={t('settings.transferHint')}
                   icon="import-export"
                   onPress={() => pushPage('transfer')}
-                  isLast={!showShellTools}
+                  isLast={!showShellTools && !isIos}
                 />
                 {nIf(
                   showShellTools,
@@ -327,8 +328,21 @@ export const SettingsTree = forwardRef<
                     description={t('settings.toolsHint')}
                     icon="build"
                     onPress={() => pushPage('tools')}
-                    isLast
+                    isLast={!isIos}
                   />,
+                )}
+                {isIos && (
+                  <SettingsNavRow
+                    title="Export diagnostics"
+                    description="Share recent startup, playback and connection measurements"
+                    icon="share"
+                    onPress={() => {
+                      void exportSignalDiagnostics(settings$.blockAds.peek()).catch(() => {
+                        showToast('Could not export Signal diagnostics.')
+                      })
+                    }}
+                    isLast
+                  />
                 )}
               </View>
             </SettingsSection>
