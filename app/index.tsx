@@ -115,14 +115,27 @@ export default function HomeScreen() {
 
   useEffect(() => {
     if (!isIos) return
+    let frame: number | undefined
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') recordSignalDiagnostic('active')
+      if (state === 'active') {
+        recordSignalDiagnostic('active')
+        const startedAt = performance.now()
+        frame = requestAnimationFrame(() => {
+          frame = undefined
+          recordSignalDiagnostic('foreground-frame', performance.now() - startedAt)
+        })
+      }
       if (state === 'background') {
+        if (frame !== undefined) cancelAnimationFrame(frame)
+        frame = undefined
         recordSignalDiagnostic('background')
         void flushSignalDiagnostics()
       }
     })
-    return () => subscription.remove()
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      subscription.remove()
+    }
   }, [])
 
   useEffect(() => {

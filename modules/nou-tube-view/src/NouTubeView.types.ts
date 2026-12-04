@@ -17,6 +17,8 @@ export type NouTubeViewProps = {
   allowpopups?: string
   pullToRefreshEnabled?: boolean
   textZoom?: number
+  scrollEventMode?: 'off' | 'edge' | 'delta'
+  scrollEventThreshold?: number
   scriptOnStart?: string
   /* One entry per user script: each is injected on its own so a malformed
    * script cannot break the others or the content bundle. */

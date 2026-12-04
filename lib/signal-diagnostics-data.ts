@@ -5,12 +5,16 @@ const markers = [
   'playback-progress', 'shell-mounted',
 ] as const
 
-const timings = ['asset-ready', 'script-ready', 'home-content', 'playing', 'stall', 'startup-interrupted', 'selection-playing'] as const
+const timings = [
+  'asset-ready', 'script-ready', 'home-content', 'playing', 'stall', 'startup-interrupted', 'selection-playing',
+  'web-first-byte', 'web-dom-ready', 'search-response', 'watch-response', 'browse-filter', 'search-filter', 'watch-filter',
+  'foreground-frame',
+] as const
 const statuses = ['WIFI', 'CELLULAR', 'WIRED', 'OFFLINE', 'OTHER'] as const
 const errors = ['navigation-error', 'navigation-http', 'media-error', 'player-http'] as const
 
 type DiagnosticKind = typeof markers[number] | typeof timings[number] | typeof errors[number] | 'network'
-export type DiagnosticEvent = { at: number; kind: DiagnosticKind; value?: number | string }
+export type DiagnosticEvent = { at: number; kind: DiagnosticKind; value?: number | string; build?: string }
 export const DIAGNOSTIC_LIMIT = 1600
 export const DIAGNOSTIC_RETENTION = 14 * 86400_000
 
@@ -38,6 +42,8 @@ export function retainedDiagnostics(input: unknown, now: number): DiagnosticEven
   return input.slice(-DIAGNOSTIC_LIMIT).flatMap((candidate) => {
     if (!candidate || typeof candidate !== 'object' || candidate.at < oldest || candidate.at > now) return []
     const event = diagnosticEvent(candidate.kind, candidate.value, candidate.at)
-    return event ? [event] : []
+    if (!event) return []
+    const build = typeof candidate.build === 'string' && /^[0-9]{1,8}$/.test(candidate.build) ? candidate.build : undefined
+    return [build ? { ...event, build } : event]
   })
 }

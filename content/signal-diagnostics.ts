@@ -30,6 +30,12 @@ export function checkSignalHomeContent() {
 export function observeSignalPlayback() {
   if (!enabled) return
   signalMetric('content-injected')
+  const navigation = performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined
+  if (navigation?.responseStart) signalMetric('web-first-byte', navigation.responseStart)
+  if (navigation) {
+    if (document.readyState !== 'loading') signalMetric('web-dom-ready', performance.now())
+    else document.addEventListener('DOMContentLoaded', () => signalMetric('web-dom-ready', performance.now()), { once: true })
+  }
   let media: HTMLMediaElement | undefined
   let attempted: number | undefined
   let stalled: number | undefined

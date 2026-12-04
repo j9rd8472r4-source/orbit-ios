@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useValue, useObserveEffect } from '@legendapp/state/react'
 import { ui$, updateUrl } from '@/states/ui'
 import { tabs$, type Tab } from '@/states/tabs'
@@ -428,7 +428,9 @@ const DesktopTabView: React.FC<{
   )
 }
 
-export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) => {
+export const MainPageContent: React.FC<{ contentJs: string; onFirstNavigationFinished?: () => void }> = ({
+  contentJs, onFirstNavigationFinished,
+}) => {
   const pageUrl = useValue(ui$.pageUrl)
   const embedVideoId = useValue(ui$.embedVideoId)
   usePasteUrl()
@@ -510,14 +512,15 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
   const contentSettings = { ...getContentSettingsSnapshot(), blockAds }
   // Subscribed so a saved or toggled script reaches the next document start.
   const userStylesState = useValue(userStyles$)
-  const userScriptsOnStart = buildUserScriptSources(getUserStylesSnapshot(userStylesState))
+  const userStylesSnapshot = useMemo(() => getUserStylesSnapshot(userStylesState), [userStylesState])
+  const userScriptsOnStart = useMemo(() => buildUserScriptSources(userStylesSnapshot), [userStylesSnapshot])
   const preludeJs =
     `window.NouTubeNoAdRequests = ${isAndroid || isIos};` +
     `window.NouTubeInitialSettings = ${JSON.stringify(contentSettings)};` +
     `window.NouTubeHideShorts = ${hideShorts ? 'true' : 'false'};` +
     `window.NouTubePreferH264 = ${preferH264 ? 'true' : 'false'};` +
     `window.NouTubeClickbaitThumbnail = ${JSON.stringify(clickbaitThumbnail)};` +
-    `window.NouTubeUserStyles = ${JSON.stringify(getUserStylesSnapshot())};` +
+    `window.NouTubeUserStyles = ${JSON.stringify(userStylesSnapshot)};` +
     `window.NouTubeBlocklist = ${JSON.stringify(getBlocklistSnapshot(blocklistState))};` +
     `window.NouTubeDownloads = ${isIos ? 'false' : 'true'};`
   const { userId, me } = useMe()
@@ -551,7 +554,7 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
     const TWO_WEEKS = 14 * 24 * 60 * 60 * 1000
     const now = Date.now()
     const lastUpdate = settings$.lastYtDlpUpdate.get()
-    if (now - lastUpdate > TWO_WEEKS) {
+    if (!isIos && now - lastUpdate > TWO_WEEKS) {
       mainClient.updateYtDlp().then(() => {
         settings$.lastYtDlpUpdate.set(now)
       })
@@ -632,10 +635,25 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
     }
   }, [nativeViews])
 
+  const pendingSettingsSync = useRef(false)
+  const scheduleSettingsSync = useCallback(() => {
+    if (!isIos) {
+      syncSettingsToWebview()
+      return
+    }
+    if (pendingSettingsSync.current) return
+    pendingSettingsSync.current = true
+    queueMicrotask(() => {
+      pendingSettingsSync.current = false
+      syncSettingsToWebview()
+    })
+  }, [syncSettingsToWebview])
+
   // The url observer below fires once as it mounts. When the restore above put
   // the video straight into the player, that first fire is the browsing page's
   // own url and would send it back to the front, hiding the restored video.
   const skipFirstUrlObserve = useRef(false)
+  const iosNavigationStarted = useRef(false)
 
   useEffect(() => {
     if (isWeb || ui$.url.get()) {
@@ -896,6 +914,7 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
     const { type, data } = typeof payload == 'string' ? JSON.parse(payload) : payload
     if (isIos && type === 'signal-metric') {
       recordSignalDiagnostic(data?.kind, data?.value)
+      if (data?.kind === 'navigation-finish') onFirstNavigationFinished?.()
       return
     }
     onMessage(type, data, 'browse')
@@ -925,8 +944,10 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
       // watch links to the player, so the browsing view needs Home underneath.
       const browseUrl = isSplitWatchEnabled() && isWatchUrl(url) ? 'https://m.youtube.com/' : url
       if (isIos) {
+        iosNavigationStarted.current = true
         recordSignalDiagnostic('shell-mounted')
-        void webview.loadInitialUrl(watchLoadUrl(browseUrl)).catch(() => {
+        const initialUrl = browseUrl || (settings$.isYTMusic.peek() ? 'https://music.youtube.com/' : 'https://m.youtube.com/')
+        void webview.loadInitialUrl(watchLoadUrl(initialUrl)).catch(() => {
           webview.loadUrl(watchLoadUrl(ui$.url.get() || 'https://m.youtube.com/'))
         })
         return
@@ -945,7 +966,7 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
   }, [nativeRef])
 
   useObserveEffect(ui$.url, ({ value }) => {
-    if (isWeb || !value) {
+    if (isWeb || !value || (isIos && !iosNavigationStarted.current)) {
       return
     }
     if (skipFirstUrlObserve.current) {
@@ -1050,19 +1071,19 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
   }, [splitWatchView])
 
   useObserveEffect(settings$.hideShorts, ({ value }) => toggleShorts(value))
-  useObserveEffect(settings$.sponsorBlock, () => syncSettingsToWebview())
-  useObserveEffect(settings$.blockAds, () => syncSettingsToWebview())
-  useObserveEffect(settings$.playbackRate, () => syncSettingsToWebview())
-  useObserveEffect(settings$.playbackQuality, () => syncSettingsToWebview())
-  useObserveEffect(settings$.disableAutoplay, () => syncSettingsToWebview())
-  useObserveEffect(settings$.miniPlayer, () => syncSettingsToWebview())
-  useObserveEffect(settings$.pictureInPicture, () => syncSettingsToWebview())
-  useObserveEffect(settings$.showDislikes, () => syncSettingsToWebview())
-  useObserveEffect(settings$.showOriginalVideoTitle, () => syncSettingsToWebview())
-  useObserveEffect(settings$.doubleTapToToggleHeader, () => syncSettingsToWebview())
-  useObserveEffect(settings$.translateComments, () => syncSettingsToWebview())
-  useObserveEffect(settings$.translationTargetLanguage, () => syncSettingsToWebview())
-  useObserveEffect(settings$.useSystemCaptionStyle, () => syncSettingsToWebview())
+  useObserveEffect(settings$.sponsorBlock, scheduleSettingsSync)
+  useObserveEffect(settings$.blockAds, scheduleSettingsSync)
+  useObserveEffect(settings$.playbackRate, scheduleSettingsSync)
+  useObserveEffect(settings$.playbackQuality, scheduleSettingsSync)
+  useObserveEffect(settings$.disableAutoplay, scheduleSettingsSync)
+  useObserveEffect(settings$.miniPlayer, scheduleSettingsSync)
+  useObserveEffect(settings$.pictureInPicture, scheduleSettingsSync)
+  useObserveEffect(settings$.showDislikes, scheduleSettingsSync)
+  useObserveEffect(settings$.showOriginalVideoTitle, scheduleSettingsSync)
+  useObserveEffect(settings$.doubleTapToToggleHeader, scheduleSettingsSync)
+  useObserveEffect(settings$.translateComments, scheduleSettingsSync)
+  useObserveEffect(settings$.translationTargetLanguage, scheduleSettingsSync)
+  useObserveEffect(settings$.useSystemCaptionStyle, scheduleSettingsSync)
 
   // Track whether Android runs us on a desktop-class screen. The manual
   // desktop-site override only lasts for one such session, so drop it whenever
@@ -1277,6 +1298,10 @@ export const MainPageContent: React.FC<{ contentJs: string }> = ({ contentJs }) 
                 useragent={userAgent}
                 pullToRefreshEnabled={pullToRefreshEnabled}
                 textZoom={defaultZoom}
+                {...(isIos ? {
+                  scrollEventMode: hideToolbarWhenScrolled ? 'edge' : autoHideHeader ? 'delta' : 'off',
+                  scrollEventThreshold: headerHeight / 2,
+                } as const : {})}
                 scriptOnStart={`window.isAndroid = true;\nwindow.NouTubeSignalDiagnostics = ${isIos};\n${splitRolePrelude(splitWatchView, 'browse')}\n${preludeJs}\n${contentJs}`}
                 userScriptsOnStart={userScriptsOnStart}
                 onLoad={onLoad}

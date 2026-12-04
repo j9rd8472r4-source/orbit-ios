@@ -1,4 +1,4 @@
-import { blocklistChannelsMatch, blocklistTextMatches, blocklistTextsMatch, createDefaultBlocklistSnapshot } from '../lib/blocklist'
+import { getEnabledBlocklistValues, normalizeBlocklistValue } from '../lib/blocklist'
 import { noutubeBlocklistEvent } from './noutube'
 
 const blockedClass = '_nou_blocked'
@@ -25,10 +25,6 @@ function ensureStyle() {
   style.id = styleId
   style.textContent = `.${blockedClass}{display:none!important;}`
   ;(document.head || document.documentElement).appendChild(style)
-}
-
-function getBlocklist() {
-  return window.NouTube?.getBlocklist?.() || createDefaultBlocklistSnapshot()
 }
 
 function getText(el: Element | null | undefined) {
@@ -62,45 +58,47 @@ function getChannelTexts(item: Element) {
   ].filter(Boolean)
 }
 
-function itemMatches(item: Element) {
-  const blocklist = getBlocklist()
-  return (
-    blocklistTextsMatch(getTitleTexts(item), blocklist.keywords) ||
-    blocklistChannelsMatch(getChannelTexts(item), blocklist.channels) ||
-    blocklistTextMatches(item.getAttribute('aria-label') || '', blocklist.keywords)
-  )
-}
-
-function applyBlocklist(root: ParentNode = document) {
-  ensureStyle()
-  root.querySelectorAll?.(itemSelector).forEach((item) => {
-    item.classList.toggle(blockedClass, itemMatches(item))
-  })
-}
-
 export function installBlocklistFilter() {
-  applyBlocklist()
-  window.addEventListener(noutubeBlocklistEvent, () => applyBlocklist())
+  let channels = new Set<string>()
+  let keywords: string[] = []
+  const apply = (item: Element) => {
+    const matchesKeyword = (text: string) => {
+      const value = normalizeBlocklistValue(text)
+      return Boolean(value && keywords.some((keyword) => value.includes(keyword)))
+    }
+    const blocked = (keywords.length > 0 &&
+      (getTitleTexts(item).some(matchesKeyword) || matchesKeyword(item.getAttribute('aria-label') || ''))) ||
+      (channels.size > 0 && getChannelTexts(item).some((text) => channels.has(normalizeBlocklistValue(text || ''))))
+    item.classList.toggle(blockedClass, blocked)
+  }
 
   const observer = new MutationObserver((mutations) => {
+    const items = new Set<Element>()
     for (const mutation of mutations) {
+      const parent = mutation.target instanceof Element ? mutation.target.closest(itemSelector) : null
+      if (parent) items.add(parent)
       mutation.addedNodes.forEach((node) => {
-        if (node instanceof Element) {
-          if (node.matches(itemSelector)) {
-            node.classList.toggle(blockedClass, itemMatches(node))
-          }
-          const parentItem = node.closest?.(itemSelector)
-          if (parentItem) {
-            parentItem.classList.toggle(blockedClass, itemMatches(parentItem))
-          }
-          applyBlocklist(node)
-        }
+        if (!(node instanceof Element)) return
+        if (node.matches(itemSelector)) items.add(node)
+        node.querySelectorAll(itemSelector).forEach((item) => items.add(item))
       })
     }
+    for (const item of items) if (item.isConnected) apply(item)
   })
+  const update = () => {
+    const blocklist = window.NouTube?.getBlocklist?.()
+    channels = new Set(getEnabledBlocklistValues(blocklist?.channels ?? []))
+    keywords = getEnabledBlocklistValues(blocklist?.keywords ?? [])
+    observer.disconnect()
+    if (!channels.size && !keywords.length) {
+      document.querySelectorAll(`.${blockedClass}`).forEach((item) => item.classList.remove(blockedClass))
+      return
+    }
+    ensureStyle()
+    document.querySelectorAll(itemSelector).forEach(apply)
+    observer.observe(document.documentElement, { childList: true, subtree: true })
+  }
 
-  observer.observe(document.documentElement, {
-    childList: true,
-    subtree: true,
-  })
+  update()
+  window.addEventListener(noutubeBlocklistEvent, update)
 }

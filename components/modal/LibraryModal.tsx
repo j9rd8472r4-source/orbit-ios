@@ -34,13 +34,19 @@ export const LibraryModal = () => {
   const home = isYTMusic ? 'yt-music' : 'yt'
   const folders = useValue(folders$.folders)
   const bookmarks = useValue(bookmarks$.bookmarks)
-  
+
   const [tabIndex, setTabIndex] = useState(0)
   const [currentFolder, setCurrentFolder] = useState<Folder>()
-  
+
   const tabs = isYTMusic ? tabsYTMusic : tabsYT
   const currentTab = tabs[tabIndex]
   const selectedFolder = currentFolder?.json.tab === currentTab.value ? currentFolder : undefined
+
+  useEffect(() => {
+    ui$.libraryModalTab.set(currentTab.value)
+  }, [currentTab.value])
+
+  if (!libraryModalOpen) return null
 
   const filteredFolders = sortBy(
     folders.filter((x) => !x.json.deleted && x.json.tab === currentTab.value),
@@ -56,16 +62,10 @@ export const LibraryModal = () => {
     return pageType?.home === home && types.includes(pageType?.type)
   })
 
-  useEffect(() => {
-    ui$.libraryModalTab.set(currentTab.value)
-  }, [currentTab.value])
-
   const visibleItems = [
     ...filteredFolders.map((folder) => ({ type: 'folder' as const, folder })),
     ...filteredBookmarks.map((bookmark) => ({ type: 'bookmark' as const, bookmark })),
   ]
-
-  if (!libraryModalOpen) return null
 
   return (
     <BaseModal onClose={() => ui$.libraryModalOpen.set(false)} useNativeModal={false}>

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'bun:test'
 import { normalizeBlocklist } from './blocklist'
 import {
+  filterBrowseResponse,
   filterPlayerResponse,
+  filterSearchResponse,
   transformBrowseResponse,
   transformGetWatchResponse,
   transformPlayerResponse,
@@ -542,5 +544,26 @@ describe('intercept ad blocking', () => {
     const items = feedItems(transformBrowseResponse(JSON.stringify(feed()), blocked, { blockAds: false }))
     expect(items).toHaveLength(1)
     expect(items[0].richItemRenderer.content.adSlotRenderer).toBeDefined()
+  })
+})
+describe('already-decoded WebKit responses', () => {
+  it('filters the browser-owned object in place and preserves the text path output', () => {
+    const options = { hideShorts: true }
+    const unfiltered = { items: [{ adSlotRenderer: {} }, { videoRenderer: { title: { simpleText: 'A' } } }] }
+    const raw = JSON.stringify(unfiltered)
+    expect(filterBrowseResponse(unfiltered, undefined, options)).toBe(unfiltered)
+    expect(unfiltered).toEqual(JSON.parse(transformBrowseResponse(raw, undefined, options)))
+    expect(unfiltered.items).toHaveLength(1)
+  })
+
+  it('handles empty search sections and removes ad wrappers from a JSON response', () => {
+    const empty = { contents: { sectionListRenderer: { contents: [] } } }
+    const withAds = { contents: { sectionListRenderer: { contents: [{ itemSectionRenderer: { contents: [
+      { adSlotRenderer: {} }, { videoRenderer: { title: { simpleText: 'A' } } },
+    ] } }] } } }
+    expect(filterSearchResponse(empty as any)).toEqual(empty)
+    const expected = JSON.parse(transformSearchResponse(JSON.stringify(withAds)))
+    expect(filterSearchResponse(withAds as any)).toEqual(expected)
+    expect(withAds.contents.sectionListRenderer.contents[0].itemSectionRenderer.contents).toHaveLength(1)
   })
 })

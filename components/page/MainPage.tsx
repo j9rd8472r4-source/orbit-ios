@@ -2,7 +2,7 @@ import { auth$ } from '@/states/auth'
 import { MainPageContent } from './MainPageContent'
 import { supabase } from '@/lib/supabase/client'
 import { listenIosTransactions, reconcileIosTransactions } from '@/lib/ios-billing'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ui$ } from '@/states/ui'
 import { useValue } from '@legendapp/state/react'
 import { QueryClientProvider } from '@tanstack/react-query'
@@ -28,7 +28,7 @@ import { ShareModal } from '../modal/ShareModal'
 import { useLocales } from 'expo-localization'
 import { changeLanguage, t as i18nextT } from 'i18next'
 import NouTubeViewModule from '@/modules/nou-tube-view'
-import { isWeb, nIf } from '@/lib/utils'
+import { isIos, isWeb, nIf } from '@/lib/utils'
 import { resolveI18nLanguageFromExpoLocale } from '@/lib/i18n'
 import { settings$ } from '@/states/settings'
 import { TranslationCard } from '../translation/TranslationCard'
@@ -41,13 +41,36 @@ export const MainPage: React.FC<{ contentJs: string }> = ({ contentJs }) => {
   useEffect(() => listenFeedNotifications(() => ui$.feedModalOpen.set(true)), [])
   const feedNotificationsEnabled = useValue(settings$.feedNotificationsEnabled)
   const feedsEnabled = useValue(settings$.feedsEnabled)
+  const pendingStartupFeeds = useRef(true)
+  const firstNavigationFinished = useRef(false)
+  const startupFeedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const refreshStartupFeeds = useCallback(() => {
+    if (!pendingStartupFeeds.current) return
+    pendingStartupFeeds.current = false
+    clearTimeout(startupFeedTimer.current)
+    void feederLoop()
+  }, [])
+
+  useEffect(() => {
+    if (!isIos || !pendingStartupFeeds.current) return
+    startupFeedTimer.current = setTimeout(refreshStartupFeeds, 12_000)
+    return () => clearTimeout(startupFeedTimer.current)
+  }, [refreshStartupFeeds])
+
+  const initialNavigationFinished = useCallback(() => {
+    if (!pendingStartupFeeds.current || firstNavigationFinished.current) return
+    firstNavigationFinished.current = true
+    clearTimeout(startupFeedTimer.current)
+    startupFeedTimer.current = setTimeout(refreshStartupFeeds, 1000)
+  }, [refreshStartupFeeds])
+
   useEffect(() => {
     if (!feedsEnabled || !feedNotificationsEnabled) return
     const refresh = () => { void feederLoop() }
-    refresh()
+    if (!isIos) refresh()
     const timer = setInterval(refresh, 2 * 3600 * 1000)
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') refresh()
+      if (state === 'active' && (!isIos || !pendingStartupFeeds.current)) refresh()
     })
     return () => {
       clearInterval(timer)
@@ -90,7 +113,7 @@ export const MainPage: React.FC<{ contentJs: string }> = ({ contentJs }) => {
   ])
 
   useEffect(() => {
-    supabase.auth.onAuthStateChange((event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       // console.log('onAuthStateChange', event, session)
       auth$.assign({
         loaded: true,
@@ -104,13 +127,17 @@ export const MainPage: React.FC<{ contentJs: string }> = ({ contentJs }) => {
       }
     })
 
-    feederLoop()
-    return listenIosTransactions()
-  }, [])
+    if (!isIos) refreshStartupFeeds()
+    const unsubscribe = listenIosTransactions()
+    return () => {
+      subscription.unsubscribe()
+      unsubscribe?.()
+    }
+  }, [refreshStartupFeeds])
 
   return (
     <QueryClientProvider client={queryClient}>
-      <MainPageContent contentJs={contentJs} />
+      <MainPageContent contentJs={contentJs} onFirstNavigationFinished={isIos ? initialNavigationFinished : undefined} />
       {nIf(
         !pictureInPicture,
         <>

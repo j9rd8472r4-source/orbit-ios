@@ -7,6 +7,8 @@ const apiUrl = 'https://returnyoutubedislikeapi.com/votes?videoId='
 
 const cache = new Map<string, string>()
 const pending = new Map<string, Promise<string>>()
+let failedVideoId = ''
+let retryAt = 0
 let currentVideoId = ''
 let requestId = 0
 
@@ -187,6 +189,7 @@ async function fetchCount(videoId: string) {
   if (existing) {
     return existing
   }
+  if (videoId === failedVideoId && Date.now() < retryAt) return ''
   const promise = fetch(`${apiUrl}${encodeURIComponent(videoId)}`)
     .then(async (res) => {
       if (!res.ok) {
@@ -195,9 +198,19 @@ async function fetchCount(videoId: string) {
       const data = await res.json()
       const count = typeof data?.dislikes === 'number' ? formatCount(data.dislikes) : ''
       if (count) {
+        if (cache.size >= 128) {
+          const oldest = cache.keys().next().value
+          if (oldest !== undefined) cache.delete(oldest)
+        }
         cache.set(videoId, count)
       }
       return count
+    })
+    .catch((error) => {
+      failedVideoId = videoId
+      retryAt = Date.now() + 60_000
+      console.warn('NouScript dislikes:', error)
+      return ''
     })
     .finally(() => pending.delete(videoId))
   pending.set(videoId, promise)
@@ -235,14 +248,7 @@ async function updateDislikes() {
 }
 
 export function installDislikeCount() {
-  updateDislikes()
-  window.addEventListener(noutubeSettingsEvent, updateDislikes)
-  for (const name of ['yt-navigate-finish', 'state-navigateend', 'popstate']) {
-    window.addEventListener(name, updateDislikes)
-    document.addEventListener(name, updateDislikes)
-  }
-
-  const observer = new MutationObserver(() => {
+  const refresh = () => {
     // Only take the cheap path while still on the video the cached count belongs
     // to, otherwise a navigation without a navigate event would keep re-rendering
     // the previous video's count forever.
@@ -252,9 +258,35 @@ export function installDislikeCount() {
       return
     }
     updateDislikes()
-  })
-  observer.observe(document.documentElement, {
-    childList: true,
-    subtree: true,
-  })
+  }
+  let frame: number | undefined
+  const schedule = () => {
+    if (!isEnabled() || frame !== undefined) return
+    frame = requestAnimationFrame(() => {
+      frame = undefined
+      if (isEnabled()) refresh()
+    })
+  }
+  const observer = new MutationObserver(schedule)
+  let observing = false
+  const settingsChanged = () => {
+    const enable = isEnabled()
+    if (enable === observing) return
+    observing = enable
+    if (enable) {
+      observer.observe(document.documentElement, { childList: true, subtree: true })
+      schedule()
+    } else {
+      observer.disconnect()
+      requestId++
+      currentVideoId = ''
+      removeCounts()
+    }
+  }
+  settingsChanged()
+  window.addEventListener(noutubeSettingsEvent, settingsChanged)
+  for (const name of ['yt-navigate-finish', 'state-navigateend', 'popstate']) {
+    window.addEventListener(name, schedule)
+    document.addEventListener(name, schedule)
+  }
 }

@@ -26,11 +26,12 @@ export const HistoryModal = () => {
   const home = activePageUrl.includes('music.youtube.com') ? 'yt-music' : 'yt'
 
   const filteredBookmarks = useMemo(() => {
+    if (!historyModalOpen) return []
     return bookmarks.filter((x) => {
       const pageType = getPageType(x.url)
       return pageType?.home == home
     })
-  }, [bookmarks, bookmarks.length, home])
+  }, [bookmarks, bookmarks.length, historyModalOpen, home])
 
   return nIf(
     historyModalOpen,

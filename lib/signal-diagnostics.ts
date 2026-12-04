@@ -8,6 +8,7 @@ import { diagnosticEvent, retainedDiagnostics, DIAGNOSTIC_LIMIT, type Diagnostic
 const key = 'signal:diagnostics:v1'
 const enabled = Platform.OS === 'ios'
 export const signalVersion: string | undefined = Constants.expoConfig?.extra?.signalVersion
+const signalBuild: string | undefined = Constants.expoConfig?.extra?.signalBuild
 let events: DiagnosticEvent[] = []
 let timer: ReturnType<typeof setTimeout> | undefined
 let writes = Promise.resolve()
@@ -20,7 +21,11 @@ let storageIssue = false
 
 function load() {
   return loaded ??= AsyncStorage.getItem(key).then((raw) => {
-    if (raw) events = retainedDiagnostics([...retainedDiagnostics(JSON.parse(raw), Date.now()), ...events], Date.now())
+    if (raw) {
+      const now = Date.now()
+      const older = retainedDiagnostics(JSON.parse(raw), now).map((event) => ({ ...event, build: event.build ?? '401' }))
+      events = retainedDiagnostics([...older, ...events], now)
+    }
   }).catch(() => { storageIssue = true })
 }
 
@@ -41,6 +46,7 @@ export function recordSignalDiagnostic(kind: unknown, value?: unknown) {
   const now = Date.now()
   const event = diagnosticEvent(kind, value, now)
   if (!event) return
+  if (signalBuild) event.build = signalBuild
   const second = Math.floor(now / 1000)
   if (second !== burstSecond) {
     burstSecond = second
@@ -66,7 +72,7 @@ export async function exportSignalDiagnostics(blockAds: boolean) {
   const now = Date.now()
   const config = Constants.expoConfig
   const report = {
-    schema: 1,
+    schema: 2,
     exportedAt: new Date(now).toISOString(),
     version: signalVersion ?? config?.version,
     build: config?.extra?.signalBuild ?? config?.ios?.buildNumber,

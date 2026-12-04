@@ -21,12 +21,15 @@ interface TransformOptions {
 const blocksAds = (options: TransformOptions) => options.blockAds !== false
 
 export function transformGetWatchResponse(text: string, options: TransformOptions = {}) {
-  const data = JSON.parse(text)
+  return JSON.stringify(filterGetWatchResponse(JSON.parse(text), options))
+}
+
+export function filterGetWatchResponse(data: any, options: TransformOptions = {}) {
   for (const entry of data) {
     if (entry.playerResponse) filterPlayerResponse(entry.playerResponse, options)
   }
   rewriteOriginalTitles(data, options)
-  return JSON.stringify(data)
+  return data
 }
 
 function stripAdKeys(data: any) {
@@ -50,7 +53,10 @@ export function transformPlayerResponse(text: string, _blocklist?: BlocklistSnap
 }
 
 export function transformSearchResponse(text: string, blocklist?: BlocklistSnapshot, options: TransformOptions = {}) {
-  const data = JSON.parse(text) as SearchResponse
+  return JSON.stringify(filterSearchResponse(JSON.parse(text), blocklist, options))
+}
+
+export function filterSearchResponse(data: SearchResponse, blocklist?: BlocklistSnapshot, options: TransformOptions = {}) {
   const hideShorts = options.hideShorts !== false
   rewriteOriginalTitles(data, options)
   const sectionListRenderer =
@@ -59,16 +65,14 @@ export function transformSearchResponse(text: string, blocklist?: BlocklistSnaps
     // desktop
     data.contents?.twoColumnSearchResultsRenderer?.primaryContents.sectionListRenderer
   const itemSectionRenderer =
-    sectionListRenderer?.contents[0].itemSectionRenderer ||
+    sectionListRenderer?.contents[0]?.itemSectionRenderer ||
     data.onResponseReceivedCommands?.[0].appendContinuationItemsAction?.continuationItems?.[0].itemSectionRenderer
 
   if (itemSectionRenderer) {
-    itemSectionRenderer.contents = itemSectionRenderer.contents
-      .map((x) => transformSectionListItem(x, blocklist, hideShorts))
-      .filter(Boolean) as any
+    itemSectionRenderer.contents = itemSectionRenderer.contents.filter((item) => item && (!hideShorts || !isShortsItem(item)))
   }
   filterListResponse(data, blocklist, { ...options, hideShorts })
-  return JSON.stringify(data)
+  return data
 }
 
 export function transformBrowseResponse(
@@ -76,54 +80,59 @@ export function transformBrowseResponse(
   blocklist?: BlocklistSnapshot,
   options: TransformOptions = {},
 ) {
-  const data = JSON.parse(text)
+  return JSON.stringify(filterBrowseResponse(JSON.parse(text), blocklist, options))
+}
+
+export function filterBrowseResponse(data: any, blocklist?: BlocklistSnapshot, options: TransformOptions = {}) {
   rewriteOriginalTitles(data, options)
   filterListResponse(data, blocklist, options)
-  return JSON.stringify(data)
+  return data
 }
 
 // The Shorts feed: reel/reel_watch_sequence lists the upcoming shorts (ads are
 // entries of their own), reel/reel_item_watch describes a single one.
 export function transformReelResponse(text: string, blocklist?: BlocklistSnapshot, options: TransformOptions = {}) {
-  const data = JSON.parse(text)
+  return JSON.stringify(filterReelResponse(JSON.parse(text), blocklist, options))
+}
+
+export function filterReelResponse(data: any, blocklist?: BlocklistSnapshot, options: TransformOptions = {}) {
   if (blocksAds(options) && data?.playerResponse && typeof data.playerResponse === 'object') {
     stripAdKeys(data.playerResponse)
   }
   rewriteOriginalTitles(data, options)
   filterListResponse(data, blocklist, options)
-  return JSON.stringify(data)
-}
-
-function transformSectionListItem(item: SectionListItem, blocklist: BlocklistSnapshot | undefined, hideShorts: boolean) {
-  if (hideShorts && isShortsItem(item)) {
-    return undefined
-  }
-  if (itemMatchesBlocklist(item, blocklist)) {
-    return undefined
-  }
-  return item
+  return data
 }
 
 export function filterListResponse(data: any, blocklist?: BlocklistSnapshot, options: TransformOptions = {}) {
-  if (!data || typeof data !== 'object') {
-    return
-  }
-
   const dropAds = blocksAds(options)
-  for (const key of Object.keys(data)) {
-    const value = data[key]
-    if (Array.isArray(value)) {
-      data[key] = value.filter(
-        (item) =>
-          !(dropAds && isAdItem(item)) &&
-          !(options.hideShorts && isShortsItem(item)) &&
-          !itemMatchesBlocklist(item, blocklist),
-      )
-      data[key].forEach((item: any) => filterListResponse(item, blocklist, options))
-    } else if (value && typeof value === 'object') {
-      filterListResponse(value, blocklist, options)
+  const hideShorts = Boolean(options.hideShorts)
+  const normalized = blocklist?.channels?.length || blocklist?.keywords?.length ? normalizeBlocklist(blocklist) : undefined
+  const hasRules = normalized?.channels.some((entry) => entry.enabled) || normalized?.keywords.some((entry) => entry.enabled)
+  if (!dropAds && !hideShorts && !hasRules) return
+
+  function visit(node: any) {
+    if (!node || typeof node !== 'object') return
+    for (const key of Object.keys(node)) {
+      const value = node[key]
+      if (!Array.isArray(value)) {
+        visit(value)
+        continue
+      }
+      let kept = 0
+      for (let index = 0; index < value.length; index++) {
+        if (!(index in value)) continue
+        const item = value[index]
+        if ((dropAds && isAdItem(item)) || (hideShorts && isShortsItem(item)) ||
+            (hasRules && itemMatchesBlocklist(item, normalized!))) continue
+        if (index !== kept) value[kept] = item
+        kept++
+      }
+      if (kept !== value.length) value.length = kept
+      for (const item of value) visit(item)
     }
   }
+  visit(data)
 }
 
 // Only inspect the card itself and known card wrappers. A recursive URL search
@@ -190,13 +199,8 @@ function isAdItem(item: any): boolean {
   return candidates.some((candidate) => AD_RENDERER_KEYS.some((key) => candidate[key]))
 }
 
-function itemMatchesBlocklist(item: any, blocklist?: BlocklistSnapshot) {
-  const normalized = normalizeBlocklist(blocklist)
-  if (!normalized.channels.length && !normalized.keywords.length) {
-    return false
-  }
-
-  return getDirectRenderers(item).some((renderer) => rendererMatchesBlocklist(renderer, normalized))
+function itemMatchesBlocklist(item: any, blocklist: BlocklistSnapshot) {
+  return getDirectRenderers(item).some((renderer) => rendererMatchesBlocklist(renderer, blocklist))
 }
 
 function getDirectRenderers(item: any): any[] {

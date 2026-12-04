@@ -2,6 +2,10 @@ import {
   RE_INTERCEPT,
   filterListResponse,
   filterPlayerResponse,
+  filterBrowseResponse,
+  filterGetWatchResponse,
+  filterReelResponse,
+  filterSearchResponse,
   transformBrowseResponse,
   transformGetWatchResponse,
   transformPlayerResponse,
@@ -12,6 +16,22 @@ import { transformWatchResponseStream } from '@/lib/watch-response-stream'
 import { noAdFetchArgs, noAdRequestBody } from './no-ad-request'
 import { isSignalPlaybackRequest, signalMetric } from './signal-diagnostics'
 
+const textFilters: Record<string, typeof transformBrowseResponse> = {
+  browse: transformBrowseResponse,
+  get_watch: (text, _, options) => transformGetWatchResponse(text, options),
+  next: transformBrowseResponse,
+  reel: transformReelResponse,
+  search: transformSearchResponse,
+}
+
+const jsonFilters: Record<string, typeof filterBrowseResponse> = {
+  browse: filterBrowseResponse,
+  get_watch: (data, _, options) => filterGetWatchResponse(data, options),
+  next: filterBrowseResponse,
+  reel: filterReelResponse,
+  search: filterSearchResponse,
+}
+
 const adsBlocked = () => window.NouTube?.getSettings?.()?.blockAds !== false
 
 // The embedded player response gets the same treatment as a fetched one below.
@@ -19,6 +39,28 @@ const playerOptions = () => ({
   showOriginalVideoTitle: Boolean(window.NouTube?.getSettings?.()?.showOriginalVideoTitle),
   blockAds: adsBlocked(),
 })
+
+function responseOptions() {
+  const settings = window.NouTube?.getSettings?.()
+  return {
+    showOriginalVideoTitle: Boolean(settings?.showOriginalVideoTitle),
+    blockAds: settings?.blockAds !== false,
+    hideShorts: window.NouTube?.shortsHidden,
+  }
+}
+
+function instrumentedFilter<T>(endpoint: string, filter: () => T): T {
+  const kind = endpoint === 'browse' ? 'browse-filter' : endpoint === 'search' ? 'search-filter' :
+    endpoint === 'player' || endpoint === 'get_watch' ? 'watch-filter' : undefined
+  if (!kind) return filter()
+  const start = performance.now()
+  try {
+    return filter()
+  } finally {
+    const elapsed = performance.now() - start
+    if (elapsed >= 2) signalMetric(kind, elapsed)
+  }
+}
 
 export function intercept() {
   // Intercept initial page data (server-rendered in script tags)
@@ -30,7 +72,7 @@ export function intercept() {
     set(value) {
       try {
         const blocklist = window.NouTube?.getBlocklist?.()
-        filterListResponse(value, blocklist, { blockAds: adsBlocked(), hideShorts: window.NouTube?.shortsHidden })
+        instrumentedFilter('browse', () => filterListResponse(value, blocklist, responseOptions()))
       } catch (error) {
         console.error('NouScript initialData:', error)
       }
@@ -46,7 +88,7 @@ export function intercept() {
   const filterInitialPlayerResponse = (value: any) => {
     try {
       if (value && typeof value === 'object') {
-        filterPlayerResponse(value, playerOptions())
+        instrumentedFilter('player', () => filterPlayerResponse(value, playerOptions()))
       }
     } catch (error) {
       console.error('NouScript initialPlayerResponse:', error)
@@ -96,22 +138,22 @@ export function intercept() {
   window.fetch = async (...args) => {
     const request = args[0]
     const url = request instanceof Request ? request.url : request.toString()
-    let res = await winFetch(...((window as any).NouTubeNoAdRequests && adsBlocked() ? await noAdFetchArgs(args) : args))
+    const parsed = new URL(url, location.href)
+    const match = parsed.pathname.match(RE_INTERCEPT)
+    const watchRequest = isSignalPlaybackRequest(parsed)
+    const needsRequestFilter = (window as any).NouTubeNoAdRequests && adsBlocked() &&
+      (match?.[1] === 'player' || match?.[1] === 'get_watch')
+    if (!match) return winFetch(...args)
+    const start = performance.now()
+    const res = await winFetch(...(needsRequestFilter ? await noAdFetchArgs(args) : args))
+    if (match[1] === 'search') signalMetric('search-response', performance.now() - start)
+    else if (watchRequest) signalMetric('watch-response', performance.now() - start)
     // Relative to the page, as fetch itself resolves it: without a base a relative
     // url throws here and turns a response that arrived fine into a rejection.
-    const parsed = new URL(url, location.origin)
-    const match = parsed.pathname.match(RE_INTERCEPT)
-    if (res.status >= 400 && isSignalPlaybackRequest(parsed)) signalMetric('player-http', res.status)
+    if (res.status >= 400 && watchRequest) signalMetric('player-http', res.status)
+    if (res.status !== 200) return res
     const blocklist = window.NouTube?.getBlocklist?.()
-    const settings = window.NouTube?.getSettings?.()
-    const options = {
-      showOriginalVideoTitle: Boolean(settings?.showOriginalVideoTitle),
-      blockAds: settings?.blockAds !== false,
-      hideShorts: window.NouTube?.shortsHidden,
-    }
-    if (res.status > 200 || !match) {
-      return res
-    }
+    const options = responseOptions()
 
     if (match[1] === 'get_watch' && res.body) {
       const headers = new Headers(res.headers)
@@ -119,26 +161,20 @@ export function intercept() {
       headers.delete('content-length')
       headers.delete('content-encoding')
       return new Response(
-        transformWatchResponseStream(res.body, (text) => transformGetWatchResponse(text, options)),
+        transformWatchResponseStream(res.body, (text) =>
+          instrumentedFilter('get_watch', () => transformGetWatchResponse(text, options))),
         { status: res.status, statusText: res.statusText, headers },
       )
     }
 
     const text = await res.text()
-    const responseInit = {
-      status: res.status,
-      headers: res.headers,
-    }
+    const headers = new Headers(res.headers)
+    headers.delete('content-length')
+    headers.delete('content-encoding')
+    const responseInit = { status: res.status, statusText: res.statusText, headers }
     try {
-      const fn =
-        {
-          browse: (text: string, blocklist?: any) => transformBrowseResponse(text, blocklist, options),
-          get_watch: (text: string) => transformGetWatchResponse(text, options),
-          next: (text: string, blocklist?: any) => transformBrowseResponse(text, blocklist, options),
-          reel: (text: string, blocklist?: any) => transformReelResponse(text, blocklist, options),
-          search: (text: string, _blocklist?: any) => transformSearchResponse(text, blocklist, options),
-        }[match[1]] || ((text: string, blocklist?: any) => transformPlayerResponse(text, blocklist, options))
-      return new Response(fn(text, blocklist), responseInit)
+      const filter = textFilters[match[1]] ?? transformPlayerResponse
+      return new Response(instrumentedFilter(match[1], () => filter(text, blocklist, options)), responseInit)
     } catch (error) {
       console.error('NouScript:', error)
     }
@@ -166,7 +202,7 @@ export function intercept() {
         ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(parsed.hostname)) {
       playerEndpoints.set(this, endpoint)
     }
-    const match = new URL(url, location.origin).pathname.match(RE_INTERCEPT)
+    const match = parsed.pathname.match(RE_INTERCEPT)
     let cached = false
     let filteredText: string
     let filteredJson: any
@@ -180,24 +216,17 @@ export function intercept() {
       if (asText && this.responseType === 'json') return original()
       if (cached) return this.responseType === 'json' ? filteredJson : filteredText
       const blocklist = window.NouTube?.getBlocklist?.()
-      const settings = window.NouTube?.getSettings?.()
-      const options = {
-        showOriginalVideoTitle: Boolean(settings?.showOriginalVideoTitle),
-        blockAds: settings?.blockAds !== false,
-        hideShorts: window.NouTube?.shortsHidden,
-      }
+      const options = responseOptions()
       try {
-        const fn =
-          {
-            browse: (text: string, blocklist?: any) => transformBrowseResponse(text, blocklist, options),
-            get_watch: (text: string) => transformGetWatchResponse(text, options),
-            next: (text: string, blocklist?: any) => transformBrowseResponse(text, blocklist, options),
-            reel: (text: string, blocklist?: any) => transformReelResponse(text, blocklist, options),
-            search: (text: string, _blocklist?: any) => transformSearchResponse(text, blocklist, options),
-          }[match[1]] || ((text: string, blocklist?: any) => transformPlayerResponse(text, blocklist, options))
-        const text = this.responseType === 'json' ? JSON.stringify(responseGetter.call(this)) : textGetter.call(this)
-        filteredText = fn(text, blocklist)
-        if (this.responseType === 'json') filteredJson = JSON.parse(filteredText)
+        if (this.responseType === 'json') {
+          const data = responseGetter.call(this)
+          const filter = jsonFilters[match[1]] ?? ((data, _, options) => filterPlayerResponse(data, options))
+          filteredJson = data == null ? data : instrumentedFilter(match[1], () => filter(data, blocklist, options))
+        } else {
+          const filter = textFilters[match[1]] ?? transformPlayerResponse
+          const raw = textGetter.call(this)
+          filteredText = instrumentedFilter(match[1], () => filter(raw, blocklist, options))
+        }
         cached = true
         return this.responseType === 'json' ? filteredJson : filteredText
       } catch (error) {

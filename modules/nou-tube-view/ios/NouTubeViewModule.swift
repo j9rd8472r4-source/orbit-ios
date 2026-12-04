@@ -159,6 +159,14 @@ public final class NouTubeViewModule: Module {
         view.setTextZoom(zoom)
       }
 
+      Prop("scrollEventMode") { (view: NouTubeView, mode: String) in
+        view.setScrollEventMode(mode)
+      }
+
+      Prop("scrollEventThreshold") { (view: NouTubeView, threshold: Double) in
+        view.setScrollEventThreshold(threshold)
+      }
+
       AsyncFunction("clearData") { (view: NouTubeView) in
         await view.clearData()
       }

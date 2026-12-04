@@ -56,6 +56,10 @@ public final class NouTubeView: ExpoView, WKNavigationDelegate, WKUIDelegate, WK
   private var urlObservation: NSKeyValueObservation?
   private var appStateObservers: [NSObjectProtocol] = []
   private var lastScrollY: CGFloat = 0
+  private var lastScrollWasAtTop: Bool?
+  private var scrollEventMode = "off"
+  private var scrollEventThreshold: CGFloat = 0
+  private var userScriptsDirty = false
   private var loadErrorShown = false
   private var proxyRetryURL: URL?
   private var lastBrightness = UIScreen.main.brightness
@@ -150,7 +154,7 @@ public final class NouTubeView: ExpoView, WKNavigationDelegate, WKUIDelegate, WK
     }
     appStateObservers.append(proxyObserver)
 
-    rebuildUserScripts()
+    scheduleUserScriptRefresh()
   }
 
   // One pool so the two views of the split watch layout share a session.
@@ -168,13 +172,13 @@ public final class NouTubeView: ExpoView, WKNavigationDelegate, WKUIDelegate, WK
   func setScriptOnStart(_ script: String) {
     guard script != scriptOnStart else { return }
     scriptOnStart = script
-    rebuildUserScripts()
+    scheduleUserScriptRefresh()
   }
 
   func setUserScriptsOnStart(_ scripts: [String]) {
     guard scripts != userScriptsOnStart else { return }
     userScriptsOnStart = scripts
-    rebuildUserScripts()
+    scheduleUserScriptRefresh()
   }
 
   func setUserAgent(_ userAgent: String) {
@@ -184,8 +188,19 @@ public final class NouTubeView: ExpoView, WKNavigationDelegate, WKUIDelegate, WK
   func setTextZoom(_ zoom: Int) {
     guard zoom != textZoom else { return }
     textZoom = zoom
-    rebuildUserScripts()
+    scheduleUserScriptRefresh()
     webView.evaluateJavaScript(textZoomScript, completionHandler: nil)
+  }
+
+  func setScrollEventMode(_ mode: String) {
+    guard mode != scrollEventMode else { return }
+    scrollEventMode = mode
+    lastScrollWasAtTop = nil
+    lastScrollY = webView.scrollView.contentOffset.y
+  }
+
+  func setScrollEventThreshold(_ threshold: Double) {
+    scrollEventThreshold = CGFloat(threshold)
   }
 
   func setPullToRefreshEnabled(_ enabled: Bool) {
@@ -324,7 +339,15 @@ public final class NouTubeView: ExpoView, WKNavigationDelegate, WKUIDelegate, WK
     """
   }
 
-  private func rebuildUserScripts() {
+  private func scheduleUserScriptRefresh() {
+    guard !userScriptsDirty else { return }
+    userScriptsDirty = true
+    DispatchQueue.main.async { [weak self] in self?.refreshUserScriptsIfNeeded() }
+  }
+
+  private func refreshUserScriptsIfNeeded() {
+    guard userScriptsDirty else { return }
+    userScriptsDirty = false
     let controller = webView.configuration.userContentController
     controller.removeAllUserScripts()
 
@@ -416,6 +439,9 @@ public final class NouTubeView: ExpoView, WKNavigationDelegate, WKUIDelegate, WK
     decidePolicyFor navigationAction: WKNavigationAction,
     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
   ) {
+    if navigationAction.targetFrame?.isMainFrame != false {
+      refreshUserScriptsIfNeeded()
+    }
     do { try NouProxy.shared.snapshot().validateBrowsing() }
     catch {
       if navigationAction.targetFrame?.isMainFrame != false {
@@ -573,9 +599,17 @@ public final class NouTubeView: ExpoView, WKNavigationDelegate, WKUIDelegate, WK
   // MARK: - UIScrollViewDelegate
 
   public func scrollViewDidScroll(_ scrollView: UIScrollView) {
+    guard scrollEventMode != "off" else { return }
     let y = scrollView.contentOffset.y
     let dy = lastScrollY - y
     lastScrollY = y
+    if scrollEventMode == "edge" {
+      let isAtTop = y <= 0
+      guard lastScrollWasAtTop != isAtTop else { return }
+      lastScrollWasAtTop = isAtTop
+    } else {
+      guard abs(dy) > scrollEventThreshold else { return }
+    }
     emit("scroll", ["dy": dy, "y": y])
   }
 
@@ -614,6 +648,7 @@ public final class NouTubeView: ExpoView, WKNavigationDelegate, WKUIDelegate, WK
       handleLoadError(error)
       return
     }
+    refreshUserScriptsIfNeeded()
     webView.load(URLRequest(url: parsed))
   }
 

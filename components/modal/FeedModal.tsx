@@ -1,7 +1,7 @@
 import { ActivityIndicator, BackHandler, FlatList, Pressable, TextInput, View, useColorScheme, useWindowDimensions } from 'react-native'
 import { NouText } from '../NouText'
 import { useEffect, useState } from 'react'
-import { clsx, isWeb, nIf } from '@/lib/utils'
+import { clsx, isIos, isWeb, nIf } from '@/lib/utils'
 import { useValue } from '@legendapp/state/react'
 import { FeedItem } from '../feed/FeedItem'
 import { feeds$ } from '@/states/feeds'
@@ -28,7 +28,7 @@ import MaterialIcons, { type MaterialIconsIconName } from '@react-native-vector-
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Image } from 'expo-image'
 import { gray } from '@radix-ui/colors'
-import { refreshChannelFeed } from '@/lib/feeder'
+import { feederLoop, refreshChannelFeed } from '@/lib/feeder'
 import { isPostUrl } from '@/lib/feed-posts'
 import { showToast } from '@/lib/toast'
 import { useTwColor } from '@/lib/theme'
@@ -580,6 +580,9 @@ export const FeedContent: React.FC<{ showClose?: boolean; onClose?: () => void; 
 
 export const FeedModal = () => {
   const feedModalOpen = useValue(ui$.feedModalOpen)
+  useEffect(() => {
+    if (isIos && feedModalOpen) void feederLoop()
+  }, [feedModalOpen])
   const { width } = useWindowDimensions()
   const isNarrowNative = !isWeb && width < 768
   const onClose = () => ui$.feedModalOpen.set(false)

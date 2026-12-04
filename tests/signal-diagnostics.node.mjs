@@ -93,15 +93,15 @@ test('an ad marker on repeated playing events stays separate from content start'
   ])
 })
 
-test('the Expo config retains the 4.x identity and exports build 401 consistently', () => {
+test('the Expo config retains the 4.x identity and exports build 402 consistently', () => {
   const source = readFileSync(new URL('../app.config.ts', import.meta.url), 'utf8')
   const javascript = stripTypeScriptTypes(source).replace(/^import .*\r?\n/gm, '')
   const vm = { module: {}, version: '0.7.11', versionCode: 91 }
   runInNewContext(javascript, vm)
   const config = vm.module.exports({ config: { extra: { upstream: true } } })
   assert.equal(config.ios.bundleIdentifier, 'app.signal.noutube')
-  assert.equal(config.ios.version, '4.1')
-  assert.equal(config.ios.buildNumber, '401')
+  assert.equal(config.ios.version, '4.2')
+  assert.equal(config.ios.buildNumber, '402')
   assert.equal(config.extra.signalVersion, config.ios.version)
   assert.equal(config.extra.signalBuild, config.ios.buildNumber)
   assert.equal(config.extra.upstream, true)

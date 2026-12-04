@@ -176,10 +176,11 @@ function applySavedPlaybackQuality(player: any) {
   }
 }
 
-export function handleMutations(_mutations: MutationRecord[]) {
-  // The container can survive while YouTube replaces its video child. Check
-  // both on each DOM batch, including players mounted inside a new ancestor.
-  const found = document.querySelector('#movie_player')
+export function handleMutations(mutations: MutationRecord[]) {
+  const found = document.getElementById('movie_player')
+  // The ID lookup handles replacement. Recheck a surviving player's media
+  // node only when its own subtree changed.
+  if (found && found === player && !mutations.some((mutation) => found.contains(mutation.target))) return
   if (found) {
     handleVideoPlayer(found)
   } else if (player && !player.isConnected) {

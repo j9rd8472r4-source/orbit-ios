@@ -5,7 +5,7 @@ import { installClickbaitThumbnails } from './clickbait'
 import { injectCSS } from './css'
 import { initNouTube } from './noutube'
 import { handleMutations, handleVideoPlayer } from './player'
-import { emit } from './utils'
+import { emit, isYTMusic } from './utils'
 import { handleDialogs } from './dialogs'
 import { handleMenu } from './menu'
 import { pinchToZoom } from './pinch'
@@ -79,7 +79,7 @@ try {
 
 async function initObserver() {
   checkSignalHomeContent()
-  const player = document.querySelector('#movie_player')
+  const player = document.getElementById('movie_player')
   if (player) {
     handleVideoPlayer(player)
   }
@@ -88,7 +88,7 @@ async function initObserver() {
     // first one is found would leave progress unrecorded for the rest of the
     // session. handleVideoPlayer ignores an element it has already bound.
     handleMutations(mutations)
-    handleDialogs()
+    if (isYTMusic) handleDialogs()
     checkSignalHomeContent()
   })
   observer.observe(document.documentElement, {

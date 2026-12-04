@@ -122,20 +122,24 @@ export function installCommentTranslateButtons() {
   if (!window.isAndroid) {
     return
   }
-  update()
-  window.addEventListener(noutubeSettingsEvent, update)
-
   let scheduled = false
   const observer = new MutationObserver(() => {
     if (scheduled || !isEnabled()) return
     scheduled = true
     requestAnimationFrame(() => {
       scheduled = false
-      addButtons()
+      if (isEnabled()) addButtons()
     })
   })
-  observer.observe(document.documentElement, {
-    childList: true,
-    subtree: true,
-  })
+  let observing = false
+  const settingsChanged = () => {
+    const enabled = isEnabled()
+    if (enabled === observing) return
+    observing = enabled
+    if (enabled) observer.observe(document.documentElement, { childList: true, subtree: true })
+    else observer.disconnect()
+    update()
+  }
+  settingsChanged()
+  window.addEventListener(noutubeSettingsEvent, settingsChanged)
 }
