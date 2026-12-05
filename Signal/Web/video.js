@@ -603,9 +603,9 @@ function segmentSkipped(e) {
 }
 function openSignalPlayback(playback, start = 0) {
   playback.embed = { web: true };
-  document.documentElement.classList.remove('vnative-on');
+  document.documentElement.classList.add('vnative-on');
   videoLayout();
-  send('signalWebPlayback', { id: playback.v.id, start, generation: playback.generation });
+  send('signalWebPlayback', { id: playback.v.id, start, generation: playback.generation, title: playback.v.title, channel: playback.v.channel, autoplay: vAutoOn });
   loadSegments(playback);
 }
 function playbackCommand(action, value = 0) {
@@ -626,10 +626,6 @@ function embedEvent(e) {
   if (e.state === 'playing' || e.state === 'paused') {
     p.webPlaying = e.state === 'playing';
     if (p.short) p.short.classList.toggle('paused', !p.webPlaying);
-    document.querySelectorAll('[data-signal-playback="toggle"]').forEach(button => {
-      button.setAttribute('aria-label', p.webPlaying ? 'Pause' : 'Play');
-      button.textContent = p.webPlaying ? 'Pause' : 'Play';
-    });
   }
   if (e.state === 'pip') document.documentElement.classList.toggle('pip-on', !!e.on);
   if (e.state === 'ended' && !p.short && vAutoOn) playNextVideo(true);
@@ -640,6 +636,7 @@ function embedEvent(e) {
   if (e.state === 'error') {
     call('vLogEvent', 'youtubePlayerError', { id: p.v.id, code: e.code }).catch(() => {});
     p.embed = null; p.failed = true;
+    document.documentElement.classList.remove('vnative-on');
     send('videoClose');
     videoLayout();
     const restricted = [401, 403, 429].includes(e.code);
@@ -698,6 +695,11 @@ window.orbitVideo = e => {
   if (e.event === 'previous' && VS && VS.back.length) playVideo(VS.back[VS.back.length - 1], { replace: true, fromBack: true });
   // a video that failed in Signal's player: going down closes it (a mini player with nothing in it helps no one)
   if (e.event === 'minimise') { closePanel(); if (VS && VS.failed && !VS.unplayable && !VS.short) closeWatch(); else leaveWatch(); }
+  if (e.event === 'closeRequested' && VS?.embed?.web && e.generation === VS.generation) {
+    VS = null;
+    document.documentElement.classList.remove('shorts-live', 'vnative-on', 'pip-on');
+    send('videoClose'); closePanel(); videoLayout(); refreshBars();
+  }
   if (e.event === 'openYouTube' && VS && VS.v.id === e.id) openOnYouTube(e.id);
   // picture in picture (you left the app): the watch page stays, its video box shows a PiP mark; coming back, the app
   // ends PiP and the video snaps straight back into that box
@@ -755,6 +757,7 @@ window.orbitVideo = e => {
     if (e.action === 'save') call('vToggleSaved', v).then(on => { showSaved(v.id, on); }).catch(err => toast(err.message));
     if (e.action === 'rate') rateVideo(v, 'like');
     if (e.action === 'dislike') rateVideo(v, 'dislike');
+    if (e.action === 'share') send('share', { videoId: v.id });
     if (e.action === 'upNext') { const n = $('.screen:not([hidden]) .wnext'); if (n) n.scrollIntoView({ behavior: 'smooth' }); }
   }
 };
@@ -805,12 +808,6 @@ function closeWatch() {
   leaveWatch();
 }
 document.addEventListener('click', e => {
-  const command = e.target.closest?.('[data-signal-playback]');
-  if (command && VS?.embed?.web) {
-    e.stopPropagation(); e.preventDefault(); buzz();
-    playbackCommand(command.dataset.signalPlayback, Number(command.dataset.amount || 0));
-    return;
-  }
   if (!e.target.closest || !e.target.closest('[data-wdown]')) return;
   e.stopPropagation(); e.preventDefault(); closeWatch();
 }, true);
@@ -866,10 +863,9 @@ function endPeek() {
 function videoLayout() {
   let ws = $('#vwatch-slot'), ms = $('#vmini-slot');
   if (!ws) {
-    document.body.insertAdjacentHTML('beforeend', '<div id="vwatch-slot" aria-hidden="true"></div><div id="vmini-slot"><span></span></div><button class="signal-mini-open" type="button">Expand video</button>');
+    document.body.insertAdjacentHTML('beforeend', '<div id="vwatch-slot" aria-hidden="true"></div><div id="vmini-slot"><span></span></div>');
     ws = $('#vwatch-slot'); ms = $('#vmini-slot');
     ms.onclick = () => window.orbitVideo({ event: 'expand' });   // the preview's stand-in (the app draws its own bar here)
-    $('.signal-mini-open').onclick = () => { buzz(); window.orbitVideo({ event: 'expand' }); };
     if (NATIVE) ms.style.visibility = 'hidden';   // the app's card is the mini player, and you can move it elsewhere
   }
   const top = stacks[tab] && stacks[tab][stacks[tab].length - 1];
@@ -892,7 +888,7 @@ function videoLayout() {
   const onWatch = !!(VS && top && $(`.watch[data-vid="${VS.v.id}"]`, top.el));
   html.classList.toggle('watching', !!(top && $('.watch', top.el)));
   // 2.21: YouTube's player on the watch page: a bar above it carries the way down (nothing may cover YouTube's player)
-  html.classList.toggle('vembed-on', !!(VS && VS.embed && onWatch));
+  html.classList.toggle('vembed-on', !!(VS && VS.embed && !VS.embed.web && onWatch));
   html.classList.toggle('vmini-on', !!VS && !onWatch);
   try { if (html.classList.contains('vmini-on')) stopPreview(); else if (!VS) schedulePreview(); } catch {}   // previews only with no mini player
   if (VS) $('span', ms).textContent = VS.v.title;
@@ -901,8 +897,6 @@ function videoLayout() {
   if (!NATIVE) return;
   if (!VS) return send('videoLayout', { mode: 'hidden' });
   const r = (onWatch ? ws : ms).getBoundingClientRect();
-  const miniOpen = $('.signal-mini-open');
-  if (miniOpen && !onWatch) miniOpen.style.top = `${Math.max(0, r.top - 38)}px`;
   send('videoLayout', { mode: onWatch ? 'watch' : 'mini', x: r.left, y: r.top, w: r.width, h: r.height });
 }
 // Every screen change (and turning the phone) re-places it.
@@ -1990,7 +1984,7 @@ function WatchScreen(v) {
     const isCurrent = () => body.isConnected && VS === playback;
     screen.classList.add('watch-screen');
     setGlow(screen, v.id);
-    const poster = `<div class="wtopbar aero-play" data-aero="play"></div><button class="wposter" data-vreplay aria-label="Play">${img(v.art)}<span class="vplay">${icon('play')}</span><span class="wpip">${icon('pip')}<small>Playing in picture in picture</small></span></button><button class="wdown" data-wdown aria-label="Close the video">${icon('down')}</button><div class="signal-web-actions" aria-label="Playback controls"><button data-signal-playback="skip" data-amount="-10" aria-label="Back 10 seconds">−10</button><button data-signal-playback="toggle" aria-label="Play">Play</button><button data-signal-playback="skip" data-amount="10" aria-label="Forward 10 seconds">+10</button><button data-signal-playback="fullscreen" aria-label="Full screen">Full</button><button data-signal-playback="pip" aria-label="Picture in picture">PiP</button></div>`;
+    const poster = `<div class="wtopbar aero-play" data-aero="play"></div><button class="wposter" data-vreplay aria-label="Play">${img(v.art)}<span class="vplay">${icon('play')}</span><span class="wpip">${icon('pip')}<small>Playing in picture in picture</small></span></button><button class="wdown" data-wdown aria-label="Close the video">${icon('down')}</button>`;
     const head = (t, meta) => `<button class="whead" data-wdesc><h1 class="wtitle" data-vt="${esc(v.id)}">${esc(ORIG.get(v.id) || t)}</h1><span class="wmeta">${esc(meta)} <b>...more</b></span></button>`;
     // What the tapped card already knows shows at once; the rest fills in.
     const fill = async () => {

@@ -17,7 +17,7 @@ struct WebShell: UIViewRepresentable {
 
     func makeCoordinator() -> Bridge { Bridge(player: player) }
 
-    func makeUIView(context: Context) -> WKWebView {
+    func makeUIView(context: Context) -> UIView {
         let config = WKWebViewConfiguration()
         config.userContentController.add(context.coordinator, name: "orbit")
         #if !SIGNAL && !VIDEOS
@@ -90,13 +90,29 @@ struct WebShell: UIViewRepresentable {
         Downloads.shared.backend = backend
         Downloads.shared.onChange = { [weak coordinator = context.coordinator] in coordinator?.sendOffline(); coordinator?.analyzeCachedVibe() }
         web.load(URLRequest(url: URL(string: "orbit://app/index.html")!))
+        #if SIGNAL
+        let host = UIView()
+        web.frame = host.bounds
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.addSubview(web)
+        #if DEBUG
+        if let path = ProcessInfo.processInfo.environment["SIGNAL_RENDER_FIXTURE"] {
+            context.coordinator.openRenderFixture(URL(fileURLWithPath: path), in: web)
+        }
+        #endif
+        return host
+        #else
         return web
+        #endif
     }
 
-    func updateUIView(_ web: WKWebView, context: Context) {}
+    func updateUIView(_ host: UIView, context: Context) {}
 
-    static func dismantleUIView(_ web: WKWebView, coordinator: Bridge) {
-        web.configuration.userContentController.removeScriptMessageHandler(forName: "orbit")
+    static func dismantleUIView(_ host: UIView, coordinator: Bridge) {
+        #if SIGNAL
+        coordinator.closeSignalPlayback()
+        #endif
+        coordinator.web?.configuration.userContentController.removeScriptMessageHandler(forName: "orbit")
     }
 }
 
@@ -164,9 +180,26 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     private lazy var signalPlayback: SignalWebPlayback = {
         let controller = SignalWebPlayback()
         controller.receive = { [weak self] sample in self?.embedSaid(sample) }
+        controller.report = { [weak self] event, details in self?.signalEvent(event, details) }
         return controller
     }()
     private var usesSignalWebPlayback = false
+    fileprivate func closeSignalPlayback() { signalPlayback.close() }
+    #if DEBUG
+    fileprivate func openRenderFixture(_ url: URL, in web: WKWebView) {
+        usesSignalWebPlayback = true
+        signalPlayback.openFixture(url, in: web)
+    }
+    #endif
+    private func signalEvent(_ event: String, _ details: [String: Any]) {
+        var message = details
+        message["event"] = event
+        message["id"] = embedVideo.id
+        message["generation"] = embedVideo.generation
+        guard let data = try? JSONSerialization.data(withJSONObject: message),
+              let json = String(data: data, encoding: .utf8) else { return }
+        web?.evaluateJavaScript("window.orbitVideo?.(\(json))", completionHandler: nil)
+    }
     #endif
     private func closeEmbed() {
         embed?.configuration.userContentController.removeScriptMessageHandler(forName: "signalEmbed")
@@ -262,7 +295,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             player.pause(); video.close(); closeEmbed()
             embedVideo = (id, generation)
             usesSignalWebPlayback = true
-            signalPlayback.open(id, resume: (body["start"] as? NSNumber)?.doubleValue ?? 0, in: web)
+            signalPlayback.open(id, resume: (body["start"] as? NSNumber)?.doubleValue ?? 0,
+                                title: body["title"] as? String ?? "", channel: body["channel"] as? String ?? "",
+                                autoplay: body["autoplay"] as? Bool ?? true, in: web)
         case "signalPlaybackCommand":
             guard usesSignalWebPlayback, int("generation") == embedVideo.generation,
                   let action = body["action"] as? String, ["toggle", "pause", "play", "skip", "seek", "fullscreen", "pip"].contains(action) else { break }
@@ -361,7 +396,12 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "videoUpNext":
             guard let id = body["id"] as? String, let art = body["art"] as? String, art.hasPrefix("https://i.ytimg.com/") || art.hasPrefix("https://i9.ytimg.com/") else { break }
             video.setUpNextArt(id, URL(string: art))
-        case "videoAutoplay": video.autoplay = body["on"] as? Bool ?? true   // the page's More › Autoplay (2.21)
+        case "videoAutoplay":
+            let on = body["on"] as? Bool ?? true
+            video.autoplay = on
+            #if SIGNAL
+            if usesSignalWebPlayback { signalPlayback.setAutoplay(on) }
+            #endif
         #if SIGNAL
         // 3.0: the player's animation choices (Settings › Look › Customisation; Web/motion.js SFX.set)
         case "playerFx":
@@ -385,6 +425,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 return (String((c["title"] as? String ?? "").prefix(120)), start)
             }
             video.setChapters(id, Array(list))
+            #if SIGNAL
+            if usesSignalWebPlayback && embedVideo.id == id { signalPlayback.setChapters(Array(list)) }
+            #endif
         // "Most replayed" (Web/video.js, from YouTube's heatmap): intensities 0...1 spread evenly over the video, and the
         // moments labelled while you scrub near them.
         case "videoHeat":

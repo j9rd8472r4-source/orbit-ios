@@ -1458,6 +1458,27 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     #endif
 
     let surface = PlayerSurface()
+    #if SIGNAL
+    private var webSurface: UIView?
+    var onWebLayout: (() -> Void)?
+    private var webOwnsControls = false
+
+    func installWebSurface(_ view: UIView) {
+        webSurface = view
+        surface.isHidden = true
+        insertSubview(view, aboveSubview: surface)
+    }
+
+    func showProviderControls(_ on: Bool) {
+        guard on != webOwnsControls else { return }
+        webOwnsControls = on
+        for recognizer in gestureRecognizers ?? [] { recognizer.isEnabled = !on }
+        showControls(!on)
+        scrubber.isHidden = on || inPip || !(style == .inline || style == .full)
+        setBuffering(buffering)
+        setNeedsLayout()
+    }
+    #endif
     private let poster = UIImageView()
     private let chrome = UIView()               // everything that hides with a tap
     private let shade = CAGradientLayer()       // darker at the top and bottom, like YouTube, so the controls read
@@ -1580,6 +1601,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     private func applyZoom() {
         let t = CGAffineTransform(translationX: zoomShift.x, y: zoomShift.y).scaledBy(x: zoom, y: zoom)
         surface.transform = t; poster.transform = t   // (the scrub preview stays whole)
+        #if SIGNAL
+        webSurface?.transform = t
+        #endif
         clipsToBounds = style != .inline || zoomed
         zoomPan.isEnabled = zoomed
     }
@@ -2013,7 +2037,11 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
     func setBuffering(_ waiting: Bool) {
         buffering = waiting
+        #if SIGNAL
+        let eligible = waiting && style != .mini && !inPip && !webOwnsControls
+        #else
         let eligible = waiting && style != .mini && !inPip
+        #endif
         #if SIGNAL
         if !eligible {
             pendingBuffer?.cancel(); pendingBuffer = nil
@@ -2122,7 +2150,12 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         if captionText != nil { setCaption(captionText) }
         setBuffering(buffering)
         pipNote.isHidden = !on
-        surface.isHidden = on; poster.isHidden = on
+        #if SIGNAL
+        surface.isHidden = on || webSurface != nil
+        #else
+        surface.isHidden = on
+        #endif
+        poster.isHidden = on
         showControls(!on)
         scrubber.isHidden = on || !(style == .inline || style == .full)
     }
@@ -2224,6 +2257,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
     func showControls(_ on: Bool) {
         shown = on && !locked && !inPip && (style == .inline || style == .full)
+        #if SIGNAL
+        if webOwnsControls { shown = false }
+        #endif
         hideTimer?.invalidate()
         // Full screen has no faint line when the controls hide; the watch page keeps its thin bar.
         let barVisible = !locked && (shown || style == .inline)
@@ -2687,6 +2723,12 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             layer.cornerRadius = 0
         }
         preview.frame = surface.frame
+        #if SIGNAL
+        webSurface?.transform = .identity
+        webSurface?.frame = surface.frame
+        onWebLayout?()
+        if webOwnsControls { scrubber.isHidden = true }
+        #endif
         applyZoom()
         let showWhy = unavailableOn && (style == .inline || style == .full)
         unavailableBox.isHidden = !showWhy; unavailableDim.isHidden = !showWhy

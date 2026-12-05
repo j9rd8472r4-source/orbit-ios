@@ -1,13 +1,13 @@
-name: Build Signal 6.0 (unsigned iPhone IPA)
+name: Build Signal 6.1 (unsigned iPhone IPA)
 on:
   push:
-    branches: [signal-6.0]
+    branches: [signal-6.1]
 permissions:
   contents: read
 jobs:
   build:
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Generate the iOS project
@@ -25,29 +25,39 @@ jobs:
           xcodebuild -project Orbit.xcodeproj -scheme Signal -configuration Release -sdk iphoneos \
             -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' | tee "$RUNNER_TEMP/signal6-build.log" | tail -130
-      - name: Package and verify Signal-6.0.ipa
+      - name: Compile and check visible video in the iPhone Simulator
+        run: |
+          set -eo pipefail
+          xcodebuild -project Orbit.xcodeproj -scheme Signal -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO | tee "$RUNNER_TEMP/signal6-sim-build.log" | tail -70
+          bash tests/check-signal-video.sh build/Build/Products/Debug-iphonesimulator/Signal.app
+      - name: Package and verify Signal-6.1.ipa
         run: |
           set -euo pipefail
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Signal.app Payload/
           APP=Payload/Signal.app
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")" = app.signal.videos
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Info.plist")" = 6.0
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$APP/Info.plist")" = 600
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Info.plist")" = 6.1
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$APP/Info.plist")" = 601
           file "$APP/Signal" | grep arm64
           test -s "$APP/Web/signal-playback.js"
           grep -q openSignalPlayback "$APP/Web/video.js"
-          zip -qry Signal-6.0.ipa Payload
-          unzip -tq Signal-6.0.ipa
-          shasum -a 256 Signal-6.0.ipa
+          zip -qry Signal-6.1.ipa Payload
+          unzip -tq Signal-6.1.ipa
+          shasum -a 256 Signal-6.1.ipa
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: Signal-6.0-ipa
-          path: Signal-6.0.ipa
+          name: Signal-6.1-ipa
+          path: Signal-6.1.ipa
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: Signal-6.0-build-log
-          path: ${{ runner.temp }}/signal6-build.log
+          name: Signal-6.1-build-log
+          path: |
+            ${{ runner.temp }}/signal6-build.log
+            ${{ runner.temp }}/signal6-sim-build.log
+            ${{ runner.temp }}/signal-video.png
           if-no-files-found: ignore

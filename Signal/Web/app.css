@@ -1357,12 +1357,6 @@ img.pl-art { object-fit: cover; }
 .vembed-on #vwatch-slot, .vembed-on .wposter { top: calc(var(--sat) + 48px); }
 .vembed-on .screen.watch-screen .body { padding-top: calc(var(--sat) + 48px + var(--wcol) * 0.5625) !important; }
 .vembed-on.watching #vpanel { top: calc(var(--sat) + 48px + var(--wcol) * 0.5625); }
-.signal-web-actions { display: none; }
-.vembed-on .signal-web-actions { position: fixed; display: flex; align-items: center; justify-content: flex-end; gap: 4px; top: calc(var(--sat) + 2px); right: 8px; left: 52px; z-index: 8; }
-.signal-web-actions button { min-width: 42px; min-height: 42px; padding: 0 5px; background: transparent; border: 0; color: var(--aero-yellow, #ffff00); font: inherit; font-size: 13px; }
-.signal-mini-open { display: none; }
-.vmini-on .signal-mini-open { display: block; position: fixed; z-index: 6; right: 10px; min-height: 32px; background: var(--bg); color: var(--aero-yellow, #ffff00); padding: 0 12px; border: 1px solid currentColor; border-radius: 12px; }
-.pip-on .signal-mini-open { display: none; }
 
 /* Signal 2.21: placeholders in the shapes of what they stand in for (app.js skeleton) */
 .sk-video { overflow: hidden; max-width: 100%; }
