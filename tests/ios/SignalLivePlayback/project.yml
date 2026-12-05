@@ -1,0 +1,41 @@
+name: SignalLivePlayback
+options:
+  deploymentTarget:
+    iOS: '16.4'
+settings:
+  base:
+    SWIFT_VERSION: '5.0'
+    CODE_SIGNING_ALLOWED: NO
+targets:
+  LiveHost:
+    type: application
+    platform: iOS
+    sources:
+      - Host.swift
+      - path: Resources
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.signal.livehost
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+  LiveTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - LiveTests.swift
+    dependencies:
+      - target: LiveHost
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: app.signal.livehost.tests
+        TEST_TARGET_NAME: LiveHost
+schemes:
+  SignalLivePlayback:
+    build:
+      targets:
+        LiveHost: all
+        LiveTests: [test]
+    test:
+      targets: [LiveTests]
