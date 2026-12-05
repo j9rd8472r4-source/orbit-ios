@@ -10,7 +10,7 @@
 //   buffering (buf)  'waiting' on the playing video for more than 150 ms; the exit pops into the Pause icon
 //   sponsor (sb)     SponsorBlock: the 3 s countdown chip, ×, skip, "Skipped" with UNDO (signalSponsor below)
 // Nothing here touches the media request path; spare players (SignalParked) never draw anything.
-import { loadFxlib } from './vendor/fxlib'
+import { loadFxlib } from './original-signal/fxlib'
 import { nouPolicy } from './utils'
 
 const tt = (s: string) => nouPolicy.createHTML(s) as unknown as string

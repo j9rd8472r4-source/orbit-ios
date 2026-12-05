@@ -1,7 +1,7 @@
 // Signal 5.0 interactions: the motion pack on YouTube's buttons (vendor/motion.ts), the player effects
 // (signal-player-fx.ts), original Signal's press shading and press-in, and tap haptics. Choices come from
 // Settings › Look › Customisation (settings.signalMotion), the same twelve slots and defaults as original Signal.
-import { createSignalMotion } from './vendor/motion'
+import { createSignalMotion } from './original-signal/motion'
 import * as playerFx from './signal-player-fx'
 import { installSignalPlayerFx, setPlayerFxPrefs } from './signal-player-fx'
 import { noutubeSettingsEvent } from './noutube'
