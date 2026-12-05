@@ -1,0 +1,128 @@
+{
+  "schema": 4,
+  "exportedAt": "2000-01-01T00:00:20.000Z",
+  "version": "4.4",
+  "build": "404",
+  "osVersion": "0.0",
+  "blockAdsAtExport": true,
+  "droppedInProcess": 0,
+  "storageIssue": false,
+  "eventLimit": 1600,
+  "videoStartup": {
+    "cold": {
+      "attempts": 1,
+      "measuredFrames": 1,
+      "medianMs": 8000,
+      "worstMs": 8000
+    },
+    "subsequent": {
+      "attempts": 0,
+      "measuredFrames": 0,
+      "medianMs": null,
+      "worstMs": null
+    },
+    "connectionHintSent": {
+      "attempts": 0,
+      "measuredFrames": 0,
+      "medianMs": null,
+      "worstMs": null
+    },
+    "noConnectionHint": {
+      "attempts": 1,
+      "measuredFrames": 1,
+      "medianMs": 8000,
+      "worstMs": 8000
+    }
+  },
+  "preload": {
+    "attempts": 1,
+    "ready": 1,
+    "selected": 1,
+    "ordinaryTraces": 1,
+    "fallbacks": 0,
+    "preparationRate": 1,
+    "observedPromotionRate": 0.5,
+    "exactFrames": 1,
+    "medianMs": 120,
+    "worstMs": 120,
+    "networkRestrictions": 0,
+    "memoryWarnings": 0,
+    "resourceCoverage": "WebKit Resource Timing only. Requests and visible transfer bytes are lower bounds."
+  },
+  "events": [
+    {
+      "at": 946684800001,
+      "kind": "launch",
+      "build": "404"
+    },
+    {
+      "at": 946684800002,
+      "kind": "network",
+      "value": "WIFI",
+      "build": "404"
+    },
+    {
+      "at": 946684809000,
+      "kind": "video-startup",
+      "build": "404",
+      "value": {
+        "cohort": "cold",
+        "route": "document",
+        "result": "frame",
+        "hinted": false,
+        "stages": {
+          "navigation": 50,
+          "responseHeaders": 450,
+          "response": 700,
+          "playerReady": 6800,
+          "buffering": 1100,
+          "mediaLoad": 1200,
+          "canPlay": 7900,
+          "playing": 7980,
+          "firstFrame": 8000,
+          "continuous": 8550
+        }
+      }
+    },
+    {
+      "at": 946684811000,
+      "kind": "preload-attempt",
+      "build": "404"
+    },
+    {
+      "at": 946684813800,
+      "kind": "preload-sample",
+      "build": "404",
+      "value": {
+        "state": "ready",
+        "elapsedMs": 2700,
+        "requests": 12,
+        "visibleBytes": 200000,
+        "stages": {
+          "bufferReady": 2700
+        }
+      }
+    },
+    {
+      "at": 946684815000,
+      "kind": "preload-selected",
+      "build": "404"
+    },
+    {
+      "at": 946684815120,
+      "kind": "preload-sample",
+      "build": "404",
+      "value": {
+        "state": "frame",
+        "elapsedMs": 4000,
+        "latencyMs": 120,
+        "promotionMs": 40,
+        "requests": 12,
+        "visibleBytes": 200000,
+        "stages": {
+          "bufferReady": 2700
+        }
+      }
+    }
+  ]
+}

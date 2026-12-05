@@ -24,3 +24,28 @@ reads this first, then `START_HERE.md`.
 - Decision: the visible 4.x UI is YouTube's mobile web DOM + the NouTube React Native toolbar and Settings. The
   restoration is therefore (a) an injected Signal theme + motion layer in `content/`, (b) React Native chrome colours,
   splash, icon and font, (c) a Signal section in Settings.
+
+### 2. Page theme (done, d48539d and earlier)
+- `content/signal-theme.ts`: Dark Aerospace for YouTube's mobile DOM (tokens, header tile + wordmark, aerospace field
+  with stars and streaks, yellow cards, pill tab bar, search, results, watch, channel, You, playlists, sheets).
+
+### 3. Motion and haptics (done, d48539d, c691f9d)
+- Original motion.js and fxlib.js in `content/original-signal/`, player stage in `content/signal-player-fx.ts`,
+  interactions and haptics in `content/signal-interactions.ts`, Swift `haptic` function.
+
+### 4. App shell (done, 691ed11)
+- Shoot from Black launch, status strip, Dark chrome colours across React Native, Settings › Customisation, Header
+  Wedge icon, Inter, 5.0 build 500, pre-5.0 settings migrate to Dark once.
+
+### 5. Shared geometry, tests, harness (done, 748a91d)
+- `lib/signal-aero.ts`, `components/signal/shoot-timeline.ts`, `tests/signal-5.node.mjs` (in CI), `tests/render/`.
+
+### 6. Polish from the renders (done, 638757e)
+- Quiet confirmation toasts, no loupe on long press, thumbnails stay still on press; fixes to results search,
+  channel title, playlist rows, buttons and tabs, Open App hidden.
+
+### 7. Handover documents (done)
+- This folder: all documents, reports, design sources, screenshots. Secrets grep clean.
+
+### 8. Build (see BUILD_AND_RELEASE_GUIDE)
+- Push `signal-5.0-work` to `signal-4.0`, CI builds `Signal-5.0-ipa`, verify, save to `Orbit/builds/SIGNALbuilds/`.
