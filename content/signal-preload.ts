@@ -1,6 +1,7 @@
 import { bufferedAhead, plainWatchId, signalPreloadPolicy } from '../lib/signal-preload-policy'
 import { emit } from './utils'
 import { signalMetric } from './signal-diagnostics'
+import { warmMediaOrigins } from './signal-video-startup'
 
 type Armed = { id: string; until: number }
 type Spare = { id: string; token: number }
@@ -46,11 +47,18 @@ function installPrimary() {
   let previous = ''
   let since = 0
   let lastOffered = 0
+  // Original Signal warmed the first cards of a list at once; the first offer on a page skips the dwell.
+  let firstOffer = true
   let pointer: { id: string; at: number } | undefined
   const tapId = (event: Event) => {
     const link = event.composedPath().find((node) => node instanceof HTMLAnchorElement) as HTMLAnchorElement | undefined
     return link && !link.download && (!link.target || link.target === '_self') ? plainWatchId(link.href, true) : undefined
   }
+  document.addEventListener('pointerdown', (event) => {
+    if (event.isTrusted && event.isPrimary && tapId(event)) warmMediaOrigins()
+  }, { capture: true, passive: true })
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', warmMediaOrigins, { once: true })
+  else warmMediaOrigins()
   document.addEventListener('pointerup', (event) => {
     if (!root.SignalPrepared?.length || !event.isTrusted || !event.isPrimary || event.button !== 0) return
     const id = tapId(event)
@@ -99,7 +107,8 @@ function installPrimary() {
       previous = key
       since = now
     } else if ((ids.length || current) && (!ids.length || ids.some((id) => !armed.some((entry) => entry.id === id))) &&
-        now - since >= signalPreloadPolicy.dwellMs && now - lastOffered >= signalPreloadPolicy.offerGapMs) {
+        (firstOffer || now - since >= signalPreloadPolicy.dwellMs) && now - lastOffered >= signalPreloadPolicy.offerGapMs) {
+      firstOffer = false
       lastOffered = now
       report('signal-preload-offer', { ids, watching: Boolean(current) })
     }

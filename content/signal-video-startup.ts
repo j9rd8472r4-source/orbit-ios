@@ -111,6 +111,7 @@ function responseOrigin(data: PlayerResponse) {
 // Observe only the successful response NouTube already receives for the
 // selected video. This hint opens a connection; it never downloads media.
 export function noteSignalPlayerResponse(data: PlayerResponse, headersAt?: number) {
+  if (data?.playabilityStatus?.status === 'OK') rememberMediaOrigin(responseOrigin(data))
   if (!selection || data?.videoDetails?.videoId !== selection.target) return
   if (headersAt !== undefined) stage('responseHeaders', absoluteTime(headersAt))
   stage('response')
@@ -132,6 +133,38 @@ export function noteSignalPlayerResponse(data: PlayerResponse, headersAt?: numbe
     setSession(hintKey, String(lastHintAt))
     selection.hinted = true
   } catch {}
+}
+
+// 4.7, from original Signal's "a finger landing on a card starts work before the tap": the media
+// hosts of recent videos are kept across launches, and connections to them open at launch and on
+// touch-down on a video link. Connections only; no media is requested, nothing is played.
+const originsKey = 'signal:media-origins'
+let lastWarmAt = 0
+function storedOrigins(): string[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(originsKey) || '[]')
+    return Array.isArray(value) ? value.filter((origin) => typeof origin === 'string' &&
+      /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.googlevideo\.com$/.test(origin)).slice(0, 3) : []
+  } catch { return [] }
+}
+function rememberMediaOrigin(origin: string | undefined) {
+  if (!origin) return
+  try { localStorage.setItem(originsKey, JSON.stringify([origin, ...storedOrigins().filter((o) => o !== origin)].slice(0, 3))) } catch {}
+}
+export function warmMediaOrigins() {
+  const now = Date.now()
+  if (now - lastWarmAt < 20_000 || !document.head || window.NouTubeBackground ||
+      (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true) return
+  lastWarmAt = now
+  for (const origin of storedOrigins()) {
+    const hint = document.createElement('link')
+    if (!hint.relList?.supports?.('preconnect')) return
+    hint.rel = 'preconnect'
+    hint.href = origin
+    hint.crossOrigin = 'anonymous'
+    document.head.appendChild(hint)
+    setTimeout(() => hint.remove(), 20_000)
+  }
 }
 
 export function noteSignalWatchNavigation(url: string) {
