@@ -24,7 +24,7 @@ jobs:
           node-version: 22
 
       - name: Test playback diagnostics and preload policy
-        run: node --disable-warning=ExperimentalWarning --test tests/signal-diagnostics.node.mjs tests/signal-preload.node.mjs
+        run: node --disable-warning=ExperimentalWarning --test tests/signal-5.node.mjs tests/signal-diagnostics.node.mjs tests/signal-preload.node.mjs
 
       - uses: oven-sh/setup-bun@v2
 

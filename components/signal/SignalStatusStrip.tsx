@@ -1,7 +1,8 @@
 import { memo, useMemo } from 'react'
 import { View } from 'react-native'
 import Svg, { Circle, Line, Path, Polygon, Rect } from 'react-native-svg'
-import { lcg, signal } from './tokens'
+import { lcg, playGeometry } from '@/lib/signal-aero'
+import { signal } from './tokens'
 
 // The status area over the app: original Signal's "status strip" (aero.js, the 360 x 44 playback geometry and
 // playStars): the dark aerospace field, a seeded starfield and the four streaks with dark separators, drawn once per size.
@@ -16,9 +17,7 @@ function sparklePath(x: number, y: number, s: number) {
 export const SignalStatusStrip = memo(function SignalStatusStrip({ width, height }: { width: number; height: number }) {
   const art = useMemo(() => {
     if (!width || !height) return null
-    const s = Math.min(width, 440)
-    // aero.js GEOMETRY.play
-    const g = { top: width - (s * 95) / 360, bottom: width - (s * 123) / 360, pitch: (s * 27) / 360, line: (s * 1.2) / 360 }
+    const g = playGeometry(width)
     const rand = lcg(47)
     const sx = width / 360
     const sy = height / 44

@@ -15,11 +15,4 @@ export const signal = {
   streaks: ['#FF2020', '#FFD500', '#00D975', '#00CFFF'] as const,
 }
 
-// aero.js lcg: the seeded generator, so the stars never move between renders
-export const lcg = (seed: number) => {
-  let n = seed >>> 0
-  return () => {
-    n = (Math.imul(n, 1664525) + 1013904223) >>> 0
-    return n / 4294967296
-  }
-}
+export { lcg } from '@/lib/signal-aero'

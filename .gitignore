@@ -46,3 +46,6 @@ fastlane/README.md
 fastlane/report.xml
 fastlane/Preview.html
 fastlane/metadata/ios/en-US/release_notes.txt
+
+# Signal 5.0 render check screenshots (tests/render/signal-render.mjs)
+tests/render/out/
