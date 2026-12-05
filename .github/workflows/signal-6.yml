@@ -25,13 +25,35 @@ jobs:
           xcodebuild -project Orbit.xcodeproj -scheme Signal -configuration Release -sdk iphoneos \
             -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' | tee "$RUNNER_TEMP/signal6-build.log" | tail -130
-      - name: Compile and check visible video in the iPhone Simulator
+      - name: Compile the iPhone Simulator app
+        timeout-minutes: 6
         run: |
           set -eo pipefail
           xcodebuild -project Orbit.xcodeproj -scheme Signal -configuration Debug -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO | tee "$RUNNER_TEMP/signal6-sim-build.log" | tail -70
-          bash tests/check-signal-video.sh build/Build/Products/Debug-iphonesimulator/Signal.app
+      - name: Boot the iPhone Simulator
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          rows = json.load(sys.stdin)["devices"]
+          for runtime in sorted((r for r in rows if ".iOS-" in r),
+                                key=lambda r: tuple(map(int, r.split(".iOS-")[-1].split("-"))), reverse=True):
+              phones = [d for d in rows[runtime] if d["name"].startswith("iPhone") and d.get("isAvailable")]
+              if phones:
+                  phone = next((d for d in phones if d["name"] == "iPhone 16e"), phones[0])
+                  print(phone["udid"])
+                  break
+          ')
+          test -n "$device"
+          echo "SIGNAL_TEST_DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b
+      - name: Check visible video in the iPhone Simulator
+        timeout-minutes: 3
+        run: bash tests/check-signal-video.sh build/Build/Products/Debug-iphonesimulator/Signal.app "$SIGNAL_TEST_DEVICE"
       - name: Package and verify Signal-6.1.ipa
         run: |
           set -euo pipefail

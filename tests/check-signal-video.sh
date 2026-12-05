@@ -1,23 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 app=$1
-device=$(xcrun simctl list devices available -j | python3 -c '
-import json, sys
-devices = [d for name, rows in json.load(sys.stdin)["devices"].items() if ".iOS-" in name
-           for d in rows if d["name"].startswith("iPhone") and d.get("isAvailable")]
-print(devices[-1]["udid"])
-')
-xcrun simctl boot "$device"
-xcrun simctl bootstatus "$device" -b
+device=$2
 xcrun simctl install "$device" "$app"
 test_dir="$(xcrun simctl get_app_container "$device" app.signal.videos data)/Documents"
 mkdir -p "$test_dir"
-command -v ffmpeg >/dev/null || brew install ffmpeg
-ffmpeg -y -hide_banner -loglevel error \
-  -f lavfi -i 'color=red:size=640x360:rate=24:duration=6' \
-  -f lavfi -i 'sine=frequency=440:duration=6' \
-  -vf 'drawbox=x=320:y=0:w=320:h=360:color=blue:t=fill' \
-  -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststart "$test_dir/fixture.mp4"
+cp tests/signal-render-colors.mp4 "$test_dir/fixture.mp4"
 cat > "$test_dir/signal-render-fixture.html" <<'EOF'
 <!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
