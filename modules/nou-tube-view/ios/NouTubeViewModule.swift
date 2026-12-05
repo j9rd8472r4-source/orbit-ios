@@ -159,6 +159,10 @@ public final class NouTubeViewModule: Module {
         view.setUserAgent(ua)
       }
 
+      Prop("preferredContentMode") { (view: NouTubeView, mode: String?) in
+        view.setPreferredContentMode(mode)
+      }
+
       Prop("pullToRefreshEnabled") { (view: NouTubeView, enabled: Bool) in
         view.setPullToRefreshEnabled(enabled)
       }

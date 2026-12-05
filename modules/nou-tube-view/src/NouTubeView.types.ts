@@ -12,6 +12,8 @@ export type NouTubeViewProps = {
   style: StyleProp<any>
   ref: React.Ref<any>
   useragent: string
+  /** Sets WebKit's presentation preference on iOS. Omitted for ordinary Signal navigation. */
+  preferredContentMode?: 'mobile' | 'desktop'
   src?: string
   partition?: string
   allowpopups?: string
