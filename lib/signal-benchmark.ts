@@ -10,6 +10,7 @@ export const benchmarkVideos = [
 
 export const trialMs = 15_000
 export const sessionMs = 9 * 60_000
+export const selectionLeadMs = 2_500
 export const cohortFor = (index: number) => {
   // Rotate the four cells on each block and keep them balanced if time runs out.
   const cell = (index + Math.floor(index / 4)) % 4

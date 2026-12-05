@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { benchmarkStage, benchmarkVideos, cohortFor, isBenchmarkRestriction, sessionMs, trialMs } from '../lib/signal-benchmark.ts'
+import { benchmarkStage, benchmarkVideos, cohortFor, isBenchmarkRestriction, selectionLeadMs, sessionMs, trialMs } from '../lib/signal-benchmark.ts'
 
 test('24 unique targets balance both toggles and fit within the session cap', () => {
   assert.equal(benchmarkVideos.length, 24)
@@ -12,7 +12,7 @@ test('24 unique targets balance both toggles and fit within the session cap', ()
     counts.set(key, (counts.get(key) ?? 0) + 1)
   }
   assert.deepEqual([...counts.values()], [6, 6, 6, 6])
-  assert.ok(benchmarkVideos.length * trialMs < sessionMs && sessionMs < 600_000)
+  assert.ok(benchmarkVideos.length * (trialMs + selectionLeadMs) < sessionMs && sessionMs < 600_000)
 })
 
 test('stage recording ignores stale, expired, duplicate and unsupported signals', () => {

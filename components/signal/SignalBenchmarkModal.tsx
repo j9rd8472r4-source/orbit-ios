@@ -6,7 +6,7 @@ import { shareAsync } from 'expo-sharing'
 import NouTubeViewModule, { NouTubeView, type OnMessageEventPayload } from '@/modules/nou-tube-view'
 import { useSignalPreload } from '@/lib/hooks/useSignalPreload'
 import { activeSlot, preparationLoads } from '@/lib/signal-preload-policy'
-import { benchmarkStage, benchmarkVideos, cohortFor, isBenchmarkRestriction, sessionMs, trialMs } from '@/lib/signal-benchmark'
+import { benchmarkStage, benchmarkVideos, cohortFor, isBenchmarkRestriction, selectionLeadMs, sessionMs, trialMs } from '@/lib/signal-benchmark'
 
 type Route = 'ordinary' | 'offered-not-promoted' | 'partial' | 'prepared' | 'fallback-after-preparation'
 type Outcome = 'frame' | 'timeout' | 'unavailable' | 'navigation-error' | 'restricted' | 'stopped'
@@ -28,6 +28,7 @@ export function SignalBenchmarkModal({ contentJs, onClose }: { contentJs: string
   const [remaining, setRemaining] = useState(0)
   const [playingSeconds, setPlayingSeconds] = useState(0)
   const [playPrompt, setPlayPrompt] = useState(false)
+  const [selectionReady, setSelectionReady] = useState(false)
   const [reason, setReason] = useState('')
   const [exportError, setExportError] = useState(false)
   const [exporting, setExporting] = useState(false)
@@ -92,6 +93,7 @@ export function SignalBenchmarkModal({ contentJs, onClose }: { contentJs: string
     if (Date.now() >= deadline.current) { stop('The session reached its time limit.'); return }
     offeredAt.current = undefined
     preparationEvidence.current = {}
+    setSelectionReady(false)
     setIndex(index + 1)
     show('ready')
   }
@@ -116,11 +118,16 @@ export function SignalBenchmarkModal({ contentJs, onClose }: { contentJs: string
     if (phase !== 'ready') return
     // This starts NWPathMonitor once. No remote page is used for preparation setup.
     if (index === 0) (primary.current as any)?.loadInitialUrl?.('about:blank')?.catch?.(() => {})
-    if (!cohort.preparation) return
-    const attempt = setTimeout(() => {
-      if (!stopped.current && phaseRef.current === 'ready' && preload.prepareBenchmark(id)) offeredAt.current = Date.now()
-    }, 500)
-    return () => clearTimeout(attempt)
+    const offer = () => {
+      if (cohort.preparation && offeredAt.current === undefined && !stopped.current &&
+          phaseRef.current === 'ready' && preload.prepareBenchmark(id)) offeredAt.current = Date.now()
+    }
+    const attempt = setTimeout(offer, 500)
+    // A late network update or an existing cooldown can defer admission. This repeats only the admission check.
+    const check = setTimeout(offer, 1_100)
+    // Equal pacing for both cohorts, with a real opportunity for the spare to begin.
+    const ready = setTimeout(() => setSelectionReady(true), selectionLeadMs)
+    return () => { clearTimeout(attempt); clearTimeout(check); clearTimeout(ready) }
   }, [phase, index])
 
   useEffect(() => {
@@ -141,7 +148,7 @@ export function SignalBenchmarkModal({ contentJs, onClose }: { contentJs: string
   }, [active?.token])
 
   const startTrial = () => {
-    if (current.current || stopped.current || !primary.current || Date.now() >= deadline.current) return
+    if (!selectionReady || current.current || stopped.current || !primary.current || Date.now() >= deadline.current) return
     const tap = Date.now()
     const offered = offeredAt.current !== undefined
     const trial: Trial = { index: index + 1, tap, role: offered ? 'offered-not-promoted' : 'ordinary', offered,
@@ -229,7 +236,7 @@ export function SignalBenchmarkModal({ contentJs, onClose }: { contentJs: string
     finally { setExporting(false) }
   }
   const close = () => live ? stop('You stopped the test. Export the partial results.') : onClose()
-  const estimate = Math.min(remaining, Math.max(0, (benchmarkVideos.length - index) * 17))
+  const estimate = Math.min(remaining, (benchmarkVideos.length - index) * Math.ceil((trialMs + selectionLeadMs) / 1000))
   const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
   return (
     <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={close}>
@@ -257,9 +264,9 @@ export function SignalBenchmarkModal({ contentJs, onClose }: { contentJs: string
           </>}
           {live && <Text style={styles.progress}>Video {index + 1} of {benchmarkVideos.length} · up to {clock(estimate)} left</Text>}
           {phase === 'ready' && <>
-            <Text style={styles.heading}>Ready for the next video</Text>
-            <Text style={styles.body}>Tap below. Signal records the timing automatically.</Text>
-            <Action label={`Play test video ${index + 1}`} onPress={startTrial} />
+            <Text style={styles.heading}>{selectionReady ? 'Ready for the next video' : 'Getting the next test ready…'}</Text>
+            <Text style={styles.body}>{selectionReady ? 'Tap below. Signal records the timing automatically.' : 'The Play button will be available in a moment.'}</Text>
+            <Action label={`Play test video ${index + 1}`} onPress={startTrial} disabled={!selectionReady} />
           </>}
           {phase === 'playing' && <Text style={styles.body}>{playPrompt ? 'If the video shows Play, tap it once.' : 'Wait for the video. If Play appears, tap it once.'} · {playingSeconds}s</Text>}
           {phase === 'done' && <>
@@ -274,8 +281,9 @@ export function SignalBenchmarkModal({ contentJs, onClose }: { contentJs: string
   )
 }
 
-function Action({ label, onPress }: { label: string; onPress: () => void }) {
-  return <Pressable accessibilityRole="button" onPress={onPress} style={styles.action}><Text style={styles.actionText}>{label}</Text></Pressable>
+function Action({ label, onPress, disabled = false }: { label: string; onPress: () => void; disabled?: boolean }) {
+  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} onPress={onPress} disabled={disabled}
+    style={[styles.action, disabled && styles.disabled]}><Text style={styles.actionText}>{label}</Text></Pressable>
 }
 
 const styles = StyleSheet.create({
@@ -287,5 +295,6 @@ const styles = StyleSheet.create({
   heading: { color: '#fff', fontSize: 20, fontWeight: '700' }, body: { color: '#e4e0ed', fontSize: 15, lineHeight: 21 },
   progress: { color: '#ffff00', fontSize: 14, fontWeight: '600' },
   action: { minHeight: 46, marginTop: 4, backgroundColor: '#ffff00', borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  disabled: { opacity: 0.5 },
   actionText: { color: '#080808', fontWeight: '700', fontSize: 16 },
 })
