@@ -319,7 +319,9 @@ public final class NouTubeView: ExpoView, WKNavigationDelegate, WKUIDelegate, WK
         },
         notifyProgress: function (playing, pos) {
           post('notifyProgress', { playing: playing, pos: pos, frames: nouPipFrames() })
-        }
+        },
+        // Signal 5.0: tap haptics (original Signal motion pack: light, or medium for the bigger moments)
+        haptic: function (style) { post('haptic', String(style || 'light')) }
       }
 
       // The page holds several <video> elements at once (the watch player, the
@@ -431,6 +433,11 @@ public final class NouTubeView: ExpoView, WKNavigationDelegate, WKUIDelegate, WK
       )
       UIApplication.shared.isIdleTimerDisabled = playing
       recoverPictureInPictureIfNeeded(playing: playing, frames: body["frames"] as? Int ?? -1)
+    case "haptic":
+      // Signal 5.0: haptics never touch the audio session, so they cannot cut other apps' audio.
+      guard window != nil, UIApplication.shared.applicationState == .active else { return }
+      // original Signal (WebShell.swift "haptic"): light, or medium for the bigger moments
+      UIImpactFeedbackGenerator(style: dict["body"] as? String == "medium" ? .medium : .light).impactOccurred()
     default:
       break
     }

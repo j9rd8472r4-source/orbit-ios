@@ -2,6 +2,7 @@ import { retry, throttle } from 'es-toolkit'
 import { emit, log, isEmbedFrame, isYTMusic, nouPolicy, nouStorage, parseJson } from './utils'
 import { hideLiveChat, showLiveChatButton, showLiveChatReplayButton } from './livechat'
 import { originalLabels } from './audio'
+import { signalSponsor, signalSponsorLeft } from './signal-player-fx'
 import { clearSkipSegments, getSkipSegments, isSponsorBlockEnabled, renderSkipSegments, Segment } from './sponsorblock'
 import { playbackRates } from '../lib/playback-rate'
 import { applyCaptionFontScale } from './captions'
@@ -302,10 +303,12 @@ export function handleVideoPlayer(el: any) {
       for (const segment of skipSegments.segments) {
         const [start, end] = segment.segment
         if (currentTime > start && currentTime < end) {
-          el.seekTo(end)
+          // Signal 5.0: original Signal's countdown chip (3 s, x keeps watching, UNDO goes back) before the skip
+          signalSponsor(curVideoId, segment, currentTime, duration || el.getDuration?.() || 0, (t) => el.seekTo(t))
           return
         }
       }
+      signalSponsorLeft()
     } else {
       clearSkipSegments()
     }

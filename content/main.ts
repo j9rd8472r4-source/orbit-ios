@@ -25,6 +25,7 @@ import { checkSignalHomeContent, observeSignalPlayback } from './signal-diagnost
 import { installSignalVideoStartup } from './signal-video-startup'
 import { installSignalPreload } from './signal-preload'
 import { installSignalTheme, refreshSignalTheme } from './signal-theme'
+import { installSignalInteractions } from './signal-interactions'
 
 try {
   observeSignalPlayback()
@@ -105,6 +106,7 @@ async function initObserver() {
   })
 
   handleMenu()
+  installSignalInteractions()
   installBlocklistFilter()
   installDislikeCount()
   installDoubleTapGestures()
