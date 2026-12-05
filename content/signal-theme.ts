@@ -518,6 +518,22 @@ export const signalThemeCss = css`
   html.signal-aero snackbar-container :is(button, a) {
     color: ${T.brand} !important;
   }
+  /* confirmations for what you just tapped ("Added to Watch later", "Subscription added") stay quiet, as in 2.42/2.44;
+     a failure still shows (quietConfirmations) */
+  html.signal-aero .signal-quiet-toast {
+    display: none !important;
+  }
+  /* nothing is selected or magnified on a long press (2.22: iOS's loupe over comments), except where you type */
+  html.signal-aero body {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+  html.signal-aero :is(input, textarea, [contenteditable='true']) {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
 
   /* ---- loading placeholders: the panel colour, pulsing like original Signal's vpulse */
   html.signal-aero :is(.skeleton-bg-color, .rich-thumbnail-skeleton, .ytm-skeleton, [class*='skeleton' i] .ytm-skeleton-bg) {
@@ -642,11 +658,23 @@ const resize = typeof ResizeObserver === 'function' ? new ResizeObserver((entrie
 const watched = new WeakSet<Element>()
 
 // Cheap: one querySelector per animation frame at most, called from the page's existing MutationObserver.
+// Original Signal showed no "Added to…" or subscribe popups (2.42, 2.44). YouTube's confirmations are matched by their
+// wording; anything else (an error, an undo offer for something else) still shows.
+// shortcut: English wording only; add other languages' phrases here if Signal is used in them.
+export const QUIET_TOAST = /^(added to|saved to|removed from|subscription (added|removed)|unsubscribed from|subscribed to|video (added|removed)|playing next|added to queue)/i
+function quietConfirmations() {
+  document.querySelectorAll<HTMLElement>('snackbar-container .snackbar, yt-notification-action-renderer, .notification-action-renderer').forEach((t) => {
+    // YouTube reuses one snackbar for the next message, so the check runs on every change
+    t.classList.toggle('signal-quiet-toast', QUIET_TOAST.test((t.textContent || '').trim()))
+  })
+}
+
 export function refreshSignalTheme() {
   if (pending || !document.documentElement.classList.contains('signal-aero')) return
   pending = requestAnimationFrame(() => {
     pending = 0
     const header = document.querySelector<HTMLElement>('ytm-mobile-topbar-renderer .mobile-topbar-header, .mobile-topbar-header')
+    quietConfirmations()
     if (!header) return
     if (!watched.has(header)) {
       watched.add(header)

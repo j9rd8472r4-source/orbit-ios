@@ -46,11 +46,7 @@ html.signal-aero :is(.pivot-bar-item-tab, ytm-chip-cloud-chip-renderer, .mobile-
   transform: scale(.96);
   transition: transform .06s;
 }
-/* a card never shrinks while pressed or held (2.42), but its thumbnail settles slightly as in 1.x */
-html.signal-aero :is(ytm-video-with-context-renderer, yt-lockup-view-model):active :is(ytm-thumbnail-cover, yt-thumbnail-view-model) {
-  transform: scale(.985);
-  transition: transform .08s;
-}
+/* a card and its thumbnail never shrink while pressed or held (2.42: "Thumbnails never shrink when pressed or held") */
 /* the watch page's buttons shade while pressed (2.42, from Nozza's recording of YouTube): a soft round patch grows behind
    the icon, then fades as you let go, even on a quick tap; YouTube's own ripple steps aside */
 html.signal-aero :is(ytm-slim-video-action-bar-renderer, yt-compactify-video-action-bar-view-model) button { position: relative; isolation: isolate; }
