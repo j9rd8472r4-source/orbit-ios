@@ -233,11 +233,14 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
     }
     if (type === 'signal-metric') {
       if (restriction(data)) restrict()
-      else if (data?.kind === 'navigation-commit' && value.phase === 'preparing' && !value.committed) {
+      else if (['navigation-error', 'web-process-ended'].includes(data?.kind)) cancel('preload-media-error', value.token)
+      return true
+    }
+    if (type === 'signal-preload-document') {
+      if (data?.token === value.token && value.phase === 'preparing' && !value.committed) {
         put(slot, { ...value, committed: true })
         arm()
       }
-      else if (['navigation-error', 'web-process-ended'].includes(data?.kind)) cancel('preload-media-error', value.token)
       return true
     }
     if (type !== 'signal-preload-state' || data?.token !== value.token) return true
@@ -278,6 +281,7 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
   }
   return {
     slots, spares, close,
+    ownsSlot: (slot: number, token: number) => current.current[slot]?.token === token,
     loadFailed: (token: number) => cancel('preload-media-error', token),
     navigate(url: string) {
       const id = plainWatchId(url)

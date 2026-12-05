@@ -281,4 +281,7 @@ function installSpare({ id, token }: Spare) {
       return false
     }
   }
+  // Confirm the exact watch document has installed its promotion handler.
+  // Native navigation commits can arrive for a redirected or replaced view.
+  if (plainWatchId(location.href, true) === id) report('signal-preload-document', { token })
 }
