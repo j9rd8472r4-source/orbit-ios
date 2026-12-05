@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { runInNewContext } from 'node:vm'
 import test from 'node:test'
+import { diagnosticEvent, summarizeSignalPreload } from '../lib/signal-diagnostics-data.ts'
 
 const source = readFileSync(new URL('../lib/signal-preload-policy.ts', import.meta.url), 'utf8')
 const { plainWatchId, bufferedAhead } = runInNewContext(
@@ -26,4 +27,23 @@ test('prepared data must cover the start position, and cannot bridge a gap', () 
   assert.equal(bufferedAhead(ranges, 0.9) < 0.75, true)
   assert.equal(bufferedAhead(ranges, 1.5), 0)
   assert.equal(bufferedAhead(ranges, 3.2) >= 0.75, true)
+})
+
+test('preload reporting strips identifiers and excludes playback proxies from exact frames', () => {
+  const at = 1_780_000_000_000
+  const event = (kind, value) => diagnosticEvent(kind, value, at)
+  const sample = (state, payload = {}) => event('preload-sample', { state, ...payload })
+  const frame = sample('frame', { latencyMs: 400.6, id: 'private-video-id', stages: { bufferReady: 900, url: 'private-url' } })
+  assert.equal(frame.value.latencyMs, 401)
+  assert.equal(frame.value.stages.bufferReady, 900)
+  assert.equal(frame.value.id, undefined)
+  assert.equal(frame.value.stages.url, undefined)
+  const stats = summarizeSignalPreload([
+    event('preload-attempt'), event('preload-selected'), sample('ready'), frame,
+    sample('playing-proxy', { latencyMs: 10 }),
+  ])
+  assert.equal(stats.attempts, 1)
+  assert.equal(stats.ready, 1)
+  assert.equal(stats.exactFrames, 1)
+  assert.equal(stats.medianMs, 401)
 })

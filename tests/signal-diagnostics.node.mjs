@@ -200,6 +200,6 @@ test('a video tap survives a document navigation and counts the matching composi
   const report = diagnosticEvent('video-startup', events[0].value, now)
   assert.deepEqual(report.value, {
     route: 'document', cohort: 'cold', result: 'frame', hinted: false,
-    stages: { navigation: 100, buffering: 300, playerReady: 500, playing: 540, firstFrame: 600, continuous: 1200 },
+    stages: { navigation: 100, buffering: 300, mediaLoad: 300, playerReady: 500, playing: 540, firstFrame: 600, continuous: 1200 },
   })
 })

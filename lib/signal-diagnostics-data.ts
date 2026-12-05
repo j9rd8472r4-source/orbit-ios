@@ -3,7 +3,7 @@ const markers = [
   'navigation-finish', 'web-process-ended', 'active', 'background', 'play-attempt',
   'pause', 'ended', 'ad-marker', 'auth-page', 'playing-unpaired', 'stall-interrupted',
   'playback-progress', 'shell-mounted', 'preload-attempt', 'preload-selected', 'preload-fallback',
-  'preload-timeout', 'preload-cancelled', 'preload-restricted', 'preload-media-error', 'preload-expired', 'preload-memory-warning',
+  'preload-timeout', 'preload-cancelled', 'preload-restricted', 'preload-media-error', 'preload-expired', 'preload-memory-warning', 'preload-budget',
 ] as const
 
 const timings = [
@@ -23,7 +23,7 @@ type VideoStartup = {
   hinted: boolean
   stages: Partial<Record<typeof startupStages[number], number>>
 }
-const preloadStates = ['ready', 'restricted', 'timeout', 'media-error', 'evicted', 'play-rejected', 'frame', 'playing-proxy'] as const
+const preloadStates = ['ready', 'restricted', 'timeout', 'budget', 'media-error', 'evicted', 'play-rejected', 'frame', 'playing-proxy'] as const
 const preloadStages = ['responseHeaders', 'loadstart', 'loadedmetadata', 'canplay', 'stalled', 'playerReady', 'bufferReady'] as const
 type PreloadSample = {
   state: typeof preloadStates[number]
@@ -114,8 +114,12 @@ export function summarizeSignalPreload(events: DiagnosticEvent[]) {
   const selected = count('preload-selected')
   const ordinaryTraces = count('video-startup')
   const fallbacks = count('preload-fallback')
+  const ready = samples.filter((sample) => sample.state === 'ready').length
+  const measuredSelections = ordinaryTraces + selected - Math.min(fallbacks, ordinaryTraces, selected)
   return {
-    attempts, ready: samples.filter((sample) => sample.state === 'ready').length, selected, ordinaryTraces, fallbacks,
+    attempts, ready, selected, ordinaryTraces, fallbacks,
+    preparationRate: attempts ? ready / attempts : null,
+    observedPromotionRate: measuredSelections ? selected / measuredSelections : null,
     exactFrames: frames.length, medianMs: frames.length ? frames.length % 2 ?
       frames[middle] : (frames[middle - 1] + frames[middle]) / 2 : null,
     worstMs: frames.at(-1) ?? null,

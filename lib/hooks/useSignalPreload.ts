@@ -137,6 +137,7 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
       case 'restricted': restrict(); break
       case 'media-error': cancel('preload-media-error'); break
       case 'timeout': cancel('preload-timeout'); break
+      case 'budget': cancel('preload-budget'); break
       case 'evicted':
       case 'play-rejected':
         if (value.phase === 'active') fallback(value.id, lastTap.current)

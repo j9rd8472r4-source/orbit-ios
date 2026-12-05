@@ -144,6 +144,11 @@ function installSpare({ id, token }: Spare) {
     return player.querySelector<HTMLVideoElement>('video') ?? undefined
   }
   const check = () => {
+    if (stats.requests >= signalPreloadPolicy.visibleRequestLimit || stats.visibleBytes >= signalPreloadPolicy.visibleByteLimit) {
+      clearInterval(timer)
+      send('budget')
+      return
+    }
     const response = document.querySelector<Player>('#movie_player')?.getPlayerResponse?.()
     const restriction = networkFailure || (response?.playabilityStatus?.status === 'LOGIN_REQUIRED' ? 401 : 0)
     if (restriction) {

@@ -5,6 +5,8 @@ export const signalPreloadPolicy = {
   restrictionMs: 5 * 60_000,
   fallbackMs: 2_500,
   bufferedSeconds: 0.75,
+  visibleByteLimit: 6 * 1024 * 1024,
+  visibleRequestLimit: 100,
 }
 
 export function plainWatchId(input: string, allowPlayerParameters = false) {
