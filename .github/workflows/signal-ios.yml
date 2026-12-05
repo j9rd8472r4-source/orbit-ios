@@ -1,11 +1,11 @@
 # Signal 4.0: builds NouTube (this branch) as an UNSIGNED Signal-<version>.ipa on a cloud Mac.
 # Sideloadly signs it with your Apple ID when you install it. Same route as orbit-ios main.
-name: Build Signal 4 (iOS, unsigned)
+name: Signal WKWebView follow-up probe
 
 on:
   workflow_dispatch:
   push:
-    branches: [signal-4.0]
+    branches: [signal-5.1-probe]
 
 jobs:
   simulator-playback:
@@ -27,64 +27,3 @@ jobs:
             ${{ runner.temp }}/signal-playback-probe/results.log
             ${{ runner.temp }}/signal-playback-probe/server.log
           if-no-files-found: ignore
-
-  build:
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Use the newest Xcode on the runner
-        run: |
-          X=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
-          sudo xcode-select -s "$X"
-          xcodebuild -version
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-
-      - name: Test playback diagnostics and preload policy
-        run: node --disable-warning=ExperimentalWarning --test tests/signal-5.node.mjs tests/signal-diagnostics.node.mjs tests/signal-preload.node.mjs
-
-      - uses: oven-sh/setup-bun@v2
-
-      - name: Install and bundle (as upstream's own CI does)
-        run: |
-          bun link
-          bun install --frozen-lockfile
-          bun bundle:es
-
-      - name: Fetch the bundled yt-dlp runtime (checksummed)
-        run: bash scripts/prepare-ios-ytdlp.sh
-
-      - name: Expo prebuild (generates ios/ and runs pod install)
-        run: bun expo prebuild -p ios --clean
-
-      - name: Build for iPhone (unsigned)
-        run: >
-          set -o pipefail &&
-          xcodebuild -workspace ios/Signal.xcworkspace -scheme Signal -configuration Release
-          -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build
-          CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -200
-
-      - name: Package Signal-<version>.ipa
-        run: |
-          mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/Signal.app Payload/
-          V=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Payload/Signal.app/Info.plist)
-          B=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' Payload/Signal.app/Info.plist)
-          ID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' Payload/Signal.app/Info.plist)
-          test "$ID" = app.signal.noutube
-          printf 'Packaged Signal %s, build %s, bundle %s\n' "$V" "$B" "$ID"
-          test -n "$B" && test -n "$V"
-          file Payload/Signal.app/Signal | tee executable-info.txt
-          grep -q arm64 executable-info.txt
-          zip -qry "Signal-$V.ipa" Payload
-          unzip -tq "Signal-$V.ipa"
-          shasum -a 256 "Signal-$V.ipa"
-          echo "SIGNAL_V=$V" >> "$GITHUB_ENV"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Signal-${{ env.SIGNAL_V }}-ipa
-          path: Signal-${{ env.SIGNAL_V }}.ipa

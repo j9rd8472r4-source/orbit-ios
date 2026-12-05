@@ -47,7 +47,7 @@ final class SignalPlaybackProbe: UIResponder, UIApplicationDelegate {
     }
 
     private func sample(name: String, ready: Bool, partial: Bool, competitor: Bool, yieldCompetitor: Bool, iteration: Int) async {
-        let watch = makeView(hidden: ready || partial)
+        let watch = makeView(hidden: (ready && name == "ready") || partial)
         var background: WKWebView?
         defer {
             watch.stopLoading()
@@ -67,6 +67,8 @@ final class SignalPlaybackProbe: UIResponder, UIApplicationDelegate {
             let ok = await until(prepareAt + 8) {
                 (try? await watch.evaluateJavaScript("window.buffered?.() >= 0.75")) as? Bool == true
             }
+            let state = (try? await watch.evaluateJavaScript("window.probeState?.() ?? 'no-document'")) as? String ?? "unavailable"
+            print("SIGNAL_BUFFER \(name) \(iteration) \(state)")
             if !ok { print("SIGNAL_PROBE \(name) \(iteration) no-ready"); fflush(stdout); return }
         } else if partial { await nap(240) }
         let tapped = ProcessInfo.processInfo.systemUptime
@@ -97,9 +99,10 @@ final class SignalPlaybackProbe: UIResponder, UIApplicationDelegate {
     }
 
     private func run() async {
-        for i in 0..<4 {
+        for i in 0..<3 {
             await sample(name: "ordinary", ready: false, partial: false, competitor: false, yieldCompetitor: false, iteration: i)
             await sample(name: "ready", ready: true, partial: false, competitor: false, yieldCompetitor: false, iteration: i)
+            await sample(name: "visible", ready: true, partial: false, competitor: false, yieldCompetitor: false, iteration: i)
             await sample(name: "partial", ready: false, partial: true, competitor: false, yieldCompetitor: false, iteration: i)
             await sample(name: "slow", ready: false, partial: false, competitor: false, yieldCompetitor: false, iteration: i)
             let order = i.isMultiple(of: 2) ? [false, true] : [true, false]

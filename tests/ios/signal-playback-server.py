@@ -25,6 +25,12 @@ class PlaybackHandler(BaseHTTPRequestHandler):
                 const v = document.querySelector('video')
                 v.src = '/media' + location.search
                 window.buffered = () => v.buffered.length ? v.buffered.end(0) : 0
+                window.probeState = () => JSON.stringify({
+                  readyState: v.readyState,
+                  networkState: v.networkState,
+                  buffered: window.buffered(),
+                  error: v.error?.code ?? null,
+                })
                 window.begin = () => {
                   v.requestVideoFrameCallback((now, frame) => {
                     window.frameEpochMs = performance.timeOrigin + frame.expectedDisplayTime
