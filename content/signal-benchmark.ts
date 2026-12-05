@@ -15,7 +15,8 @@ export function installSignalBenchmark() {
   if (!id || !/^[\w-]{11}$/.test(id)) return
   const player = () => document.querySelector<Player>('#movie_player')
   const ad = () => player()?.matches('.ad-showing, .ad-interrupting') === true
-  const send = (event: string, at = epoch(), details = {}) => emit('signal-bench', { event, id, at, ...details })
+  const site = url.hostname === 'm.youtube.com' ? 'mobile' : 'desktop'
+  const send = (event: string, at = epoch(), details = {}) => emit('signal-bench', { event, id, at, site, ...details })
   const stages = new Set<string>()
   const mark = (name: string, at = epoch()) => {
     if (stages.has(name)) return
@@ -59,6 +60,8 @@ export function installSignalBenchmark() {
     const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
     if (nav?.responseStart) mark('documentResponse', epoch(nav.responseStart))
     mark('documentReady')
+    const surface = document.querySelector('ytd-app') ? 'desktop' : document.querySelector('ytm-app') ? 'mobile' : undefined
+    if (surface) send('surface', epoch(), { surface })
     inspect()
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', readiness, { once: true })

@@ -10,12 +10,13 @@ import { benchmarkStage, benchmarkVideos, cohortFor, isBenchmarkRestriction, sel
 
 type Route = 'ordinary' | 'offered-not-promoted' | 'partial' | 'prepared' | 'fallback-after-preparation'
 type Outcome = 'frame' | 'timeout' | 'unavailable' | 'navigation-error' | 'restricted' | 'stopped'
-type Trial = { index: number; tap: number; role: Route; offered: boolean; leadMs?: number; preparation: boolean;
+type Trial = { index: number; tap: number; role: Route; offered: boolean; leadMs?: number; site: 'mobile' | 'desktop';
+  actualSite?: 'mobile' | 'desktop'; surface?: 'mobile' | 'desktop'; preparation: boolean;
   filtering: boolean; outcome?: Outcome; stages: Record<string, number>; navigationStarts: number;
   watchRequests: number; mediaRequests: number; requestErrors: number; exactId?: boolean; mediaErrors: number[];
   adDurationMs?: number; adObservedMs?: number; elapsedMs?: number; network?: string;
   preparationState?: string; preparationElapsedMs?: number }
-const urlFor = (id: string) => `https://m.youtube.com/watch?v=${id}`
+const urlFor = (id: string, site: 'mobile' | 'desktop' = 'mobile') => `https://${site === 'desktop' ? 'www' : 'm'}.youtube.com/watch?v=${id}`
 const unchangedUrl = (url: string) => url
 const noQueue = () => undefined
 const pause = (view: typeof NouTubeViewModule | null) => {
@@ -160,9 +161,9 @@ export function SignalBenchmarkModal({ contentJs, onClose }: { contentJs: string
     setPlayingSeconds(trialMs / 1000)
     show('playing')
     timer.current = setTimeout(() => advance('timeout'), trialMs)
-    if (!preload.navigate(urlFor(id), tap)) {
+    if (!cohort.preparation || !preload.navigate(urlFor(id), tap)) {
       preload.close()
-      void Promise.resolve(primary.current.loadUrl(urlFor(id))).catch(() => advance('navigation-error'))
+      void Promise.resolve(primary.current.loadUrl(urlFor(id, cohort.site))).catch(() => advance('navigation-error'))
     }
   }
 
@@ -186,6 +187,8 @@ export function SignalBenchmarkModal({ contentJs, onClose }: { contentJs: string
       if (trial) Object.assign(trial, preparationEvidence.current)
     }
     if (trial && type === 'signal-bench' && data?.id === id && isFront) {
+      if (['mobile', 'desktop'].includes(data.site)) trial.actualSite = data.site
+      if (['mobile', 'desktop'].includes(data.surface)) trial.surface = data.surface
       benchmarkStage(trial.stages, data.event, data.at, trial.tap)
       if (data.event === 'playNeeded' && data.at >= trial.tap) setPlayPrompt(true)
       if (data.event === 'mediaError' && data.at >= trial.tap && trial.mediaErrors.length < 8 && [1, 2, 3, 4].includes(data.code)) trial.mediaErrors.push(data.code)
@@ -229,8 +232,8 @@ export function SignalBenchmarkModal({ contentJs, onClose }: { contentJs: string
     try {
       if (!file.exists) file.create()
       const trials = rows.current.map(({ tap, ...trial }) => trial)
-      file.write(JSON.stringify({ schema: 1, build: 504, reason, planned: benchmarkVideos.length, timeoutMs: trialMs,
-        route: 'native-selection', filtering: 'existing response filter only', trials }, null, 2))
+      file.write(JSON.stringify({ schema: 2, build: 504, reason, planned: benchmarkVideos.length, timeoutMs: trialMs,
+        route: 'native-selection', sitePolicy: 'WebKit preferred content mode', filtering: 'existing response filter only', trials }, null, 2))
       await shareAsync(file.uri, { mimeType: 'application/json', UTI: 'public.json' })
     } catch { setExportError(true) }
     finally { setExporting(false) }
@@ -247,10 +250,11 @@ export function SignalBenchmarkModal({ contentJs, onClose }: { contentJs: string
         </View>
         {live && <View style={styles.player} pointerEvents={phase === 'playing' ? 'auto' : 'none'}>
           <NouTubeView ref={primary} style={StyleSheet.absoluteFill} useragent={userAgent} pullToRefreshEnabled={false}
-            scriptOnStart={source + contentJs} onMessage={message()} />
+            preferredContentMode={cohort.site} scriptOnStart={source + contentJs} onMessage={message()} />
           {preload.slots.map((candidate, slot) => candidate && <View key={candidate.token} pointerEvents={candidate.phase === 'active' ? 'auto' : 'none'}
             accessibilityElementsHidden={candidate.phase !== 'active'} style={[StyleSheet.absoluteFill, { opacity: candidate.phase === 'active' ? 1 : 0 }]}>
             <NouTubeView ref={preload.spares[slot]} style={StyleSheet.absoluteFill} useragent={userAgent} pullToRefreshEnabled={false}
+              preferredContentMode="mobile"
               scriptOnStart={source + `window.SignalSpare = ${JSON.stringify({ id: candidate.id, token: candidate.token })};` + contentJs}
               onMessage={message(slot, candidate.token)} />
           </View>)}
@@ -259,7 +263,7 @@ export function SignalBenchmarkModal({ contentJs, onClose }: { contentJs: string
           {phase === 'intro' && <>
             <Text style={styles.heading}>Measure video starts on this iPhone</Text>
             <Text style={styles.body}>Tap each test video when prompted. If YouTube shows a Play button, tap it. Signal moves on at the first content frame or after 15 seconds. Some tests may show ads.</Text>
-            <Text style={styles.body}>Up to 24 videos and 9 minutes. The test stops if YouTube asks for verification. Results contain timings and error counts.</Text>
+            <Text style={styles.body}>Up to 24 videos and 9 minutes. Signal compares mobile and desktop playback. The test stops if YouTube asks for verification.</Text>
             <Action label="Start test" onPress={() => { deadline.current = Date.now() + sessionMs; setRemaining(sessionMs / 1000); show('ready') }} />
           </>}
           {live && <Text style={styles.progress}>Video {index + 1} of {benchmarkVideos.length} · up to {clock(estimate)} left</Text>}

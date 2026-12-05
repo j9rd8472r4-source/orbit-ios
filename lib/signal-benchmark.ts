@@ -11,11 +11,16 @@ export const benchmarkVideos = [
 export const trialMs = 15_000
 export const sessionMs = 9 * 60_000
 export const selectionLeadMs = 2_500
-export const cohortFor = (index: number) => {
-  // Rotate the four cells on each block and keep them balanced if time runs out.
-  const cell = (index + Math.floor(index / 4)) % 4
-  return { preparation: cell % 2 === 1, filtering: cell >= 2 }
-}
+const cohorts = [
+  { site: 'mobile', preparation: false, filtering: false },
+  { site: 'desktop', preparation: false, filtering: false },
+  { site: 'mobile', preparation: true, filtering: false },
+  { site: 'desktop', preparation: false, filtering: true },
+  { site: 'mobile', preparation: false, filtering: true },
+  { site: 'mobile', preparation: true, filtering: true },
+] as const
+
+export const cohortFor = (index: number) => cohorts[(index + Math.floor(index / cohorts.length)) % cohorts.length]
 export const isBenchmarkRestriction = (type: string, data: any) =>
   (type === 'signal-bench' && data?.event === 'restriction') ||
   (type === 'signal-preload-state' && data?.state === 'restricted') ||

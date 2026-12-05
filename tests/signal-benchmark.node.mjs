@@ -2,16 +2,18 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { benchmarkStage, benchmarkVideos, cohortFor, isBenchmarkRestriction, selectionLeadMs, sessionMs, trialMs } from '../lib/signal-benchmark.ts'
 
-test('24 unique targets balance both toggles and fit within the session cap', () => {
+test('24 unique targets balance site, preparation and filtering within the session cap', () => {
   assert.equal(benchmarkVideos.length, 24)
   assert.equal(new Set(benchmarkVideos).size, 24)
   const counts = new Map()
   for (const [index, video] of benchmarkVideos.entries()) {
     assert.match(video, /^[\w-]{11}$/)
-    const key = JSON.stringify(cohortFor(index))
+    const cohort = cohortFor(index)
+    if (cohort.site === 'desktop') assert.equal(cohort.preparation, false)
+    const key = JSON.stringify(cohort)
     counts.set(key, (counts.get(key) ?? 0) + 1)
   }
-  assert.deepEqual([...counts.values()], [6, 6, 6, 6])
+  assert.deepEqual([...counts.values()], [4, 4, 4, 4, 4, 4])
   assert.ok(benchmarkVideos.length * (trialMs + selectionLeadMs) < sessionMs && sessionMs < 600_000)
 })
 

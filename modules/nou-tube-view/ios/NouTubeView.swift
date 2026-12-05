@@ -68,6 +68,7 @@ public final class NouTubeView: ExpoView, WKNavigationDelegate, WKUIDelegate, WK
   private var signalNetworkMonitor: NWPathMonitor?
   private var lastSignalNetwork: String?
   private var initialURLRequested = false
+  private var preferredContentMode: WKWebpagePreferences.ContentMode?
   private var lastSignalProgressAt: TimeInterval = 0
   private var lastSignalProgress: Double?
 
@@ -183,6 +184,14 @@ public final class NouTubeView: ExpoView, WKNavigationDelegate, WKUIDelegate, WK
 
   func setUserAgent(_ userAgent: String) {
     webView.customUserAgent = userAgent.isEmpty ? nil : userAgent
+  }
+
+  func setPreferredContentMode(_ mode: String?) {
+    switch mode {
+    case "mobile": preferredContentMode = .mobile
+    case "desktop": preferredContentMode = .desktop
+    default: preferredContentMode = nil
+    }
   }
 
   func setTextZoom(_ zoom: Int) {
@@ -444,6 +453,20 @@ public final class NouTubeView: ExpoView, WKNavigationDelegate, WKUIDelegate, WK
   }
 
   // MARK: - WKNavigationDelegate
+
+  public func webView(
+    _ webView: WKWebView,
+    decidePolicyFor navigationAction: WKNavigationAction,
+    preferences: WKWebpagePreferences,
+    decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
+  ) {
+    if navigationAction.targetFrame?.isMainFrame != false, let preferredContentMode {
+      preferences.preferredContentMode = preferredContentMode
+    }
+    self.webView(webView, decidePolicyFor: navigationAction) { policy in
+      decisionHandler(policy, preferences)
+    }
+  }
 
   public func webView(
     _ webView: WKWebView,
