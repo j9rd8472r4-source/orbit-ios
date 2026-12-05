@@ -26,6 +26,9 @@
   addEventListener('DOMContentLoaded', () => send('document-ready', {
     surface: document.querySelector('ytd-app') ? 'desktop' : document.querySelector('ytm-app') ? 'mobile' : 'unknown'
   }), {once:true});
+  document.addEventListener('click', event => {
+    if (event.isTrusted && event.composedPath().includes(player())) send('player-tap', { at: performance.timeOrigin + event.timeStamp });
+  }, {capture:true, passive:true});
   function arm(v) {
     if (framed || armed === v || !v.requestVideoFrameCallback) return;
     armed = v;

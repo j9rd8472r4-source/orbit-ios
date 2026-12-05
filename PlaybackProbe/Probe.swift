@@ -42,6 +42,15 @@ private final class PlaybackLab: UIViewController, WKNavigationDelegate, WKScrip
         status.numberOfLines = 0
         status.text = "Choose a route and a video, then tap Load. The player's own controls stay visible."
         clock.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+        clock.text = "Swipe the position row to seek on desktop watch."
+        clock.isUserInteractionEnabled = true
+        clock.accessibilityHint = "Use the minus ten and plus ten buttons to seek."
+        let swipeBack = UISwipeGestureRecognizer(target: self, action: #selector(back))
+        swipeBack.direction = .left
+        clock.addGestureRecognizer(swipeBack)
+        let swipeForward = UISwipeGestureRecognizer(target: self, action: #selector(forward))
+        swipeForward.direction = .right
+        clock.addGestureRecognizer(swipeForward)
         player.backgroundColor = .black
         let commands = UIStackView(arrangedSubviews: [button("-10", #selector(back)), button("Play", #selector(play)),
                                                        button("Pause", #selector(pause)), button("+10", #selector(forward))])
@@ -84,6 +93,7 @@ private final class PlaybackLab: UIViewController, WKNavigationDelegate, WKScrip
         config.websiteDataStore = store
         config.allowsInlineMediaPlayback = true
         config.allowsPictureInPictureMediaPlayback = true
+        if #available(iOS 16.4, *) { config.preferences.isElementFullscreenEnabled = true }
         config.mediaTypesRequiringUserActionForPlayback = []
         if route == .watch {
             config.defaultWebpagePreferences.preferredContentMode = .desktop
@@ -111,7 +121,7 @@ private final class PlaybackLab: UIViewController, WKNavigationDelegate, WKScrip
         firstFrame = false
         let web = openBrowser(for: route)
         status.text = "Loading. If the provider shows Play, tap it."
-        clock.text = nil
+        clock.text = "Waiting for playback position."
         log("selection")
         deadline?.invalidate()
         deadline = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
@@ -173,7 +183,9 @@ private final class PlaybackLab: UIViewController, WKNavigationDelegate, WKScrip
                 status.text = "Embed reported playing in \(elapsed ?? 0) ms. Frame timing is unavailable."
             }
         case "restriction": halt("YouTube requires verification. The probe has stopped.")
-        case "embed-error", "embed-script-error": halt("The embed reported an error. Share the measurements for the error code.")
+        case "embed-error", "embed-script-error":
+            deadline?.invalidate()
+            status.text = "The embed reported an error. Share the measurements for the error code."
         case "play-rejected": status.text = "Tap Play on YouTube's player to continue."
         default: break
         }
