@@ -23,6 +23,9 @@ jobs:
         with:
           node-version: 22
 
+      - name: Test playback diagnostics and preload policy
+        run: node --disable-warning=ExperimentalWarning --test tests/signal-diagnostics.node.mjs tests/signal-preload.node.mjs
+
       - uses: oven-sh/setup-bun@v2
 
       - name: Install and bundle (as upstream's own CI does)
@@ -49,7 +52,16 @@ jobs:
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Signal.app Payload/
           V=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Payload/Signal.app/Info.plist)
+          B=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' Payload/Signal.app/Info.plist)
+          ID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' Payload/Signal.app/Info.plist)
+          test "$ID" = app.signal.noutube
+          printf 'Packaged Signal %s, build %s, bundle %s\n' "$V" "$B" "$ID"
+          test -n "$B" && test -n "$V"
+          file Payload/Signal.app/Signal | tee executable-info.txt
+          grep -q arm64 executable-info.txt
           zip -qry "Signal-$V.ipa" Payload
+          unzip -tq "Signal-$V.ipa"
+          shasum -a 256 "Signal-$V.ipa"
           echo "SIGNAL_V=$V" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4

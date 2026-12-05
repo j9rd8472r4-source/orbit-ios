@@ -1,0 +1,211 @@
+import { bufferedAhead, plainWatchId, signalPreloadPolicy } from '../lib/signal-preload-policy'
+import { emit } from './utils'
+
+type Armed = { id: string; until: number }
+type Spare = { id: string; token: number }
+type Player = HTMLElement & { getVideoData?: () => { video_id?: string }; getPlayerResponse?: () => {
+  videoDetails?: { videoId?: string }; playabilityStatus?: { status?: string }
+} }
+const root = window as typeof window & {
+  SignalPreloadEnabled?: boolean
+  SignalPrepared?: Armed | null
+  SignalSpare?: Spare
+  SignalPromote?: (tap: number) => Promise<boolean>
+  NouTubeI?: Record<string, (...args: any[]) => unknown>
+}
+const report = (type: string, data: object) => emit(type, data)
+
+export function installSignalPreload() {
+  if (window !== window.top || !(window as any).NouTubeIOS) return
+  if (root.SignalSpare) return installSpare(root.SignalSpare)
+
+  let previous = ''
+  let since = 0
+  let lastOffered = 0
+  let pointer: { id: string; at: number } | undefined
+  const tapId = (event: Event) => {
+    const link = event.composedPath().find((node) => node instanceof HTMLAnchorElement) as HTMLAnchorElement | undefined
+    return link && !link.download && (!link.target || link.target === '_self') ? plainWatchId(link.href, true) : undefined
+  }
+  document.addEventListener('pointerup', (event) => {
+    if (!root.SignalPrepared || !event.isTrusted || !event.isPrimary || event.button !== 0) return
+    const id = tapId(event)
+    pointer = id ? { id, at: performance.timeOrigin + event.timeStamp } : undefined
+  }, { capture: true, passive: true })
+  document.addEventListener('click', (event) => {
+    const armed = root.SignalPrepared
+    if (!root.SignalPreloadEnabled || !armed || armed.until <= Date.now() || !event.isTrusted ||
+        event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    const id = tapId(event)
+    if (id !== armed.id) return
+    const click = performance.timeOrigin + event.timeStamp
+    const tap = pointer?.id === id && click - pointer.at >= 0 && click - pointer.at < 500 ? pointer.at : click
+    pointer = undefined
+    root.SignalPrepared = null
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    report('signal-preload-tap', { id, tap })
+  }, true)
+
+  // A dwell on the first visible thumbnail is one heuristic for Home, search,
+  // and watch recommendations. Leave active starts and rebuffering alone.
+  let scan: ReturnType<typeof setTimeout>
+  const poll = () => {
+    scan = setTimeout(poll, 1_500)
+    if (!root.SignalPreloadEnabled || window.NouTubeBackground || root.SignalPrepared ||
+        !['/', '/results', '/watch'].includes(location.pathname)) return
+    const current = plainWatchId(location.href, true)
+    const player = document.querySelector<HTMLVideoElement>('#movie_player video')
+    if (location.pathname === '/watch' && (!player || player.paused || player.readyState < 3 ||
+        bufferedAhead(player.buffered, player.currentTime) < 4)) return
+    let candidate = ''
+    for (const point of [0.45, 0.65, 0.82]) {
+      const anchor = document.elementFromPoint(innerWidth / 3, innerHeight * point)
+        ?.closest<HTMLAnchorElement>('a[href]')
+      const id = anchor && plainWatchId(anchor.href, true)
+      if (id && id !== current) {
+        candidate = id
+        break
+      }
+    }
+    const now = Date.now()
+    if (candidate !== previous) {
+      previous = candidate
+      since = now
+    } else if ((candidate || current) && now - since >= 1_500 && now - lastOffered >= 5_000) {
+      lastOffered = now
+      report('signal-preload-offer', { id: candidate, watching: Boolean(current) })
+    }
+  }
+  poll()
+  window.addEventListener('pagehide', () => clearTimeout(scan))
+}
+
+function installSpare({ id, token }: Spare) {
+  const start = performance.now()
+  const stats = { requests: 0, visibleBytes: 0 }
+  const stages: Record<string, number> = {}
+  let parked = true
+  let ready = false
+  let networkFailure = 0
+  let video: HTMLVideoElement | undefined
+  const originalPlay = HTMLMediaElement.prototype.play
+  const notify = root.NouTubeI
+  if (notify) {
+    for (const method of ['notify', 'notifyProgress']) {
+      const original = notify[method]
+      if (typeof original === 'function') notify[method] = (...args) => { if (!parked) return original.apply(notify, args) }
+    }
+  }
+  HTMLMediaElement.prototype.play = function () {
+    if (!parked) return originalPlay.call(this)
+    this.preload = 'auto'
+    return Promise.reject(new DOMException('Signal is preparing this video without autoplay.', 'NotAllowedError'))
+  }
+  const mark = (name: string) => { stages[name] ??= Math.max(0, Math.round(performance.now() - start)) }
+  document.addEventListener('play', (event) => {
+    if (parked && event.target instanceof HTMLMediaElement) event.target.pause()
+  }, true)
+  for (const event of ['loadstart', 'loadedmetadata', 'canplay', 'stalled']) {
+    document.addEventListener(event, (e) => {
+      if (parked && e.target instanceof HTMLVideoElement && e.target.closest('#movie_player')) mark(event)
+    }, true)
+  }
+
+  const collect = (entries: PerformanceEntry[]) => {
+    for (const entry of entries) {
+      const timing = entry as PerformanceResourceTiming & { responseStatus?: number }
+      stats.requests++
+      stats.visibleBytes += timing.transferSize || 0
+      if (timing.responseStatus === 429 || timing.responseStatus === 403) networkFailure ||= timing.responseStatus
+    }
+  }
+  let observer: PerformanceObserver | undefined
+  try {
+    observer = new PerformanceObserver((entries) => collect(entries.getEntries()))
+    observer.observe({ type: 'resource', buffered: true })
+  } catch { observer?.disconnect(); observer = undefined }
+  const send = (state: string, extra: object = {}) => {
+    if (observer) collect(observer.takeRecords())
+    else {
+      const entries = performance.getEntriesByType('resource')
+      stats.requests = 0
+      stats.visibleBytes = 0
+      collect(entries)
+    }
+    report('signal-preload-state', { token, state, elapsedMs: performance.now() - start, ...stats, stages, ...extra })
+  }
+  const matchingVideo = () => {
+    const player = document.querySelector<Player>('#movie_player')
+    const response = player?.getPlayerResponse?.()
+    if (plainWatchId(location.href, true) !== id || !player || player.classList.contains('ad-showing') ||
+        player.classList.contains('ad-interrupting') ||
+        (response?.videoDetails?.videoId ?? player.getVideoData?.()?.video_id) !== id) return
+    return player.querySelector<HTMLVideoElement>('video') ?? undefined
+  }
+  const check = () => {
+    const response = document.querySelector<Player>('#movie_player')?.getPlayerResponse?.()
+    const restriction = networkFailure || (response?.playabilityStatus?.status === 'LOGIN_REQUIRED' ? 401 : 0)
+    if (restriction) {
+      clearInterval(timer)
+      send('restricted', { status: restriction })
+      return
+    }
+    const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+    if (navigation?.responseStart) stages.responseHeaders = Math.max(0, Math.round(navigation.responseStart))
+    video = matchingVideo()
+    if (video?.error) {
+      clearInterval(timer)
+      send('media-error')
+      return
+    }
+    if (video) {
+      mark('playerReady')
+      if (video.preload !== 'auto') video.preload = 'auto'
+      if (!ready && video.paused && video.readyState >= 2 &&
+          bufferedAhead(video.buffered, video.currentTime) >= signalPreloadPolicy.bufferedSeconds) {
+        ready = true
+        mark('bufferReady')
+        send('ready')
+      }
+    }
+    if (!ready && performance.now() - start >= signalPreloadPolicy.prepareMs - 250) {
+      clearInterval(timer)
+      send('timeout')
+    }
+  }
+  const timer = setInterval(check, 250)
+  window.addEventListener('pagehide', () => { clearInterval(timer); observer?.disconnect() }, { once: true })
+  root.SignalPromote = async (tap) => {
+    clearInterval(timer)
+    video = matchingVideo()
+    if (!ready || !video || video.error || bufferedAhead(video.buffered, video.currentTime) < signalPreloadPolicy.bufferedSeconds) {
+      send('evicted')
+      observer?.disconnect()
+      return false
+    }
+    parked = false
+    HTMLMediaElement.prototype.play = originalPlay
+    const selected = video
+    const promotedAt = performance.timeOrigin + performance.now()
+    const frame = selected.requestVideoFrameCallback?.((now, metadata) => {
+      if (matchingVideo() !== selected) return
+      const display = performance.timeOrigin + (metadata.expectedDisplayTime || now)
+      send('frame', { latencyMs: display - tap, promotionMs: promotedAt - tap })
+      observer?.disconnect()
+    })
+    try {
+      await selected.play()
+      if (frame === undefined) {
+        send('playing-proxy', { latencyMs: performance.timeOrigin + performance.now() - tap, promotionMs: promotedAt - tap })
+        observer?.disconnect()
+      }
+      return true
+    } catch {
+      if (frame !== undefined) selected.cancelVideoFrameCallback?.(frame)
+      send('play-rejected')
+      observer?.disconnect()
+      return false
+    }
+  }
+}

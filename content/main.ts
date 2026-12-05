@@ -23,9 +23,11 @@ import { installSplitView, navigateWatch, setMuted, setNativeMini } from './spli
 import { installPlayerGestures } from './player-gestures'
 import { checkSignalHomeContent, observeSignalPlayback } from './signal-diagnostics'
 import { installSignalVideoStartup } from './signal-video-startup'
+import { installSignalPreload } from './signal-preload'
 
 try {
   observeSignalPlayback()
+  installSignalPreload()
   installSignalVideoStartup()
   if ((window as any).NouTubePreferH264) {
     installH264ify()

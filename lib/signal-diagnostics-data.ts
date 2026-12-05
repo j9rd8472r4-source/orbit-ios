@@ -2,7 +2,8 @@ const markers = [
   'launch', 'script-failed', 'content-injected', 'navigation-start', 'navigation-commit',
   'navigation-finish', 'web-process-ended', 'active', 'background', 'play-attempt',
   'pause', 'ended', 'ad-marker', 'auth-page', 'playing-unpaired', 'stall-interrupted',
-  'playback-progress', 'shell-mounted',
+  'playback-progress', 'shell-mounted', 'preload-attempt', 'preload-selected', 'preload-fallback',
+  'preload-timeout', 'preload-cancelled', 'preload-restricted', 'preload-media-error', 'preload-expired', 'preload-memory-warning',
 ] as const
 
 const timings = [
@@ -13,7 +14,7 @@ const timings = [
 const statuses = ['WIFI', 'CELLULAR', 'WIRED', 'OFFLINE', 'OTHER'] as const
 const errors = ['navigation-error', 'navigation-http', 'media-error', 'player-http'] as const
 
-const startupStages = ['navigation', 'responseHeaders', 'response', 'playerReady', 'buffering', 'playing', 'firstFrame', 'continuous'] as const
+const startupStages = ['navigation', 'responseHeaders', 'response', 'playerReady', 'buffering', 'mediaLoad', 'canPlay', 'firstStall', 'playing', 'firstFrame', 'continuous'] as const
 const startupResults = ['frame', 'timeout', 'superseded', 'unsupported', 'media-error'] as const
 type VideoStartup = {
   cohort: 'cold' | 'subsequent'
@@ -22,8 +23,20 @@ type VideoStartup = {
   hinted: boolean
   stages: Partial<Record<typeof startupStages[number], number>>
 }
-type DiagnosticKind = typeof markers[number] | typeof timings[number] | typeof errors[number] | 'network' | 'video-startup'
-export type DiagnosticEvent = { at: number; kind: DiagnosticKind; value?: number | string | VideoStartup; build?: string }
+const preloadStates = ['ready', 'restricted', 'timeout', 'media-error', 'evicted', 'play-rejected', 'frame', 'playing-proxy'] as const
+const preloadStages = ['responseHeaders', 'loadstart', 'loadedmetadata', 'canplay', 'stalled', 'playerReady', 'bufferReady'] as const
+type PreloadSample = {
+  state: typeof preloadStates[number]
+  elapsedMs?: number
+  latencyMs?: number
+  promotionMs?: number
+  requests?: number
+  visibleBytes?: number
+  status?: number
+  stages: Partial<Record<typeof preloadStages[number], number>>
+}
+type DiagnosticKind = typeof markers[number] | typeof timings[number] | typeof errors[number] | 'network' | 'video-startup' | 'preload-sample'
+export type DiagnosticEvent = { at: number; kind: DiagnosticKind; value?: number | string | VideoStartup | PreloadSample; build?: string }
 export const DIAGNOSTIC_LIMIT = 1600
 export const DIAGNOSTIC_RETENTION = 14 * 86400_000
 
@@ -36,6 +49,11 @@ export function diagnosticEvent(kind: unknown, value: unknown, at: number): Diag
   if (inList(markers, kind)) return { at, kind: kind as DiagnosticKind }
   if (kind === 'video-startup') {
     const sample = sanitizeVideoStartup(value)
+    if (sample) return { at, kind, value: sample }
+    return
+  }
+  if (kind === 'preload-sample') {
+    const sample = sanitizePreload(value)
     if (sample) return { at, kind, value: sample }
     return
   }
@@ -65,9 +83,50 @@ function sanitizeVideoStartup(value: unknown): VideoStartup | undefined {
   return { cohort, route, result, hinted: sample.hinted === true, stages }
 }
 
+function sanitizePreload(value: unknown): PreloadSample | undefined {
+  if (!value || typeof value !== 'object') return
+  const sample = value as Partial<PreloadSample>
+  if (!sample.state || !preloadStates.includes(sample.state)) return
+  const safe: PreloadSample = { state: sample.state, stages: {} }
+  const bounded = (n: unknown, max: number) =>
+    typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= max ? Math.round(n) : undefined
+  safe.elapsedMs = bounded(sample.elapsedMs, 60_000)
+  safe.requests = bounded(sample.requests, 20_000)
+  safe.visibleBytes = bounded(sample.visibleBytes, 2_000_000_000)
+  if (sample.state === 'frame' || sample.state === 'playing-proxy') {
+    safe.latencyMs = bounded(sample.latencyMs, 30_000)
+    safe.promotionMs = bounded(sample.promotionMs, 30_000)
+    if (safe.latencyMs === undefined) return
+  }
+  if (sample.state === 'restricted' && [401, 403, 429].includes(sample.status ?? 0)) safe.status = sample.status
+  for (const name of preloadStages) safe.stages[name] = bounded(sample.stages?.[name], 60_000)
+  return safe
+}
+
+export function summarizeSignalPreload(events: DiagnosticEvent[]) {
+  const count = (kind: DiagnosticKind) => events.filter((event) => event.kind === kind).length
+  const samples = events.flatMap(({ kind, value }) =>
+    kind === 'preload-sample' && value && typeof value === 'object' && 'state' in value ? [value] : [])
+  const frames = samples.flatMap((sample) => sample.state === 'frame' && sample.latencyMs !== undefined ? [sample.latencyMs] : [])
+    .sort((a, b) => a - b)
+  const middle = Math.floor(frames.length / 2)
+  const attempts = count('preload-attempt')
+  const selected = count('preload-selected')
+  const ordinaryTraces = count('video-startup')
+  const fallbacks = count('preload-fallback')
+  return {
+    attempts, ready: samples.filter((sample) => sample.state === 'ready').length, selected, ordinaryTraces, fallbacks,
+    exactFrames: frames.length, medianMs: frames.length ? frames.length % 2 ?
+      frames[middle] : (frames[middle - 1] + frames[middle]) / 2 : null,
+    worstMs: frames.at(-1) ?? null,
+    networkRestrictions: count('preload-restricted'), memoryWarnings: count('preload-memory-warning'),
+    resourceCoverage: 'WebKit Resource Timing only. Requests and visible transfer bytes are lower bounds.',
+  }
+}
+
 export function summarizeVideoStartup(events: DiagnosticEvent[]) {
   const samples = events.flatMap((event) =>
-    event.kind === 'video-startup' && event.value && typeof event.value === 'object' ? [event.value] : [])
+    event.kind === 'video-startup' && event.value && typeof event.value === 'object' && 'cohort' in event.value ? [event.value] : [])
   const group = (entries: VideoStartup[]) => {
     const values = entries.flatMap((sample) => sample.stages.firstFrame === undefined ? [] : [sample.stages.firstFrame])
       .sort((a, b) => a - b)

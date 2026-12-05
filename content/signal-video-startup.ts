@@ -1,6 +1,6 @@
 import { emit } from './utils'
 
-type Stage = 'navigation' | 'responseHeaders' | 'response' | 'playerReady' | 'buffering' | 'playing' | 'firstFrame' | 'continuous'
+type Stage = 'navigation' | 'responseHeaders' | 'response' | 'playerReady' | 'buffering' | 'mediaLoad' | 'canPlay' | 'firstStall' | 'playing' | 'firstFrame' | 'continuous'
 type Trace = {
   target: string
   started: number
@@ -192,6 +192,12 @@ export function installSignalVideoStartup() {
     }
   } catch {}
   setSession(traceKey, null)
+  ;(window as any).SignalBeginFallback = (target: string, started: number) => {
+    if (!/^[\\w-]{11}$/.test(target) || !Number.isFinite(started)) return
+    const trace: Trace = { target, started, document: performance.timeOrigin,
+      cohort: sawFrame || getSession(seenKey) ? 'subsequent' : 'cold', stages: {}, hinted: false }
+    setSession(traceKey, JSON.stringify(trace))
+  }
 
   window.addEventListener('pagehide', () => {
     clearTimeout(timeout)
@@ -227,6 +233,9 @@ export function installSignalVideoStartup() {
     if (currentId() !== selection.target) return
     const at = absoluteTime(event.timeStamp)
     if (event.type === 'loadstart' || event.type === 'waiting' || event.type === 'stalled') stage('buffering', at)
+    if (event.type === 'loadstart') stage('mediaLoad', at)
+    if (event.type === 'stalled') stage('firstStall', at)
+    if (event.type === 'canplay') stage('canPlay', at)
     if (event.type === 'loadstart' || event.type === 'loadedmetadata' || event.type === 'loadeddata' ||
         event.type === 'play' || event.type === 'playing') armFrame(video)
     if (!matchesVideo(video)) return
@@ -246,7 +255,7 @@ export function installSignalVideoStartup() {
       }
     }
   }
-  for (const event of ['loadstart', 'waiting', 'stalled', 'loadedmetadata', 'loadeddata', 'play',
+  for (const event of ['loadstart', 'waiting', 'stalled', 'loadedmetadata', 'loadeddata', 'canplay', 'play',
     'playing', 'error', 'seeking', 'timeupdate']) document.addEventListener(event, onMedia, true)
 }
 
