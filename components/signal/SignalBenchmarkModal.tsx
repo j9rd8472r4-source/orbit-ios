@@ -13,7 +13,8 @@ type Outcome = 'frame' | 'timeout' | 'unavailable' | 'navigation-error' | 'restr
 type Trial = { index: number; tap: number; role: Route; offered: boolean; leadMs?: number; preparation: boolean;
   filtering: boolean; outcome?: Outcome; stages: Record<string, number>; navigationStarts: number;
   watchRequests: number; mediaRequests: number; requestErrors: number; exactId?: boolean; mediaErrors: number[];
-  adDurationMs?: number; adObservedMs?: number; elapsedMs?: number }
+  adDurationMs?: number; adObservedMs?: number; elapsedMs?: number; network?: string;
+  preparationState?: string; preparationElapsedMs?: number }
 const urlFor = (id: string) => `https://m.youtube.com/watch?v=${id}`
 const unchangedUrl = (url: string) => url
 const noQueue = () => undefined
@@ -34,6 +35,8 @@ export function SignalBenchmarkModal({ contentJs, onClose }: { contentJs: string
   const rows = useRef<Trial[]>([])
   const current = useRef<Trial | undefined>(undefined)
   const offeredAt = useRef<number | undefined>(undefined)
+  const preparationEvidence = useRef<{ preparationState?: string; preparationElapsedMs?: number }>({})
+  const network = useRef<string | undefined>(undefined)
   const deadline = useRef(0)
   const stopped = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -88,6 +91,7 @@ export function SignalBenchmarkModal({ contentJs, onClose }: { contentJs: string
     if (index + 1 >= benchmarkVideos.length) { stop('All test videos are complete.'); return }
     if (Date.now() >= deadline.current) { stop('The session reached its time limit.'); return }
     offeredAt.current = undefined
+    preparationEvidence.current = {}
     setIndex(index + 1)
     show('ready')
   }
@@ -142,7 +146,8 @@ export function SignalBenchmarkModal({ contentJs, onClose }: { contentJs: string
     const offered = offeredAt.current !== undefined
     const trial: Trial = { index: index + 1, tap, role: offered ? 'offered-not-promoted' : 'ordinary', offered,
       leadMs: offeredAt.current === undefined ? undefined : tap - offeredAt.current, ...cohort, stages: {},
-      navigationStarts: 0, watchRequests: 0, mediaRequests: 0, requestErrors: 0, mediaErrors: [] }
+      navigationStarts: 0, watchRequests: 0, mediaRequests: 0, requestErrors: 0, mediaErrors: [],
+      network: network.current, ...preparationEvidence.current }
     current.current = trial
     setPlayPrompt(false)
     setPlayingSeconds(trialMs / 1000)
@@ -164,6 +169,15 @@ export function SignalBenchmarkModal({ contentJs, onClose }: { contentJs: string
     }
     const trial = current.current
     const isFront = slot === undefined ? !active : active?.slot === slot
+    if (type === 'signal-metric' && data?.kind === 'network' && ['WIFI', 'CELLULAR', 'WIRED', 'OFFLINE', 'OTHER'].includes(data?.value)) {
+      network.current = data.value
+    }
+    if (slot !== undefined && type === 'signal-preload-state' && data?.token === token &&
+        ['loaded', 'ready', 'media-error', 'budget', 'timeout'].includes(data.state) &&
+        Number.isFinite(data.elapsedMs) && data.elapsedMs >= 0 && data.elapsedMs <= 60_000) {
+      preparationEvidence.current = { preparationState: data.state, preparationElapsedMs: Math.round(data.elapsedMs) }
+      if (trial) Object.assign(trial, preparationEvidence.current)
+    }
     if (trial && type === 'signal-bench' && data?.id === id && isFront) {
       benchmarkStage(trial.stages, data.event, data.at, trial.tap)
       if (data.event === 'playNeeded' && data.at >= trial.tap) setPlayPrompt(true)
