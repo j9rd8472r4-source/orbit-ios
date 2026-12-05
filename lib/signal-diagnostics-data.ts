@@ -1,4 +1,5 @@
 const markers = [
+  'preload-yield-to-selection',
   'launch', 'script-failed', 'content-injected', 'navigation-start', 'navigation-commit',
   'navigation-finish', 'web-process-ended', 'active', 'background', 'play-attempt',
   'pause', 'ended', 'ad-marker', 'auth-page', 'playing-unpaired', 'stall-interrupted',

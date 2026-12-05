@@ -8,6 +8,26 @@ on:
     branches: [signal-4.0]
 
 jobs:
+  simulator-playback:
+    runs-on: macos-26
+    timeout-minutes: 13
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$X"
+      - name: Run controlled WKWebView playback on an iPhone simulator
+        run: bash tests/ios/run-signal-playback-probe.sh "${{ runner.temp }}/signal-playback-probe"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Signal-simulator-playback
+          path: |
+            ${{ runner.temp }}/signal-playback-probe/results.log
+            ${{ runner.temp }}/signal-playback-probe/server.log
+          if-no-files-found: ignore
+
   build:
     runs-on: macos-26
     steps:

@@ -98,7 +98,7 @@ async function initObserver() {
     handleMutations(mutations)
     if (isYTMusic) handleDialogs()
     checkSignalHomeContent()
-    refreshSignalTheme()
+    if (!(window as any).SignalParked) refreshSignalTheme()
   })
   observer.observe(document.documentElement, {
     childList: true,
@@ -106,7 +106,11 @@ async function initObserver() {
   })
 
   handleMenu()
-  installSignalInteractions()
+  if ((window as any).SignalParked) {
+    window.addEventListener('signal-view-promoted', installSignalInteractions, { once: true })
+  } else {
+    installSignalInteractions()
+  }
   installBlocklistFilter()
   installDislikeCount()
   installDoubleTapGestures()

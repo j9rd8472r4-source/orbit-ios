@@ -6,8 +6,8 @@ import test from 'node:test'
 import { diagnosticEvent, summarizeSignalPreload, summarizeTapLatency } from '../lib/signal-diagnostics-data.ts'
 
 const source = readFileSync(new URL('../lib/signal-preload-policy.ts', import.meta.url), 'utf8')
-const { plainWatchId, bufferedAhead, slotForOffer, promotionFor } = runInNewContext(
-  stripTypeScriptTypes(source).replace(/^export /gm, '') + '\n;({ plainWatchId, bufferedAhead, slotForOffer, promotionFor })',
+const { plainWatchId, bufferedAhead, slotForOffer, promotionFor, preparationLoads, preparationCapacity } = runInNewContext(
+  stripTypeScriptTypes(source).replace(/^export /gm, '') + '\n;({ plainWatchId, bufferedAhead, slotForOffer, promotionFor, preparationLoads, preparationCapacity })',
   { URL },
 )
 const watch = 'https://m.youtube.com/watch?v=0123456789A'
@@ -61,14 +61,24 @@ test('four views rotate: a candidate never takes the playing view, and a newer o
   assert.equal(slotForOffer(full, 'A'), undefined)
 })
 
-test('a tap hands over buffered media or a page still loading, never a wrong or an expired one', () => {
+test('a tap hands over ready or initialized views and leaves uncommitted selections to the site', () => {
   const slots = (phase, loaded, until = 1_000) => [{ id: 'A', token: 1, phase, until, slot: 0, loaded }]
   assert.equal(promotionFor(slots('ready', true), 'A', 500), 'ready')
   assert.equal(promotionFor(slots('preparing', true), 'A', 500), 'partial')
-  assert.equal(promotionFor(slots('preparing', false), 'A', 500), 'partial')
+  assert.equal(promotionFor(slots('preparing', false), 'A', 500), undefined)
+  assert.equal(promotionFor([{ ...slots('preparing', false)[0], committed: true }], 'A', 500), 'partial')
   assert.equal(promotionFor(slots('ready', true), 'C', 500), undefined)
   assert.equal(promotionFor(slots('ready', true), 'A', 1_000), undefined)
   assert.equal(promotionFor(slots('active', true), 'A', 500), undefined)
+})
+
+test('all pending loads are started once, with adaptive cold and connection capacity', () => {
+  const slots = ['A', 'B', 'C'].map((id, slot) => ({ id, slot, token: slot + 1, phase: 'preparing' }))
+  assert.equal(preparationLoads(slots, new Set()).map(({ id }) => id).join(''), 'ABC')
+  assert.equal(preparationLoads(slots, new Set([1, 3])).map(({ id }) => id).join(''), 'B')
+  assert.equal(preparationCapacity('WIFI', false), 1)
+  assert.equal(preparationCapacity('WIFI', true), 3)
+  assert.equal(preparationCapacity('CELLULAR', true), 1)
 })
 
 test('every measured tap feeds one latency distribution with P90, P95 and slow-start shares', () => {

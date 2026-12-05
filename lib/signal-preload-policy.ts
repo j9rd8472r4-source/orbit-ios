@@ -14,6 +14,7 @@ export const signalPreloadPolicy = {
   bufferedSeconds: 0.75,
   visibleByteLimit: 6 * 1024 * 1024,
   visibleRequestLimit: 100,
+  selectionPriorityMs: 30_000,
 }
 
 export function plainWatchId(input: string, allowPlayerParameters = false) {
@@ -37,7 +38,7 @@ export function bufferedAhead(ranges: TimeRanges, at: number) {
 // Spare views rotate: one plays the selected video while the others prepare the next likely ones.
 // 4.6: one playing view and up to three prepared ones.
 export const SPARE_VIEWS = 4
-export type PreparedSlot = { id: string; token: number; phase: 'preparing' | 'ready' | 'active'; until: number; slot: number; partial?: boolean; loaded?: boolean }
+export type PreparedSlot = { id: string; token: number; phase: 'preparing' | 'ready' | 'active'; until: number; slot: number; partial?: boolean; loaded?: boolean; committed?: boolean }
 export type Slots = readonly (PreparedSlot | undefined)[]
 export const activeSlot = (slots: Slots) => slots.find((value) => value?.phase === 'active')
 export const pendingSlots = (slots: Slots) => slots.filter((value): value is PreparedSlot => Boolean(value) && value!.phase !== 'active')
@@ -51,7 +52,18 @@ export function slotForOffer(slots: Slots, id: string, keep: readonly string[] =
 
 // Every prepared choice can take a tap. In the desktop fixture even a page 10% into loading beat
 // the in-page route; exports flag such early handovers so the iPhone can confirm or refute that.
-export const armedSlots = pendingSlots
+export const armedSlots = (slots: Slots) => pendingSlots(slots).filter((value) =>
+  value.phase === 'ready' || value.loaded || value.committed)
+
+// Reserve the first connection for the likely selection; keep the larger
+// pool available on a warm Wi-Fi/wired session. Cellular stays single-flight.
+export function preparationCapacity(network: string, hasPlayed: boolean) {
+  return hasPlayed && (network === 'WIFI' || network === 'WIRED') ? SPARE_VIEWS - 1 : 1
+}
+
+export function preparationLoads(slots: Slots, started: ReadonlySet<number>) {
+  return pendingSlots(slots).filter((value) => value.phase === 'preparing' && !started.has(value.token))
+}
 
 // 'ready' hands over buffered media; 'partial' hands over a page that is still loading the same video.
 export function promotionFor(slots: Slots, id: string, now: number): 'ready' | 'partial' | undefined {

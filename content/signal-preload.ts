@@ -239,10 +239,11 @@ function installSpare({ id, token }: Spare) {
     parked = false
     root.SignalParked = false
     HTMLMediaElement.prototype.play = originalPlay
+    window.dispatchEvent(new Event('signal-view-promoted'))
     installPrimary()
     const promotedAt = performance.timeOrigin + performance.now()
     // A page still loading may not have its video element yet; the site's own autoplay was refused while parked.
-    for (const end = performance.now() + signalPreloadPolicy.prepareMs; !video && performance.now() < end;) {
+    for (const end = start + signalPreloadPolicy.prepareMs; !video && performance.now() < end;) {
       await new Promise((resolve) => setTimeout(resolve, 100))
       video = matchingVideo()
     }
