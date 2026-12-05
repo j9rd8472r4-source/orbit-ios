@@ -155,7 +155,7 @@ export function intercept() {
       (match?.[1] === 'player' || match?.[1] === 'get_watch')
     if (!match) return winFetch(...args)
     const start = performance.now()
-    const requestArgs = needsRequestFilter ? await noAdFetchArgs(args) : args
+    const requestArgs = needsRequestFilter ? noAdFetchArgs(args) : args
     const timing = watchRequest ? { requested: start, dispatched: performance.now(), headers: 0 } : undefined
     const res = await winFetch(...requestArgs)
     if (timing) timing.headers = performance.now()

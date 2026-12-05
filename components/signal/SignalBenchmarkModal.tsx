@@ -228,11 +228,11 @@ export function SignalBenchmarkModal({ contentJs, onClose }: { contentJs: string
   const exportResults = async () => {
     setExportError(false)
     setExporting(true)
-    const file = new File(Paths.cache, `Signal-5.4-playback-${completedAt.current}.json`)
+    const file = new File(Paths.cache, `Signal-5.5-playback-${completedAt.current}.json`)
     try {
       if (!file.exists) file.create()
       const trials = rows.current.map(({ tap, ...trial }) => trial)
-      file.write(JSON.stringify({ schema: 2, build: 504, reason, planned: benchmarkVideos.length, timeoutMs: trialMs,
+      file.write(JSON.stringify({ schema: 2, build: 505, reason, planned: benchmarkVideos.length, timeoutMs: trialMs,
         route: 'native-selection', sitePolicy: 'WebKit preferred content mode', filtering: 'existing response filter only', trials }, null, 2))
       await shareAsync(file.uri, { mimeType: 'application/json', UTI: 'public.json' })
     } catch { setExportError(true) }

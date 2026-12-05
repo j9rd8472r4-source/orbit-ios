@@ -6,6 +6,8 @@ notices are kept.
 
 Changes from upstream (branch `signal-4.0`, based on upstream `d623235`):
 
+- Signal 5.5 removes an unbounded read of a fetched player request body before dispatch. Already available string and byte bodies still receive the ad-free player parameter; streamed `Request` bodies are sent immediately, with the existing watch URL parameter and response filtering intact. `tests/no-ad-fetch.node.mjs` checks the stalled-stream case. The change targets the ordinary mobile `get_watch` route and does not alter preparation. A physical-device latency result is still needed.
+- `app.config.ts` exports 5.5 (build 505) with the existing `app.signal.noutube` install identity.
 - `app.config.ts`: app name "Signal", iOS bundle id `app.signal.noutube`, iOS version 5.1 (build 501), Dark interface style,
   no Apple team id (the IPA is unsigned and signed at install time).
 - `.github/workflows/signal-ios.yml`: builds the unsigned IPA on a cloud Mac.

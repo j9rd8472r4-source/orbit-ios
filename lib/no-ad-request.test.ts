@@ -87,3 +87,20 @@ it('preserves fetch options and Request overrides, leaving the original body rea
     else delete (globalThis as any).location
   }
 })
+
+it('dispatches a streamed mobile watch request without waiting for its body', () => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'location')
+  Object.assign(globalThis, { location: { href: 'https://m.youtube.com/watch?v=abcdefghijk' } })
+  try {
+    const body = new ReadableStream<Uint8Array>({ start() {} })
+    const request = new Request('https://m.youtube.com/youtubei/v1/get_watch', {
+      method: 'POST', body, duplex: 'half',
+    } as RequestInit)
+    const args: Parameters<typeof fetch> = [request]
+    expect(noAdFetchArgs(args)).toBe(args)
+    expect(request.bodyUsed).toBe(false)
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'location', saved)
+    else delete (globalThis as any).location
+  }
+})

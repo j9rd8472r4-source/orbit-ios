@@ -5,13 +5,13 @@ This page is the 5.0 version of it.
 
 ## Versions
 
-Set both in `app.config.ts`: `signalVersion` (`'5.0'`) and `signalBuild` (`'500'`). The diagnostics test asserts them,
+Set both in `app.config.ts`: `signalVersion` (`'5.5'`) and `signalBuild` (`'505'`). The diagnostics test asserts them,
 so update `tests/signal-diagnostics.node.mjs` in the same commit. Bundle id `app.signal.noutube` never changes.
 
 ## Local checks before pushing
 
 ```powershell
-node --test tests/signal-5.node.mjs tests/signal-diagnostics.node.mjs tests/signal-preload.node.mjs
+node --test tests/signal-5.node.mjs tests/signal-diagnostics.node.mjs tests/signal-preload.node.mjs tests/signal-benchmark.node.mjs tests/no-ad-fetch.node.mjs
 ```
 ```powershell
 node tests/render/signal-render.mjs --fx

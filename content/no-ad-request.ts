@@ -18,16 +18,23 @@ export function noAdRequestBody(endpoint: string, body: unknown): string | Uint8
   }
 }
 
-export async function noAdFetchArgs(args: Parameters<typeof fetch>): Promise<Parameters<typeof fetch>> {
+export function noAdFetchArgs(args: Parameters<typeof fetch>): Parameters<typeof fetch> {
   const [input, init] = args
   const url = new URL(input instanceof Request ? input.url : input.toString(), location.href)
   if (!['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(url.hostname)) return args
   const endpoint = url.pathname.match(/^\/youtubei\/v1\/(player|get_watch)$/)?.[1]
   if (!endpoint) return args
   try {
-    const request = new Request(input instanceof Request ? input.clone() : url.href, init)
+    // Reading a Request body before fetch dispatch waits for the entire stream.
+    // Mobile get_watch can use a streamed body, so that wait sits directly on
+    // the selected video's critical path. Rewrite only bodies already in hand;
+    // the watch URL and filtered response still enforce the ad-free policy.
+    const supplied = init?.body
+    if (supplied === undefined || supplied === null ||
+        (typeof supplied !== 'string' && !(supplied instanceof ArrayBuffer) && !ArrayBuffer.isView(supplied))) return args
+    const request = new Request(input instanceof Request ? input : url.href, init)
     if (request.method !== 'POST') return args
-    const body = noAdRequestBody(endpoint, await request.clone().arrayBuffer())
+    const body = noAdRequestBody(endpoint, supplied)
     if (body !== null) return [new Request(request, { body: body as BodyInit })]
   } catch {}
   return args
