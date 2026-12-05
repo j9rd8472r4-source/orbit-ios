@@ -203,6 +203,7 @@ export function handleVideoPlayer(el: any) {
   el.__nouPlayerBound = true
   let active = true
   const isCurrent = () => active && player === el && el.isConnected
+  const isParked = () => Boolean((window as any).SignalParked)
   extendPlaybackRates(player)
   extendPlaybackQuality(player)
   // onApiChange fires when the player's modules (captions included) load, which
@@ -218,7 +219,7 @@ export function handleVideoPlayer(el: any) {
   // pair one video's position with another's url: the trailing call replays the
   // snapshot it was given instead of re-reading the player as it is by then.
   const getProgress = (currentTime: number) => {
-    const progress = isCurrent() ? readPlayerProgress(el, currentTime) : undefined
+    const progress = isCurrent() && !isParked() ? readPlayerProgress(el, currentTime) : undefined
     return progress && !isPreviewPlayback(document.location, progress.videoId) ? progress : undefined
   }
 
@@ -278,7 +279,7 @@ export function handleVideoPlayer(el: any) {
     return true
   }
   const notifyProgress = throttle(() => {
-    if (!isCurrent()) return
+    if (!isCurrent() || isParked()) return
     if (!el.getCurrentTime) {
       hideLiveChat()
       return
@@ -316,7 +317,7 @@ export function handleVideoPlayer(el: any) {
   // media notification then show what the video is not doing. The state itself
   // is cheap, so play and pause send it straight out.
   const notifyPlayState = () => {
-    if (!isCurrent() || !reportPlayState(el.getCurrentTime?.() ?? 0)) return
+    if (!isCurrent() || isParked() || !reportPlayState(el.getCurrentTime?.() ?? 0)) return
     emitPlayback()
     emitPlayback.flush()
   }
@@ -369,7 +370,7 @@ export function handleVideoPlayer(el: any) {
   el.__nouSyncMedia = syncMedia
   let cancelSecondary = () => {}
   const onStateChange = async (state: number) => {
-    if (!isCurrent()) return
+    if (!isCurrent() || isParked()) return
     syncMedia()
     applySavedAutoplayPolicy()
     // The native mini player draws its own play/pause button, so it needs the

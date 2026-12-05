@@ -10,6 +10,7 @@ const root = window as typeof window & {
   SignalPreloadEnabled?: boolean
   SignalPrepared?: Armed | null
   SignalSpare?: Spare
+  SignalParked?: boolean
   SignalPromote?: (tap: number) => Promise<boolean>
   NouTubeI?: Record<string, (...args: any[]) => unknown>
 }
@@ -86,6 +87,7 @@ function installSpare({ id, token }: Spare) {
   const stats = { requests: 0, visibleBytes: 0 }
   const stages: Record<string, number> = {}
   let parked = true
+  root.SignalParked = true
   let ready = false
   let networkFailure = 0
   let video: HTMLVideoElement | undefined
@@ -190,6 +192,7 @@ function installSpare({ id, token }: Spare) {
       return false
     }
     parked = false
+    root.SignalParked = false
     HTMLMediaElement.prototype.play = originalPlay
     const selected = video
     const promotedAt = performance.timeOrigin + performance.now()
@@ -198,6 +201,14 @@ function installSpare({ id, token }: Spare) {
       const display = performance.timeOrigin + (metadata.expectedDisplayTime || now)
       send('frame', { latencyMs: display - tap, promotionMs: promotedAt - tap })
       observer?.disconnect()
+      const first = selected.currentTime
+      const continuous = () => {
+        if (selected.paused || selected.seeking || selected.currentTime - first < 0.5) return
+        selected.removeEventListener('timeupdate', continuous)
+        send('continuous', { latencyMs: performance.timeOrigin + performance.now() - tap })
+      }
+      selected.addEventListener('timeupdate', continuous)
+      setTimeout(() => selected.removeEventListener('timeupdate', continuous), 5_000)
     })
     try {
       await selected.play()

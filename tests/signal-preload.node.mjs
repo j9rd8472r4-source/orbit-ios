@@ -40,7 +40,7 @@ test('preload reporting strips identifiers and excludes playback proxies from ex
   assert.equal(frame.value.stages.url, undefined)
   const stats = summarizeSignalPreload([
     event('preload-attempt'), event('preload-selected'), sample('ready'), frame,
-    sample('playing-proxy', { latencyMs: 10 }),
+    sample('playing-proxy', { latencyMs: 10 }), sample('continuous', { latencyMs: 920 }),
   ])
   assert.equal(stats.attempts, 1)
   assert.equal(stats.ready, 1)

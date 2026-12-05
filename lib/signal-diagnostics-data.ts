@@ -23,7 +23,7 @@ type VideoStartup = {
   hinted: boolean
   stages: Partial<Record<typeof startupStages[number], number>>
 }
-const preloadStates = ['ready', 'restricted', 'timeout', 'budget', 'media-error', 'evicted', 'play-rejected', 'frame', 'playing-proxy'] as const
+const preloadStates = ['ready', 'restricted', 'timeout', 'budget', 'media-error', 'evicted', 'play-rejected', 'frame', 'playing-proxy', 'continuous'] as const
 const preloadStages = ['responseHeaders', 'loadstart', 'loadedmetadata', 'canplay', 'stalled', 'playerReady', 'bufferReady'] as const
 type PreloadSample = {
   state: typeof preloadStates[number]
@@ -93,7 +93,7 @@ function sanitizePreload(value: unknown): PreloadSample | undefined {
   safe.elapsedMs = bounded(sample.elapsedMs, 60_000)
   safe.requests = bounded(sample.requests, 20_000)
   safe.visibleBytes = bounded(sample.visibleBytes, 2_000_000_000)
-  if (sample.state === 'frame' || sample.state === 'playing-proxy') {
+  if (sample.state === 'frame' || sample.state === 'playing-proxy' || sample.state === 'continuous') {
     safe.latencyMs = bounded(sample.latencyMs, 30_000)
     safe.promotionMs = bounded(sample.promotionMs, 30_000)
     if (safe.latencyMs === undefined) return
