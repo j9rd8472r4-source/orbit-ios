@@ -45,7 +45,7 @@ jobs:
           node-version: 22
 
       - name: Test playback diagnostics and preload policy
-        run: node --disable-warning=ExperimentalWarning --test tests/signal-5.node.mjs tests/signal-diagnostics.node.mjs tests/signal-preload.node.mjs tests/signal-benchmark.node.mjs tests/no-ad-fetch.node.mjs
+        run: node --disable-warning=ExperimentalWarning --test tests/signal-5.node.mjs tests/signal-diagnostics.node.mjs tests/signal-preload.node.mjs tests/signal-benchmark.node.mjs
 
       - uses: oven-sh/setup-bun@v2
 
@@ -54,6 +54,9 @@ jobs:
           bun link
           bun install --frozen-lockfile
           bun bundle:es
+
+      - name: Test mobile watch request dispatch
+        run: node --test tests/no-ad-fetch.node.mjs
 
       - name: Fetch the bundled yt-dlp runtime (checksummed)
         run: bash scripts/prepare-ios-ytdlp.sh
