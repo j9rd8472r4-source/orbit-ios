@@ -1,13 +1,13 @@
 name: Signal ordinary playback investigation
 on:
   push:
-    branches: [signal-5.2-investigation]
+    branches: [signal-5.2-investigation, signal-5.2-route-probe]
 jobs:
   ordinary:
     strategy:
       fail-fast: false
       matrix:
-        mode: [local, public-web]
+        mode: ${{ fromJSON(github.ref_name == 'signal-5.2-route-probe' && '["local"]' || '["local","public-web"]') }}
     runs-on: macos-26
     timeout-minutes: 17
     steps:

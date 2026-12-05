@@ -7,6 +7,7 @@ final class SignalOrdinaryProbe: UIResponder, UIApplicationDelegate, WKNavigatio
     private let root = UIViewController()
     private let pool = WKProcessPool()
     private let fixture = "http://127.0.0.1:18357"
+    private let fixtureStore = WKWebsiteDataStore.nonPersistent()
     private var observed: [String: Any]?
     private var progress: [String: Any]?
     private var native: [String: Double] = [:]
@@ -23,12 +24,12 @@ final class SignalOrdinaryProbe: UIResponder, UIApplicationDelegate, WKNavigatio
         return true
     }
 
-    private func makeView(variant: String? = nil) -> WKWebView {
+    private func makeView(variant: String? = nil, fixtureSession: Bool = false) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.processPool = pool
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = fixtureSession ? fixtureStore : .nonPersistent()
         config.userContentController.add(self, name: "ordinary")
         config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if let variant, let url = Bundle.main.url(forResource: variant, withExtension: "js"),
@@ -108,28 +109,32 @@ final class SignalOrdinaryProbe: UIResponder, UIApplicationDelegate, WKNavigatio
     }
 
     private func runLocal() async {
-        let warm = makeView()
+        let warm = makeView(fixtureSession: true)
+        let reload = makeView(fixtureSession: true)
         warm.load(URLRequest(url: URL(string: fixture + "/shell")!))
+        reload.load(URLRequest(url: URL(string: fixture + "/shell")!))
         try? await Task.sleep(nanoseconds: 1_500_000_000)
-        for i in 0..<16 {
+        let cases = ["fresh-view", "warm-document", "warm-reload"]
+        for i in 0..<18 {
             let delay = i.isMultiple(of: 2) ? 100 : 400
-            for reused in i.isMultiple(of: 2) ? [false, true] : [true, false] {
-                let group = reused ? "warm-document" : "fresh-view"
+            for offset in cases.indices {
+                let group = cases[(i + offset) % cases.count]
                 let query = "?run=\(group)-\(i)&delay=\(delay)"
                 let tap = clock()
-                let view = reused ? warm : makeView()
+                let view = group == "fresh-view" ? makeView(fixtureSession: true) : group == "warm-reload" ? reload : warm
                 testedView = view
-                if reused {
-                    root.view.bringSubviewToFront(view)
+                root.view.bringSubviewToFront(view)
+                if group == "warm-document" {
                     view.evaluateJavaScript("window.ordinarySelect?.('\(query)', false)", completionHandler: nil)
                 } else {
                     view.load(URLRequest(url: URL(string: fixture + "/ordinary" + query)!))
                 }
                 await collect(tap: tap, group: group, iteration: i, seconds: 5)
-                if !reused { remove(view) }
+                if group == "fresh-view" { remove(view) }
             }
         }
         remove(warm)
+        remove(reload)
     }
 
     private func runPublicWeb() async {
