@@ -11,7 +11,7 @@ import { EmbedVideoModal } from '@/components/modal/EmbedVideoModal'
 import NouTubeViewModule, { NouTubeView } from '@/modules/nou-tube-view'
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native'
 import { useSignalPreload } from '@/lib/hooks/useSignalPreload'
-import { activeSlot, plainWatchId } from '@/lib/signal-preload-policy'
+import { activeSlot, plainWatchId, preparationLoads } from '@/lib/signal-preload-policy'
 import { setPageUrl } from '@/lib/page'
 import { advanceQueue, trackQueuePlaying } from '@/lib/queue'
 import { getLastPlaying } from '@/lib/last-playing'
@@ -940,13 +940,20 @@ export const MainPageContent: React.FC<{ contentJs: string; onFirstNavigationFin
     } catch {}
   }
 
-  const preparingToken = preload.slots.find((value) => value?.phase === 'preparing')?.token
+  const startedPreparations = useRef(new Set<number>())
   useEffect(() => {
-    const candidate = preload.slots.find((value) => value?.phase === 'preparing')
-    const view = candidate && preload.spares[candidate.slot].current
-    if (!candidate || !view) return
-    void Promise.resolve(view.loadUrl(watchLoadUrl('https://m.youtube.com/watch?v=' + candidate.id))).catch(() => preload.close())
-  }, [preparingToken])
+    const started = startedPreparations.current
+    for (const token of started) {
+      if (!preload.slots.some((value) => value?.token === token)) started.delete(token)
+    }
+    for (const candidate of preparationLoads(preload.slots, started)) {
+      const view = preload.spares[candidate.slot].current
+      if (!view) continue
+      started.add(candidate.token)
+      void Promise.resolve(view.loadUrl(watchLoadUrl('https://m.youtube.com/watch?v=' + candidate.id)))
+        .catch(() => preload.loadFailed(candidate.token))
+    }
+  }, [preload.slots, preload.spares, preload.loadFailed])
   useEffect(() => {
     if (!activePrepared) return
     const view = preload.spares[activePrepared.slot].current

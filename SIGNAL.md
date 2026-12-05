@@ -6,9 +6,10 @@ notices are kept.
 
 Changes from upstream (branch `signal-4.0`, based on upstream `d623235`):
 
-- `app.config.ts`: app name "Signal", iOS bundle id `app.signal.noutube`, iOS version 5.0 (build 500), Dark interface style,
+- `app.config.ts`: app name "Signal", iOS bundle id `app.signal.noutube`, iOS version 5.1 (build 501), Dark interface style,
   no Apple team id (the IPA is unsigned and signed at install time).
 - `.github/workflows/signal-ios.yml`: builds the unsigned IPA on a cloud Mac.
+- Signal 5.1 starts all admitted spare navigations, arms only initialized documents, and yields speculative loads to a selected video. Cold and cellular preparation are single-flight; warm Wi-Fi/wired sessions retain the three-candidate capacity. Parked views keep the design CSS and defer interaction setup and repeated theme work until promotion. See [the 5.1 investigation](SIGNAL_CODEX_HANDOVER/PLAYBACK_5.1.md).
 - `app/index.tsx`, `components/page/MainPageContent.tsx` and the iOS NouTubeView module start the bundled script read earlier, use a direct local asset read and avoid a JavaScript probe before the first navigation.
 - `content/signal-diagnostics.ts`, `content/main.ts` and `content/intercept.ts` observe startup and playback through the existing web view and request paths. The iOS view reports navigation, connection type and sparse playback progress.
 - `lib/signal-diagnostics*.ts` validates and stores diagnostics locally. The iOS Settings menu exposes JSON sharing and the 4.x version. The tests live in `tests/signal-diagnostics.node.mjs`.

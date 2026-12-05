@@ -79,10 +79,12 @@ function finish(result: 'frame' | 'timeout' | 'superseded' | 'unsupported' | 'me
     hinted: trace.hinted,
     stages: trace.stages,
   } })
+  emit('signal-selection-priority', { tap: trace.started, phase: 'finished' })
 }
 
 function startTrace(trace: Trace) {
   selection = trace
+  emit('signal-selection-priority', { tap: trace.started, phase: 'start' })
   firstMediaTime = continuityStart = -1
   frameAttempts = 0
   timeout = setTimeout(() => finish('timeout'), Math.max(0, config!.traceTimeoutMs - (absoluteTime() - trace.started)))
@@ -207,6 +209,7 @@ function armFrame(video: HTMLVideoElement) {
     firstMediaTime = continuityStart = frame.mediaTime
     const frameTime = Number.isFinite(frame.expectedDisplayTime) ? frame.expectedDisplayTime : now
     stage('firstFrame', absoluteTime(frameTime))
+    emit('signal-selection-priority', { tap: trace.started, phase: 'frame' })
   })
   pendingFrame = { video, handle }
 }

@@ -2,7 +2,7 @@ import { createRef, useEffect, useRef, useState, type RefObject } from 'react'
 import { AppState } from 'react-native'
 import type NouTubeViewModule from '@/modules/nou-tube-view'
 import {
-  activeSlot, armedSlots, pendingSlots, plainWatchId, promotionFor, slotForOffer, SPARE_VIEWS, signalPreloadPolicy as policy,
+  activeSlot, armedSlots, pendingSlots, plainWatchId, preparationCapacity, promotionFor, slotForOffer, SPARE_VIEWS, signalPreloadPolicy as policy,
   type PreparedSlot, type Slots,
 } from '@/lib/signal-preload-policy'
 import { recordSignalDiagnostic as metric } from '@/lib/signal-diagnostics'
@@ -28,6 +28,8 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
   const nextAllowed = useRef(0)
   const sequence = useRef(0)
   const timers = useRef<(ReturnType<typeof setTimeout> | undefined)[]>([])
+  const selectedAt = useRef(0)
+  const hadPlayback = useRef(false)
   const put = (slot: number, value?: PreparedSlot) => {
     const next = [...current.current]
     next[slot] = value
@@ -53,6 +55,7 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
     current.current = empty()
     setSlots(current.current)
     send(primary.current, 'window.SignalPrepared = []')
+    selectedAt.current = 0
   }
   // One candidate by token, or every unselected one.
   const cancel = (kind: string, token?: number) => {
@@ -61,6 +64,20 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
       metric(kind)
       release(value.slot)
     }
+  }
+  const prioritize = (tap: number, selectedToken?: number) => {
+    if (selectedAt.current === tap) return
+    selectedAt.current = tap
+    for (const value of pendingSlots(current.current)) {
+      if (value.phase === 'preparing' && value.token !== selectedToken) {
+        metric('preload-yield-to-selection')
+        release(value.slot)
+      }
+    }
+  }
+  const finishSelection = (tap: number, played: boolean) => {
+    if (played) hadPlayback.current = true
+    if (selectedAt.current === tap) selectedAt.current = 0
   }
   // Timed clean-up waits for the foreground, so no web view is destroyed under Picture-in-Picture.
   const deferred = useRef<(() => void)[]>([])
@@ -106,6 +123,9 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
     const now = Date.now()
     let started = false
     for (const id of ids) {
+      const capacity = preparationCapacity(network.current, hadPlayback.current)
+      if (pendingSlots(current.current).filter((value) => value.phase === 'preparing').length >= capacity) break
+      if (!hadPlayback.current && pendingSlots(current.current).length) break
       const slot = slotForOffer(current.current, id, ids)
       if (slot === undefined) continue
       if (current.current[slot]) { metric('preload-replaced'); release(slot) }
@@ -117,7 +137,7 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
     }
     if (!started) return
     nextAllowed.current = now + policy.cooldownMs
-    // Armed while loading: a tap now still hands over the page that is already on its way.
+    // A spare is armed only after its own document commits or its player appears.
     arm()
   }
 
@@ -127,8 +147,17 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
       if (!online(data.value)) cancel('preload-cancelled')
     }
     if (type === 'signal-metric' && restriction(data)) restrict()
+    if (type === 'signal-selection-priority') {
+      if (typeof data?.tap === 'number' && Number.isFinite(data.tap)) {
+        if (data.phase === 'start') prioritize(data.tap)
+        else finishSelection(data.tap, data.phase === 'frame')
+      }
+      return true
+    }
     if (type === 'signal-preload-offer') {
-      if (!eligible() || Date.now() < nextAllowed.current) return true
+      const now = Date.now()
+      if (!eligible() || now < nextAllowed.current ||
+          (selectedAt.current && now - selectedAt.current < policy.selectionPriorityMs)) return true
       const offered: unknown[] = Array.isArray(data?.ids) ? data.ids : []
       const explicit = data?.watching ? queueCandidate() : undefined
       const ids = [explicit && plainWatchId(explicit), ...offered.map((id) => typeof id === 'string' ? plainWatchId(urlFor(id)) : undefined)]
@@ -156,10 +185,12 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
         if (activeSlot(current.current)?.id === data.id) return true
         // The script stopped the site's own navigation, so it has to happen here.
         if (pending) { metric('preload-fallback'); release(pending.slot) }
+        prioritize(tap)
         navigateIn(front(), data.id, tap)
         return true
       }
       metric(kind === 'ready' ? 'preload-selected' : 'preload-selected-partial')
+      prioritize(tap, pending.token)
       clearTimeout(timers.current[pending.slot])
       send(front(), 'document.querySelectorAll("video,audio").forEach((v) => v.pause())')
       const previous = activeSlot(current.current)
@@ -184,7 +215,9 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
     }
     if (!view) { failed(); return }
     // No time limit: restarting in another view is never faster than a page that already has the player.
-    void Promise.resolve(view.executeJavaScript(`window.SignalPromote?.(${tap}, ${value.partial === true})`)).catch(failed)
+    void Promise.resolve(view.executeJavaScript(
+      `(() => { if (!window.SignalPromote) throw Error('Spare document is unavailable'); void window.SignalPromote(${tap}, ${value.partial === true}); })()`,
+    )).catch(failed)
     arm()
   }
 
@@ -200,6 +233,10 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
     }
     if (type === 'signal-metric') {
       if (restriction(data)) restrict()
+      else if (data?.kind === 'navigation-commit' && value.phase === 'preparing' && !value.committed) {
+        put(slot, { ...value, committed: true })
+        arm()
+      }
       else if (['navigation-error', 'web-process-ended'].includes(data?.kind)) cancel('preload-media-error', value.token)
       return true
     }
@@ -228,7 +265,7 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
         break
       case 'frame':
       case 'playing-proxy':
-        if (value.phase === 'active') clearTimeout(timers.current[slot])
+        if (value.phase === 'active') finishSelection(lastTap.current, true)
         break
     }
     return true
@@ -241,6 +278,7 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
   }
   return {
     slots, spares, close,
+    loadFailed: (token: number) => cancel('preload-media-error', token),
     navigate(url: string) {
       const id = plainWatchId(url)
       if (!id || !eligible() || !promotionFor(current.current, id, Date.now())) return false
