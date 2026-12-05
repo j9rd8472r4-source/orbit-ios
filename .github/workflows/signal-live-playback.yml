@@ -39,6 +39,14 @@ jobs:
           }
           build_bundle pristine d623235eed0224f0221beec2a31ed722398abe75
           build_bundle signal51 d440fee5735d48874b2b7da4582e7e327379f773
+          build_bundle signalCurrent "$GITHUB_SHA"
+          python3 - "$RUNNER_TEMP/live-host/Resources/signal-bridge.js" <<'PY'
+          import sys
+          from pathlib import Path
+          source = Path('modules/nou-tube-view/ios/NouTubeView.swift').read_text()
+          bridge = source.split('private var bridgeScript: String {')[1].split('"""')[1]
+          Path(sys.argv[1]).write_text(bridge.replace('\\(bridgeToken)', 'live-probe'))
+          PY
           cd "$RUNNER_TEMP/live-host"
           xcodegen generate
       - name: Tap and observe YouTube in iOS Simulator

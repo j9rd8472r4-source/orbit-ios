@@ -93,15 +93,15 @@ test('an ad marker on repeated playing events stays separate from content start'
   ])
 })
 
-test('the Expo config retains the Signal identity and exports 5.5 build 505 consistently', () => {
+test('the Expo config retains the Signal identity and exports 5.6 build 506 consistently', () => {
   const source = readFileSync(new URL('../app.config.ts', import.meta.url), 'utf8')
   const javascript = stripTypeScriptTypes(source).replace(/^import .*\r?\n/gm, '')
   const vm = { module: {}, version: '0.7.11', versionCode: 91 }
   runInNewContext(javascript, vm)
   const config = vm.module.exports({ config: { extra: { upstream: true } } })
   assert.equal(config.ios.bundleIdentifier, 'app.signal.noutube')
-  assert.equal(config.ios.version, '5.5')
-  assert.equal(config.ios.buildNumber, '505')
+  assert.equal(config.ios.version, '5.6')
+  assert.equal(config.ios.buildNumber, '506')
   assert.equal(config.userInterfaceStyle, 'dark')
   // a splash `dark` entry makes expo-splash-screen write UIUserInterfaceStyle = Automatic over this
   const splash = config.plugins.find((p) => Array.isArray(p) && p[0] === 'expo-splash-screen')

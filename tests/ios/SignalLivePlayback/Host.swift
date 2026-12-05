@@ -27,19 +27,25 @@ final class Host: UIResponder, UIApplicationDelegate, WKNavigationDelegate, WKSc
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.allowsInlineMediaPlayback = true
+        config.allowsPictureInPictureMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         let observer = script("live-player-observer")
         config.userContentController.add(self, name: "liveProbe")
         config.userContentController.addUserScript(WKUserScript(source: observer, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        if let arm = env["LIVE_ARM"], ["pristine", "signal51"].contains(arm) {
+        if let arm = env["LIVE_ARM"], ["pristine", "signal51", "signalCurrent"].contains(arm) {
             // Compare application scripts on a common browser/session policy.
-            // All arms allow regular ads and use the unmodified WebKit user agent.
+            // Historical arms remain unchanged. Current Signal exercises its
+            // shipped request/response ad policy and Safari mobile user agent.
+            let current = arm == "signalCurrent"
+            if current {
+                config.userContentController.addUserScript(WKUserScript(source: script("signal-bridge"), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            }
             let prelude = """
             window.isAndroid = true;
             window.NouTubeIOS = true;
             window.SignalPreloadEnabled = false;
-            window.NouTubeNoAdRequests = false;
-            window.NouTubeInitialSettings = { blockAds: false };
+            window.NouTubeNoAdRequests = \(current);
+            window.NouTubeInitialSettings = { blockAds: \(current) };
             window.signalLiveBundleStart = performance.timeOrigin + performance.now();
             """
             let bundle = script(arm)
@@ -47,6 +53,9 @@ final class Host: UIResponder, UIApplicationDelegate, WKNavigationDelegate, WKSc
             config.userContentController.addUserScript(WKUserScript(source: prelude + "\n" + bundle + finish, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         view = WKWebView(frame: .zero, configuration: config)
+        if env["LIVE_ARM"] == "signalCurrent" {
+            view.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1"
+        }
         view.navigationDelegate = self
         view.accessibilityIdentifier = "live-browser"
         view.translatesAutoresizingMaskIntoConstraints = false

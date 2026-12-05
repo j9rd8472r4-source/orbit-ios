@@ -127,7 +127,7 @@ final class LiveTests: XCTestCase {
             if alternate.restricted { throw XCTSkip("Public playback requires consent or verification. Stop the run.") }
             if !success.contains(alternate.outcome) { throw XCTSkip("Plain WKWebView did not present a content frame for either control video.") }
         }
-        let arms = ["plain", "pristine", "signal51"]
+        let arms = ["plain", "pristine", "signal51", "signalCurrent"]
         for (index, video) in videos.enumerated() {
             for shift in arms.indices {
                 let arm = arms[(index + shift) % arms.count]

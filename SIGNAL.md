@@ -1,13 +1,15 @@
 # Signal 4 (based on NouTube)
 
+Astra audit, 2026-12-06: the 5.5 stalled-stream fixture did not establish the real playback delay. 5.5 skips rewriting ordinary Request-contained JSON bodies. Local source restores that ad-policy behavior while avoiding serialization for supplied strings/bytes. The correction passes 28 focused tests and is being packaged as 5.6; do not describe 5.5 as a confirmed startup fix.
+
 Signal is a modified build of [NouTube](https://github.com/nonbili/NouTube) by Nonbili,
 licensed under the GNU Affero General Public License v3 (see `LICENSE`). All upstream copyright
 notices are kept.
 
 Changes from upstream (branch `signal-4.0`, based on upstream `d623235`):
 
-- Signal 5.5 removes an unbounded read of a fetched player request body before dispatch. Already available string and byte bodies still receive the ad-free player parameter; streamed `Request` bodies are sent immediately, with the existing watch URL parameter and response filtering intact. `tests/no-ad-fetch.node.mjs` checks the stalled-stream case. The change targets the ordinary mobile `get_watch` route and does not alter preparation. A physical-device latency result is still needed.
-- `app.config.ts` exports 5.5 (build 505) with the existing `app.signal.noutube` install identity.
+- Signal 5.6 restores ad-policy rewriting for Request-contained and Blob player bodies, including the real mobile get_watch request shape. Direct text/byte payloads avoid unnecessary serialization. Compatibility tests cover credentials, headers, abort, overrides and pass-through. This fixes the 5.5 regression; the original iPhone ten-second delay remains unconfirmed.
+- `app.config.ts` exports 5.6 (build 506) with the existing `app.signal.noutube` install identity.
 - `app.config.ts`: app name "Signal", iOS bundle id `app.signal.noutube`, iOS version 5.1 (build 501), Dark interface style,
   no Apple team id (the IPA is unsigned and signed at install time).
 - `.github/workflows/signal-ios.yml`: builds the unsigned IPA on a cloud Mac.

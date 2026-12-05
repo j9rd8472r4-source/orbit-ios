@@ -161,3 +161,12 @@ python3 tests/ios/summarize-ordinary-probe.py /tmp/signal-ordinary/results.log /
 ```
 
 The [first Simulator run](https://github.com/j9rd8472r4-source/orbit-ios/actions/runs/47493804469) has the [local raw timings](https://github.com/j9rd8472r4-source/orbit-ios/actions/runs/47493804469/artifacts/15921523960) and [public-web raw timings](https://github.com/j9rd8472r4-source/orbit-ios/actions/runs/47493804469/artifacts/15921274965). The release and archived IPA verification are recorded in [the 5.1 report](PLAYBACK_5.1.md).
+
+
+## Astra follow-up — 2026-12-06
+
+Live Edge/Chromium on the laptop confirmed that mobile YouTube sends get_watch using a Request object with no init.body. Signal 5.5 skipped its request ad policy on that path. Restored decoding of Request/Blob bodies retains the direct string/byte fast path. A corrected Signal recommendation reached playing approximately 533 ms after selection; the plain control selected a different recommendation, so this is not a paired performance result or an iPhone frame result.
+
+Isolated Playwright WebKit 27.2 Windows tests used two fixed videos, no app preloading, fresh contexts per arm, and the inherited Safari mobile UA. Plain mobile playing occurred at 2123/2120 ms from document start; corrected Signal at 2019/1686 ms; corrected Signal plus the actual native bridge script at 2161/2489 ms. These are not tap-to-frame times. All reported zero decoded video frames, despite advancing media time; Windows WebKit cannot validate video presentation here. Desktop had one playing event at 3202 ms and one unstarted attempt. Do not infer iPhone performance from these observations. Raw bounded events are in builds/playback-tools/webkit-results.jsonl in the outer workspace.
+
+Upstream HEAD cc736250115046b25a38a023e3e83895f30bbd9c was checked. Five changes since d623235 concern download metadata, Android fullscreen, desktop captions, photo permissions and distribution; none addresses this mobile startup path. The live iOS workflow now includes current Signal with its mobile UA, request/response ad policy and extracted native bridge, retaining the historical controls and stopping on verification. Its view remains a test host without the full React Native application. 5.6 is a compatibility correction, not a confirmed elimination of the original stall.
