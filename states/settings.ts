@@ -32,7 +32,7 @@ export interface SettingsSnapshot {
   hideMixPlaylist: boolean
   keepHistory: boolean
   replaceWatchNavigation: boolean
-  signalPreloading: boolean
+  signalPreparation: boolean
   forceLandscape: boolean
   miniPlayer: boolean
   // Where the mini player was last dropped, as fractions of the room it can
@@ -267,7 +267,8 @@ export const getSettingsSnapshot = (value: Partial<Store> | undefined = settings
   hideMixPlaylist: Boolean(value?.hideMixPlaylist),
   keepHistory: typeof value?.keepHistory === 'boolean' ? value.keepHistory : true,
   replaceWatchNavigation: Boolean(value?.replaceWatchNavigation),
-  signalPreloading: Boolean(value?.signalPreloading),
+  // 4.5 renamed the key from signalPreloading so the new default (on) also reaches 4.4 installs.
+  signalPreparation: typeof value?.signalPreparation === 'boolean' ? value.signalPreparation : true,
   forceLandscape: value?.forceLandscape === true,
   miniPlayer: typeof value?.miniPlayer === 'boolean' ? value.miniPlayer : false,
   miniPlayerPosition: getMiniPlayerPosition(value),
@@ -348,7 +349,7 @@ export const settings$ = observable<Store>({
   hideMixPlaylist: false,
   keepHistory: true,
   replaceWatchNavigation: false,
-  signalPreloading: false,
+  signalPreparation: true,
   forceLandscape: false,
   miniPlayer: false,
   miniPlayerPosition: { x: 1, y: 1 },

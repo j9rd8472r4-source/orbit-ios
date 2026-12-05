@@ -4,6 +4,7 @@ const markers = [
   'pause', 'ended', 'ad-marker', 'auth-page', 'playing-unpaired', 'stall-interrupted',
   'playback-progress', 'shell-mounted', 'preload-attempt', 'preload-selected', 'preload-fallback',
   'preload-timeout', 'preload-cancelled', 'preload-restricted', 'preload-media-error', 'preload-expired', 'preload-memory-warning', 'preload-budget',
+  'preload-selected-partial', 'preload-replaced',
 ] as const
 
 const timings = [
@@ -33,6 +34,7 @@ type PreloadSample = {
   requests?: number
   visibleBytes?: number
   status?: number
+  partial?: boolean
   stages: Partial<Record<typeof preloadStages[number], number>>
 }
 type DiagnosticKind = typeof markers[number] | typeof timings[number] | typeof errors[number] | 'network' | 'video-startup' | 'preload-sample'
@@ -97,6 +99,7 @@ function sanitizePreload(value: unknown): PreloadSample | undefined {
     safe.latencyMs = bounded(sample.latencyMs, 30_000)
     safe.promotionMs = bounded(sample.promotionMs, 30_000)
     if (safe.latencyMs === undefined) return
+    if (sample.partial === true) safe.partial = true
   }
   if (sample.state === 'restricted' && [401, 403, 429].includes(sample.status ?? 0)) safe.status = sample.status
   for (const name of preloadStages) safe.stages[name] = bounded(sample.stages?.[name], 60_000)
@@ -107,11 +110,16 @@ export function summarizeSignalPreload(events: DiagnosticEvent[]) {
   const count = (kind: DiagnosticKind) => events.filter((event) => event.kind === kind).length
   const samples = events.flatMap(({ kind, value }) =>
     kind === 'preload-sample' && value && typeof value === 'object' && 'state' in value ? [value] : [])
-  const frames = samples.flatMap((sample) => sample.state === 'frame' && sample.latencyMs !== undefined ? [sample.latencyMs] : [])
+  const frameTimes = (partial: boolean) => samples.flatMap((sample) =>
+    sample.state === 'frame' && sample.latencyMs !== undefined && (sample.partial === true) === partial ? [sample.latencyMs] : [])
     .sort((a, b) => a - b)
-  const middle = Math.floor(frames.length / 2)
+  const median = (values: number[]) => !values.length ? null : values.length % 2 ?
+    values[Math.floor(values.length / 2)] : (values[values.length / 2 - 1] + values[values.length / 2]) / 2
+  const frames = frameTimes(false)
+  const partialFrames = frameTimes(true)
   const attempts = count('preload-attempt')
-  const selected = count('preload-selected')
+  const partialSelected = count('preload-selected-partial')
+  const selected = count('preload-selected') + partialSelected
   const ordinaryTraces = count('video-startup')
   const fallbacks = count('preload-fallback')
   const ready = samples.filter((sample) => sample.state === 'ready').length
@@ -120,9 +128,10 @@ export function summarizeSignalPreload(events: DiagnosticEvent[]) {
     attempts, ready, selected, ordinaryTraces, fallbacks,
     preparationRate: attempts ? ready / attempts : null,
     observedPromotionRate: measuredSelections ? selected / measuredSelections : null,
-    exactFrames: frames.length, medianMs: frames.length ? frames.length % 2 ?
-      frames[middle] : (frames[middle - 1] + frames[middle]) / 2 : null,
+    exactFrames: frames.length, medianMs: median(frames),
     worstMs: frames.at(-1) ?? null,
+    partialSelected, partialFrames: partialFrames.length, partialMedianMs: median(partialFrames),
+    partialWorstMs: partialFrames.at(-1) ?? null, replaced: count('preload-replaced'),
     networkRestrictions: count('preload-restricted'), memoryWarnings: count('preload-memory-warning'),
     resourceCoverage: 'WebKit Resource Timing only. Requests and visible transfer bytes are lower bounds.',
   }

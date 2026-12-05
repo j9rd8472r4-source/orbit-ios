@@ -11,7 +11,7 @@ const root = window as typeof window & {
   SignalPrepared?: Armed | null
   SignalSpare?: Spare
   SignalParked?: boolean
-  SignalPromote?: (tap: number) => Promise<boolean>
+  SignalPromote?: (tap: number, partial?: boolean) => Promise<boolean>
   NouTubeI?: Record<string, (...args: any[]) => unknown>
 }
 const report = (type: string, data: object) => emit(type, data)
@@ -19,7 +19,11 @@ const report = (type: string, data: object) => emit(type, data)
 export function installSignalPreload() {
   if (window !== window.top || !(window as any).NouTubeIOS) return
   if (root.SignalSpare) return installSpare(root.SignalSpare)
+  installPrimary()
+}
 
+// Taps and candidate offers. A promoted spare installs this too, so it can hand over to the next spare.
+function installPrimary() {
   let previous = ''
   let since = 0
   let lastOffered = 0
@@ -52,13 +56,13 @@ export function installSignalPreload() {
   // and watch recommendations. Leave active starts and rebuffering alone.
   let scan: ReturnType<typeof setTimeout>
   const poll = () => {
-    scan = setTimeout(poll, 1_500)
-    if (!root.SignalPreloadEnabled || window.NouTubeBackground || root.SignalPrepared ||
+    scan = setTimeout(poll, signalPreloadPolicy.pollMs)
+    if (!root.SignalPreloadEnabled || window.NouTubeBackground ||
         !['/', '/results', '/watch'].includes(location.pathname)) return
     const current = plainWatchId(location.href, true)
     const player = document.querySelector<HTMLVideoElement>('#movie_player video')
     if (location.pathname === '/watch' && (!player || player.paused || player.readyState < 3 ||
-        bufferedAhead(player.buffered, player.currentTime) < 4)) return
+        bufferedAhead(player.buffered, player.currentTime) < signalPreloadPolicy.watchBufferedSeconds)) return
     let candidate = ''
     for (const point of [0.45, 0.65, 0.82]) {
       const anchor = document.elementFromPoint(innerWidth / 3, innerHeight * point)
@@ -73,7 +77,8 @@ export function installSignalPreload() {
     if (candidate !== previous) {
       previous = candidate
       since = now
-    } else if ((candidate || current) && now - since >= 1_500 && now - lastOffered >= 5_000) {
+    } else if ((candidate || current) && candidate !== root.SignalPrepared?.id &&
+        now - since >= signalPreloadPolicy.dwellMs && now - lastOffered >= signalPreloadPolicy.offerGapMs) {
       lastOffered = now
       report('signal-preload-offer', { id: candidate, watching: Boolean(current) })
     }
@@ -183,10 +188,11 @@ function installSpare({ id, token }: Spare) {
   }
   const timer = setInterval(check, 250)
   window.addEventListener('pagehide', () => { clearInterval(timer); observer?.disconnect() }, { once: true })
-  root.SignalPromote = async (tap) => {
+  root.SignalPromote = async (tap, partial = false) => {
     clearInterval(timer)
     video = matchingVideo()
-    if (!ready || !video || video.error || bufferedAhead(video.buffered, video.currentTime) < signalPreloadPolicy.bufferedSeconds) {
+    if (partial ? video?.error : !ready || !video || video.error ||
+        bufferedAhead(video.buffered, video.currentTime) < signalPreloadPolicy.bufferedSeconds) {
       send('evicted')
       observer?.disconnect()
       return false
@@ -194,18 +200,29 @@ function installSpare({ id, token }: Spare) {
     parked = false
     root.SignalParked = false
     HTMLMediaElement.prototype.play = originalPlay
-    const selected = video
+    installPrimary()
     const promotedAt = performance.timeOrigin + performance.now()
+    // A page still loading may not have its video element yet; the site's own autoplay was refused while parked.
+    for (const end = performance.now() + signalPreloadPolicy.prepareMs; !video && performance.now() < end;) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      video = matchingVideo()
+    }
+    if (!video) {
+      send('evicted')
+      observer?.disconnect()
+      return false
+    }
+    const selected = video
     const frame = selected.requestVideoFrameCallback?.((now, metadata) => {
       if (matchingVideo() !== selected) return
       const display = performance.timeOrigin + (metadata.expectedDisplayTime || now)
-      send('frame', { latencyMs: display - tap, promotionMs: promotedAt - tap })
+      send('frame', { latencyMs: display - tap, promotionMs: promotedAt - tap, partial })
       observer?.disconnect()
       const first = selected.currentTime
       const continuous = () => {
         if (selected.paused || selected.seeking || selected.currentTime - first < 0.5) return
         selected.removeEventListener('timeupdate', continuous)
-        send('continuous', { latencyMs: performance.timeOrigin + performance.now() - tap })
+        send('continuous', { latencyMs: performance.timeOrigin + performance.now() - tap, partial })
       }
       selected.addEventListener('timeupdate', continuous)
       setTimeout(() => selected.removeEventListener('timeupdate', continuous), 5_000)
@@ -213,7 +230,7 @@ function installSpare({ id, token }: Spare) {
     try {
       await selected.play()
       if (frame === undefined) {
-        send('playing-proxy', { latencyMs: performance.timeOrigin + performance.now() - tap, promotionMs: promotedAt - tap })
+        send('playing-proxy', { latencyMs: performance.timeOrigin + performance.now() - tap, promotionMs: promotedAt - tap, partial })
         observer?.disconnect()
       }
       return true

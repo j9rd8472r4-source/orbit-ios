@@ -11,7 +11,7 @@ import { EmbedVideoModal } from '@/components/modal/EmbedVideoModal'
 import NouTubeViewModule, { NouTubeView } from '@/modules/nou-tube-view'
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native'
 import { useSignalPreload } from '@/lib/hooks/useSignalPreload'
-import { plainWatchId } from '@/lib/signal-preload-policy'
+import { activeSlot, plainWatchId } from '@/lib/signal-preload-policy'
 import { setPageUrl } from '@/lib/page'
 import { advanceQueue, trackQueuePlaying } from '@/lib/queue'
 import { getLastPlaying } from '@/lib/last-playing'
@@ -449,13 +449,14 @@ export const MainPageContent: React.FC<{ contentJs: string; onFirstNavigationFin
   const currentPageUrl = isWeb ? activePageUrl : pageUrl
   const nativeRef = useRef<typeof NouTubeViewModule>(null)
   const playerRef = useRef<typeof NouTubeViewModule>(null)
-  const signalPreloading = useValue(settings$.signalPreloading)
-  const preload = useSignalPreload(isIos && signalPreloading, nativeRef, () => {
+  const signalPreparation = useValue(settings$.signalPreparation)
+  const preload = useSignalPreload(isIos && signalPreparation, nativeRef, () => {
     const entries = queue$.bookmarks.peek()
     const current = entries.findIndex((entry) => plainWatchId(entry.url, true) === plainWatchId(ui$.pageUrl.peek(), true))
     return entries[current + 1]?.url
   })
-  const isPreparedActive = preload.candidate?.phase === 'active'
+  const activePrepared = activeSlot(preload.slots)
+  const isPreparedActive = Boolean(activePrepared)
   const splitWatchView = useValue(settings$.miniPlayer) && isAndroid
   const playerUrl = useValue(ui$.playerUrl)
   const playerMode = useValue(ui$.playerMode)
@@ -596,7 +597,7 @@ export const MainPageContent: React.FC<{ contentJs: string; onFirstNavigationFin
 
   // Both native webviews are live at once in the split watch view, so every
   // setting has to reach the player as well as the browsing page.
-  const nativeViews = useCallback(() => [nativeRef.current, playerRef.current, preload.spare.current].filter(Boolean) as any[], [preload.spare])
+  const nativeViews = useCallback(() => [nativeRef.current, playerRef.current, ...preload.spares.map((spare) => spare.current)].filter(Boolean) as any[], [])
 
   const toggleShorts = useCallback(
     (hide?: boolean) => {
@@ -931,29 +932,29 @@ export const MainPageContent: React.FC<{ contentJs: string; onFirstNavigationFin
     onMessage(type, data, 'browse')
   }
 
-  const onSpareMessage = (e: { nativeEvent: { payload: string } }) => {
+  const onSpareMessage = (slot: 0 | 1) => (e: { nativeEvent: { payload: string } }) => {
     try {
       const { payload } = e.nativeEvent
       const { type, data } = typeof payload === 'string' ? JSON.parse(payload) : payload
-      if (!preload.onSpare(type, data) && type !== 'onload') void onMessage(type, data, 'browse')
+      if (!preload.onSpare(slot, type, data) && type !== 'onload') void onMessage(type, data, 'browse')
     } catch {}
   }
 
-  const preparedToken = preload.candidate?.token
+  const preparingToken = preload.slots.find((value) => value?.phase === 'preparing')?.token
   useEffect(() => {
-    const candidate = preload.candidate
-    const view = preload.spare.current
-    if (candidate?.phase !== 'preparing' || !view) return
+    const candidate = preload.slots.find((value) => value?.phase === 'preparing')
+    const view = candidate && preload.spares[candidate.slot].current
+    if (!candidate || !view) return
     void Promise.resolve(view.loadUrl(watchLoadUrl('https://m.youtube.com/watch?v=' + candidate.id))).catch(() => preload.close())
-  }, [preparedToken])
+  }, [preparingToken])
   useEffect(() => {
-    if (!isPreparedActive || !preload.candidate) return
-    const view = preload.spare.current
+    if (!activePrepared) return
+    const view = preload.spares[activePrepared.slot].current
     if (view) {
       setBrowseWebview(view)
-      executeQuietly(view, 'window.SignalPreloadEnabled = false')
+      executeQuietly(view, 'window.SignalPreloadEnabled = ' + signalPreparation)
       void Promise.resolve(view.claimMediaSession?.()).catch(() => {})
-      setPageUrl('https://m.youtube.com/watch?v=' + preload.candidate.id)
+      setPageUrl('https://m.youtube.com/watch?v=' + activePrepared.id)
       preload.activate()
     }
     return () => {
@@ -966,7 +967,7 @@ export const MainPageContent: React.FC<{ contentJs: string; onFirstNavigationFin
         }).catch(() => {})
       }
     }
-  }, [isPreparedActive])
+  }, [activePrepared?.token])
 
   const onPlayerMessage = async (e: { nativeEvent: { payload: string } }) => {
     const { payload } = e.nativeEvent
@@ -1356,32 +1357,39 @@ export const MainPageContent: React.FC<{ contentJs: string; onFirstNavigationFin
                   scrollEventMode: hideToolbarWhenScrolled ? 'edge' : autoHideHeader ? 'delta' : 'off',
                   scrollEventThreshold: headerHeight / 2,
                 } as const : {})}
-                scriptOnStart={`window.isAndroid = true;\nwindow.NouTubeSignalDiagnostics = ${isIos};\nwindow.SignalPreloadEnabled = ${isIos && signalPreloading};\nwindow.NouTubeSignalStartup = ${JSON.stringify(isIos ? signalVideoStartup ?? null : null)};\n${splitRolePrelude(splitWatchView, 'browse')}\n${preludeJs}\n${contentJs}`}
+                scriptOnStart={`window.isAndroid = true;\nwindow.NouTubeSignalDiagnostics = ${isIos};\nwindow.SignalPreloadEnabled = ${isIos && signalPreparation};\nwindow.NouTubeSignalStartup = ${JSON.stringify(isIos ? signalVideoStartup ?? null : null)};\n${splitRolePrelude(splitWatchView, 'browse')}\n${preludeJs}\n${contentJs}`}
                 userScriptsOnStart={userScriptsOnStart}
                 onLoad={onLoad}
                 onMessage={onNativeMessage}
               />
             </View>
-            {isIos && preload.candidate && (
+            {isIos && preload.slots.map((prepared, slot) => prepared && (
               <View
-                pointerEvents={isPreparedActive ? 'auto' : 'none'}
-                accessibilityElementsHidden={!isPreparedActive}
-                style={[StyleSheet.absoluteFill, { opacity: isPreparedActive ? 1 : 0, zIndex: 1 }]}
+                key={prepared.token}
+                pointerEvents={prepared.phase === 'active' ? 'auto' : 'none'}
+                accessibilityElementsHidden={prepared.phase !== 'active'}
+                style={[StyleSheet.absoluteFill, { opacity: prepared.phase === 'active' ? 1 : 0, zIndex: prepared.phase === 'active' ? 2 : 1 }]}
               >
                 <NouTubeView
-                  ref={preload.spare}
+                  ref={preload.spares[slot]}
                   style={{ flex: 1 }}
                   useragent={userAgent}
                   textZoom={defaultZoom}
                   pullToRefreshEnabled={pullToRefreshEnabled}
-                  scriptOnStart={`window.isAndroid = true;\nwindow.NouTubeSignalDiagnostics = true;\nwindow.NouTubeSignalStartup = ${JSON.stringify(signalVideoStartup ?? null)};\nwindow.SignalSpare = ${JSON.stringify(isPreparedActive ? null : { id: preload.candidate.id, token: preload.candidate.token })};\n${preludeJs}\n${contentJs}`}
+                  scriptOnStart={`window.isAndroid = true;
+window.NouTubeSignalDiagnostics = true;
+window.SignalPreloadEnabled = ${signalPreparation};
+window.NouTubeSignalStartup = ${JSON.stringify(signalVideoStartup ?? null)};
+window.SignalSpare = ${JSON.stringify(prepared.phase === 'active' ? null : { id: prepared.id, token: prepared.token })};
+${preludeJs}
+${contentJs}`}
                   userScriptsOnStart={userScriptsOnStart}
-                  onMessage={onSpareMessage}
+                  onMessage={onSpareMessage(slot as 0 | 1)}
                   onLoad={(event) => {
-                    if (isPreparedActive) setPageUrl(event.nativeEvent.url)
+                    if (prepared.phase === 'active') setPageUrl(event.nativeEvent.url)
                   }}
                 />
-                {isPreparedActive && !pictureInPicture && (
+                {prepared.phase === 'active' && !pictureInPicture && (
                   <Pressable accessibilityRole="button" accessibilityLabel="Close prepared player"
                     onPress={preload.close}
                     style={{ position: 'absolute', bottom: 12, left: 12, borderRadius: 8, backgroundColor: '#222', padding: 10 }}>
@@ -1389,7 +1397,7 @@ export const MainPageContent: React.FC<{ contentJs: string; onFirstNavigationFin
                   </Pressable>
                 )}
               </View>
-            )}
+            ))}
             {/* One player webview in three presentations -- covering the app,
                 shrunk into the mini player, or waiting offscreen. It is never
                 unmounted between them, which is what keeps the video playing

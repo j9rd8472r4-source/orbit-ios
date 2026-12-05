@@ -6,8 +6,8 @@ import test from 'node:test'
 import { diagnosticEvent, summarizeSignalPreload } from '../lib/signal-diagnostics-data.ts'
 
 const source = readFileSync(new URL('../lib/signal-preload-policy.ts', import.meta.url), 'utf8')
-const { plainWatchId, bufferedAhead } = runInNewContext(
-  stripTypeScriptTypes(source).replace(/^export /gm, '') + '\n;({ plainWatchId, bufferedAhead })',
+const { plainWatchId, bufferedAhead, slotForOffer, promotionFor } = runInNewContext(
+  stripTypeScriptTypes(source).replace(/^export /gm, '') + '\n;({ plainWatchId, bufferedAhead, slotForOffer, promotionFor })',
   { URL },
 )
 const watch = 'https://m.youtube.com/watch?v=0123456789A'
@@ -46,4 +46,38 @@ test('preload reporting strips identifiers and excludes playback proxies from ex
   assert.equal(stats.ready, 1)
   assert.equal(stats.exactFrames, 1)
   assert.equal(stats.medianMs, 401)
+})
+
+test('two views rotate: the next candidate never takes the playing view, and a newer one replaces an unselected one', () => {
+  const at = (id, phase, slot) => ({ id, token: 1, phase, until: 1_000, slot })
+  assert.equal(slotForOffer([undefined, undefined], 'A'), 0)
+  assert.equal(slotForOffer([at('A', 'active', 0), undefined], 'B'), 1)
+  assert.equal(slotForOffer([undefined, at('A', 'active', 1)], 'B'), 0)
+  assert.equal(slotForOffer([at('A', 'active', 0), at('B', 'preparing', 1)], 'C'), 1)
+  assert.equal(slotForOffer([at('A', 'active', 0), at('B', 'ready', 1)], 'B'), undefined)
+  assert.equal(slotForOffer([at('A', 'active', 0), undefined], 'A'), undefined)
+})
+
+test('a tap hands over buffered media, or a page still loading the same video, but never a wrong or expired one', () => {
+  const slot = (phase, until = 1_000) => [{ id: 'A', token: 1, phase, until, slot: 0 }]
+  assert.equal(promotionFor(slot('ready'), 'A', 500), 'ready')
+  assert.equal(promotionFor(slot('preparing'), 'A', 500), 'partial')
+  assert.equal(promotionFor(slot('ready'), 'B', 500), undefined)
+  assert.equal(promotionFor(slot('ready'), 'A', 1_000), undefined)
+  assert.equal(promotionFor(slot('active'), 'A', 500), undefined)
+})
+
+test('partial handovers are summarised apart from buffered ones', () => {
+  const at = 1_780_000_000_000
+  const sample = (state, payload = {}) => diagnosticEvent('preload-sample', { state, ...payload }, at)
+  const stats = summarizeSignalPreload([
+    diagnosticEvent('preload-attempt', undefined, at), diagnosticEvent('preload-replaced', undefined, at),
+    diagnosticEvent('preload-selected-partial', undefined, at), sample('frame', { latencyMs: 2_400, partial: true }),
+    diagnosticEvent('preload-selected', undefined, at), sample('frame', { latencyMs: 60 }),
+  ])
+  assert.equal(stats.selected, 2)
+  assert.equal(stats.partialSelected, 1)
+  assert.equal(stats.medianMs, 60)
+  assert.equal(stats.partialMedianMs, 2_400)
+  assert.equal(stats.replaced, 1)
 })
