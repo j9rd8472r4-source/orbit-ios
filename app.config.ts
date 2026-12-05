@@ -26,7 +26,7 @@ module.exports = ({ config }: { config: ExpoConfig }) => {
     // Signal 5.0: the approved Header Wedge icon (opaque 1024 px, project library signal-icon-options/HeaderWedge-1024.png)
     icon: './assets/images/icon.png',
     scheme: 'noutube',
-    // Dark Aerospace: the window, WebKit (prefers-color-scheme) and the launch are dark; Settings › Appearance can still pick Light
+    // Dark Aerospace: the window, WebKit (prefers-color-scheme) and the launch are dark; Settings â€º Appearance can still pick Light
     userInterfaceStyle: 'dark',
     ios: {
       supportsTablet: true,
@@ -71,7 +71,7 @@ module.exports = ({ config }: { config: ExpoConfig }) => {
         // (components/signal/ShootFromBlack.tsx) plays over the app as it loads
         {
           backgroundColor: '#080808',
-          dark: { backgroundColor: '#080808' },
+          // no `dark` entry: it makes expo-splash-screen force UIUserInterfaceStyle to Automatic
         },
       ],
       'expo-asset',

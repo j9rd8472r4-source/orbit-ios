@@ -103,6 +103,9 @@ test('the Expo config retains the Signal identity and exports 5.0 build 500 cons
   assert.equal(config.ios.version, '5.0')
   assert.equal(config.ios.buildNumber, '500')
   assert.equal(config.userInterfaceStyle, 'dark')
+  // a splash `dark` entry makes expo-splash-screen write UIUserInterfaceStyle = Automatic over this
+  const splash = config.plugins.find((p) => Array.isArray(p) && p[0] === 'expo-splash-screen')
+  assert.equal(splash[1].dark, undefined)
   assert.equal(config.extra.signalVersion, config.ios.version)
   assert.equal(config.extra.signalBuild, config.ios.buildNumber)
   assert.equal(config.extra.upstream, true)
