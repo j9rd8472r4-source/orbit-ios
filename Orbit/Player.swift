@@ -107,9 +107,11 @@ final class Player: ObservableObject {
         // The category only. Activating the session is what stops other apps' audio, so it waits for Orbit's first sound
         // (startAudio): opening Orbit while a podcast or another app plays leaves it playing.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-        #if SIGNAL || VIDEOS
-        try? AVAudioSession.sharedInstance().setActive(true)   // the video apps keep their behaviour (unchanged)
+        #if VIDEOS
+        try? AVAudioSession.sharedInstance().setActive(true)   // the Videos app keeps its behaviour (unchanged)
         #endif
+        // 2.24 Signal: no longer here. Opening Signal (and its loading screen) leaves your music or podcast playing; the
+        // session is taken only when a video actually starts (VideoPlayer.play).
         timings = Self.loadTimings()
         av.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] time in
             self?.tick(time)
