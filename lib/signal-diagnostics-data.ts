@@ -19,7 +19,7 @@ const timings = [
 const statuses = ['WIFI', 'CELLULAR', 'WIRED', 'OFFLINE', 'OTHER'] as const
 const errors = ['navigation-error', 'navigation-http', 'media-error', 'player-http'] as const
 
-const startupStages = ['navigation', 'responseHeaders', 'response', 'playerReady', 'buffering', 'mediaLoad', 'canPlay', 'firstStall', 'playing', 'firstFrame', 'continuous'] as const
+const startupStages = ['activation', 'navigation', 'documentResponse', 'documentReady', 'watchRequest', 'watchDispatch', 'responseHeaders', 'watchParsed', 'response', 'playerReady', 'buffering', 'mediaLoad', 'canPlay', 'firstStall', 'playing', 'firstFrame', 'continuous'] as const
 const startupResults = ['frame', 'timeout', 'superseded', 'unsupported', 'media-error'] as const
 type VideoStartup = {
   cohort: 'cold' | 'subsequent'
@@ -163,6 +163,39 @@ export function summarizeVideoStartup(events: DiagnosticEvent[]) {
     subsequent: group(samples.filter((sample) => sample.cohort === 'subsequent')),
     connectionHintSent: group(samples.filter((sample) => sample.hinted)),
     noConnectionHint: group(samples.filter((sample) => !sample.hinted)),
+  }
+}
+
+export function summarizeOrdinaryStartup(events: DiagnosticEvent[]) {
+  const samples = events.flatMap(({ kind, value }) =>
+    kind === 'video-startup' && value && typeof value === 'object' && 'cohort' in value ? [value] : [])
+  const distribution = (entries: VideoStartup[]) => {
+    const measured = (stage: typeof startupStages[number]) => entries.flatMap(({ stages }) =>
+      stages[stage] === undefined ? [] : [stages[stage]]).sort((a, b) => a - b)
+    const frames = measured('firstFrame')
+    const quantile = (values: number[], q: number) => values[Math.ceil(values.length * q) - 1] ?? null
+    const median = (values: number[]) => values.length
+      ? (values[Math.floor((values.length - 1) / 2)] + values[Math.floor(values.length / 2)]) / 2 : null
+    const share = (threshold: number) => entries.length
+      ? frames.filter((value) => value <= threshold).length / entries.length : null
+    return {
+      attempts: entries.length, frames: frames.length, noFrame: entries.length - frames.length,
+      minMs: frames[0] ?? null, medianMs: median(frames), p75Ms: quantile(frames, 0.75),
+      p90Ms: quantile(frames, 0.9), p95Ms: quantile(frames, 0.95), maxMs: frames.at(-1) ?? null,
+      within1s: share(1000), within2s: share(2000), within3s: share(3000), within5s: share(5000),
+      stages: Object.fromEntries(startupStages.map((stage) => {
+        const values = measured(stage)
+        return [stage, { count: values.length, medianMs: median(values), p95Ms: quantile(values, 0.95) }]
+      })),
+    }
+  }
+  const eligible = samples.filter(({ result }) => result !== 'superseded')
+  return {
+    superseded: samples.length - eligible.length,
+    cold: distribution(eligible.filter(({ cohort }) => cohort === 'cold')),
+    subsequent: distribution(eligible.filter(({ cohort }) => cohort === 'subsequent')),
+    document: distribution(eligible.filter(({ route }) => route === 'document')),
+    inPage: distribution(eligible.filter(({ route }) => route === 'in-page')),
   }
 }
 

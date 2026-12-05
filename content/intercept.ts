@@ -14,7 +14,7 @@ import {
 import { transformWatchResponseStream } from '@/lib/watch-response-stream'
 import { noAdFetchArgs, noAdRequestBody } from './no-ad-request'
 import { isSignalPlaybackRequest, signalMetric } from './signal-diagnostics'
-import { noteSignalPlayerResponse } from './signal-video-startup'
+import { noteSignalPlayerResponse, type SignalWatchRequestTiming } from './signal-video-startup'
 
 const observedPlayerFilter: typeof filterBrowseResponse = (data, _, options) => {
   noteSignalPlayerResponse(data)
@@ -155,8 +155,10 @@ export function intercept() {
       (match?.[1] === 'player' || match?.[1] === 'get_watch')
     if (!match) return winFetch(...args)
     const start = performance.now()
-    const res = await winFetch(...(needsRequestFilter ? await noAdFetchArgs(args) : args))
-    const headersAt = watchRequest ? performance.now() : undefined
+    const requestArgs = needsRequestFilter ? await noAdFetchArgs(args) : args
+    const timing = watchRequest ? { requested: start, dispatched: performance.now(), headers: 0 } : undefined
+    const res = await winFetch(...requestArgs)
+    if (timing) timing.headers = performance.now()
     if (match[1] === 'search') signalMetric('search-response', performance.now() - start)
     else if (watchRequest) signalMetric('watch-response', performance.now() - start)
     // Relative to the page, as fetch itself resolves it: without a base a relative
@@ -174,7 +176,7 @@ export function intercept() {
       return new Response(
         transformWatchResponseStream(res.body, (text) =>
           instrumentedFilter('get_watch', () =>
-            transformGetWatchResponse(text, options, (player) => noteSignalPlayerResponse(player, headersAt)))),
+            transformGetWatchResponse(text, options, (player) => noteSignalPlayerResponse(player, timing)))),
         { status: res.status, statusText: res.statusText, headers },
       )
     }
@@ -187,11 +189,13 @@ export function intercept() {
     try {
       if (watchRequest && match[1] === 'player') {
         const data = JSON.parse(text)
-        noteSignalPlayerResponse(data, headersAt)
+        noteSignalPlayerResponse(data, timing)
         return new Response(instrumentedFilter('player', () => JSON.stringify(filterPlayerResponse(data, options))), responseInit)
       }
       const filter = textFilters[match[1]] ?? playerTextFilter
-      return new Response(instrumentedFilter(match[1], () => filter(text, blocklist, options)), responseInit)
+      return new Response(instrumentedFilter(match[1], () => timing && match[1] === 'get_watch'
+        ? transformGetWatchResponse(text, options, (player) => noteSignalPlayerResponse(player, timing))
+        : filter(text, blocklist, options)), responseInit)
     } catch (error) {
       console.error('NouScript:', error)
     }
@@ -205,9 +209,17 @@ export function intercept() {
   const xhrOpen = XMLHttpRequest.prototype.open
   const xhrSend = XMLHttpRequest.prototype.send
   const playerEndpoints = new WeakMap<XMLHttpRequest, string>()
+  const xhrTimings = new WeakMap<XMLHttpRequest, SignalWatchRequestTiming>()
+  function observeWatchHeaders(this: XMLHttpRequest) {
+    const timing = xhrTimings.get(this)
+    if (timing && this.readyState === 2) timing.headers = performance.now()
+  }
   XMLHttpRequest.prototype.send = function (body) {
     const endpoint = playerEndpoints.get(this)
+    const timing = endpoint ? { requested: performance.now(), dispatched: 0 } : undefined
+    if (timing) xhrTimings.set(this, timing)
     const rewritten = (window as any).NouTubeNoAdRequests && adsBlocked() && endpoint ? noAdRequestBody(endpoint, body) : null
+    if (timing) timing.dispatched = performance.now()
     return xhrSend.call(this, (rewritten ?? body) as XMLHttpRequestBodyInit)
   }
   XMLHttpRequest.prototype.open = function (...args: any[]) {
@@ -215,6 +227,8 @@ export function intercept() {
     const parsed = new URL(url, location.origin)
     const endpoint = parsed.pathname.match(/^\/youtubei\/v1\/(player|get_watch)$/)?.[1]
     playerEndpoints.delete(this)
+    xhrTimings.delete(this)
+    this.removeEventListener('readystatechange', observeWatchHeaders)
     if (args[0].toUpperCase() === 'POST' && endpoint &&
         ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(parsed.hostname)) {
       playerEndpoints.set(this, endpoint)
@@ -234,15 +248,29 @@ export function intercept() {
       if (cached) return this.responseType === 'json' ? filteredJson : filteredText
       const blocklist = window.NouTube?.getBlocklist?.()
       const options = responseOptions()
+      const timing = xhrTimings.get(this)
+      const observe = (player: any) => noteSignalPlayerResponse(player, timing)
       try {
         if (this.responseType === 'json') {
           const data = responseGetter.call(this)
           const filter = jsonFilters[match[1]] ?? observedPlayerFilter
-          filteredJson = data == null ? data : instrumentedFilter(match[1], () => filter(data, blocklist, options))
+          filteredJson = data == null ? data : instrumentedFilter(match[1], () => {
+            if (timing && match[1] === 'get_watch') return filterGetWatchResponse(data, options, observe)
+            if (timing && match[1] === 'player') { observe(data); return filterPlayerResponse(data, options) }
+            return filter(data, blocklist, options)
+          })
         } else {
           const filter = textFilters[match[1]] ?? playerTextFilter
           const raw = textGetter.call(this)
-          filteredText = instrumentedFilter(match[1], () => filter(raw, blocklist, options))
+          filteredText = instrumentedFilter(match[1], () => {
+            if (timing && match[1] === 'get_watch') return transformGetWatchResponse(raw, options, observe)
+            if (timing && match[1] === 'player') {
+              const data = JSON.parse(raw)
+              observe(data)
+              return JSON.stringify(filterPlayerResponse(data, options))
+            }
+            return filter(raw, blocklist, options)
+          })
         }
         cached = true
         return this.responseType === 'json' ? filteredJson : filteredText
@@ -263,7 +291,10 @@ export function intercept() {
     // Preserve async and optional authentication arguments, including sync XHR.
     const result = xhrOpen.apply(this, args as Parameters<typeof xhrOpen>)
     this.removeEventListener('loadend', observePlayerHttp)
-    if (isSignalPlaybackRequest(parsed)) this.addEventListener('loadend', observePlayerHttp, { once: true })
+    if (isSignalPlaybackRequest(parsed)) {
+      this.addEventListener('readystatechange', observeWatchHeaders)
+      this.addEventListener('loadend', observePlayerHttp, { once: true })
+    }
     return result
   }
 }

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { runInNewContext } from 'node:vm'
 import test from 'node:test'
-import { diagnosticEvent, DIAGNOSTIC_LIMIT, DIAGNOSTIC_RETENTION, retainedDiagnostics, summarizeVideoStartup } from '../lib/signal-diagnostics-data.ts'
+import { diagnosticEvent, DIAGNOSTIC_LIMIT, DIAGNOSTIC_RETENTION, retainedDiagnostics, summarizeVideoStartup, summarizeOrdinaryStartup } from '../lib/signal-diagnostics-data.ts'
 
 const now = Date.UTC(2026, 11, 4)
 
@@ -162,7 +162,7 @@ test('a video tap survives a document navigation and counts the matching composi
       addEventListener: (name, fn) => { if (name === 'pagehide') handlers.set(name, fn) },
     }
     window.top = window
-    runInNewContext(javascript + '\ninstallSignalVideoStartup()', {
+    const observeResponse = runInNewContext(javascript + '\ninstallSignalVideoStartup(); noteSignalPlayerResponse', {
       window, location, URL, HTMLAnchorElement: Anchor, HTMLVideoElement: Video,
       performance: { timeOrigin, now: () => time },
       document: { visibilityState: 'visible', addEventListener: (name, fn) => handlers.set(name, fn) },
@@ -175,6 +175,11 @@ test('a video tap survives a document navigation and counts the matching composi
     })
     const video = new Video()
     return {
+      fallback: window.SignalBeginFallback,
+      response(t, id, timing) {
+        time = t
+        observeResponse({ videoDetails: { videoId: id } }, timing)
+      },
       fire(name, t, data = {}) {
         time = t
         if (name === 'pagehide') ended = true
@@ -189,12 +194,17 @@ test('a video tap survives a document navigation and counts the matching composi
   const tap = { isTrusted: true, isPrimary: true, button: 0, composedPath: () => [new Anchor()] }
   home.fire('pointerup', 100, tap)
   home.fire('click', 130, tap)
+  assert.equal(JSON.parse(session.get('signal:pending-video')).started, 10100)
   home.fire('pagehide', 140)
   const watch = documentFixture(`https://m.youtube.com/watch?v=${target}`, 10200, 5)
+  watch.response(190, 'different01', { requested: 10, dispatched: 20, headers: 40 })
   watch.fire('loadstart', 200)
   watch.frame(300, { expectedDisplayTime: 305, mediaTime: 20 })
   assert.equal(events.length, 0)
   watch.setId(target)
+  watch.response(340, target)
+  watch.response(350, target, { requested: 120, dispatched: 140, headers: 330 })
+  watch.response(360, target, { requested: 310, dispatched: 320, headers: 350 })
   watch.fire('loadedmetadata', 400)
   watch.fire('playing', 440)
   watch.frame(490, { expectedDisplayTime: 500, mediaTime: 0 })
@@ -205,6 +215,31 @@ test('a video tap survives a document navigation and counts the matching composi
   const report = diagnosticEvent('video-startup', events[0].value, now)
   assert.deepEqual(report.value, {
     route: 'document', cohort: 'cold', result: 'frame', hinted: false,
-    stages: { navigation: 100, buffering: 300, mediaLoad: 300, playerReady: 500, playing: 540, firstFrame: 600, continuous: 1200 },
+    stages: { activation: 30, navigation: 100, watchRequest: 220, watchDispatch: 240, responseHeaders: 430,
+      watchParsed: 450, response: 440, buffering: 300, mediaLoad: 300, playerReady: 500, playing: 540, firstFrame: 600, continuous: 1200 },
   })
+  home.fallback(target, 10150)
+  assert.equal(JSON.parse(session.get('signal:pending-video')).started, 10150)
+  home.fallback('invalid', 10180)
+  assert.equal(JSON.parse(session.get('signal:pending-video')).started, 10150)
+})
+
+test('ordinary latency thresholds include completed attempts without a frame', () => {
+  const cold = { cohort: 'cold', route: 'document', hinted: false }
+  const entries = [
+    { ...cold, result: 'frame', stages: { firstFrame: 950, watchDispatch: 50 } },
+    { ...cold, result: 'frame', stages: { firstFrame: 3500 } },
+    { ...cold, result: 'timeout', stages: {} },
+    { ...cold, result: 'superseded', stages: {} },
+    { ...cold, cohort: 'subsequent', route: 'in-page', result: 'frame', stages: { firstFrame: 390 } },
+  ].map(value => diagnosticEvent('video-startup', value, now))
+  const result = summarizeOrdinaryStartup(entries)
+  assert.equal(result.superseded, 1)
+  assert.equal(result.cold.attempts, 3)
+  assert.equal(result.cold.noFrame, 1)
+  assert.equal(result.cold.within1s, 1 / 3)
+  assert.equal(result.cold.within5s, 2 / 3)
+  assert.equal(result.cold.p75Ms, 3500)
+  assert.deepEqual(result.cold.stages.watchDispatch, { count: 1, medianMs: 50, p95Ms: 50 })
+  assert.equal(result.inPage.medianMs, 390)
 })
