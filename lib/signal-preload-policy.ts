@@ -1,7 +1,8 @@
 export const signalPreloadPolicy = {
   // 4.5: long enough for a slow ordinary start to finish buffering before the tap.
   prepareMs: 25_000,
-  readyMs: 60_000,
+  // 4.6: a ready candidate stays useful while the user scrolls back to it; promotion rechecks the buffer anyway.
+  readyMs: 180_000,
   // From accepting one attempt to the next. A newer dwell replaces an unselected candidate.
   cooldownMs: 3_000,
   pollMs: 500,
@@ -10,8 +11,6 @@ export const signalPreloadPolicy = {
   // Buffer the watched video must have ahead before it shares bandwidth with a candidate.
   watchBufferedSeconds: 2,
   restrictionMs: 5 * 60_000,
-  // Only for fully buffered promotions; a partial one follows the page like an ordinary start.
-  fallbackMs: 2_500,
   bufferedSeconds: 0.75,
   visibleByteLimit: 6 * 1024 * 1024,
   visibleRequestLimit: 100,
@@ -36,8 +35,9 @@ export function bufferedAhead(ranges: TimeRanges, at: number) {
 }
 
 // Spare views rotate: one plays the selected video while the others prepare the next likely ones.
-export const SPARE_VIEWS = 3
-export type PreparedSlot = { id: string; token: number; phase: 'preparing' | 'ready' | 'active'; until: number; slot: number; partial?: boolean }
+// 4.6: one playing view and up to three prepared ones.
+export const SPARE_VIEWS = 4
+export type PreparedSlot = { id: string; token: number; phase: 'preparing' | 'ready' | 'active'; until: number; slot: number; partial?: boolean; loaded?: boolean }
 export type Slots = readonly (PreparedSlot | undefined)[]
 export const activeSlot = (slots: Slots) => slots.find((value) => value?.phase === 'active')
 export const pendingSlots = (slots: Slots) => slots.filter((value): value is PreparedSlot => Boolean(value) && value!.phase !== 'active')
@@ -49,8 +49,12 @@ export function slotForOffer(slots: Slots, id: string, keep: readonly string[] =
   return pendingSlots(slots).filter((value) => !keep.includes(value.id)).sort((a, b) => a.token - b.token)[0]?.slot
 }
 
+// Every prepared choice can take a tap. In the desktop fixture even a page 10% into loading beat
+// the in-page route; exports flag such early handovers so the iPhone can confirm or refute that.
+export const armedSlots = pendingSlots
+
 // 'ready' hands over buffered media; 'partial' hands over a page that is still loading the same video.
 export function promotionFor(slots: Slots, id: string, now: number): 'ready' | 'partial' | undefined {
-  const pending = pendingSlots(slots).find((value) => value.id === id && value.until > now)
+  const pending = armedSlots(slots).find((value) => value.id === id && value.until > now)
   return pending && (pending.phase === 'ready' ? 'ready' : 'partial')
 }

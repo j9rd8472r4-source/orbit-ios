@@ -22,7 +22,8 @@ const bundle = (await build({
 })).outputFiles[0].text
 
 // Profiles: the watch page delay and the media response delay of one start.
-const profiles = { fast: { page: 120, media: 450 }, slow: { page: 600, media: 4_000 } }
+// player: the in-page route's player request when the site is already loaded in the view.
+const profiles = { fast: { page: 120, media: 450, player: 150 }, slow: { page: 600, media: 4_000, player: 600 } }
 let profile = profiles.fast
 let clip
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -52,6 +53,10 @@ const server = createServer({ key: readFileSync(join(work, 'key.pem')), cert: re
     await sleep(profile.page)
     res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' })
     res.end(watchPage(url.searchParams.get('v'), url.searchParams.get('pp') === 'spare'))
+  } else if (url.pathname === '/player') {
+    await sleep(profile.player)
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+    res.end('{}')
   } else if (url.pathname.startsWith('/media/')) {
     await sleep(profile.media)
     res.writeHead(200, { 'content-type': 'video/webm', 'cache-control': 'no-store', 'content-length': clip.length })
@@ -118,6 +123,24 @@ await maker.close()
 const now = 'performance.timeOrigin + performance.now()'
 let videoCounter = 0
 const newId = () => ('fixture' + String(++videoCounter).padStart(4, '0')).slice(-11).padStart(11, 'x')
+// The site's in-page route in a view that already shows a watch page: player request, then media.
+async function ordinaryInPage() {
+  const view = await tab('https://m.youtube.com/blank')
+  await waitFor(view, 'document.readyState === "complete"')
+  await view.evaluate(`location.href = '/watch?v=${newId()}'`)
+  await waitFor(view, '(() => { const v = document.querySelector("video"); return v && !v.paused && v.readyState >= 3 })()')
+  const latency = await view.evaluate(`(async () => {
+    const tap = ${now}
+    await fetch('/player', { cache: 'no-store' })
+    const video = document.querySelector('video')
+    video.src = '/media/${newId()}.webm?' + Math.random()
+    void video.play().catch(() => {})
+    return new Promise((resolve) => video.requestVideoFrameCallback((t, m) => resolve(performance.timeOrigin + (m.expectedDisplayTime || t) - tap)))
+  })()`)
+  await view.close()
+  return latency
+}
+
 async function ordinary() {
   const view = await tab('https://m.youtube.com/blank')
   await waitFor(view, 'document.readyState === "complete"')
@@ -153,7 +176,9 @@ for (const [name, value] of Object.entries(profiles)) {
   profile = value
   const total = value.page + value.media
   const conditions = {
-    'ordinary (no preparation)': () => ordinary(),
+    'ordinary, new document (no preparation)': () => ordinary(),
+    'ordinary, in-page route (no preparation)': () => ordinaryInPage(),
+    'tap 10% into preparation (4.5 hands over)': () => promoted(total * 0.1),
     'tap 25% into preparation (partial)': () => promoted(total * 0.25),
     'tap 75% into preparation (partial)': () => promoted(total * 0.75),
     'tap after ready (buffered)': () => promoted('ready'),
@@ -205,7 +230,7 @@ for (const [name, conditions] of Object.entries(results)) {
   console.log(`\n${name}: page ${profiles[name].page} ms, media ${profiles[name].media} ms, ${trials} trials each`)
   for (const [condition, values] of Object.entries(conditions)) {
     const ok = values.filter((v) => typeof v === 'number')
-    console.log(`${condition.padEnd(38)} median ${median(ok).toFixed(1)} ms  max ${Math.max(...ok).toFixed(1)} ms  frames ${ok.length}/${values.length}`)
+    console.log(`${condition.padEnd(44)} median ${median(ok).toFixed(1)} ms  max ${Math.max(...ok).toFixed(1)} ms  frames ${ok.length}/${values.length}`)
   }
 }
 writeFileSync(join(work, 'results.json'), JSON.stringify({ profiles, results }, null, 2))

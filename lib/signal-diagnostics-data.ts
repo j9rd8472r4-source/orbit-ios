@@ -5,6 +5,9 @@ const markers = [
   'playback-progress', 'shell-mounted', 'preload-attempt', 'preload-selected', 'preload-fallback',
   'preload-timeout', 'preload-cancelled', 'preload-restricted', 'preload-media-error', 'preload-expired', 'preload-memory-warning', 'preload-budget',
   'preload-selected-partial', 'preload-replaced',
+  'preload-miss-none', 'preload-miss-other', 'preload-miss-early', 'preload-miss-expired',
+  'pip-enter', 'pip-enter-background', 'pip-exit', 'pip-exit-background', 'fullscreen-enter', 'fullscreen-exit',
+  'player-owner-spare', 'player-owner-primary',
 ] as const
 
 const timings = [
@@ -24,7 +27,7 @@ type VideoStartup = {
   hinted: boolean
   stages: Partial<Record<typeof startupStages[number], number>>
 }
-const preloadStates = ['ready', 'restricted', 'timeout', 'budget', 'media-error', 'evicted', 'play-rejected', 'frame', 'playing-proxy', 'continuous'] as const
+const preloadStates = ['loaded', 'ready', 'restricted', 'timeout', 'budget', 'media-error', 'evicted', 'play-rejected', 'frame', 'playing-proxy', 'continuous'] as const
 const preloadStages = ['responseHeaders', 'loadstart', 'loadedmetadata', 'canplay', 'stalled', 'playerReady', 'bufferReady'] as const
 type PreloadSample = {
   state: typeof preloadStates[number]
@@ -35,6 +38,7 @@ type PreloadSample = {
   visibleBytes?: number
   status?: number
   partial?: boolean
+  early?: boolean
   stages: Partial<Record<typeof preloadStages[number], number>>
 }
 type DiagnosticKind = typeof markers[number] | typeof timings[number] | typeof errors[number] | 'network' | 'video-startup' | 'preload-sample'
@@ -100,6 +104,7 @@ function sanitizePreload(value: unknown): PreloadSample | undefined {
     safe.promotionMs = bounded(sample.promotionMs, 30_000)
     if (safe.latencyMs === undefined) return
     if (sample.partial === true) safe.partial = true
+    if (sample.early === true) safe.early = true
   }
   if (sample.state === 'restricted' && [401, 403, 429].includes(sample.status ?? 0)) safe.status = sample.status
   for (const name of preloadStages) safe.stages[name] = bounded(sample.stages?.[name], 60_000)
@@ -131,7 +136,12 @@ export function summarizeSignalPreload(events: DiagnosticEvent[]) {
     exactFrames: frames.length, medianMs: median(frames),
     worstMs: frames.at(-1) ?? null,
     partialSelected, partialFrames: partialFrames.length, partialMedianMs: median(partialFrames),
-    partialWorstMs: partialFrames.at(-1) ?? null, replaced: count('preload-replaced'),
+    partialWorstMs: partialFrames.at(-1) ?? null,
+    earlyHandovers: samples.filter((sample) => sample.state === 'frame' && sample.early === true).length, replaced: count('preload-replaced'),
+    misses: {
+      noCandidate: count('preload-miss-none'), otherCandidates: count('preload-miss-other'),
+      notLoadedYet: count('preload-miss-early'), expired: count('preload-miss-expired'),
+    },
     networkRestrictions: count('preload-restricted'), memoryWarnings: count('preload-memory-warning'),
     resourceCoverage: 'WebKit Resource Timing only. Requests and visible transfer bytes are lower bounds.',
   }
@@ -165,4 +175,20 @@ export function retainedDiagnostics(input: unknown, now: number): DiagnosticEven
     const build = typeof candidate.build === 'string' && /^[0-9]{1,8}$/.test(candidate.build) ? candidate.build : undefined
     return [build ? { ...event, build } : event]
   })
+}
+
+// Every measured tap, prepared or not: the distribution the user feels.
+export function summarizeTapLatency(events: DiagnosticEvent[]) {
+  const values = events.flatMap(({ kind, value }) => {
+    if (!value || typeof value !== 'object') return []
+    if (kind === 'video-startup' && 'cohort' in value && value.stages.firstFrame !== undefined) return [value.stages.firstFrame]
+    if (kind === 'preload-sample' && 'state' in value && value.state === 'frame' && value.latencyMs !== undefined) return [value.latencyMs]
+    return []
+  }).sort((a, b) => a - b)
+  const at = (q: number) => values.length ? values[Math.min(values.length - 1, Math.ceil(q * values.length) - 1)] : null
+  const share = (test: (ms: number) => boolean) => values.length ? values.filter(test).length / values.length : null
+  return {
+    taps: values.length, medianMs: at(0.5), p90Ms: at(0.9), p95Ms: at(0.95), worstMs: values.at(-1) ?? null,
+    within1s: share((ms) => ms <= 1_000), within3s: share((ms) => ms <= 3_000), over5s: share((ms) => ms > 5_000),
+  }
 }

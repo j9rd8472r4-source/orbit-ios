@@ -288,6 +288,10 @@ public final class NouTubeView: ExpoView, WKNavigationDelegate, WKUIDelegate, WK
         // navigation, so there is no watch path to gate on.
         var isMusic = location.hostname === 'music.youtube.com'
         if (!isMusic && location.pathname !== '/watch' && !document.fullscreenElement) return
+        // Signal's parked spare players are hidden and paused. Arming them would hand
+        // AVKit several Picture-in-Picture candidates, and the window could open on a
+        // spare that is then torn down. A spare is armed once it is promoted and plays.
+        if (window.SignalParked) return
         // YouTube marks its player as Picture-in-Picture-disabled, and WebKit
         // reads that off the attribute, so the attribute is what has to go --
         // including after YouTube replaces or reconfigures the video.

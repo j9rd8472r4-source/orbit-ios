@@ -2,7 +2,7 @@ import { createRef, useEffect, useRef, useState, type RefObject } from 'react'
 import { AppState } from 'react-native'
 import type NouTubeViewModule from '@/modules/nou-tube-view'
 import {
-  activeSlot, pendingSlots, plainWatchId, promotionFor, slotForOffer, SPARE_VIEWS, signalPreloadPolicy as policy,
+  activeSlot, armedSlots, pendingSlots, plainWatchId, promotionFor, slotForOffer, SPARE_VIEWS, signalPreloadPolicy as policy,
   type PreparedSlot, type Slots,
 } from '@/lib/signal-preload-policy'
 import { recordSignalDiagnostic as metric } from '@/lib/signal-diagnostics'
@@ -41,7 +41,7 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
   }
   // Tell the page which choices it may hand over, ready or still loading.
   const arm = () => send(front(), 'window.SignalPrepared = ' +
-    JSON.stringify(pendingSlots(current.current).map(({ id, until }) => ({ id, until }))))
+    JSON.stringify(armedSlots(current.current).map(({ id, until }) => ({ id, until }))))
   const release = (slot: number) => {
     clearTimeout(timers.current[slot])
     const wasPending = current.current[slot]?.phase !== 'active'
@@ -62,6 +62,12 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
       release(value.slot)
     }
   }
+  // Timed clean-up waits for the foreground, so no web view is destroyed under Picture-in-Picture.
+  const deferred = useRef<(() => void)[]>([])
+  const whenActive = (task: () => void) => {
+    if (AppState.currentState === 'active') task()
+    else deferred.current.push(task)
+  }
   const restrict = () => {
     nextAllowed.current = Math.max(nextAllowed.current, Date.now() + policy.restrictionMs)
     cancel('preload-restricted')
@@ -72,10 +78,12 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
     const script = `(() => { window.SignalBeginFallback?.(${JSON.stringify(id)}, ${tap}); location.assign(${JSON.stringify(url)}); })()`
     void Promise.resolve(view.executeJavaScript(script)).catch(() => view.loadUrl(url))
   }
-  // A promotion that failed: every spare goes and the original view plays it the ordinary way.
-  const fallback = (id: string, tap: number) => {
+  // A promotion that failed: that view goes and the original view plays it the ordinary way.
+  // The other prepared candidates stay.
+  const fallback = (slot: number, id: string, tap: number) => {
     metric('preload-fallback')
-    close()
+    release(slot)
+    arm()
     navigateIn(primary.current, id, tap)
   }
   const eligible = () => enabled && AppState.currentState === 'active' && online(network.current)
@@ -83,11 +91,14 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
   useEffect(() => {
     send(front(), 'window.SignalPreloadEnabled = ' + enabled)
     if (!enabled) cancel('preload-cancelled')
-    const activity = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') cancel('preload-cancelled')
-    })
+    // 4.6: leaving the app no longer tears spares down. Destroying web views while iOS opens
+    // Picture-in-Picture is exactly when the system is choosing which player to pin, and a
+    // parked spare does no work in the background. Memory pressure still releases them.
     const memory = AppState.addEventListener('memoryWarning', () => cancel('preload-memory-warning'))
-    return () => { activity.remove(); memory.remove() }
+    const activity = AppState.addEventListener('change', (state) => {
+      if (state === 'active') for (const task of deferred.current.splice(0)) task()
+    })
+    return () => { memory.remove(); activity.remove() }
   }, [enabled, primary])
   useEffect(() => () => { for (const timer of timers.current) clearTimeout(timer) }, [])
 
@@ -101,7 +112,7 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
       metric('preload-attempt')
       const value: PreparedSlot = { id, token: ++sequence.current, phase: 'preparing', until: now + policy.prepareMs, slot }
       put(slot, value)
-      timers.current[slot] = setTimeout(() => cancel('preload-timeout', value.token), policy.prepareMs)
+      timers.current[slot] = setTimeout(() => whenActive(() => cancel('preload-timeout', value.token)), policy.prepareMs)
       started = true
     }
     if (!started) return
@@ -124,6 +135,15 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
         .filter((id, index, all): id is string => Boolean(id) && all.indexOf(id) === index)
         .slice(0, SPARE_VIEWS - 1)
       if (ids.length) offer(ids)
+      return true
+    }
+    if (type === 'signal-preload-miss') {
+      // A tap the site routes itself. Why nothing prepared could take it is the number to improve.
+      const pending = pendingSlots(current.current).find((value) => value.id === data?.id)
+      if (pending) {
+        metric(pending.phase === 'ready' ? 'preload-miss-expired' : 'preload-miss-early')
+        release(pending.slot)
+      } else metric(pendingSlots(current.current).length ? 'preload-miss-other' : 'preload-miss-none')
       return true
     }
     if (type === 'signal-preload-tap') {
@@ -160,10 +180,10 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
     const tap = lastTap.current
     const failed = () => {
       const now = current.current[value.slot]
-      if (now?.phase === 'active' && now.token === value.token) fallback(value.id, tap)
+      if (now?.phase === 'active' && now.token === value.token) fallback(value.slot, value.id, tap)
     }
     if (!view) { failed(); return }
-    if (!value.partial) timers.current[value.slot] = setTimeout(failed, policy.fallbackMs)
+    // No time limit: restarting in another view is never faster than a page that already has the player.
     void Promise.resolve(view.executeJavaScript(`window.SignalPromote?.(${tap}, ${value.partial === true})`)).catch(failed)
     arm()
   }
@@ -186,22 +206,25 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
     if (type !== 'signal-preload-state' || data?.token !== value.token) return true
     metric('preload-sample', data)
     switch (data.state) {
+      case 'loaded':
+        if (value.phase === 'preparing' && !value.loaded) { put(slot, { ...value, loaded: true }); arm() }
+        break
       case 'ready': {
         if (value.phase !== 'preparing') break
         if (!eligible()) { release(slot); break }
         clearTimeout(timers.current[slot])
-        put(slot, { ...value, until: Date.now() + policy.readyMs, phase: 'ready' })
+        put(slot, { ...value, until: Date.now() + policy.readyMs, phase: 'ready', loaded: true })
         arm()
-        timers.current[slot] = setTimeout(() => cancel('preload-expired', value.token), policy.readyMs)
+        timers.current[slot] = setTimeout(() => whenActive(() => cancel('preload-expired', value.token)), policy.readyMs)
         break
       }
       case 'restricted': restrict(); break
-      case 'media-error': cancel('preload-media-error', value.token); break
-      case 'timeout': cancel('preload-timeout', value.token); break
-      case 'budget': cancel('preload-budget', value.token); break
+      case 'media-error': whenActive(() => cancel('preload-media-error', value.token)); break
+      case 'timeout': whenActive(() => cancel('preload-timeout', value.token)); break
+      case 'budget': whenActive(() => cancel('preload-budget', value.token)); break
       case 'evicted':
       case 'play-rejected':
-        if (value.phase === 'active') fallback(value.id, lastTap.current)
+        if (value.phase === 'active') fallback(slot, value.id, lastTap.current)
         break
       case 'frame':
       case 'playing-proxy':

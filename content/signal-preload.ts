@@ -1,5 +1,6 @@
 import { bufferedAhead, plainWatchId, signalPreloadPolicy } from '../lib/signal-preload-policy'
 import { emit } from './utils'
+import { signalMetric } from './signal-diagnostics'
 
 type Armed = { id: string; until: number }
 type Spare = { id: string; token: number }
@@ -18,8 +19,26 @@ const report = (type: string, data: object) => emit(type, data)
 
 export function installSignalPreload() {
   if (window !== window.top || !(window as any).NouTubeIOS) return
+  watchPresentation()
   if (root.SignalSpare) return installSpare(root.SignalSpare)
   installPrimary()
+}
+
+// Picture-in-Picture and fullscreen transitions, with the app state and which view owns the player.
+function watchPresentation() {
+  let mode = 'inline'
+  document.addEventListener('webkitpresentationmodechanged', (event) => {
+    const video = event.target as HTMLVideoElement & { webkitPresentationMode?: string }
+    const next = video.webkitPresentationMode
+    if (!next || next === mode) return
+    const background = window.NouTubeBackground === true
+    if (next === 'picture-in-picture') signalMetric(background ? 'pip-enter-background' : 'pip-enter')
+    else if (mode === 'picture-in-picture') signalMetric(background ? 'pip-exit-background' : 'pip-exit')
+    if (next === 'fullscreen') signalMetric('fullscreen-enter')
+    else if (mode === 'fullscreen') signalMetric('fullscreen-exit')
+    if (next !== 'inline') signalMetric(root.SignalSpare ? 'player-owner-spare' : 'player-owner-primary')
+    mode = next
+  }, true)
 }
 
 // Taps and candidate offers. A promoted spare installs this too, so it can hand over to the next spare.
@@ -38,10 +57,14 @@ function installPrimary() {
     pointer = id ? { id, at: performance.timeOrigin + event.timeStamp } : undefined
   }, { capture: true, passive: true })
   document.addEventListener('click', (event) => {
-    if (!root.SignalPreloadEnabled || !root.SignalPrepared?.length || !event.isTrusted ||
+    if (!root.SignalPreloadEnabled || !event.isTrusted ||
         event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     const id = tapId(event)
-    if (!id || !root.SignalPrepared.some((armed) => armed.id === id && armed.until > Date.now())) return
+    if (!id) return
+    if (!(root.SignalPrepared ?? []).some((armed) => armed.id === id && armed.until > Date.now())) {
+      report('signal-preload-miss', { id })
+      return
+    }
     const click = performance.timeOrigin + event.timeStamp
     const tap = pointer?.id === id && click - pointer.at >= 0 && click - pointer.at < 500 ? pointer.at : click
     pointer = undefined
@@ -113,7 +136,11 @@ function installSpare({ id, token }: Spare) {
   }, true)
   for (const event of ['loadstart', 'loadedmetadata', 'canplay', 'stalled']) {
     document.addEventListener(event, (e) => {
-      if (parked && e.target instanceof HTMLVideoElement && e.target.closest('#movie_player')) mark(event)
+      if (!parked || !(e.target instanceof HTMLVideoElement)) return
+      // A hidden spare must never be a Picture-in-Picture candidate (see the iOS bridge script).
+      e.target.disablePictureInPicture = true
+      e.target.removeAttribute('autopictureinpicture')
+      if (e.target.closest('#movie_player')) mark(event)
     }, true)
   }
 
@@ -170,7 +197,8 @@ function installSpare({ id, token }: Spare) {
       return
     }
     if (video) {
-      mark('playerReady')
+      // The page and its player exist: from here a handover beats starting over in the original view.
+      if (stages.playerReady === undefined) { mark('playerReady'); send('loaded') }
       if (video.preload !== 'auto') video.preload = 'auto'
       if (!ready && video.paused && video.readyState >= 2 &&
           bufferedAhead(video.buffered, video.currentTime) >= signalPreloadPolicy.bufferedSeconds) {
@@ -189,8 +217,12 @@ function installSpare({ id, token }: Spare) {
   root.SignalPromote = async (tap, partial = false) => {
     clearInterval(timer)
     video = matchingVideo()
-    if (partial ? video?.error : !ready || !video || video.error ||
-        bufferedAhead(video.buffered, video.currentTime) < signalPreloadPolicy.bufferedSeconds) {
+    // A buffer WebKit dropped is not a reason to start over elsewhere: this page still has the
+    // player, so it continues here like a partial handover.
+    partial ||= !ready || !video || bufferedAhead(video.buffered, video.currentTime) < signalPreloadPolicy.bufferedSeconds
+    // Handed over before its player existed: the case that could lose to the original view's in-page route.
+    const early = stages.playerReady === undefined
+    if (video?.error) {
       send('evicted')
       observer?.disconnect()
       return false
@@ -214,7 +246,7 @@ function installSpare({ id, token }: Spare) {
     const frame = selected.requestVideoFrameCallback?.((now, metadata) => {
       if (matchingVideo() !== selected) return
       const display = performance.timeOrigin + (metadata.expectedDisplayTime || now)
-      send('frame', { latencyMs: display - tap, promotionMs: promotedAt - tap, partial })
+      send('frame', { latencyMs: display - tap, promotionMs: promotedAt - tap, partial, early })
       observer?.disconnect()
       const first = selected.currentTime
       const continuous = () => {
