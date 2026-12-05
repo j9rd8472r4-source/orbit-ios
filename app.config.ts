@@ -16,8 +16,8 @@ const intentFilters = [
 ]
 
 module.exports = ({ config }: { config: ExpoConfig }) => {
-  const signalVersion = '5.1'
-  const signalBuild = '501'
+  const signalVersion = '5.4'
+  const signalBuild = '504'
   return {
     // The NouTube-based iOS builds share an identity separate from Signal 3.x.
     name: 'Signal',

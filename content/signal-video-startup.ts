@@ -115,6 +115,9 @@ function responseOrigin(data: PlayerResponse) {
 // Observe only the successful response NouTube already receives for the
 // selected video. This hint opens a connection; it never downloads media.
 export function noteSignalPlayerResponse(data: PlayerResponse, timing?: SignalWatchRequestTiming) {
+  if (timing && typeof data?.videoDetails?.videoId === 'string') {
+    ;(window as any).SignalBenchmarkResponse?.(data.videoDetails.videoId, timing)
+  }
   if (data?.playabilityStatus?.status === 'OK') rememberMediaOrigin(responseOrigin(data))
   if (!selection || data?.videoDetails?.videoId !== selection.target) return
   if (timing && absoluteTime(timing.requested) >= selection.started && selection.stages.watchParsed === undefined) {

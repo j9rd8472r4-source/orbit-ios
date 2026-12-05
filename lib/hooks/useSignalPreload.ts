@@ -19,7 +19,8 @@ const restriction = (data: any) => data?.kind === 'auth-page' ||
 const online = (value: string) => ['WIFI', 'WIRED', 'CELLULAR', 'OTHER'].includes(value)
 const empty = (): Slots => Array(SPARE_VIEWS).fill(undefined)
 
-export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | null>, queueCandidate: () => string | undefined) {
+export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | null>, queueCandidate: () => string | undefined,
+  urlPolicy = watchLoadUrl) {
   const [slots, setSlots] = useState<Slots>(empty)
   const current = useRef<Slots>(empty())
   const spares = useRef(Array.from({ length: SPARE_VIEWS }, () => createRef<WebView>())).current
@@ -91,7 +92,7 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
   }
   const navigateIn = (view: WebView | null, id: string, tap: number) => {
     if (!view) return
-    const url = watchLoadUrl(urlFor(id))
+    const url = urlPolicy(urlFor(id))
     const script = `(() => { window.SignalBeginFallback?.(${JSON.stringify(id)}, ${tap}); location.assign(${JSON.stringify(url)}); })()`
     void Promise.resolve(view.executeJavaScript(script)).catch(() => view.loadUrl(url))
   }
@@ -135,10 +136,11 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
       timers.current[slot] = setTimeout(() => whenActive(() => cancel('preload-timeout', value.token)), policy.prepareMs)
       started = true
     }
-    if (!started) return
+    if (!started) return false
     nextAllowed.current = now + policy.cooldownMs
     // A spare is armed only after its own document commits or its player appears.
     arm()
+    return true
   }
 
   const handleBrowse = (type: string, data: any) => {
@@ -283,10 +285,13 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
     slots, spares, close,
     ownsSlot: (slot: number, token: number) => current.current[slot]?.token === token,
     loadFailed: (token: number) => cancel('preload-media-error', token),
-    navigate(url: string) {
+    prepareBenchmark(id: string) {
+      return eligible() && Date.now() >= nextAllowed.current && Boolean(offer([id]))
+    },
+    navigate(url: string, tap = Date.now()) {
       const id = plainWatchId(url)
       if (!id || !eligible() || !promotionFor(current.current, id, Date.now())) return false
-      lastTap.current = Date.now()
+      lastTap.current = tap
       handleBrowse('signal-preload-tap', { id, tap: lastTap.current })
       return true
     },

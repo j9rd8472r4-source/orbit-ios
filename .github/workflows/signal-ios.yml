@@ -5,10 +5,11 @@ name: Build Signal 4 (iOS, unsigned)
 on:
   workflow_dispatch:
   push:
-    branches: [signal-4.0]
+    branches: [signal-4.0, signal-5.4-diagnostics]
 
 jobs:
   simulator-playback:
+    if: github.ref_name == 'signal-4.0'
     runs-on: macos-26
     timeout-minutes: 13
     steps:
@@ -44,7 +45,7 @@ jobs:
           node-version: 22
 
       - name: Test playback diagnostics and preload policy
-        run: node --disable-warning=ExperimentalWarning --test tests/signal-5.node.mjs tests/signal-diagnostics.node.mjs tests/signal-preload.node.mjs
+        run: node --disable-warning=ExperimentalWarning --test tests/signal-5.node.mjs tests/signal-diagnostics.node.mjs tests/signal-preload.node.mjs tests/signal-benchmark.node.mjs
 
       - uses: oven-sh/setup-bun@v2
 

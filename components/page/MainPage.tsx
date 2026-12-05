@@ -36,8 +36,11 @@ import { MoveBookmarkModal } from '../modal/MoveBookmarkModal'
 import { UndoToast } from '../UndoToast'
 import { Toast } from '../Toast'
 import { AppState } from 'react-native'
+import { signalBenchmarkOpen$ } from '@/lib/signal-benchmark-state'
+import { SignalBenchmarkModal } from '../signal/SignalBenchmarkModal'
 
 export const MainPage: React.FC<{ contentJs: string }> = ({ contentJs }) => {
+  const benchmarkOpen = useValue(signalBenchmarkOpen$)
   useEffect(() => listenFeedNotifications(() => ui$.feedModalOpen.set(true)), [])
   const feedNotificationsEnabled = useValue(settings$.feedNotificationsEnabled)
   const feedsEnabled = useValue(settings$.feedsEnabled)
@@ -138,6 +141,7 @@ export const MainPage: React.FC<{ contentJs: string }> = ({ contentJs }) => {
   return (
     <QueryClientProvider client={queryClient}>
       <MainPageContent contentJs={contentJs} onFirstNavigationFinished={isIos ? initialNavigationFinished : undefined} />
+      {isIos && benchmarkOpen && <SignalBenchmarkModal contentJs={contentJs} onClose={() => signalBenchmarkOpen$.set(false)} />}
       {nIf(
         !pictureInPicture,
         <>
