@@ -449,8 +449,8 @@ export const MainPageContent: React.FC<{ contentJs: string; onFirstNavigationFin
   const currentPageUrl = isWeb ? activePageUrl : pageUrl
   const nativeRef = useRef<typeof NouTubeViewModule>(null)
   const playerRef = useRef<typeof NouTubeViewModule>(null)
-  const signalPreparation = useValue(settings$.signalPreparation)
-  const preload = useSignalPreload(isIos && signalPreparation, nativeRef, () => {
+  // Preparation is part of Signal on iOS, not a setting; the hook still suspends it on restrictions and resource warnings.
+  const preload = useSignalPreload(isIos, nativeRef, () => {
     const entries = queue$.bookmarks.peek()
     const current = entries.findIndex((entry) => plainWatchId(entry.url, true) === plainWatchId(ui$.pageUrl.peek(), true))
     return entries[current + 1]?.url
@@ -932,7 +932,7 @@ export const MainPageContent: React.FC<{ contentJs: string; onFirstNavigationFin
     onMessage(type, data, 'browse')
   }
 
-  const onSpareMessage = (slot: 0 | 1) => (e: { nativeEvent: { payload: string } }) => {
+  const onSpareMessage = (slot: number) => (e: { nativeEvent: { payload: string } }) => {
     try {
       const { payload } = e.nativeEvent
       const { type, data } = typeof payload === 'string' ? JSON.parse(payload) : payload
@@ -952,7 +952,7 @@ export const MainPageContent: React.FC<{ contentJs: string; onFirstNavigationFin
     const view = preload.spares[activePrepared.slot].current
     if (view) {
       setBrowseWebview(view)
-      executeQuietly(view, 'window.SignalPreloadEnabled = ' + signalPreparation)
+      executeQuietly(view, 'window.SignalPreloadEnabled = true')
       void Promise.resolve(view.claimMediaSession?.()).catch(() => {})
       setPageUrl('https://m.youtube.com/watch?v=' + activePrepared.id)
       preload.activate()
@@ -1357,7 +1357,7 @@ export const MainPageContent: React.FC<{ contentJs: string; onFirstNavigationFin
                   scrollEventMode: hideToolbarWhenScrolled ? 'edge' : autoHideHeader ? 'delta' : 'off',
                   scrollEventThreshold: headerHeight / 2,
                 } as const : {})}
-                scriptOnStart={`window.isAndroid = true;\nwindow.NouTubeSignalDiagnostics = ${isIos};\nwindow.SignalPreloadEnabled = ${isIos && signalPreparation};\nwindow.NouTubeSignalStartup = ${JSON.stringify(isIos ? signalVideoStartup ?? null : null)};\n${splitRolePrelude(splitWatchView, 'browse')}\n${preludeJs}\n${contentJs}`}
+                scriptOnStart={`window.isAndroid = true;\nwindow.NouTubeSignalDiagnostics = ${isIos};\nwindow.SignalPreloadEnabled = ${isIos};\nwindow.NouTubeSignalStartup = ${JSON.stringify(isIos ? signalVideoStartup ?? null : null)};\n${splitRolePrelude(splitWatchView, 'browse')}\n${preludeJs}\n${contentJs}`}
                 userScriptsOnStart={userScriptsOnStart}
                 onLoad={onLoad}
                 onMessage={onNativeMessage}
@@ -1378,13 +1378,13 @@ export const MainPageContent: React.FC<{ contentJs: string; onFirstNavigationFin
                   pullToRefreshEnabled={pullToRefreshEnabled}
                   scriptOnStart={`window.isAndroid = true;
 window.NouTubeSignalDiagnostics = true;
-window.SignalPreloadEnabled = ${signalPreparation};
+window.SignalPreloadEnabled = true;
 window.NouTubeSignalStartup = ${JSON.stringify(signalVideoStartup ?? null)};
 window.SignalSpare = ${JSON.stringify(prepared.phase === 'active' ? null : { id: prepared.id, token: prepared.token })};
 ${preludeJs}
 ${contentJs}`}
                   userScriptsOnStart={userScriptsOnStart}
-                  onMessage={onSpareMessage(slot as 0 | 1)}
+                  onMessage={onSpareMessage(slot)}
                   onLoad={(event) => {
                     if (prepared.phase === 'active') setPageUrl(event.nativeEvent.url)
                   }}

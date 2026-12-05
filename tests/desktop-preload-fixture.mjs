@@ -167,7 +167,41 @@ for (const [name, value] of Object.entries(profiles)) {
     }
   }
 }
+// Private committed memory of this Edge instance, in MiB (Windows only).
+// The browser lists its own processes (renderers included); Windows reports their private memory.
+const edgeMemory = async () => {
+  const pids = (await call('SystemInfo.getProcessInfo')).processInfo.map((p) => p.id).join(',')
+  return Number(execFileSync('powershell', ['-NoProfile', '-Command',
+    `(Get-Process -Id ${pids} -ErrorAction SilentlyContinue | Measure-Object PrivateMemorySize64 -Sum).Sum`]).toString()) / 1048576
+}
+async function spareMemory(count) {
+  const before = await edgeMemory()
+  const views = []
+  for (let i = 0; i < count; i++) {
+    const view = await tab('https://m.youtube.com/blank')
+    await waitFor(view, 'document.readyState === "complete"')
+    await view.evaluate(`location.href = '/watch?v=${newId()}&pp=spare'`)
+    views.push(view)
+  }
+  for (const view of views) await waitFor(view, 'window.__events?.some((e) => e.data?.state === "ready")')
+  await sleep(500)
+  const after = await edgeMemory()
+  for (const view of views) await view.close()
+  await sleep(1_000)
+  return after - before
+}
+profile = profiles.fast
+const memory = { one: [], two: [] }
+for (let trial = 0; trial < trials; trial++) {
+  memory.one.push(await spareMemory(1))
+  memory.two.push(await spareMemory(2))
+}
+const range = (v) => `median ${median(v).toFixed(1)} (${Math.min(...v).toFixed(1)} to ${Math.max(...v).toFixed(1)})`
+console.log(`\nready spare views, added private committed MiB: one ${range(memory.one)}, two ${range(memory.two)}`)
+results.memoryMiB = memory
+
 for (const [name, conditions] of Object.entries(results)) {
+  if (name === 'memoryMiB') continue
   console.log(`\n${name}: page ${profiles[name].page} ms, media ${profiles[name].media} ms, ${trials} trials each`)
   for (const [condition, values] of Object.entries(conditions)) {
     const ok = values.filter((v) => typeof v === 'number')

@@ -35,23 +35,22 @@ export function bufferedAhead(ranges: TimeRanges, at: number) {
   return 0
 }
 
-// Two views rotate: one plays the selected video, the other prepares the next.
-export type PreparedSlot = { id: string; token: number; phase: 'preparing' | 'ready' | 'active'; until: number; slot: 0 | 1; partial?: boolean }
+// Spare views rotate: one plays the selected video while the others prepare the next likely ones.
+export const SPARE_VIEWS = 3
+export type PreparedSlot = { id: string; token: number; phase: 'preparing' | 'ready' | 'active'; until: number; slot: number; partial?: boolean }
 export type Slots = readonly (PreparedSlot | undefined)[]
 export const activeSlot = (slots: Slots) => slots.find((value) => value?.phase === 'active')
-export const pendingSlot = (slots: Slots) => slots.find((value) => value && value.phase !== 'active')
+export const pendingSlots = (slots: Slots) => slots.filter((value): value is PreparedSlot => Boolean(value) && value!.phase !== 'active')
 
-// The slot a new candidate takes (replacing an unselected one), or nothing when it is already there.
-export function slotForOffer(slots: Slots, id: string): 0 | 1 | undefined {
-  const active = activeSlot(slots)
-  const pending = pendingSlot(slots)
-  if (pending?.id === id || active?.id === id) return
-  return pending?.slot ?? (active?.slot === 0 ? 1 : 0)
+// The view a new candidate takes: a free one, else the oldest unselected candidate that is no longer offered.
+export function slotForOffer(slots: Slots, id: string, keep: readonly string[] = []): number | undefined {
+  if (slots.some((value) => value?.id === id)) return
+  for (let slot = 0; slot < SPARE_VIEWS; slot++) if (!slots[slot]) return slot
+  return pendingSlots(slots).filter((value) => !keep.includes(value.id)).sort((a, b) => a.token - b.token)[0]?.slot
 }
 
 // 'ready' hands over buffered media; 'partial' hands over a page that is still loading the same video.
 export function promotionFor(slots: Slots, id: string, now: number): 'ready' | 'partial' | undefined {
-  const pending = pendingSlot(slots)
-  if (!pending || pending.id !== id || pending.until <= now) return
-  return pending.phase === 'ready' ? 'ready' : 'partial'
+  const pending = pendingSlots(slots).find((value) => value.id === id && value.until > now)
+  return pending && (pending.phase === 'ready' ? 'ready' : 'partial')
 }

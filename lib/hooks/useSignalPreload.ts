@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { createRef, useEffect, useRef, useState, type RefObject } from 'react'
 import { AppState } from 'react-native'
 import type NouTubeViewModule from '@/modules/nou-tube-view'
 import {
-  activeSlot, pendingSlot, plainWatchId, promotionFor, slotForOffer, signalPreloadPolicy as policy,
+  activeSlot, pendingSlots, plainWatchId, promotionFor, slotForOffer, SPARE_VIEWS, signalPreloadPolicy as policy,
   type PreparedSlot, type Slots,
 } from '@/lib/signal-preload-policy'
 import { recordSignalDiagnostic as metric } from '@/lib/signal-diagnostics'
@@ -15,19 +15,20 @@ const send = (view: WebView | null, script: string) => {
 }
 const restriction = (data: any) => data?.kind === 'auth-page' ||
   (['player-http', 'navigation-http'].includes(data?.kind) && [401, 403, 429].includes(data?.value))
+// Any known connection. Unknown or offline networks prepare nothing.
+const online = (value: string) => ['WIFI', 'WIRED', 'CELLULAR', 'OTHER'].includes(value)
+const empty = (): Slots => Array(SPARE_VIEWS).fill(undefined)
 
 export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | null>, queueCandidate: () => string | undefined) {
-  const [slots, setSlots] = useState<Slots>([undefined, undefined])
-  const current = useRef<Slots>([undefined, undefined])
-  const spareA = useRef<WebView>(null)
-  const spareB = useRef<WebView>(null)
-  const spares = [spareA, spareB] as const
+  const [slots, setSlots] = useState<Slots>(empty)
+  const current = useRef<Slots>(empty())
+  const spares = useRef(Array.from({ length: SPARE_VIEWS }, () => createRef<WebView>())).current
   const lastTap = useRef(0)
   const network = useRef('')
   const nextAllowed = useRef(0)
   const sequence = useRef(0)
   const timers = useRef<(ReturnType<typeof setTimeout> | undefined)[]>([])
-  const put = (slot: 0 | 1, value?: PreparedSlot) => {
+  const put = (slot: number, value?: PreparedSlot) => {
     const next = [...current.current]
     next[slot] = value
     current.current = next
@@ -38,25 +39,28 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
     const active = activeSlot(current.current)
     return active ? spares[active.slot].current : primary.current
   }
-  const arm = (value?: PreparedSlot) =>
-    send(front(), 'window.SignalPrepared = ' + JSON.stringify(value ? { id: value.id, until: value.until } : null))
-  const release = (slot: 0 | 1) => {
+  // Tell the page which choices it may hand over, ready or still loading.
+  const arm = () => send(front(), 'window.SignalPrepared = ' +
+    JSON.stringify(pendingSlots(current.current).map(({ id, until }) => ({ id, until }))))
+  const release = (slot: number) => {
     clearTimeout(timers.current[slot])
     const wasPending = current.current[slot]?.phase !== 'active'
     put(slot, undefined)
     if (wasPending) arm()
   }
   const close = () => {
-    for (const slot of [0, 1] as const) clearTimeout(timers.current[slot])
-    current.current = [undefined, undefined]
+    for (const timer of timers.current) clearTimeout(timer)
+    current.current = empty()
     setSlots(current.current)
-    send(primary.current, 'window.SignalPrepared = null')
+    send(primary.current, 'window.SignalPrepared = []')
   }
+  // One candidate by token, or every unselected one.
   const cancel = (kind: string, token?: number) => {
-    const pending = pendingSlot(current.current)
-    if (!pending || (token !== undefined && pending.token !== token)) return
-    metric(kind)
-    release(pending.slot)
+    for (const value of pendingSlots(current.current)) {
+      if (token !== undefined && value.token !== token) continue
+      metric(kind)
+      release(value.slot)
+    }
   }
   const restrict = () => {
     nextAllowed.current = Math.max(nextAllowed.current, Date.now() + policy.restrictionMs)
@@ -74,7 +78,7 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
     close()
     navigateIn(primary.current, id, tap)
   }
-  const eligible = () => enabled && AppState.currentState === 'active' && network.current === 'WIFI'
+  const eligible = () => enabled && AppState.currentState === 'active' && online(network.current)
 
   useEffect(() => {
     send(front(), 'window.SignalPreloadEnabled = ' + enabled)
@@ -87,36 +91,47 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
   }, [enabled, primary])
   useEffect(() => () => { for (const timer of timers.current) clearTimeout(timer) }, [])
 
-  const handleBrowse = (type: string, data: any) => {
-    if (type === 'signal-metric' && data?.kind === 'network') {
-      network.current = data.value
-      if (data.value !== 'WIFI') cancel('preload-cancelled')
-    }
-    if (type === 'signal-metric' && restriction(data)) restrict()
-    if (type === 'signal-preload-offer') {
-      const now = Date.now()
-      if (!eligible() || now < nextAllowed.current || typeof data?.id !== 'string') return true
-      const explicit = data.watching ? queueCandidate() : undefined
-      const id = (explicit ? plainWatchId(explicit) : undefined) || plainWatchId(urlFor(data.id))
-      const slot = id ? slotForOffer(current.current, id) : undefined
-      if (!id || slot === undefined) return true
-      const replaced = pendingSlot(current.current)
-      if (replaced) { metric('preload-replaced'); release(replaced.slot) }
-      nextAllowed.current = now + policy.cooldownMs
+  const offer = (ids: string[]) => {
+    const now = Date.now()
+    let started = false
+    for (const id of ids) {
+      const slot = slotForOffer(current.current, id, ids)
+      if (slot === undefined) continue
+      if (current.current[slot]) { metric('preload-replaced'); release(slot) }
       metric('preload-attempt')
       const value: PreparedSlot = { id, token: ++sequence.current, phase: 'preparing', until: now + policy.prepareMs, slot }
       put(slot, value)
-      // Armed while it loads: a tap now still hands over the page that is already on its way.
-      arm(value)
       timers.current[slot] = setTimeout(() => cancel('preload-timeout', value.token), policy.prepareMs)
+      started = true
+    }
+    if (!started) return
+    nextAllowed.current = now + policy.cooldownMs
+    // Armed while loading: a tap now still hands over the page that is already on its way.
+    arm()
+  }
+
+  const handleBrowse = (type: string, data: any) => {
+    if (type === 'signal-metric' && data?.kind === 'network') {
+      network.current = data.value
+      if (!online(data.value)) cancel('preload-cancelled')
+    }
+    if (type === 'signal-metric' && restriction(data)) restrict()
+    if (type === 'signal-preload-offer') {
+      if (!eligible() || Date.now() < nextAllowed.current) return true
+      const offered: unknown[] = Array.isArray(data?.ids) ? data.ids : []
+      const explicit = data?.watching ? queueCandidate() : undefined
+      const ids = [explicit && plainWatchId(explicit), ...offered.map((id) => typeof id === 'string' ? plainWatchId(urlFor(id)) : undefined)]
+        .filter((id, index, all): id is string => Boolean(id) && all.indexOf(id) === index)
+        .slice(0, SPARE_VIEWS - 1)
+      if (ids.length) offer(ids)
       return true
     }
     if (type === 'signal-preload-tap') {
       if (typeof data?.id !== 'string' || !plainWatchId(urlFor(data.id))) return true
       const age = Date.now() - Number(data.tap)
       const tap = Number.isFinite(age) && age >= -100 && age <= 3_000 ? Number(data.tap) : Date.now()
-      const pending = pendingSlot(current.current)
       const kind = eligible() ? promotionFor(current.current, data.id, Date.now()) : undefined
+      const pending = pendingSlots(current.current).find((value) => value.id === data.id)
       if (!kind || !pending || !spares[pending.slot].current) {
         if (activeSlot(current.current)?.id === data.id) return true
         // The script stopped the site's own navigation, so it has to happen here.
@@ -130,6 +145,9 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
       const previous = activeSlot(current.current)
       if (previous) release(previous.slot)
       put(pending.slot, { ...pending, phase: 'active', partial: kind === 'partial' })
+      // The other candidates stay prepared and are re-armed in the new front view by activate().
+      // Replenishment starts as soon as the promoted page offers, without waiting for the cooldown.
+      nextAllowed.current = 0
       return true
     }
     return false
@@ -147,9 +165,10 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
     if (!view) { failed(); return }
     if (!value.partial) timers.current[value.slot] = setTimeout(failed, policy.fallbackMs)
     void Promise.resolve(view.executeJavaScript(`window.SignalPromote?.(${tap}, ${value.partial === true})`)).catch(failed)
+    arm()
   }
 
-  const handleSpare = (slot: 0 | 1, type: string, data: any) => {
+  const handleSpare = (slot: number, type: string, data: any) => {
     const value = current.current[slot]
     if (!value) return true
     if (value.phase === 'active' && type !== 'signal-preload-state') {
@@ -171,9 +190,8 @@ export function useSignalPreload(enabled: boolean, primary: RefObject<WebView | 
         if (value.phase !== 'preparing') break
         if (!eligible()) { release(slot); break }
         clearTimeout(timers.current[slot])
-        const ready: PreparedSlot = { ...value, until: Date.now() + policy.readyMs, phase: 'ready' }
-        put(slot, ready)
-        arm(ready)
+        put(slot, { ...value, until: Date.now() + policy.readyMs, phase: 'ready' })
+        arm()
         timers.current[slot] = setTimeout(() => cancel('preload-expired', value.token), policy.readyMs)
         break
       }

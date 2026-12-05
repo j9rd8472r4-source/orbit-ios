@@ -164,7 +164,6 @@ export const SettingsTree = forwardRef<
 >(({ version, onExit, renderSync, showShellTools = true }, ref) => {
   const tw = useTwColor()
   const theme = useValue(settings$.theme)
-  const signalPreparation = useValue(settings$.signalPreparation)
   const { user, plan } = useValue(auth$)
   const colorScheme = useColorScheme()
   const isDark = colorScheme !== 'light'
@@ -331,14 +330,6 @@ export const SettingsTree = forwardRef<
                     onPress={() => pushPage('tools')}
                     isLast={!isIos}
                   />,
-                )}
-                {isIos && (
-                  <SettingsNavRow
-                    title={signalPreparation ? "Video preparation · On" : "Video preparation · Off"}
-                    description="On Wi-Fi, load the video you are likely to tap next"
-                    icon="build"
-                    onPress={() => settings$.signalPreparation.set(!signalPreparation)}
-                  />
                 )}
                 {isIos && (
                   <SettingsNavRow

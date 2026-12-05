@@ -48,23 +48,26 @@ test('preload reporting strips identifiers and excludes playback proxies from ex
   assert.equal(stats.medianMs, 401)
 })
 
-test('two views rotate: the next candidate never takes the playing view, and a newer one replaces an unselected one', () => {
-  const at = (id, phase, slot) => ({ id, token: 1, phase, until: 1_000, slot })
-  assert.equal(slotForOffer([undefined, undefined], 'A'), 0)
-  assert.equal(slotForOffer([at('A', 'active', 0), undefined], 'B'), 1)
-  assert.equal(slotForOffer([undefined, at('A', 'active', 1)], 'B'), 0)
-  assert.equal(slotForOffer([at('A', 'active', 0), at('B', 'preparing', 1)], 'C'), 1)
-  assert.equal(slotForOffer([at('A', 'active', 0), at('B', 'ready', 1)], 'B'), undefined)
-  assert.equal(slotForOffer([at('A', 'active', 0), undefined], 'A'), undefined)
+test('three views rotate: a candidate never takes the playing view, and a newer offer replaces the oldest unselected one', () => {
+  const at = (id, phase, slot, token = slot) => ({ id, token, phase, until: 1_000, slot })
+  assert.equal(slotForOffer([undefined, undefined, undefined], 'A'), 0)
+  assert.equal(slotForOffer([at('A', 'active', 0), undefined, undefined], 'B'), 1)
+  assert.equal(slotForOffer([at('A', 'active', 0), at('B', 'ready', 1), undefined], 'C'), 2)
+  assert.equal(slotForOffer([at('A', 'active', 0), at('B', 'ready', 1, 5), at('C', 'preparing', 2, 3)], 'D'), 2)
+  // C is still on screen, so B goes instead.
+  assert.equal(slotForOffer([at('A', 'active', 0), at('B', 'ready', 1, 5), at('C', 'preparing', 2, 3)], 'D', ['D', 'C']), 1)
+  assert.equal(slotForOffer([at('A', 'active', 0), at('B', 'ready', 1), at('C', 'ready', 2)], 'B'), undefined)
+  assert.equal(slotForOffer([at('A', 'active', 0), undefined, undefined], 'A'), undefined)
 })
 
 test('a tap hands over buffered media, or a page still loading the same video, but never a wrong or expired one', () => {
-  const slot = (phase, until = 1_000) => [{ id: 'A', token: 1, phase, until, slot: 0 }]
-  assert.equal(promotionFor(slot('ready'), 'A', 500), 'ready')
-  assert.equal(promotionFor(slot('preparing'), 'A', 500), 'partial')
-  assert.equal(promotionFor(slot('ready'), 'B', 500), undefined)
-  assert.equal(promotionFor(slot('ready'), 'A', 1_000), undefined)
-  assert.equal(promotionFor(slot('active'), 'A', 500), undefined)
+  const slots = (phase, until = 1_000) => [{ id: 'A', token: 1, phase, until, slot: 0 }, { id: 'B', token: 2, phase: 'preparing', until, slot: 1 }]
+  assert.equal(promotionFor(slots('ready'), 'A', 500), 'ready')
+  assert.equal(promotionFor(slots('preparing'), 'A', 500), 'partial')
+  assert.equal(promotionFor(slots('ready'), 'B', 500), 'partial')
+  assert.equal(promotionFor(slots('ready'), 'C', 500), undefined)
+  assert.equal(promotionFor(slots('ready'), 'A', 1_000), undefined)
+  assert.equal(promotionFor(slots('active'), 'A', 500), undefined)
 })
 
 test('partial handovers are summarised apart from buffered ones', () => {

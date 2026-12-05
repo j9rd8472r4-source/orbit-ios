@@ -8,7 +8,7 @@ type Player = HTMLElement & { getVideoData?: () => { video_id?: string }; getPla
 } }
 const root = window as typeof window & {
   SignalPreloadEnabled?: boolean
-  SignalPrepared?: Armed | null
+  SignalPrepared?: Armed[]
   SignalSpare?: Spare
   SignalParked?: boolean
   SignalPromote?: (tap: number, partial?: boolean) => Promise<boolean>
@@ -33,27 +33,26 @@ function installPrimary() {
     return link && !link.download && (!link.target || link.target === '_self') ? plainWatchId(link.href, true) : undefined
   }
   document.addEventListener('pointerup', (event) => {
-    if (!root.SignalPrepared || !event.isTrusted || !event.isPrimary || event.button !== 0) return
+    if (!root.SignalPrepared?.length || !event.isTrusted || !event.isPrimary || event.button !== 0) return
     const id = tapId(event)
     pointer = id ? { id, at: performance.timeOrigin + event.timeStamp } : undefined
   }, { capture: true, passive: true })
   document.addEventListener('click', (event) => {
-    const armed = root.SignalPrepared
-    if (!root.SignalPreloadEnabled || !armed || armed.until <= Date.now() || !event.isTrusted ||
+    if (!root.SignalPreloadEnabled || !root.SignalPrepared?.length || !event.isTrusted ||
         event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     const id = tapId(event)
-    if (id !== armed.id) return
+    if (!id || !root.SignalPrepared.some((armed) => armed.id === id && armed.until > Date.now())) return
     const click = performance.timeOrigin + event.timeStamp
     const tap = pointer?.id === id && click - pointer.at >= 0 && click - pointer.at < 500 ? pointer.at : click
     pointer = undefined
-    root.SignalPrepared = null
+    root.SignalPrepared = []
     event.preventDefault()
     event.stopImmediatePropagation()
     report('signal-preload-tap', { id, tap })
   }, true)
 
-  // A dwell on the first visible thumbnail is one heuristic for Home, search,
-  // and watch recommendations. Leave active starts and rebuffering alone.
+  // The visible thumbnails of Home, search and watch recommendations, nearest the middle first,
+  // once the view settles. Leave active starts and rebuffering alone.
   let scan: ReturnType<typeof setTimeout>
   const poll = () => {
     scan = setTimeout(poll, signalPreloadPolicy.pollMs)
@@ -63,24 +62,23 @@ function installPrimary() {
     const player = document.querySelector<HTMLVideoElement>('#movie_player video')
     if (location.pathname === '/watch' && (!player || player.paused || player.readyState < 3 ||
         bufferedAhead(player.buffered, player.currentTime) < signalPreloadPolicy.watchBufferedSeconds)) return
-    let candidate = ''
-    for (const point of [0.45, 0.65, 0.82]) {
+    const ids: string[] = []
+    for (const point of [0.45, 0.65, 0.3, 0.82]) {
       const anchor = document.elementFromPoint(innerWidth / 3, innerHeight * point)
         ?.closest<HTMLAnchorElement>('a[href]')
       const id = anchor && plainWatchId(anchor.href, true)
-      if (id && id !== current) {
-        candidate = id
-        break
-      }
+      if (id && id !== current && !ids.includes(id)) ids.push(id)
     }
+    const key = ids.join()
     const now = Date.now()
-    if (candidate !== previous) {
-      previous = candidate
+    const armed = root.SignalPrepared ?? []
+    if (key !== previous) {
+      previous = key
       since = now
-    } else if ((candidate || current) && candidate !== root.SignalPrepared?.id &&
+    } else if ((ids.length || current) && (!ids.length || ids.some((id) => !armed.some((entry) => entry.id === id))) &&
         now - since >= signalPreloadPolicy.dwellMs && now - lastOffered >= signalPreloadPolicy.offerGapMs) {
       lastOffered = now
-      report('signal-preload-offer', { id: candidate, watching: Boolean(current) })
+      report('signal-preload-offer', { ids, watching: Boolean(current) })
     }
   }
   poll()
