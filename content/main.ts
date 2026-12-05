@@ -24,6 +24,7 @@ import { installPlayerGestures } from './player-gestures'
 import { checkSignalHomeContent, observeSignalPlayback } from './signal-diagnostics'
 import { installSignalVideoStartup } from './signal-video-startup'
 import { installSignalPreload } from './signal-preload'
+import { installSignalTheme, refreshSignalTheme } from './signal-theme'
 
 try {
   observeSignalPlayback()
@@ -61,12 +62,14 @@ try {
 
   if (document.documentElement) {
     injectCSS()
+    installSignalTheme()
     installSystemCaptionStyle()
     emit('onload')
     initObserver()
   } else {
     document.addEventListener('DOMContentLoaded', () => {
       injectCSS()
+      installSignalTheme()
       installSystemCaptionStyle()
       emit('onload')
       initObserver()
@@ -94,6 +97,7 @@ async function initObserver() {
     handleMutations(mutations)
     if (isYTMusic) handleDialogs()
     checkSignalHomeContent()
+    refreshSignalTheme()
   })
   observer.observe(document.documentElement, {
     childList: true,
