@@ -9,12 +9,14 @@ jobs:
   live-ios:
     runs-on: macos-26
     timeout-minutes: 45
-    env:
-      OUT: ${{ runner.temp }}/signal-live-results
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Set output path
+        run: |
+          mkdir -p "$RUNNER_TEMP/signal-live-results"
+          echo "OUT=$RUNNER_TEMP/signal-live-results" >> "$GITHUB_ENV"
       - uses: oven-sh/setup-bun@v2
       - name: Prepare the iOS harness and pinned content bundles
         run: |
@@ -49,7 +51,6 @@ jobs:
                      for d in devices[runtime] if d["name"].startswith("iPhone")))')
           xcrun simctl boot "$device" || true
           xcrun simctl bootstatus "$device" -b
-          xcrun simctl status_bar "$device" override --time '9:41'
           xcodebuild -project "$RUNNER_TEMP/live-host/SignalLivePlayback.xcodeproj" -scheme SignalLivePlayback \
             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
             -resultBundlePath "$RUNNER_TEMP/SignalLivePlayback.xcresult" test | tee "$OUT/xcodebuild.log"
@@ -78,4 +79,4 @@ jobs:
         if: always()
         with:
           name: signal-live-results
-          path: ${{ env.OUT }}
+          path: ${{ runner.temp }}/signal-live-results
