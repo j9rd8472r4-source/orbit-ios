@@ -932,7 +932,8 @@ export const MainPageContent: React.FC<{ contentJs: string; onFirstNavigationFin
     onMessage(type, data, 'browse')
   }
 
-  const onSpareMessage = (slot: number) => (e: { nativeEvent: { payload: string } }) => {
+  const onSpareMessage = (slot: number, token: number) => (e: { nativeEvent: { payload: string } }) => {
+    if (!preload.ownsSlot(slot, token)) return
     try {
       const { payload } = e.nativeEvent
       const { type, data } = typeof payload === 'string' ? JSON.parse(payload) : payload
@@ -1391,7 +1392,7 @@ window.SignalSpare = ${JSON.stringify(prepared.phase === 'active' ? null : { id:
 ${preludeJs}
 ${contentJs}`}
                   userScriptsOnStart={userScriptsOnStart}
-                  onMessage={onSpareMessage(slot)}
+                  onMessage={onSpareMessage(slot, prepared.token)}
                   onLoad={(event) => {
                     if (prepared.phase === 'active') setPageUrl(event.nativeEvent.url)
                   }}

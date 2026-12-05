@@ -22,8 +22,7 @@ mkdir -p "$app"
 xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-ios16.4-simulator" \
   -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" tests/ios/SignalPlaybackProbe.swift -o "$app/SignalPlaybackProbe"
 codesign --force --sign - "$app"
-ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=320x180:rate=30 -t 4 -c:v libx264 -movflags +faststart "$out/clip.mp4"
-python3 tests/ios/signal-playback-server.py "$out/clip.mp4" >"$out/server.log" 2>&1 &
+python3 tests/ios/signal-playback-server.py tests/ios/signal-probe-clip.mp4 >"$out/server.log" 2>&1 &
 server=$!
 trap 'kill "$server" 2>/dev/null || true' EXIT
 xcrun simctl boot "$device" || true
