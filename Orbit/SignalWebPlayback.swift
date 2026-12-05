@@ -177,6 +177,7 @@ final class SignalWebPlayback: NSObject, WKNavigationDelegate, WKScriptMessageHa
         chrome.setPip(false)
         chrome.setTitle(title, channel: channel)
         chrome.setChapters([])
+        chrome.setHeat([], [])
         setAutoplay(autoplay)
         chrome.update(position: 0, duration: 0, playing: false, buffering: false)
         preferProviderControls(true)
@@ -284,6 +285,8 @@ final class SignalWebPlayback: NSObject, WKNavigationDelegate, WKScriptMessageHa
     }
 
     func setChapters(_ chapters: [(String, Double)]) { chrome.setChapters(chapters) }
+    func setHeat(_ heat: [Double], _ marks: [VideoPlayer.Replayed]) { chrome.setHeat(heat, marks) }
+    func showMore(_ sections: [MoreVideosView.Section]) { if signalFullscreen { chrome.showMore(sections) } }
 
     private func handle(_ action: VideoView.Action) {
         switch action {
@@ -324,14 +327,17 @@ final class SignalWebPlayback: NSObject, WKNavigationDelegate, WKScriptMessageHa
             sheet.popoverPresentationController?.sourceRect = chrome.bounds
             presentOnTop(sheet)
         case .share: report?("action", ["action": "share"])
-        case .comments: report?("action", ["action": "comments"])
+        case .comments: setSignalFullscreen(false); report?("action", ["action": "comments"])
         case .save: report?("action", ["action": "save"])
         case .rate: report?("action", ["action": "rate"])
         case .dislike: report?("action", ["action": "dislike"])
-        case .upNext: report?("action", ["action": "upNext"])
-        case .chapters: report?("action", ["action": "chapters"])
+        case .upNext:
+            if signalFullscreen { report?("moreVideos", [:]) }
+            else { report?("action", ["action": "upNext"]) }
+        case .chapters: setSignalFullscreen(false); report?("action", ["action": "chapters"])
+        case .pick(let id): chrome.hideMore(); report?("pick", ["pick": id])
         case .openYouTube: report?("openYouTube", [:])
-        case .scrub, .pick, .segmentSkip, .segmentKeep, .segmentUndo, .goLive: break
+        case .scrub, .segmentSkip, .segmentKeep, .segmentUndo, .goLive: break
         }
     }
 

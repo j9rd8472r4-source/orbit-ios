@@ -794,7 +794,7 @@ async function sendMoreVideos() {
     return { id: x.id, title: x.title, channel: x.channel || (chan && x.channelId === chan.id ? chan.name : ''), meta: [x.views, x.ago].filter(Boolean).join(' · '),
       duration: x.live ? 'LIVE' : x.duration ? vtime(x.duration) : '', art: `https://i.ytimg.com/vi/${x.id}/hqdefault.jpg`, avatar: art || '' };
   };
-  send('videoMore', { sections: [
+  send('videoMore', { generation: playback.generation, sections: [
     { title: 'All', videos: all.slice(0, 30).map(pack) },
     ...(from.length ? [{ title: `From ${w.channel || (chan && chan.name) || 'this channel'}`, videos: from.slice(0, 30).map(pack) }] : []),
     { title: 'Related', videos: related.slice(0, 30).map(pack) },

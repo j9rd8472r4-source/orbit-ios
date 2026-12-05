@@ -2251,6 +2251,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         guard p > 0.001 else { applyZoom(); return }   // back where it was (with any zoom it had)
         let t = CGAffineTransform(translationX: 0, y: -moreTravel * 0.3 * p)
         surface.transform = t; poster.transform = t
+        #if SIGNAL
+        webSurface?.transform = t
+        #endif
     }
 
     // MARK: showing and hiding

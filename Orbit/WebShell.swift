@@ -458,6 +458,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 return VideoPlayer.Replayed(from: from, to: to, at: at, label: String((m["label"] as? String ?? "Most replayed").prefix(40)))
             }
             video.setHeat(id, heat, Array(marks))
+            #if SIGNAL
+            if usesSignalWebPlayback && embedVideo.id == id { signalPlayback.setHeat(heat, Array(marks)) }
+            #endif
         // Scrub previews (Web/video.js, from YouTube's storyboard): the sprite sheets and how frames sit in them.
         case "videoCaptions":   // 2.38: the video's caption tracks (YouTube's timedtext addresses only)
             guard let id = body["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { break }
@@ -517,6 +520,12 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 }
                 return MoreVideosView.Section(title: String((s["title"] as? String ?? "").prefix(60)), items: Array(items))
             }
+            #if SIGNAL
+            if usesSignalWebPlayback {
+                if int("generation") == embedVideo.generation { signalPlayback.showMore(Array(sections)) }
+                break
+            }
+            #endif
             video.showMore(Array(sections))
         case "videoToggle":
             #if SIGNAL
