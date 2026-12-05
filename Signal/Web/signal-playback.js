@@ -12,6 +12,38 @@
   });
   let blocked = false, framed = false, armed, seekable = false, segments = [];
   let observedPlayer, lastGeometry, lastAd = false, heldRate;
+  let providerRequested = false;
+  let nativeChrome = false;
+
+  function installStyles() {
+    const root = document.documentElement;
+    if (!root) return false;
+    const style = document.createElement('style');
+    // Preserve the provider's layout, media element, ads and error dialogs.
+    style.textContent = `
+      html { background-color: #000 !important; color-scheme: dark; }
+      #movie_player { background-color: #000 !important; }
+      html.signal-native-chrome #movie_player:not(.ad-showing):not(.ad-interrupting)
+        :is(.ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom,
+            .ytp-bezel, .ytp-pause-overlay, .ytp-tooltip, .ytp-large-play-button, .ytp-spinner) {
+        visibility: hidden !important;
+        pointer-events: none !important;
+      }
+    `;
+    root.append(style);
+    return true;
+  }
+  if (!installStyles()) {
+    const rootObserver = new MutationObserver(() => { if (installStyles()) rootObserver.disconnect(); });
+    rootObserver.observe(document, { childList: true });
+  }
+
+  function updateChrome() {
+    const useNative = framed && !providerRequested && !ad() && !document.fullscreenElement;
+    if (useNative === nativeChrome) return;
+    nativeChrome = useNative;
+    document.documentElement?.classList.toggle('signal-native-chrome', useNative);
+  }
 
   const setup = () => {
     send('ready', { surface: document.querySelector('ytd-app') ? 'desktop' : document.querySelector('ytm-app') ? 'mobile' : 'unknown' });
@@ -40,7 +72,7 @@
     const key = Object.values(geometry).map(Math.round).join(':');
     if (key !== lastGeometry) { lastGeometry = key; send('geometry', geometry); }
     const advertising = !!ad();
-    if (advertising !== lastAd) { lastAd = advertising; send('ad', { on: advertising }); }
+    if (advertising !== lastAd) { lastAd = advertising; updateChrome(); send('ad', { on: advertising }); }
   }
   const resize = new ResizeObserver(measure);
   const playerChanges = new MutationObserver(measure);
@@ -60,6 +92,7 @@
       if (!(frame.width > 0 && frame.height > 0)) { arm(video); return; }
       measure();
       framed = true;
+      updateChrome();
       send('frame', { at: epoch(frame.expectedDisplayTime ?? stamp) });
     });
   }
@@ -87,7 +120,7 @@
     if (!seekable && video.seekable.length > 0) { seekable = true; sample('seekable', video); }
     if (video.paused) return;
     arm(video);
-    if (framed) sample('progress', video);
+    if (framed && !video.seeking && video.readyState >= 3) sample('progress', video);
     const segment = segments.find(s => !s.done && s.from <= video.currentTime && video.currentTime < s.to - 0.5);
     if (segment && Number.isFinite(video.duration) && segment.to <= video.duration) {
       segment.done = true;
@@ -100,6 +133,7 @@
   document.addEventListener('loadedmetadata', e => {
     if (e.target !== media()) return;
     e.target.setAttribute('playsinline', '');
+    send('metadata');
     measure();
   }, true);
   for (const [event, state] of Object.entries({ playing: 'playing', pause: 'paused', waiting: 'buffering', ended: 'ended', error: 'mediaerror' })) {
@@ -119,6 +153,7 @@
     measure();
   }, true);
   document.addEventListener('fullscreenchange', () => {
+    updateChrome();
     send('fullscreen', { on: !!document.fullscreenElement });
     measure();
   });
@@ -126,7 +161,13 @@
   document.addEventListener('webkitendfullscreen', e => { if (e.target === media()) { send('fullscreen', { on: false }); measure(); } }, true);
 
   window.signalPlayback = (expected, action, value) => {
-    if (blocked || expected !== id || videoID() !== id || ad()) return false;
+    if (blocked || expected !== id || videoID() !== id) return false;
+    if (action === 'provider') {
+      providerRequested = value === 1;
+      updateChrome();
+      return true;
+    }
+    if (ad()) return false;
     if (action === 'segments' && Array.isArray(value)) {
       segments = value.map(s => ({ ...s, done: false }));
       return true;

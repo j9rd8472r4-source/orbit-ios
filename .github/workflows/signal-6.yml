@@ -1,7 +1,7 @@
-name: Build Signal 6.1 (unsigned iPhone IPA)
+name: Build Signal 6.2 (unsigned iPhone IPA)
 on:
   push:
-    branches: [signal-6.1]
+    branches: [signal-6.2]
 permissions:
   contents: read
 jobs:
@@ -33,7 +33,7 @@ jobs:
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO | tee "$RUNNER_TEMP/signal6-sim-build.log" | tail -70
       - name: Boot the iPhone Simulator
-        timeout-minutes: 4
+        timeout-minutes: 6
         run: |
           set -euo pipefail
           device=$(xcrun simctl list devices available -j | python3 -c '
@@ -52,34 +52,34 @@ jobs:
           xcrun simctl boot "$device" || true
           xcrun simctl bootstatus "$device" -b
       - name: Check visible video in the iPhone Simulator
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: bash tests/check-signal-video.sh build/Build/Products/Debug-iphonesimulator/Signal.app "$SIGNAL_TEST_DEVICE"
-      - name: Package and verify Signal-6.1.ipa
+      - name: Package and verify Signal-6.2.ipa
         run: |
           set -euo pipefail
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Signal.app Payload/
           APP=Payload/Signal.app
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")" = app.signal.videos
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Info.plist")" = 6.1
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$APP/Info.plist")" = 601
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Info.plist")" = 6.2
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$APP/Info.plist")" = 602
           file "$APP/Signal" | grep arm64
           test -s "$APP/Web/signal-playback.js"
           grep -q openSignalPlayback "$APP/Web/video.js"
-          zip -qry Signal-6.1.ipa Payload
-          unzip -tq Signal-6.1.ipa
-          shasum -a 256 Signal-6.1.ipa
+          zip -qry Signal-6.2.ipa Payload
+          unzip -tq Signal-6.2.ipa
+          shasum -a 256 Signal-6.2.ipa
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: Signal-6.1-ipa
-          path: Signal-6.1.ipa
+          name: Signal-6.2-ipa
+          path: Signal-6.2.ipa
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: Signal-6.1-build-log
+          name: Signal-6.2-build-log
           path: |
             ${{ runner.temp }}/signal6-build.log
             ${{ runner.temp }}/signal6-sim-build.log
-            ${{ runner.temp }}/signal-video.png
+            ${{ runner.temp }}/signal-video-*.png
           if-no-files-found: ignore

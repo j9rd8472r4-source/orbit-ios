@@ -91,7 +91,7 @@ struct WebShell: UIViewRepresentable {
         Downloads.shared.onChange = { [weak coordinator = context.coordinator] in coordinator?.sendOffline(); coordinator?.analyzeCachedVibe() }
         web.load(URLRequest(url: URL(string: "orbit://app/index.html")!))
         #if SIGNAL
-        let host = UIView()
+        let host = SignalPlaybackHost()
         web.frame = host.bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         host.addSubview(web)
@@ -119,6 +119,16 @@ struct WebShell: UIViewRepresentable {
         coordinator.web?.configuration.userContentController.removeScriptMessageHandler(forName: "orbit")
     }
 }
+
+#if SIGNAL
+final class SignalPlaybackHost: UIView {
+    var onLayout: (() -> Void)?
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        onLayout?()
+    }
+}
+#endif
 
 // The library file: one JSON document written by the page (local.js) whenever it changes.
 enum Library {
@@ -652,6 +662,13 @@ extension Bridge {
         if let c = (m["code"] as? NSNumber)?.intValue { e["code"] = c }
         if let on = m["on"] as? Bool { e["on"] = on }
         if let action = m["action"] as? String { e["action"] = action }
+        #if SIGNAL
+        if usesSignalWebPlayback {
+            if let stages = m["stages"] as? [String: Int] { e["stages"] = stages.filter { (0...600_000).contains($0.value) } }
+            if let ms = m["ms"] as? Int, (0...600_000).contains(ms) { e["ms"] = ms }
+            if let at = m["at"] as? Double, at.isFinite { e["at"] = at }
+        }
+        #endif
         if let p = (m["position"] as? NSNumber)?.doubleValue, p.isFinite { e["position"] = p }
         if let d = (m["duration"] as? NSNumber)?.doubleValue, d.isFinite { e["duration"] = d }
         if state == "skipped" {

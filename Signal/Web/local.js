@@ -343,7 +343,8 @@
   const COUNTS = ['signal', 'refused', 'refusedWifi', 'youtube', 'youtubeFailed', 'opened', 'started', 'startMs', 'signalFailed', 'slowStart', 'age', 'unavailable', 'network',
     'videoOpens', 'heldOpens', 'videoLookups', 'missingFormat', 'rateLimited', 'mediaForbidden', 'nativeStartFailed', 'nativeInterrupted',
     'reqStreams', 'reqPreviews', 'reqPages', 'reqTitles', 'reqFeeds', 'reqSegments', 'reqChat', 'sponsorSkips', 'watchSec',
-    'reqFailed', 'reqDup', 'reqRetry', 'cacheHit', 'cacheMiss', 'reqOverlap'];   // 3.2: request quality
+    'reqFailed', 'reqDup', 'reqRetry', 'cacheHit', 'cacheMiss', 'reqOverlap',
+    'webAttempts', 'webStarted', 'webFailures', 'webRestrictions', 'webStalls'];
   // 3.1: the phone's own calendar day (it was UTC, so Melbourne mornings counted as the day before)
   const dayKey = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   function bump(name, by = 1) {

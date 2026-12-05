@@ -7,7 +7,10 @@ final class SignalWebPlayback: NSObject, WKNavigationDelegate, WKScriptMessageHa
     private let world = WKContentWorld.world(name: "SignalWebPlayback")
     private let chrome = VideoView(frame: .zero)
     private let viewport = UIView()
+    private let pictureBounds = UIView()
     private let controlsTouchSurface = UIView()
+    private let loadingCover = UIView()
+    private let returnToSignal = UIButton(type: .system)
     private let haptic = UIImpactFeedbackGenerator(style: .light)
     private let pageSize = CGSize(width: 1024, height: 900)
     private var view: WKWebView?
@@ -23,11 +26,18 @@ final class SignalWebPlayback: NSObject, WKNavigationDelegate, WKScriptMessageHa
     private var mode: VideoPlayer.Mode = .hidden
     private var miniCorner = CGPoint(x: 1, y: 1)
     private var inFullscreen = false
+    private var signalFullscreen = false
     private var providerControls = true
+    private var providerRequested = false
     private var adPlaying = false
     private var autoplay = true
     private var position = 0.0, duration = 0.0
     private var playing = false
+    private var milestones: [String: Int] = [:]
+    private var attemptAt = 0.0
+    private var firstPicture = false
+    private var waitingAt: Double?
+    private var stallLogs = 0
     var receive: (([String: Any]) -> Void)?
     var report: ((String, [String: Any]) -> Void)?
 
@@ -35,37 +45,88 @@ final class SignalWebPlayback: NSObject, WKNavigationDelegate, WKScriptMessageHa
         super.init()
         viewport.backgroundColor = .black
         viewport.clipsToBounds = true
+        pictureBounds.clipsToBounds = true
         chrome.installWebSurface(viewport)
         controlsTouchSurface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        loadingCover.backgroundColor = .black
+        loadingCover.isUserInteractionEnabled = false
+        loadingCover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        var button = UIButton.Configuration.filled()
+        button.image = UIImage(systemName: "arrow.uturn.backward")
+        button.baseBackgroundColor = UIColor.black.withAlphaComponent(0.78)
+        button.baseForegroundColor = .white
+        returnToSignal.configuration = button
+        returnToSignal.accessibilityLabel = "Return to Signal playback controls"
+        returnToSignal.frame = CGRect(x: 8, y: 8, width: 44, height: 44)
+        returnToSignal.addAction(UIAction { [weak self] _ in self?.useProviderControls(false) }, for: .touchUpInside)
         chrome.onWebLayout = { [weak self] in self?.positionSurface() }
         chrome.miniTarget = { [weak self] in self?.miniFrame() ?? .zero }
         chrome.onAction = { [weak self] in self?.handle($0) }
     }
 
     func layout(_ mode: VideoPlayer.Mode, in rect: CGRect) {
+        let animate = !signalFullscreen && self.mode != mode && (self.mode == .mini || mode == .mini) && chrome.window != nil
         self.mode = mode
         self.rect = rect
-        placeChrome()
+        if mode == .hidden && signalFullscreen { setSignalFullscreen(false) }
+        placeChrome(animated: animate)
     }
 
-    private func placeChrome() {
+    private func placeChrome(animated: Bool = false) {
         guard selectedID != nil, mode != .hidden, rect.width > 10, rect.height > 10 else {
             if !pinned && !inFullscreen { chrome.isHidden = true }
             return
         }
         chrome.isHidden = false
-        switch mode {
-        case .watch: chrome.style = .inline
-        case .short: chrome.style = .short
-        case .mini: chrome.style = .mini
-        case .hidden: return
+        let frame: CGRect
+        if signalFullscreen, let host = chrome.superview {
+            chrome.style = .full
+            chrome.fullInsets = host.safeAreaInsets
+            frame = host.bounds
+        } else {
+            chrome.fullInsets = nil
+            switch mode {
+            case .watch: chrome.style = .inline
+            case .short: chrome.style = .short
+            case .mini: chrome.style = .mini
+            case .hidden: return
+            }
+            frame = mode == .mini ? miniFrame() : rect
         }
-        let frame = mode == .mini ? miniFrame() : rect
-        if chrome.frame != frame, !chrome.dragging {
-            chrome.transform = .identity
-            chrome.frame = frame
+        let place = {
+            if self.chrome.frame != frame, !self.chrome.dragging {
+                self.chrome.transform = .identity
+                self.chrome.frame = frame
+            }
+            self.chrome.setNeedsLayout()
+            if animated { self.chrome.layoutIfNeeded() }
         }
-        chrome.setNeedsLayout()
+        if animated, !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: 0.33, delay: 0, usingSpringWithDamping: 0.86,
+                           initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: place)
+        } else {
+            place()
+        }
+    }
+
+    private func setSignalFullscreen(_ on: Bool) {
+        guard on != signalFullscreen, let host = chrome.superview else { return }
+        signalFullscreen = on
+        chrome.showControls(true)
+        if on { host.bringSubviewToFront(chrome) }
+        placeChrome(animated: true)
+        if UIDevice.current.userInterfaceIdiom != .pad {
+            OrbitAppDelegate.allowLandscape(on)
+            if on, let scene = host.window?.windowScene {
+                // A denied rotation leaves the same full-window player usable in portrait.
+                let side: UIInterfaceOrientationMask = UIDevice.current.orientation == .landscapeRight ? .landscapeLeft : .landscapeRight
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: side))
+            }
+        }
+    }
+
+    func hostDidLayout() {
+        if signalFullscreen { placeChrome() }
     }
 
     private func miniFrame() -> CGRect {
@@ -92,12 +153,21 @@ final class SignalWebPlayback: NSObject, WKNavigationDelegate, WKScriptMessageHa
     private func begin(_ id: String, title: String, channel: String, autoplay: Bool, in parent: WKWebView) -> WKWebView? {
         guard let host = parent.superview, let web = view ?? makeView() else { return nil }
         if chrome.superview !== host { host.addSubview(chrome) }
+        (host as? SignalPlaybackHost)?.onLayout = { [weak self] in self?.hostDidLayout() }
         requestedAt = Date().timeIntervalSince1970 * 1000
+        attemptAt = ProcessInfo.processInfo.systemUptime
+        milestones.removeAll(keepingCapacity: true)
+        firstPicture = false
+        waitingAt = nil
+        stallLogs = 0
+        setSignalFullscreen(false)
         selectedID = id
         restricted = false
         pinned = false
         inFullscreen = false
         adPlaying = false
+        providerRequested = false
+        loadingCover.isHidden = false
         segments = []
         crop = nil
         position = 0
@@ -120,9 +190,13 @@ final class SignalWebPlayback: NSObject, WKNavigationDelegate, WKScriptMessageHa
               viewport.bounds.width > 0, viewport.bounds.height > 0 else { return }
         let picture = crop ?? CGRect(x: 0, y: 65, width: 872, height: 490)
         let scale = min(viewport.bounds.width / picture.width, viewport.bounds.height / picture.height)
+        let displayed = CGSize(width: picture.width * scale, height: picture.height * scale)
+        pictureBounds.frame = CGRect(x: viewport.bounds.midX - displayed.width / 2,
+                                     y: viewport.bounds.midY - displayed.height / 2,
+                                     width: displayed.width, height: displayed.height)
         web.transform = CGAffineTransform(scaleX: scale, y: scale)
-        web.center = CGPoint(x: viewport.bounds.midX + (pageSize.width / 2 - picture.midX) * scale,
-                             y: viewport.bounds.midY + (pageSize.height / 2 - picture.midY) * scale)
+        web.center = CGPoint(x: pictureBounds.bounds.midX + (pageSize.width / 2 - picture.midX) * scale,
+                             y: pictureBounds.bounds.midY + (pageSize.height / 2 - picture.midY) * scale)
     }
 
     private func preferProviderControls(_ on: Bool) {
@@ -130,17 +204,25 @@ final class SignalWebPlayback: NSObject, WKNavigationDelegate, WKScriptMessageHa
         let providerTakesTouches = on || adPlaying
         controlsTouchSurface.isHidden = providerTakesTouches
         chrome.showProviderControls(providerTakesTouches)
+        returnToSignal.isHidden = !providerRequested || adPlaying
+    }
+
+    private func useProviderControls(_ on: Bool) {
+        providerRequested = on
+        preferProviderControls(on || !firstPicture)
+        command("provider", value: on ? 1 : 0)
     }
 
     func close() {
         if pinned { command("pip") }
         if inFullscreen { command("fullscreen") }
+        setSignalFullscreen(false)
         selectedID = nil
         navigation = nil
         pinned = false
         view?.stopLoading()
         chrome.isHidden = true
-        view?.loadHTMLString("<!doctype html><title></title>", baseURL: nil)
+        view?.loadHTMLString("<!doctype html><meta name=color-scheme content=dark><body style='background:#000'>", baseURL: nil)
     }
 
     func command(_ command: String, value: Double = 0) {
@@ -148,7 +230,8 @@ final class SignalWebPlayback: NSObject, WKNavigationDelegate, WKScriptMessageHa
         view.callAsyncJavaScript("return window.signalPlayback?.(id, action, value) === true",
           arguments: ["id": id, "action": command, "value": value], in: nil, in: world) { [weak self] result in
             if (try? result.get() as? Bool) != true, self?.selectedID == id {
-                if ["pip", "fullscreen", "captions"].contains(command) { self?.preferProviderControls(true) }
+                if ["pip", "fullscreen", "captions"].contains(command) { self?.useProviderControls(true) }
+                if command == "provider" { return }
                 self?.receive?(["state": "command", "action": command])
             }
         }
@@ -179,12 +262,18 @@ final class SignalWebPlayback: NSObject, WKNavigationDelegate, WKScriptMessageHa
         web.navigationDelegate = self
         web.isOpaque = true
         web.backgroundColor = .black
+        web.underPageBackgroundColor = .black
+        web.overrideUserInterfaceStyle = .dark
         web.scrollView.backgroundColor = .black
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.scrollView.isScrollEnabled = false
-        viewport.addSubview(web)
+        viewport.addSubview(pictureBounds)
+        pictureBounds.addSubview(web)
+        loadingCover.frame = viewport.bounds
+        viewport.addSubview(loadingCover)
         controlsTouchSurface.frame = viewport.bounds
         viewport.addSubview(controlsTouchSurface)
+        viewport.addSubview(returnToSignal)
         view = web
         return web
     }
@@ -206,12 +295,15 @@ final class SignalWebPlayback: NSObject, WKNavigationDelegate, WKScriptMessageHa
         case .seekBy(let value): command("skip", value: value)
         case .seekTo(let value): command("seek", value: value)
         case .hold(let on): command("hold", value: on ? 1 : 0)
-        case .fullScreen: command("fullscreen")
+        case .fullScreen:
+            if !pinned { setSignalFullscreen(!signalFullscreen) }
         case .captions: command("captions")
         case .previous:
             if position > 3 { command("seek") } else { report?("previous", [:]) }
         case .next: report?("next", [:])
-        case .minimise: report?("minimise", [:])
+        case .minimise:
+            if signalFullscreen { setSignalFullscreen(false) }
+            else { report?("minimise", [:]) }
         case .expand: report?("expand", [:])
         case .close: report?("closeRequested", [:])
         case .dragProgress(let value): report?("drag", ["p": value])
@@ -226,7 +318,7 @@ final class SignalWebPlayback: NSObject, WKNavigationDelegate, WKScriptMessageHa
         case .settings:
             let sheet = UIAlertController(title: "Playback", message: nil, preferredStyle: .actionSheet)
             sheet.addAction(UIAlertAction(title: "Picture in Picture", style: .default) { [weak self] _ in self?.command("pip") })
-            sheet.addAction(UIAlertAction(title: "YouTube player controls", style: .default) { [weak self] _ in self?.preferProviderControls(true) })
+            sheet.addAction(UIAlertAction(title: "YouTube player controls", style: .default) { [weak self] _ in self?.useProviderControls(true) })
             sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
             sheet.popoverPresentationController?.sourceView = chrome
             sheet.popoverPresentationController?.sourceRect = chrome.bounds
@@ -247,7 +339,12 @@ final class SignalWebPlayback: NSObject, WKNavigationDelegate, WKScriptMessageHa
         guard selectedID != nil, !restricted else { return }
         restricted = true
         view?.stopLoading()
-        receive?(["state": "error", "code": code])
+        receive?(["state": "error", "code": code, "stages": milestones, "ms": attemptMS])
+    }
+
+    private var attemptMS: Int { Int((ProcessInfo.processInfo.systemUptime - attemptAt) * 1000) }
+    private func record(_ stage: String) {
+        if milestones[stage] == nil { milestones[stage] = attemptMS }
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -268,10 +365,19 @@ final class SignalWebPlayback: NSObject, WKNavigationDelegate, WKScriptMessageHa
             let scale = pageSize.width / pageWidth
             crop = CGRect(x: x * scale, y: y * scale, width: width * scale, height: height * scale)
             positionSurface()
+            record("geometry")
+            loadingCover.isHidden = true
             return
         }
+        if state == "metadata" || state == "ready" || state == "playing" { record(state) }
+        if state == "error" { stop((data["code"] as? NSNumber)?.intValue ?? -1); return }
         if state == "ready", !segments.isEmpty { setSegments(segments) }
-        if state == "ad" { adPlaying = data["on"] as? Bool ?? false; preferProviderControls(providerControls); return }
+        if state == "ad" {
+            adPlaying = data["on"] as? Bool ?? false
+            if adPlaying { waitingAt = nil }
+            preferProviderControls(providerControls)
+            return
+        }
         if state == "fullscreen" {
             inFullscreen = data["on"] as? Bool ?? false
             if !inFullscreen { placeChrome(); positionSurface() }
@@ -280,14 +386,39 @@ final class SignalWebPlayback: NSObject, WKNavigationDelegate, WKScriptMessageHa
         if state == "pip" {
             pinned = data["on"] as? Bool ?? false
             chrome.setPip(pinned)
+            if pinned { setSignalFullscreen(false) }
             if !pinned { placeChrome(); positionSurface() }
         }
-        if state == "frame" { preferProviderControls(false) }
+        if state == "frame" {
+            firstPicture = true
+            record("frame")
+            preferProviderControls(providerRequested)
+            var sample = data
+            sample["stages"] = milestones
+            receive?(sample)
+            #if DEBUG
+            if fixture != nil, ProcessInfo.processInfo.environment["SIGNAL_RENDER_FULLSCREEN"] == "1" {
+                setSignalFullscreen(true)
+            }
+            #endif
+            return
+        }
         if state == "skipped", let from = data["from"] as? Double, let to = data["to"] as? Double,
            from.isFinite, to.isFinite, to > from, to - from < 604800 {
             chrome.showSkipped(seconds: Int(to - from), from: from, to: to, duration: duration)
         }
         if ["playing", "paused", "buffering", "progress", "ended"].contains(state) {
+            if state == "buffering", firstPicture, playing, !adPlaying, waitingAt == nil,
+               UIApplication.shared.applicationState == .active || pinned {
+                waitingAt = ProcessInfo.processInfo.systemUptime
+            } else if let at = waitingAt, state == "playing" || state == "paused" || state == "ended" {
+                waitingAt = nil
+                let duration = Int((ProcessInfo.processInfo.systemUptime - at) * 1000)
+                if state == "playing", duration >= 1000, stallLogs < 3 {
+                    stallLogs += 1
+                    receive?(["state": "stall", "ms": duration])
+                }
+            }
             if let value = data["position"] as? Double, value.isFinite { position = value }
             if let value = data["duration"] as? Double, value.isFinite { duration = value }
             if state == "playing" || state == "progress" { playing = true }
@@ -337,10 +468,15 @@ final class SignalWebPlayback: NSObject, WKNavigationDelegate, WKScriptMessageHa
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if response.isForMainFrame, selectedID != nil { record("response") }
         if response.isForMainFrame, let http = response.response as? HTTPURLResponse, [401, 403, 429].contains(http.statusCode) {
             decisionHandler(.cancel); stop(http.statusCode); return
         }
         decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if let navigation, navigation === self.navigation { record("commit") }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

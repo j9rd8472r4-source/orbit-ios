@@ -606,6 +606,7 @@ function openSignalPlayback(playback, start = 0) {
   document.documentElement.classList.add('vnative-on');
   videoLayout();
   send('signalWebPlayback', { id: playback.v.id, start, generation: playback.generation, title: playback.v.title, channel: playback.v.channel, autoplay: vAutoOn });
+  call('vCount', 'webAttempts').catch(() => {});
   loadSegments(playback);
 }
 function playbackCommand(action, value = 0) {
@@ -616,10 +617,13 @@ function embedEvent(e) {
   if (!p?.embed?.web || p.v.id !== e.id || p.generation !== e.generation) return;
   if (e.state === 'frame' && !p.timingRecorded) {
     p.started = p.timingRecorded = true;
-    const ms = Math.round(performance.now() - p.tapped);
+    const received = performance.now(), frame = e.at - performance.timeOrigin;
+    const frameTime = frame >= p.tapped && frame <= received + 50 ? frame : received;
+    const ms = Math.round(frameTime - p.tapped);
     if (Number.isFinite(ms) && ms >= 0) {
       call('vTiming', ms).catch(() => {});
-      call('vLogEvent', 'started', { id: p.v.id, ms, player: 'web' }).catch(() => {});
+      call('vCount', 'webStarted').catch(() => {});
+      call('vLogEvent', 'started', { id: p.v.id, ms, player: 'web', stages: e.stages }).catch(() => {});
     }
     if (p.short) p.short.classList.add('started');
   }
@@ -631,15 +635,20 @@ function embedEvent(e) {
   if (e.state === 'ended' && !p.short && vAutoOn) playNextVideo(true);
   if (e.state === 'ended' && p.short) { playbackCommand('seek', 0); playbackCommand('play'); }
   if (e.state === 'skipped') segmentSkipped(e);
+  if (e.state === 'stall') {
+    call('vCount', 'webStalls').catch(() => {});
+    call('vLogEvent', 'webStall', { ms: e.ms }).catch(() => {});
+  }
   if (e.state === 'blocked') { p.embed.blocked = true; toast('Tap the video to start it'); }
   if (e.state === 'command') toast('Use the visible player controls for this action.');
   if (e.state === 'error') {
-    call('vLogEvent', 'youtubePlayerError', { id: p.v.id, code: e.code }).catch(() => {});
+    const restricted = [401, 403, 429].includes(e.code);
+    call('vCount', restricted ? 'webRestrictions' : 'webFailures').catch(() => {});
+    call('vLogEvent', 'youtubePlayerError', { id: p.v.id, code: e.code, ms: e.ms, afterStart: !!p.timingRecorded, stages: e.stages }).catch(() => {});
     p.embed = null; p.failed = true;
     document.documentElement.classList.remove('vnative-on');
     send('videoClose');
     videoLayout();
-    const restricted = [401, 403, 429].includes(e.code);
     showProblem(restricted ? 'YouTube requires verification or has restricted playback.' : 'This video could not start in Signal.', 'youtube', e.id);
   }
 }
@@ -1582,7 +1591,7 @@ async function playerPanel(redraw) {
   const problems = st ? [st.missingFormat && `${st.missingFormat} missing Signal's video format`, st.rateLimited && `${st.rateLimited} rate limited`, st.nativeStartFailed && `${st.nativeStartFailed} failed to start in Signal`, st.nativeInterrupted && `${st.nativeInterrupted} stopped during playback`, st.mediaForbidden && `${st.mediaForbidden} media requests were denied (403)`, st.signalFailed && `${st.signalFailed} earlier native failures`, st.slowStart && `${st.slowStart} exceeded the start check`, st.age && `${st.age} age-restricted`, st.unavailable && `${st.unavailable} unavailable`, st.network && `${st.network} couldn't reach YouTube`, st.youtubeFailed && `${st.youtubeFailed} didn't play in YouTube's player`].filter(Boolean) : [];
   const counts = st ? `Last 7 days: ${st.videoOpens} videos opened, ${st.refused} blocked by YouTube${st.refused ? ` (${st.refusedWifi} on Wi-Fi)` : ''}, ${st.heldOpens} opened while Signal was waiting.${avg}${problems.length ? ` Also: ${problems.join('; ')}.` : ''} More in Settings › Diagnostics.` : '';
   const sent = '';
-  const panel = openPanel('Player', `<p class="hint">Signal uses the desktop YouTube player inside the watch screen. Fullscreen and picture in picture depend on WebKit and the video.</p><button class="vlink vswitch ${sponsors ? 'on' : ''}" data-vsponsors role="switch" aria-checked="${!!sponsors}"><span>Skip sponsor segments<small>Community-marked segments inside videos.</small></span><i class="vtoggle"></i></button>`);
+  const panel = openPanel('Player', `<p class="hint">Signal uses its own fullscreen controls. Picture in picture depends on the video and WebKit.</p><button class="vlink vswitch ${sponsors ? 'on' : ''}" data-vsponsors role="switch" aria-checked="${!!sponsors}"><span>Skip sponsor segments<small>Community-marked segments inside videos.</small></span><i class="vtoggle"></i></button>`);
   $('[data-vsponsors]', panel).onclick = e => {
     const b = e.currentTarget, on = !b.classList.contains('on');
     b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); buzz();
@@ -1603,9 +1612,10 @@ const LOG_TEXT = {
   hold: e => `Waiting ${e.minutes} min before asking again (refusal ${e.n} in a row)`, play: e => (e.ok ? `Played in ${e.player === 'youtube' ? "YouTube's player" : 'Signal'}` : `Couldn't play: ${DIAG_KIND[e.kind] || e.kind}`),
   failed: e => `Shown as failed: ${e.msg || e.kind}`, wifiBack: () => 'Wi-Fi works again', wifiCheck: e => `Checked Wi-Fi with ${e.id}`, started: e => `First picture after ${(e.ms / 1000).toFixed(1)} s`,
   slowStart: e => `Nothing playing after 12 s${e.retried ? ' (second try)' : ''}`, playerError: e => `Signal's player stopped${e.afterStart ? ' during playback' : ' before starting'}${e.forbidden ? ' (403)' : ''}${e.msg ? `: ${e.msg}` : ''}`,
-  youtubePlayerError: e => `YouTube's player error ${e.code}`,
+  youtubePlayerError: e => `Web player error ${e.code}${e.afterStart ? ' during playback' : ''}`,
+  webStall: e => `Playback buffered for ${(e.ms / 1000).toFixed(1)} s`,
 };
-const DAY_COLS = [['videoOpens', 'Opened'], ['videoLookups', 'Lookups'], ['refused', 'Blocked'], ['refusedWifi', 'on Wi-Fi'], ['heldOpens', 'While waiting'], ['reqPreviews', 'Previews'], ['reqPages', 'Pages'], ['reqTitles', 'Titles'], ['nativeStartFailed', "Didn't start"], ['slowStart', 'Slow'], ['unavailable', 'Unavailable'], ['network', 'No connection']];
+const DAY_COLS = [['videoOpens', 'Opened'], ['videoLookups', 'Lookups'], ['refused', 'Blocked'], ['refusedWifi', 'on Wi-Fi'], ['heldOpens', 'While waiting'], ['reqPreviews', 'Previews'], ['reqPages', 'Pages'], ['reqTitles', 'Titles'], ['nativeStartFailed', "Didn't start"], ['slowStart', 'Slow'], ['unavailable', 'Unavailable'], ['network', 'No connection'], ['webAttempts', 'Web attempts'], ['webStarted', 'First pictures'], ['webFailures', 'Web errors'], ['webRestrictions', 'Web restrictions'], ['webStalls', 'Long buffers logged']];
 // 2.41: how many requests Signal sends YouTube, averaged, at the top of Diagnostics: per video you open (the unit that
 // says whether the request cuts work), per day over the last 7 days, and today, with a bar for each of those days.
 // YouTube requests = stream lookups + pages + titles + feeds + live chat (SponsorBlock isn't YouTube and isn't counted).
