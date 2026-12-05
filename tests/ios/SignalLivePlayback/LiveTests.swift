@@ -10,7 +10,7 @@ final class LiveTests: XCTestCase {
     private let videos = [
         Video(id: "jNQXAC9IVRw", query: "Me at the zoo jawed", category: "short standard video"),
         Video(id: "aqz-KE-bpKQ", query: "Big Buck Bunny 60fps 4K Official Blender Foundation", category: "animation"),
-        Video(id: "L_LUpnjgPso", query: "NASA Live Official Stream NASA TV", category: "live or archive"),
+        Video(id: "4czjS9h4Fpg", query: "Perseverance Rover's Descent and Touchdown on Mars Official NASA Video", category: "science"),
         Video(id: "uD4izuDMUQA", query: "TIMELAPSE OF THE FUTURE A Journey to the End of Time melodysheep", category: "documentary"),
         Video(id: "dQw4w9WgXcQ", query: "Rick Astley Never Gonna Give You Up official music video", category: "music"),
         Video(id: "QH2-TGUlwu4", query: "Nyan Cat original video saraj00n", category: "legacy music"),

@@ -40,9 +40,11 @@ final class Host: UIResponder, UIApplicationDelegate, WKNavigationDelegate, WKSc
             window.SignalPreloadEnabled = false;
             window.NouTubeNoAdRequests = false;
             window.NouTubeInitialSettings = { blockAds: false };
+            window.signalLiveBundleStart = performance.timeOrigin + performance.now();
             """
             let bundle = script(arm)
-            config.userContentController.addUserScript(WKUserScript(source: prelude + "\n" + bundle, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            let finish = "\n;window.signalLiveBundleEnd = performance.timeOrigin + performance.now();"
+            config.userContentController.addUserScript(WKUserScript(source: prelude + "\n" + bundle + finish, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = self
@@ -120,6 +122,10 @@ final class Host: UIResponder, UIApplicationDelegate, WKNavigationDelegate, WKSc
         if breadcrumbs.count < 16 { breadcrumbs.append(value) }
         if type == "trusted", firstClick == nil { firstClick = value["at"] as? Double }
         if type == "media-error" { mediaError = value["code"] as? Int }
+        if type == "player-restriction", let code = value["code"] as? Int, [401, 403, 429].contains(code) {
+            blocked = "player-http-\(code)"
+            view.stopLoading()
+        }
         if type == "frame", value["selected"] as? String == env["LIVE_ID"], firstFrame == nil { firstFrame = value }
         publish()
     }

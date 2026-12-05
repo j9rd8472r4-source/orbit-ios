@@ -11,6 +11,7 @@
   let lastClick
   const mark = (name, at = clock()) => { stages[name] ??= at }
   const send = payload => bridge.postMessage(payload)
+  mark('observerInstalled')
   const visible = element => {
     if (!element) return false
     const rect = element.getBoundingClientRect()
@@ -27,8 +28,9 @@
 
   function restriction() {
     if (location.hostname === 'consent.youtube.com' || location.hostname === 'consent.google.com') return 'consent'
+    if (location.pathname.startsWith('/sorry/')) return 'verification-required'
     const error = document.querySelector('#movie_player .ytp-error, #movie_player .ytp-error-content-wrap, ytm-playability-error-supported-renderers, ytm-player-error-message-renderer')
-    const text = visible(error) ? error.innerText : (document.body?.innerText || '').slice(0, 600)
+    const text = visible(error) ? error.innerText : !player() ? (document.body?.textContent || '').slice(0, 600) : ''
     if (/sign in to confirm|not a bot|unusual traffic|automated requests|verify.*human/i.test(text)) return 'verification-required'
     if (visible(error) && /sign in/i.test(text)) return 'sign-in-required'
     if (visible(error) && /unavailable|restricted|removed|private|not available|error occurred/i.test(text)) return 'player-unavailable'
@@ -36,7 +38,11 @@
 
   window.signalLiveSnapshot = (target, queryPage) => {
     const video = player()?.querySelector('video')
-    const button = [...document.querySelectorAll('#movie_player .ytp-large-play-button, #movie_player .ytp-play-button, #movie_player button[aria-label*="Play"]')].find(visible)
+    const button = [...document.querySelectorAll('#movie_player .ytp-large-play-button, #movie_player .ytp-play-button, #movie_player button[aria-label*="Play"]')].find(element => {
+      if (!visible(element)) return false
+      const point = center(element)
+      return element.contains(document.elementFromPoint(point.x, point.y))
+    })
     const links = queryPage ? [...document.querySelectorAll('a[href*="watch?"]')].filter(a => {
       try { return new URL(a.href).searchParams.get('v') === target && visible(a) } catch { return false }
     }) : []
@@ -46,7 +52,10 @@
       return hit && a.contains(hit)
     })
     const nav = performance.getEntriesByType('navigation')[0]
-    return { stages, requests, lastClick, path: location.pathname, watchSelected: selectedID() === target,
+    const measuredStages = { ...stages }
+    if (window.signalLiveBundleStart) measuredStages.bundleStart = window.signalLiveBundleStart
+    if (window.signalLiveBundleEnd) measuredStages.bundleEnd = window.signalLiveBundleEnd
+    return { stages: measuredStages, requests, lastClick, path: location.pathname, watchSelected: selectedID() === target,
       restriction: restriction() || null, play: video?.paused !== false && button ? center(button) : null,
       result: link ? center(link) : null, hasPlayer: !!player(), hasVideo: !!video,
       paused: video?.paused ?? null, readyState: video?.readyState ?? null,
@@ -76,6 +85,9 @@
         requests.push({ kind, start: clock(resource.startTime), end: clock(resource.responseEnd),
           firstByte: resource.responseStart > 0 ? clock(resource.responseStart) : null,
           status: resource.responseStatus || null })
+        if (['player', 'get_watch'].includes(kind) && [401, 403, 429].includes(resource.responseStatus)) {
+          send({ type: 'player-restriction', code: resource.responseStatus })
+        }
       }
     }).observe({ type: 'resource', buffered: true })
   } catch {}
