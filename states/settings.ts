@@ -1,7 +1,7 @@
+import { SIGNAL_MOTION_DEFAULTS, normalizeSignalMotion, type SignalMotionPrefs } from '@/lib/signal-motion'
 import { observable } from '@legendapp/state'
 import { syncObservable } from '@legendapp/state/sync'
 import { ObservablePersistMMKV } from '@legendapp/state/persist-plugins/mmkv'
-import { isWeb } from '@/lib/utils'
 import { normalizeI18nLanguage, type SupportedI18nLanguage } from '@/lib/i18n'
 import type { DownloadPreset } from '@/lib/download-format'
 import {
@@ -77,6 +77,8 @@ export interface SettingsSnapshot {
   desktopModeYT: boolean
   defaultZoom: number
   theme: null | 'dark' | 'light'
+  // Settings › Look › Customisation: the motion style of each control (lib/signal-motion.ts)
+  signalMotion: SignalMotionPrefs
   dynamicColor: boolean
   proxyEnabled: boolean
   proxyType: 'http' | 'socks'
@@ -241,6 +243,11 @@ export const normalizeSettings = <T extends Partial<SettingsSnapshot> | undefine
   if (typeof data.defaultZoom !== 'number') {
     data.defaultZoom = 100
   }
+  // Signal 5.0 is Dark Aerospace: settings from before 5.0 (no signalMotion yet) that followed the system go dark
+  if (data.signalMotion === undefined && data.theme == null) {
+    data.theme = 'dark'
+  }
+  data.signalMotion = normalizeSignalMotion(data.signalMotion)
   return data
 }
 
@@ -316,6 +323,7 @@ export const getSettingsSnapshot = (value: Partial<Store> | undefined = settings
   desktopModeYT: Boolean(value?.desktopModeYT),
   defaultZoom: typeof value?.defaultZoom === 'number' ? value.defaultZoom : 100,
   theme: value?.theme === 'dark' || value?.theme === 'light' ? value.theme : null,
+  signalMotion: normalizeSignalMotion(value?.signalMotion),
   dynamicColor: typeof value?.dynamicColor === 'boolean' ? value.dynamicColor : true,
   proxyEnabled: Boolean(value?.proxyEnabled),
   proxyType: value?.proxyType === 'socks' ? 'socks' : 'http',
@@ -387,7 +395,8 @@ export const settings$ = observable<Store>({
   desktopMode: false,
   desktopModeYT: false,
   defaultZoom: 100,
-  theme: isWeb ? 'dark' : null,
+  theme: 'dark',
+  signalMotion: { ...SIGNAL_MOTION_DEFAULTS },
   dynamicColor: true,
   proxyEnabled: false,
   proxyType: 'http',

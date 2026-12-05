@@ -1,4 +1,4 @@
-// Signal 5.0 interactions: the motion pack on YouTube's buttons (vendor/motion.ts), the player effects
+// Signal 5.0 interactions: the motion pack on YouTube's buttons (original-signal/motion.ts), the player effects
 // (signal-player-fx.ts), original Signal's press shading and press-in, and tap haptics. Choices come from
 // Settings › Look › Customisation (settings.signalMotion), the same twelve slots and defaults as original Signal.
 import { createSignalMotion } from './original-signal/motion'
@@ -6,21 +6,9 @@ import * as playerFx from './signal-player-fx'
 import { installSignalPlayerFx, setPlayerFxPrefs } from './signal-player-fx'
 import { noutubeSettingsEvent } from './noutube'
 import { isYTMusic, nouStorage } from './utils'
+import { SIGNAL_MOTION_DEFAULTS, normalizeSignalMotion } from '../lib/signal-motion'
 
-export const SIGNAL_MOTION_DEFAULTS: Record<string, string> = {
-  sub: 'overload',
-  like: 'overload',
-  save: 'overload',
-  pn: 'warp',
-  pp: 'hyper',
-  auto: 'none',
-  cc: 'none',
-  fs: 'none',
-  seek: 'hyper',
-  spd: 'ff',
-  sb: 'tab',
-  buf: 'streak',
-}
+export { SIGNAL_MOTION_DEFAULTS }
 
 // original Signal app.css (2104–2126 the motion overlays, 728–736 press-in and vpop, 1990–1998 press shading)
 export const INTERACTION_CSS = `
@@ -90,14 +78,7 @@ export function readSignalMotionPrefs(): Record<string, string> {
       stored = JSON.parse(nouStorage.getItem('nou:settings') || '{}').signalMotion
     } catch {}
   }
-  const out = { ...SIGNAL_MOTION_DEFAULTS }
-  if (stored && typeof stored === 'object') {
-    for (const k of Object.keys(out)) {
-      const v = (stored as Record<string, unknown>)[k]
-      if (typeof v === 'string' && v) out[k] = v
-    }
-  }
-  return out
+  return normalizeSignalMotion(stored)
 }
 
 // original Signal (video.js buzz / WebShell.swift "haptic"): light, or medium for the bigger moments. Parked spares and

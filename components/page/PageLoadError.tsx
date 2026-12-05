@@ -9,7 +9,7 @@ import { nIf } from '@/lib/utils'
  * fails — pull to refresh is off on /watch and /shorts (#339).
  */
 export const PageLoadError = ({ description, onRetry }: { description?: string; onRetry: () => void }) => (
-  <View className="absolute inset-0 items-center justify-center gap-4 px-8 bg-white dark:bg-zinc-900">
+  <View className="absolute inset-0 items-center justify-center gap-4 px-8 bg-white dark:bg-[#13101E]">
     <NouText className="text-xl font-semibold text-center">{t('pageLoadError.title')}</NouText>
     <NouText className="text-center text-zinc-600 dark:text-zinc-400">{t('pageLoadError.description')}</NouText>
     {nIf(

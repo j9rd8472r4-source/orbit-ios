@@ -46,10 +46,10 @@ import { ToolbarButtonOrderList } from './ToolbarButtonOrderList'
 const themes = [null, 'dark', 'light'] as const
 const headerPositions = ['top', 'bottom'] as const
 const surfaceCls =
-  'overflow-hidden rounded-[24px] bg-white dark:bg-zinc-900'
+  'overflow-hidden rounded-[24px] bg-white dark:bg-[#13101E]'
 const sectionLabelCls = 'mb-2 px-1 text-[11px] uppercase tracking-[0.18em] text-zinc-600 dark:text-zinc-500'
 const iconWrapCls =
-  'h-10 w-10 items-center justify-center rounded-2xl bg-zinc-100 dark:bg-zinc-950'
+  'h-10 w-10 items-center justify-center rounded-2xl bg-zinc-100 dark:bg-[#080808]'
 
 const translationLanguageNames: Record<string, string> = {
   af: 'Afrikaans',
@@ -174,7 +174,7 @@ const SettingsToggleRow: React.FC<{
       onPress={onPress}
       className={clsx(
         'flex-row items-center gap-3 px-4 py-4 active:bg-zinc-200/80 dark:active:bg-zinc-800/80',
-        !isLast && 'border-b-2 border-zinc-100 dark:border-zinc-950',
+        !isLast && 'border-b-2 border-zinc-100 dark:border-[#080808]',
       )}
     >
       <View className={iconWrapCls}>
@@ -224,7 +224,7 @@ export const SettingsActionRow: React.FC<{
       className={clsx(
         'flex-row items-center gap-3 px-4 py-4 active:bg-zinc-200/80 dark:active:bg-zinc-800/80',
         isDisabled && 'opacity-70',
-        !isLast && 'border-b-2 border-zinc-100 dark:border-zinc-950',
+        !isLast && 'border-b-2 border-zinc-100 dark:border-[#080808]',
       )}
     >
       <View className={iconWrapCls}>
@@ -431,7 +431,7 @@ export const SettingsPreferencesContent = () => {
             {nIf(
               settings.proxyEnabled,
               <>
-                <View className="flex-row items-center justify-between gap-3 border-b border-zinc-300 px-4 py-4 dark:border-zinc-800">
+                <View className="flex-row items-center justify-between gap-3 border-b border-zinc-300 px-4 py-4 dark:border-[#35303F]">
                   <NouText className="font-medium">{t('settings.proxy.type')}</NouText>
                   <Segmented
                     options={['HTTP', 'SOCKS']}
@@ -446,10 +446,10 @@ export const SettingsPreferencesContent = () => {
                     }}
                   />
                 </View>
-                <View className="flex-row items-center justify-between gap-3 border-b border-zinc-300 px-4 py-4 dark:border-zinc-800">
+                <View className="flex-row items-center justify-between gap-3 border-b border-zinc-300 px-4 py-4 dark:border-[#35303F]">
                   <NouText className="w-24 font-medium">{t('settings.proxy.host')}</NouText>
                   <ProxyTextInput
-                    className="flex-1 rounded-lg border border-zinc-300 bg-zinc-100 px-3 py-2 text-right text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
+                    className="flex-1 rounded-lg border border-zinc-300 bg-zinc-100 px-3 py-2 text-right text-zinc-900 dark:border-zinc-700 dark:bg-[#13101E] dark:text-white"
                     field="proxyHost"
                     placeholder={t('settings.proxy.hostPlaceholder')}
                     placeholderTextColor={tw('zinc-500')}
@@ -460,7 +460,7 @@ export const SettingsPreferencesContent = () => {
                 <View className="flex-row items-center justify-between gap-3 px-4 py-4">
                   <NouText className="w-24 font-medium">{t('settings.proxy.port')}</NouText>
                   <ProxyTextInput
-                    className="w-32 rounded-lg border border-zinc-300 bg-zinc-100 px-3 py-2 text-right text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
+                    className="w-32 rounded-lg border border-zinc-300 bg-zinc-100 px-3 py-2 text-right text-zinc-900 dark:border-zinc-700 dark:bg-[#13101E] dark:text-white"
                     field="proxyPort"
                     placeholder={t('settings.proxy.portPlaceholder')}
                     placeholderTextColor={tw('zinc-500')}
@@ -471,12 +471,12 @@ export const SettingsPreferencesContent = () => {
                 {nIf(
                   supportsProxy,
                   (['proxyUsername', 'proxyPassword'] as const).map((key) => (
-                    <View key={key} className="flex-row items-center justify-between gap-3 border-t border-zinc-300 px-4 py-4 dark:border-zinc-800">
+                    <View key={key} className="flex-row items-center justify-between gap-3 border-t border-zinc-300 px-4 py-4 dark:border-[#35303F]">
                       <NouText className="w-24 font-medium">
                         {t(key === 'proxyUsername' ? 'settings.proxy.username' : 'settings.proxy.password')}
                       </NouText>
                       <ProxyTextInput
-                        className="flex-1 rounded-lg border border-zinc-300 bg-zinc-100 px-3 py-2 text-right text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
+                        className="flex-1 rounded-lg border border-zinc-300 bg-zinc-100 px-3 py-2 text-right text-zinc-900 dark:border-zinc-700 dark:bg-[#13101E] dark:text-white"
                         accessibilityLabel={t(key === 'proxyUsername' ? 'settings.proxy.username' : 'settings.proxy.password')}
                         field={key}
                         secureTextEntry={key === 'proxyPassword'}
@@ -807,7 +807,7 @@ export const SettingsAppearanceContent = () => {
         !isWeb,
         <SettingsSection label={t('settings.toolbar')}>
           <View className={surfaceCls}>
-            <View className="flex-row items-center gap-3 px-4 py-4 border-b-2 border-zinc-100 dark:border-zinc-950">
+            <View className="flex-row items-center gap-3 px-4 py-4 border-b-2 border-zinc-100 dark:border-[#080808]">
               <View className={iconWrapCls}>
                 <MaterialIcons name="vertical-align-bottom" color={isDark ? tw('zinc-300') : tw('slate-600')} size={18} />
               </View>
@@ -1078,7 +1078,7 @@ export const SettingsAppearanceContent = () => {
                 </View>
               </View>
             </View>
-            <View className="border-t-2 border-zinc-100 dark:border-zinc-950 px-4 py-4">
+            <View className="border-t-2 border-zinc-100 dark:border-[#080808] px-4 py-4">
               <View className="items-end">
                 <Segmented
                   options={[t('settings.theme.system'), t('settings.theme.dark'), t('settings.theme.light')]}
@@ -1090,7 +1090,7 @@ export const SettingsAppearanceContent = () => {
             </View>
             {nIf(
               isDynamicColorAvailable,
-              <View className="border-t-2 border-zinc-100 dark:border-zinc-950">
+              <View className="border-t-2 border-zinc-100 dark:border-[#080808]">
                 <SettingsToggleRow
                   label={t('settings.dynamicColor.label')}
                   description={t('settings.dynamicColor.hint')}

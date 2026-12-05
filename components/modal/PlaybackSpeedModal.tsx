@@ -45,7 +45,7 @@ export const PlaybackSpeedModal = () => {
                   'min-w-[72px] rounded-xl items-center justify-center',
                   active
                     ? 'bg-indigo-600 dark:bg-indigo-500'
-                    : 'border-zinc-300 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900',
+                    : 'border-zinc-300 dark:border-[#35303F] bg-zinc-100 dark:bg-[#13101E]',
                 )}
                 textClassName={active ? 'text-white' : 'text-zinc-800 dark:text-zinc-200'}
               >

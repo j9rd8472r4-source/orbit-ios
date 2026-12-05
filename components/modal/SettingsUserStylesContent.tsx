@@ -24,16 +24,16 @@ import { MaterialButton } from '../button/IconButtons'
 import { useTwColor } from '@/lib/theme'
 
 const surfaceCls =
-  'overflow-hidden rounded-[24px] bg-white dark:bg-zinc-900'
+  'overflow-hidden rounded-[24px] bg-white dark:bg-[#13101E]'
 const subheaderCls = 'mb-3 text-xs uppercase tracking-[0.18em] text-zinc-600 dark:text-gray-500'
 const rowCls = 'px-4 py-4'
-const rowBorderCls = 'border-b-2 border-zinc-100 dark:border-zinc-950'
+const rowBorderCls = 'border-b-2 border-zinc-100 dark:border-[#080808]'
 const textInputCls =
-  'rounded-2xl border border-zinc-300 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-950 px-4 py-4 text-zinc-900 dark:text-white'
+  'rounded-2xl border border-zinc-300 dark:border-[#35303F] bg-zinc-100 dark:bg-[#080808] px-4 py-4 text-zinc-900 dark:text-white'
 // The full screen editors trade the labelled, roomy fields of the sidebar for a
 // single compact name row, so the code area keeps the rest of the screen.
 const nameInputCls =
-  'rounded-2xl border border-zinc-300 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-950 px-4 py-3 text-zinc-900 dark:text-white'
+  'rounded-2xl border border-zinc-300 dark:border-[#35303F] bg-zinc-100 dark:bg-[#080808] px-4 py-3 text-zinc-900 dark:text-white'
 const editorLabelCls = 'mb-2 mt-4 px-1 text-[11px] font-bold uppercase tracking-[0.2em] text-zinc-600 dark:text-zinc-500'
 
 const switchProps = Platform.select({
@@ -296,7 +296,7 @@ export const SettingsUserStylesContent = () => {
             <View className={surfaceCls}>
               {!hasStyles ? (
                 <View className="items-center justify-center px-6 py-10">
-                  <View className="h-12 w-12 items-center justify-center rounded-2xl bg-zinc-200 dark:bg-zinc-950">
+                  <View className="h-12 w-12 items-center justify-center rounded-2xl bg-zinc-200 dark:bg-[#080808]">
                     <MaterialIcons name="brush" color={tw('zinc-700')} size={24} />
                   </View>
                   <NouText className="mt-4 text-center text-sm leading-6 text-zinc-600 dark:text-zinc-500">
@@ -352,7 +352,7 @@ export const SettingsUserStylesContent = () => {
             <View className={surfaceCls}>
               {!hasScripts ? (
                 <View className="items-center justify-center px-6 py-10">
-                  <View className="h-12 w-12 items-center justify-center rounded-2xl bg-zinc-200 dark:bg-zinc-950">
+                  <View className="h-12 w-12 items-center justify-center rounded-2xl bg-zinc-200 dark:bg-[#080808]">
                     <MaterialIcons name="code" color={tw('zinc-700')} size={24} />
                   </View>
                   <NouText className="mt-4 text-center text-sm leading-6 text-zinc-600 dark:text-zinc-500">
@@ -446,7 +446,7 @@ export const SettingsUserStylesContent = () => {
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
-                  className="rounded-2xl border border-zinc-300 dark:border-zinc-800 bg-white dark:bg-zinc-950"
+                  className="rounded-2xl border border-zinc-300 dark:border-[#35303F] bg-white dark:bg-[#080808]"
                 >
                   <TextInput
                     className="min-h-[300px] p-4 text-xs text-zinc-900 dark:text-white"
@@ -549,7 +549,7 @@ export const SettingsUserStylesContent = () => {
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                className="flex-1 rounded-2xl border border-zinc-300 dark:border-zinc-800 bg-white dark:bg-zinc-950"
+                className="flex-1 rounded-2xl border border-zinc-300 dark:border-[#35303F] bg-white dark:bg-[#080808]"
                 contentContainerStyle={{ flexGrow: 1 }}
                 keyboardShouldPersistTaps="handled"
               >
@@ -604,7 +604,7 @@ export const SettingsUserStylesContent = () => {
                 />
               </View>
 
-              <View className="mt-6 overflow-hidden rounded-2xl border border-zinc-300 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-950">
+              <View className="mt-6 overflow-hidden rounded-2xl border border-zinc-300 dark:border-[#35303F] bg-zinc-100 dark:bg-[#080808]">
                 <ToggleRow
                   title={t('settings.userStyles.scripts.pinToHeader')}
                   hint={t('settings.userStyles.scripts.pinToHeaderHint')}
@@ -641,7 +641,7 @@ export const SettingsUserStylesContent = () => {
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
-                  className="rounded-2xl border border-zinc-300 dark:border-zinc-800 bg-white dark:bg-zinc-950"
+                  className="rounded-2xl border border-zinc-300 dark:border-[#35303F] bg-white dark:bg-[#080808]"
                 >
                   <TextInput
                     className="p-4 text-xs text-zinc-900 dark:text-white"
@@ -742,7 +742,7 @@ export const SettingsUserStylesContent = () => {
                     value={scriptDraft.name}
                   />
 
-                  <View className="mt-3 overflow-hidden rounded-2xl border border-zinc-300 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-950">
+                  <View className="mt-3 overflow-hidden rounded-2xl border border-zinc-300 dark:border-[#35303F] bg-zinc-100 dark:bg-[#080808]">
                     <ToggleRow
                       title={t('settings.userStyles.scripts.pinToHeader')}
                       hint={t('settings.userStyles.scripts.pinToHeaderHint')}
@@ -781,7 +781,7 @@ export const SettingsUserStylesContent = () => {
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                className="flex-1 rounded-2xl border border-zinc-300 dark:border-zinc-800 bg-white dark:bg-zinc-950"
+                className="flex-1 rounded-2xl border border-zinc-300 dark:border-[#35303F] bg-white dark:bg-[#080808]"
                 contentContainerStyle={{ flexGrow: 1 }}
                 keyboardShouldPersistTaps="handled"
               >

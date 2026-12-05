@@ -3,7 +3,7 @@ import './global.css'
 
 import { StatusBar } from 'expo-status-bar'
 import { settings$ } from '@/states/settings'
-import { AppState, Appearance, View, useColorScheme } from 'react-native'
+import { AppState, Appearance, View, useWindowDimensions } from 'react-native'
 import NouTubeViewModule from '@/modules/nou-tube-view'
 import { useObserveEffect, useValue } from '@legendapp/state/react'
 import { Slot } from 'expo-router'
@@ -14,6 +14,9 @@ import { nIf } from '@/lib/utils'
 import { applyPalette, getDynamicPalette } from '@/lib/dynamic-palette'
 import { dynamicPalette$ } from '@/lib/theme'
 import { syncFeedNotificationTask } from '@/lib/feed-notifications'
+import { ShootFromBlack } from '@/components/signal/ShootFromBlack'
+import { SignalStatusStrip } from '@/components/signal/SignalStatusStrip'
+import { signal } from '@/components/signal/tokens'
 
 function RootLayoutContent() {
   const feedsEnabled = useValue(settings$.feedsEnabled)
@@ -30,7 +33,8 @@ function RootLayoutContent() {
   }, [feedsEnabled, feedNotificationsEnabled])
 
   useObserveEffect(settings$.theme, ({ value }) => {
-    Appearance.setColorScheme?.(value ?? 'unspecified')
+    // Signal is Dark Aerospace: dark unless Light was picked on purpose
+    Appearance.setColorScheme?.(value ?? 'dark')
   })
 
   const dynamicColor = useValue(settings$.dynamicColor)
@@ -55,28 +59,31 @@ function RootLayoutContent() {
   }, [])
 
   const insets = useSafeAreaInsets()
-  const colorScheme = useColorScheme()
-  const isDark = colorScheme !== 'light'
+  const { width } = useWindowDimensions()
   const pictureInPicture = useValue(ui$.pictureInPicture)
 
   return (
     <View
-      className={isDark ? 'flex-1 bg-zinc-800' : 'flex-1 bg-zinc-100'}
+      className="flex-1"
       style={{
+        backgroundColor: signal.feed,
         paddingLeft: pictureInPicture ? 0 : insets.left,
         paddingRight: pictureInPicture ? 0 : insets.right,
       }}
     >
-      <StatusBar style={isDark ? 'light' : 'dark'} />
+      <StatusBar style="light" />
       {nIf(
         !pictureInPicture,
-        <View className={isDark ? 'bg-zinc-800' : 'bg-zinc-100'} style={{ height: insets.top, zIndex: 10 }} />,
+        <View style={{ height: insets.top, zIndex: 10 }}>
+          <SignalStatusStrip width={width} height={insets.top} />
+        </View>,
       )}
       <Slot />
       {nIf(
         !pictureInPicture,
-        <View className={isDark ? 'bg-zinc-800' : 'bg-zinc-100'} style={{ height: insets.bottom }} />,
+        <View style={{ height: insets.bottom, backgroundColor: signal.feed }} />,
       )}
+      <ShootFromBlack />
     </View>
   )
 }

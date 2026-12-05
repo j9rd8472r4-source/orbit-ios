@@ -40,7 +40,7 @@ export const UrlModal = () => {
         <NouText className="text-lg font-semibold mb-4">{t('buttons.openUrl')}</NouText>
         <NouText className="mb-1 font-semibold text-zinc-700 dark:text-zinc-300">URL</NouText>
         <TextInput
-          className="border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 rounded mb-3 text-zinc-900 dark:text-zinc-100 p-2 text-sm"
+          className="border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-[#13101E] rounded mb-3 text-zinc-900 dark:text-zinc-100 p-2 text-sm"
           value={url}
           onChangeText={setUrl}
           placeholder="https://www.youtube.com/watch?v=xxx"

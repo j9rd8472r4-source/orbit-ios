@@ -125,10 +125,10 @@ export const FeedEditorSheet: React.FC<{
   const content = (
     <Animated.View
       className={clsx(
-        'bg-zinc-100 dark:bg-zinc-950',
+        'bg-zinc-100 dark:bg-[#080808]',
         isNarrowNative
           ? 'max-h-[92vh] rounded-t-[28px] px-5 pb-6 pt-4'
-          : 'w-[32rem] max-w-[92vw] rounded-[28px] border border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-900 px-6 pb-6 pt-6',
+          : 'w-[32rem] max-w-[92vw] rounded-[28px] border border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-[#13101E] px-6 pb-6 pt-6',
       )}
       style={
         isNarrowNative
@@ -155,7 +155,7 @@ export const FeedEditorSheet: React.FC<{
         <View className="mt-6">
           <NouText className="mb-2 font-semibold text-zinc-700 dark:text-zinc-300">{t('modals.title')}</NouText>
           <TextInput
-            className="rounded-2xl border border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-900 px-4 py-3 text-zinc-900 dark:text-white"
+            className="rounded-2xl border border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-[#13101E] px-4 py-3 text-zinc-900 dark:text-white"
             value={title}
             onChangeText={setTitle}
             placeholder={t('modals.title')}
@@ -167,19 +167,19 @@ export const FeedEditorSheet: React.FC<{
           <NouText className="mb-2 font-semibold text-zinc-700 dark:text-zinc-300">{t('modals.folder')}</NouText>
           <Pressable
             onPress={() => setFolderPickerShown((value) => !value)}
-            className="rounded-2xl border border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-900 px-4 py-3"
+            className="rounded-2xl border border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-[#13101E] px-4 py-3"
           >
             <NouText>{currentFolder?.name || t('modals.noFolder')}</NouText>
           </Pressable>
           {folderPickerShown ? (
-            <View className="mt-3 overflow-hidden rounded-2xl border border-zinc-300 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900">
+            <View className="mt-3 overflow-hidden rounded-2xl border border-zinc-300 dark:border-[#35303F] bg-zinc-100 dark:bg-[#13101E]">
               {folderOptions.map((item, index) => (
                 <Pressable
                   key={item.id}
                   onPress={() => onPickFolder(item.id)}
                   className={clsx(
                     'px-4 py-3 active:bg-zinc-200 dark:active:bg-zinc-800',
-                    index < folderOptions.length - 1 && 'border-b border-zinc-300 dark:border-zinc-800',
+                    index < folderOptions.length - 1 && 'border-b border-zinc-300 dark:border-[#35303F]',
                   )}
                 >
                   <NouText>{item.name}</NouText>

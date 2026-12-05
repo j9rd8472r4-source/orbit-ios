@@ -73,7 +73,7 @@ export const TranslationCard = () => {
 
   const card = (
     <View
-      className="absolute w-80 rounded-2xl border border-zinc-300 bg-zinc-50 p-4 shadow-lg dark:border-zinc-700 dark:bg-zinc-900"
+      className="absolute w-80 rounded-2xl border border-zinc-300 bg-zinc-50 p-4 shadow-lg dark:border-zinc-700 dark:bg-[#13101E]"
       style={{ top, left, maxHeight: maxCardHeight, zIndex: 1000, elevation: 12 }}
     >
       <View className="flex-row items-center justify-between gap-2">

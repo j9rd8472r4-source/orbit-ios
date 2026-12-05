@@ -10,10 +10,10 @@ import { NouText } from '../NouText'
 import { NouButton } from '../button/NouButton'
 import { useTwColor } from '@/lib/theme'
 
-const surfaceCls = 'overflow-hidden rounded-[24px] bg-white dark:bg-zinc-900'
+const surfaceCls = 'overflow-hidden rounded-[24px] bg-white dark:bg-[#13101E]'
 const sectionLabelCls = 'mb-2 px-1 text-[11px] uppercase tracking-[0.18em] text-zinc-600 dark:text-zinc-500'
-const iconWrapCls = 'h-10 w-10 items-center justify-center rounded-2xl bg-zinc-100 dark:bg-zinc-950'
-const rowDividerCls = 'border-b-2 border-zinc-100 dark:border-zinc-950'
+const iconWrapCls = 'h-10 w-10 items-center justify-center rounded-2xl bg-zinc-100 dark:bg-[#080808]'
+const rowDividerCls = 'border-b-2 border-zinc-100 dark:border-[#080808]'
 
 const SettingsSection: React.FC<React.PropsWithChildren<{ label: string }>> = ({ label, children }) => (
   <View>
@@ -46,7 +46,7 @@ const BlocklistRow: React.FC<{
   }
 
   return (
-    <View className={clsx('flex-row items-center gap-3 px-4 py-3', !isLast && 'border-b-2 border-zinc-100 dark:border-zinc-950')}>
+    <View className={clsx('flex-row items-center gap-3 px-4 py-3', !isLast && 'border-b-2 border-zinc-100 dark:border-[#080808]')}>
       <Pressable onPress={toggle} className="flex-1">
         <NouText className={clsx('font-medium', !entry.enabled && 'text-zinc-500 dark:text-zinc-500')} numberOfLines={1}>
           {entry.value}
@@ -101,7 +101,7 @@ const BlocklistSection: React.FC<{
             onSubmitEditing={add}
             placeholder={placeholder}
             placeholderTextColor={isDark ? tw('zinc-500') : tw('slate-500')}
-            className="min-h-11 flex-1 rounded-2xl border border-zinc-300 bg-zinc-50 px-3 text-base text-zinc-950 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
+            className="min-h-11 flex-1 rounded-2xl border border-zinc-300 bg-zinc-50 px-3 text-base text-zinc-950 dark:border-[#35303F] dark:bg-[#080808] dark:text-zinc-100"
             autoCapitalize="none"
             autoCorrect={false}
             returnKeyType="done"
@@ -111,7 +111,7 @@ const BlocklistSection: React.FC<{
           </NouButton>
         </View>
 
-        <View className={clsx('flex-row gap-3 px-4 py-3 bg-zinc-50/70 dark:bg-zinc-950/30', entries.length > 0 && rowDividerCls)}>
+        <View className={clsx('flex-row gap-3 px-4 py-3 bg-zinc-50/70 dark:bg-[#080808]/30', entries.length > 0 && rowDividerCls)}>
           <MaterialIcons name="info-outline" color={isDark ? tw('zinc-400') : tw('slate-500')} size={18} />
           <NouText className="flex-1 text-sm leading-5 text-zinc-600 dark:text-zinc-400">{note}</NouText>
         </View>

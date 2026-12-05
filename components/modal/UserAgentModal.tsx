@@ -73,7 +73,7 @@ export const UserAgentModal = () => {
             <NouText className="ml-3 font-medium">{t('settings.userAgent.title')}</NouText>
           </View>
           <TextInput
-            className="ml-8 mt-2 border border-zinc-300 dark:border-gray-600 bg-white dark:bg-zinc-900 rounded text-zinc-900 dark:text-white text-sm min-h-24 p-2"
+            className="ml-8 mt-2 border border-zinc-300 dark:border-gray-600 bg-white dark:bg-[#13101E] rounded text-zinc-900 dark:text-white text-sm min-h-24 p-2"
             value={text}
             onChangeText={(value) => {
               setText(value)

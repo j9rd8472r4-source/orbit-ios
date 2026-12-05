@@ -36,7 +36,7 @@ export const FolderModal = () => {
         <NouText className="text-lg font-semibold mb-4">{folder.name ? 'Edit folder' : 'New folder'}</NouText>
         <NouText className="mb-1 font-semibold text-zinc-700 dark:text-zinc-300">Name</NouText>
         <TextInput
-          className="border border-zinc-300 dark:border-gray-600 bg-white dark:bg-zinc-900 rounded mb-4 text-zinc-900 dark:text-white p-2"
+          className="border border-zinc-300 dark:border-gray-600 bg-white dark:bg-[#13101E] rounded mb-4 text-zinc-900 dark:text-white p-2"
           value={name}
           onChangeText={setName}
           placeholder="Later"

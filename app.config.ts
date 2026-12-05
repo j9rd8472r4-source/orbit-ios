@@ -16,16 +16,18 @@ const intentFilters = [
 ]
 
 module.exports = ({ config }: { config: ExpoConfig }) => {
-  const signalVersion = '4.7'
-  const signalBuild = '407'
+  const signalVersion = '5.0'
+  const signalBuild = '500'
   return {
     // The NouTube-based iOS builds share an identity separate from Signal 3.x.
     name: 'Signal',
     slug: 'noutube',
     version,
+    // Signal 5.0: the approved Header Wedge icon (opaque 1024 px, project library signal-icon-options/HeaderWedge-1024.png)
     icon: './assets/images/icon.png',
     scheme: 'noutube',
-    userInterfaceStyle: 'automatic',
+    // Dark Aerospace: the window, WebKit (prefers-color-scheme) and the launch are dark; Settings › Appearance can still pick Light
+    userInterfaceStyle: 'dark',
     ios: {
       supportsTablet: true,
       bundleIdentifier: 'app.signal.noutube',
@@ -65,19 +67,16 @@ module.exports = ({ config }: { config: ExpoConfig }) => {
       'expo-notifications',
       [
         'expo-splash-screen',
+        // "Shoot from Black" starts blank: a plain black launch screen with no image, then the animation
+        // (components/signal/ShootFromBlack.tsx) plays over the app as it loads
         {
-          image: './assets/images/splash-icon.png',
-          imageWidth: 200,
-          resizeMode: 'contain',
-          backgroundColor: '#f9fafb',
-          dark: {
-            image: './assets/images/splash-icon.png',
-            backgroundColor: '#27272a',
-          },
+          backgroundColor: '#080808',
+          dark: { backgroundColor: '#080808' },
         },
       ],
       'expo-asset',
-      'expo-font',
+      // Inter (OFL, assets/fonts/Inter-OFL.txt), original Signal's typeface; registered with the app so the page's CSS can use it
+      ['expo-font', { fonts: ['./assets/fonts/Inter.ttf'] }],
       'expo-status-bar',
       'expo-image',
       [

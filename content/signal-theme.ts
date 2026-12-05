@@ -136,7 +136,12 @@ export const signalThemeCss = css`
     position: static !important;
     pointer-events: none;
   }
-  /* sign-in / "Open App" pill: outlined like original Signal's Manage account button (dark, yellow outline) */
+  /* signed out on a video, YouTube offers "Open App" (a vnd.youtube: link to the official app): never useful inside Signal,
+     and it sat over the streaks */
+  html.signal-aero .mobile-topbar-header ytm-button-renderer:has(> a[href^='vnd.youtube:']) {
+    display: none !important;
+  }
+  /* sign-in pill: outlined like original Signal's Manage account button (dark, yellow outline) */
   html.signal-aero .mobile-topbar-header :is(button, a).ytSpecButtonShapeNextOutline {
     background: ${T.header} !important;
     color: ${T.brand} !important;
@@ -145,13 +150,13 @@ export const signalThemeCss = css`
   }
 
   /* ---- search field (Search B): #13101E fill, thin yellow outline, muted bold placeholder, yellow buttons */
-  html.signal-aero :is(.ytSearchboxComponentInputBox, .searchbox-input-wrapper, ytm-searchbox) {
+  html.signal-aero :is(.ytSearchboxComponentInputBox, .searchbox-input-wrapper, ytm-searchbox, .mobile-topbar-header .search-bar) {
     background: ${T.header} !important;
     border: 0 !important;
     border-radius: 20px !important;
     box-shadow: inset 0 0 0 1.5px ${T.brand} !important;
   }
-  html.signal-aero :is(.ytSearchboxComponentInput, .searchbox-input) {
+  html.signal-aero :is(.ytSearchboxComponentInput, .searchbox-input, .search-bar-text) {
     color: #ffffff !important;
     font-size: 17px !important;
   }
@@ -233,25 +238,25 @@ export const signalThemeCss = css`
     padding: 11px 6px 12px 14px !important;
     margin: 0 !important;
   }
-  html.signal-aero yt-lockup-view-model :is(.ytLockupMetadataViewModelTitle, .ytLockupMetadataViewModelTitle span, h3 span) {
+  html.signal-aero ytm-rich-item-renderer yt-lockup-view-model :is(.ytLockupMetadataViewModelTitle, .ytLockupMetadataViewModelTitle span, h3 span) {
     color: ${T.ink} !important;
     font: 750 17px/1.28 ${FONT} !important;
     letter-spacing: -0.01em;
   }
-  html.signal-aero yt-lockup-view-model :is(.ytContentMetadataViewModelMetadataText, .ytContentMetadataViewModelDelimiter, .ytContentMetadataViewModelMetadataRow span) {
+  html.signal-aero ytm-rich-item-renderer yt-lockup-view-model :is(.ytContentMetadataViewModelMetadataText, .ytContentMetadataViewModelDelimiter, .ytContentMetadataViewModelMetadataRow span) {
     color: #5b5b45 !important;
     font-size: 13.5px !important;
   }
-  html.signal-aero yt-lockup-view-model .ytContentMetadataViewModelMetadataRow:first-child > :first-child,
-  html.signal-aero yt-lockup-view-model .ytContentMetadataViewModelMetadataRow:first-child > :first-child span {
+  html.signal-aero ytm-rich-item-renderer yt-lockup-view-model .ytContentMetadataViewModelMetadataRow:first-child > :first-child,
+  html.signal-aero ytm-rich-item-renderer yt-lockup-view-model .ytContentMetadataViewModelMetadataRow:first-child > :first-child span {
     color: ${T.ink} !important;
     font-weight: 650 !important;
     font-size: 14.5px !important;
   }
-  html.signal-aero yt-lockup-view-model :is(.ytLockupMetadataViewModelMenuButton, button-view-model) :is(button, c3-icon) {
+  html.signal-aero ytm-rich-item-renderer yt-lockup-view-model :is(.ytLockupMetadataViewModelMenuButton, button-view-model) :is(button, c3-icon) {
     color: ${T.ink} !important;
   }
-  html.signal-aero yt-lockup-view-model :is(yt-avatar-shape, .ytSpecAvatarShapeHost, yt-avatar-shape img) {
+  html.signal-aero ytm-rich-item-renderer yt-lockup-view-model :is(yt-avatar-shape, .ytSpecAvatarShapeHost, yt-avatar-shape img) {
     background: ${T.ink};
     border-radius: 50% !important;
     overflow: hidden;
@@ -406,6 +411,36 @@ export const signalThemeCss = css`
     font-weight: 700 !important;
   }
 
+  /* the wordmark is wider than YouTube's logo: the page title next to it (a channel's name) keeps clear */
+  html.signal-aero .mobile-topbar-header:has(.signal-wordmark) .mobile-topbar-header-content {
+    padding-left: 10px;
+  }
+  /* list rows that are not cards (a playlist's videos, the library): white titles on the black page */
+  html.signal-aero yt-lockup-metadata-view-model.ytLockupMetadataViewModelCompact .ytLockupMetadataViewModelTitle {
+    color: #ffffff !important;
+    font-weight: 650 !important;
+  }
+  /* the main button of a page header (Play all, a channel's Subscribe when signed out) and Sign in: yellow pills */
+  html.signal-aero :is(yt-flexible-actions-view-model, ytm-button-renderer.sign-in-link, ytm-sign-in-promo-with-background-renderer)
+    .ytSpecButtonShapeNextFilled {
+    background: ${T.brand} !important;
+    color: ${T.ink} !important;
+    font-weight: 750 !important;
+  }
+  html.signal-aero :is(yt-flexible-actions-view-model, ytm-button-renderer.sign-in-link) .ytSpecButtonShapeNextFilled :is(span, div, c3-icon) {
+    color: inherit !important;
+  }
+  html.signal-aero :is(ytm-sign-in-promo-with-background-renderer, ytm-sign-in-promo-with-background-renderer ytm-promo) {
+    background: transparent !important;
+  }
+  /* page tabs (a channel's Home / Videos / Shorts): the open tab and its bar in yellow */
+  html.signal-aero :is(yt-tab-shape[aria-selected='true'], .ytTabShapeTabSelected) {
+    color: ${T.brand} !important;
+  }
+  html.signal-aero :is(.tabGroupShapeSlider, .ytTabShapeTabBarSelected, .tab-bar-slider) {
+    background: ${T.brand} !important;
+  }
+
   /* ---- Subscribe (yellow, ink label, one ring with dark clearance) and Subscribed (State C: dark, yellow label) */
   html.signal-aero.signal-aero :is(yt-subscribe-button-view-model, ytm-subscribe-button-renderer) button {
     background: ${T.brand} !important;
@@ -529,13 +564,18 @@ const lcg = (seed: number) => {
 }
 const f = (n: number) => Math.round(n * 100) / 100
 
-// aero.js GEOMETRY.home: sized from a phone's width at most, pinned to the right edge
-export const headerGeometry = (w: number, s = Math.min(w, 440)) => ({
-  top: w - (s * 170) / 712,
-  bottom: w - (s * 324) / 712,
-  pitch: (s * 53) / 712,
-  line: (s * 1.2) / 360,
-})
+// aero.js GEOMETRY.home: sized from a phone's width at most, pinned to the right edge. Original Signal's Home header ran
+// from the top of the screen through the categories (about 140 pt, aero.js's reference height); here the status area and
+// the toolbar sit above YouTube's bar, so the bar shows the bottom h pt of that 140 pt field. The streaks keep their
+// approved angle (about 0.6 across per 1 down) instead of flattening to fit a 48 pt bar.
+export const AERO_REFERENCE_HEIGHT = 140
+export const headerGeometry = (w: number, h = AERO_REFERENCE_HEIGHT, s = Math.min(w, 440)) => {
+  const top = w - (s * 170) / 712
+  const bottom = w - (s * 324) / 712
+  const H = Math.max(h, AERO_REFERENCE_HEIGHT)
+  const visibleTop = top + ((bottom - top) * (H - h)) / H
+  return { top: visibleTop, bottom, pitch: (s * 53) / 712, line: (s * 1.2) / 360 }
+}
 
 type Rect = { x: number; y: number; w: number; h: number }
 const inRects = (x: number, y: number, rects: Rect[]) => rects.some((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h)
@@ -543,7 +583,7 @@ const inRects = (x: number, y: number, rects: Rect[]) => rects.some((b) => x >= 
 // aero.js homeStars / playStars, simplified to one seeded field in a 360 x H reference space (H = header height).
 export function starField(w: number, h: number, keepouts: Rect[] = []) {
   const rand = lcg(47)
-  const g = headerGeometry(w)
+  const g = headerGeometry(w, h)
   const stars: { x: number; y: number; r: number; a: number; tint: string; sparkle: number }[] = []
   for (let i = 0; i < 150; i++) {
     const x = rand() * w
@@ -567,7 +607,7 @@ function sparklePath(x: number, y: number, s: number) {
 }
 
 export function aeroSvg(w: number, h: number, keepouts: Rect[] = []) {
-  const g = headerGeometry(w)
+  const g = headerGeometry(w, h)
   let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" focusable="false" aria-hidden="true"><rect width="${w}" height="${h}" fill="${T.header}"/>`
   for (const s of starField(w, h, keepouts)) {
     svg += `<circle cx="${f(s.x)}" cy="${f(s.y)}" r="${f(s.r * 1.9)}" fill="${s.tint}" opacity="${f(s.a * 0.08)}"/>`
@@ -600,11 +640,12 @@ function keepoutsOf(header: Element): Rect[] {
 
 // Header icons whose centre sits on the bright streaks turn ink, as in original Signal (aero.js markBands).
 function markBands(header: Element, w: number, h: number) {
-  const g = headerGeometry(w)
+  const g = headerGeometry(w, h)
   const box = header.getBoundingClientRect()
   header.querySelectorAll(':scope > :not(.signal-aero-deco) :is(button, a)').forEach((b) => {
     const r = b.getBoundingClientRect()
-    if (!r.width) return
+    // buttons inside the search pill sit on its navy fill, never on a streak
+    if (!r.width || b.closest('.search-bar, ytm-searchbox, .ytSearchboxComponentInputBox')) return b.classList.remove('signal-on-band')
     const x = r.left + r.width / 2 - box.left
     const y = r.top + r.height / 2 - box.top
     const left = g.top + ((g.bottom - g.top) * y) / h

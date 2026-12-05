@@ -9,7 +9,7 @@ export const Segmented: React.FC<{
   onChange: (index: number) => void
 }> = ({ options, selectedIndex, size = 2, onChange }) => {
   return (
-    <View className="flex-row rounded-xl border border-zinc-300 dark:border-zinc-700 bg-zinc-200/80 dark:bg-zinc-800/70 p-1">
+    <View className="flex-row rounded-xl border border-zinc-300 dark:border-zinc-700 bg-zinc-200/80 dark:bg-[#1d1930]/70 p-1">
       {options.map((tab, index) => {
         const active = index === selectedIndex
         return (

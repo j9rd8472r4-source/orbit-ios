@@ -36,7 +36,7 @@ export const EmbedVideoModal: React.FC<{
 
   return (
     <View className="absolute inset-0">
-      <View className="flex-1 bg-zinc-100 dark:bg-zinc-800">
+      <View className="flex-1 bg-zinc-100 dark:bg-[#1d1930]">
         <NouTubeView
           ref={ref}
           style={{ flex: 1 }}

@@ -29,6 +29,8 @@ import { SettingsBlocklistContent } from './SettingsBlocklistContent'
 import { useTwColor } from '@/lib/theme'
 import { FAQ_URL } from '@/lib/help'
 import { SettingsScrollContext, useSettingsScrollView } from './settings-scroll'
+import { SignalCustomisationContent, SignalCustomisationPick } from './SignalCustomisation'
+import { SIGNAL_MOTION_CONTROLS, normalizeSignalMotion, signalMotionChanged, type SignalMotionKey } from '@/lib/signal-motion'
 
 const repo = 'https://github.com/nonbili/NouTube'
 const donateLinks = [
@@ -38,10 +40,11 @@ const donateLinks = [
   { label: 'Stripe', detail: 'donate.stripe.com', url: 'https://donate.stripe.com/cNiaEXbunbcS0oTa9P48000' },
 ]
 export const surfaceCls =
-  'overflow-hidden rounded-[24px] bg-white dark:bg-zinc-900'
-export const sectionLabelCls = 'mb-2 px-1 text-[11px] uppercase tracking-[0.18em] text-zinc-600 dark:text-zinc-500'
+  'overflow-hidden rounded-[24px] bg-white dark:bg-[#13101E] dark:border dark:border-[#35303F]'
+export const sectionLabelCls =
+  'mb-2 px-1 text-[11px] font-extrabold uppercase tracking-[0.18em] text-zinc-600 dark:text-[#FFFF00]'
 export const iconWrapCls =
-  'h-10 w-10 items-center justify-center rounded-2xl bg-zinc-100 dark:bg-zinc-950'
+  'h-10 w-10 items-center justify-center rounded-2xl bg-zinc-100 dark:bg-[#080808]'
 
 export type SettingsPage =
   | 'home'
@@ -55,6 +58,8 @@ export type SettingsPage =
   | 'sync'
   | 'about'
   | 'changelog'
+  | 'customisation'
+  | `custom-${SignalMotionKey}`
 
 export const SettingsSection: React.FC<React.PropsWithChildren<{ label?: string }>> = ({ label, children }) => {
   return (
@@ -81,7 +86,7 @@ export const SettingsNavRow: React.FC<{
       onPress={onPress}
       className={clsx(
         'flex-row items-center gap-3 px-4 py-4 active:bg-zinc-200/80 dark:active:bg-zinc-800/80',
-        !isLast && 'border-b-2 border-zinc-100 dark:border-zinc-950',
+        !isLast && 'border-b-2 border-zinc-100 dark:border-[#080808]',
       )}
     >
       <View className={iconWrapCls}>
@@ -116,7 +121,7 @@ export const SettingsExternalRow: React.FC<{
       <View
         className={clsx(
           'flex-row items-center gap-3 px-4 py-4',
-          !isLast && 'border-b-2 border-zinc-100 dark:border-zinc-950',
+          !isLast && 'border-b-2 border-zinc-100 dark:border-[#080808]',
         )}
       >
         <View className={iconWrapCls}>
@@ -164,6 +169,7 @@ export const SettingsTree = forwardRef<
 >(({ version, onExit, renderSync, showShellTools = true }, ref) => {
   const tw = useTwColor()
   const theme = useValue(settings$.theme)
+  const motionChanged = signalMotionChanged(normalizeSignalMotion(useValue(settings$.signalMotion)))
   const { user, plan } = useValue(auth$)
   const colorScheme = useColorScheme()
   const isDark = colorScheme !== 'light'
@@ -255,7 +261,11 @@ export const SettingsTree = forwardRef<
     sync: { title: t('sync.label') },
     about: { title: t('about.label') },
     changelog: { title: t('changelog.label') },
-  } satisfies Record<SettingsPage, { title: string }>
+    customisation: { title: 'Customisation' },
+  } satisfies Record<Exclude<SettingsPage, `custom-${string}`>, { title: string }>
+  const pageTitle = currentPage.startsWith('custom-')
+    ? SIGNAL_MOTION_CONTROLS.find((c) => `custom-${c.k}` === currentPage)!.name
+    : pageMeta[currentPage as keyof typeof pageMeta].title
 
   const renderPage = () => {
     switch (currentPage) {
@@ -300,6 +310,13 @@ export const SettingsTree = forwardRef<
                   icon="palette"
                   meta={themeLabel}
                   onPress={() => pushPage('appearance')}
+                />
+                <SettingsNavRow
+                  title="Customisation"
+                  description="Motion styles for the buttons and the player"
+                  icon="auto-awesome"
+                  meta={motionChanged ? `${motionChanged} changed` : undefined}
+                  onPress={() => pushPage('customisation')}
                   isLast
                 />
               </View>
@@ -402,10 +419,13 @@ export const SettingsTree = forwardRef<
       case 'changelog':
         return <SettingsChangelogContent />
 
+      case 'customisation':
+        return <SignalCustomisationContent onPick={(k) => pushPage(`custom-${k}`)} />
+
       case 'about':
         return (
           <View className="gap-6">
-            <View className="rounded-[28px] bg-white dark:bg-zinc-900 px-5 py-5">
+            <View className="rounded-[28px] bg-white dark:bg-[#13101E] px-5 py-5">
               <NouText className="text-[11px] uppercase tracking-[0.18em] text-zinc-600 dark:text-zinc-500">
                 NouTube
               </NouText>
@@ -462,8 +482,11 @@ export const SettingsTree = forwardRef<
         )
 
       default: {
+        if (currentPage.startsWith('custom-')) {
+          return <SignalCustomisationPick k={currentPage.slice(7) as SignalMotionKey} />
+        }
         // Adding a SettingsPage without a case here is a compile error rather than a blank page.
-        const unhandled: never = currentPage
+        const unhandled: never = currentPage as Exclude<typeof currentPage, `custom-${string}`>
         return unhandled
       }
     }
@@ -472,7 +495,7 @@ export const SettingsTree = forwardRef<
   const showBackButton = canGoBack || Boolean(onExit)
 
   return (
-    <View className="flex-1 bg-zinc-100 dark:bg-zinc-950">
+    <View className="flex-1 bg-zinc-100 dark:bg-[#080808]">
       <View className="px-3 py-3">
         <View className="flex-row items-center gap-2">
           {showBackButton ? (
@@ -484,13 +507,13 @@ export const SettingsTree = forwardRef<
                 }
                 onExit?.()
               }}
-              className="h-11 w-11 items-center justify-center rounded-full bg-zinc-200 dark:bg-zinc-900"
+              className="h-11 w-11 items-center justify-center rounded-full bg-zinc-200 dark:bg-[#13101E]"
             >
               <MaterialIcons name={canGoBack ? 'arrow-back' : 'close'} color={isDark ? 'white' : tw('gray-900')} size={22} />
             </Pressable>
           ) : null}
           <View className="flex-1">
-            <NouText className="text-lg font-semibold">{pageMeta[currentPage].title}</NouText>
+            <NouText className="text-lg font-semibold">{pageTitle}</NouText>
           </View>
         </View>
       </View>

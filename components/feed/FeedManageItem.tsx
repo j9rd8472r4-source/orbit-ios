@@ -36,7 +36,7 @@ export const FeedManageItem: React.FC<{
     <Pressable
       onPress={onPress}
       className={clsx(
-        'mx-3 bg-white dark:bg-zinc-900 px-3 py-3 active:bg-zinc-200 dark:active:bg-zinc-800',
+        'mx-3 bg-white dark:bg-[#13101E] px-3 py-3 active:bg-zinc-200 dark:active:bg-zinc-800',
         isFirst && 'rounded-t-[24px]',
         isLast ? 'mb-3 rounded-b-[24px]' : 'mb-[2px]',
       )}
@@ -56,11 +56,11 @@ export const FeedManageItem: React.FC<{
             <MaterialIcons name="chevron-right" color={tw('zinc-500')} size={18} />
           </View>
           <View className="mt-2 flex-row flex-wrap items-center gap-2">
-            <View className="flex-row items-center gap-1 rounded-full bg-zinc-200 dark:bg-zinc-800 px-3 py-1">
+            <View className="flex-row items-center gap-1 rounded-full bg-zinc-200 dark:bg-[#1d1930] px-3 py-1">
               <MaterialIcons name="folder-open" color={isDark ? tw('zinc-300') : tw('slate-600')} size={12} />
               <NouText className="text-xs text-zinc-700 dark:text-zinc-300">{item.folder?.name || t('modals.noFolder')}</NouText>
             </View>
-            <View className="flex-row items-center gap-1 rounded-full bg-zinc-100 dark:bg-zinc-950 px-3 py-1">
+            <View className="flex-row items-center gap-1 rounded-full bg-zinc-100 dark:bg-[#080808] px-3 py-1">
               <MaterialIcons name="trending-up" color={isDark ? tw('zinc-300') : tw('slate-600')} size={12} />
               <NouText className="text-xs text-zinc-700 dark:text-zinc-300">
                 {t('feeds.videosPerDay', { value: item.videosPerDay30d.toFixed(1) })}

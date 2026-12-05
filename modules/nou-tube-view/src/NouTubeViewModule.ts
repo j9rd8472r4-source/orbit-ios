@@ -7,6 +7,8 @@ declare class NouTubeViewModule extends NativeModule {
    * Android only. */
   loadUrl(url: string, startScript?: string): void
   goBack(): Promise<void>
+  /* Signal 5.0: a light or medium tap (iOS only; undefined elsewhere). */
+  haptic?(style?: 'light' | 'medium'): void
   /* Point the media notification and the system media controls at this view.
    * Only meaningful with more than one view alive (see lib/split-view.ts). */
   claimMediaSession(): Promise<void>

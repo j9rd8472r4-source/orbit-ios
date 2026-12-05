@@ -9,7 +9,7 @@ import { NouText } from '../NouText'
 const getPlatform = (): string => (globalThis as any).window?.electron?.process?.platform ?? ''
 
 const Keys: React.FC<{ value: string }> = ({ value }) => (
-  <View className="rounded-md border border-zinc-300 bg-white px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900">
+  <View className="rounded-md border border-zinc-300 bg-white px-2 py-1 dark:border-zinc-700 dark:bg-[#13101E]">
     <NouText className="font-mono text-xs text-zinc-800 dark:text-zinc-200">{value}</NouText>
   </View>
 )

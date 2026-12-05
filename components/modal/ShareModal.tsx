@@ -59,7 +59,7 @@ const ShareModalContent: React.FC<{ pageUrl: string; videoUrl: string }> = ({ pa
                 onClose()
                 share(option.url)
               }}
-              className="flex-row items-center gap-3 rounded-xl border border-zinc-300 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900 px-4 py-3"
+              className="flex-row items-center gap-3 rounded-xl border border-zinc-300 dark:border-[#35303F] bg-zinc-100 dark:bg-[#13101E] px-4 py-3"
             >
               <MaterialIcons name={option.icon} size={22} color={tw('zinc-500')} />
               <View className="flex-1">

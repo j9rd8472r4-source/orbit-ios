@@ -72,6 +72,14 @@ public final class NouTubeViewModule: Module {
     // iOS apps do not exit themselves.
     Function("exit") {}
 
+    // Signal 5.0: original Signal's buzz() for the app's own screens (light, or medium for the bigger moments)
+    Function("haptic") { (style: String?) in
+      DispatchQueue.main.async {
+        guard UIApplication.shared.applicationState == .active else { return }
+        UIImpactFeedbackGenerator(style: style == "medium" ? .medium : .light).impactOccurred()
+      }
+    }
+
     Function("setSettings") { (settings: NouSettings) in
       var host = settings.proxyHost.trimmingCharacters(in: .whitespacesAndNewlines)
       if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }

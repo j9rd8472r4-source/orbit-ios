@@ -82,11 +82,11 @@ export const MoveBookmarkModal = () => {
     <BaseCenterModal onClose={onClose}>
       <View className="p-5">
         <NouText className="mb-4 text-lg font-semibold">{t('menus.moveTo')}</NouText>
-        <View className="max-h-[360px] overflow-hidden rounded-xl border border-zinc-300 bg-white dark:border-zinc-700 dark:bg-zinc-900">
+        <View className="max-h-[360px] overflow-hidden rounded-xl border border-zinc-300 bg-white dark:border-zinc-700 dark:bg-[#13101E]">
           <FlatList
             data={items}
             keyExtractor={(item) => item.id}
-            ItemSeparatorComponent={() => <View className="h-px bg-zinc-200 dark:bg-zinc-800" />}
+            ItemSeparatorComponent={() => <View className="h-px bg-zinc-200 dark:bg-[#1d1930]" />}
             renderItem={({ item }) => {
               const selected = item.id === selectedFolderId
               return (
@@ -94,7 +94,7 @@ export const MoveBookmarkModal = () => {
                   onPress={() => moveTo(item)}
                   className={clsx(
                     'flex-row items-center gap-3 px-4 py-3 active:bg-zinc-100 dark:active:bg-zinc-800',
-                    selected && 'bg-indigo-50 dark:bg-zinc-800',
+                    selected && 'bg-indigo-50 dark:bg-[#1d1930]',
                   )}
                 >
                   <MaterialIcons name={item.id === NEW_FOLDER_ID ? 'create-new-folder' : 'folder'} size={22} color={tw('zinc-400')} />

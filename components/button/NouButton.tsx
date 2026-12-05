@@ -32,11 +32,11 @@ export const NouButton = ({
         size === '1' && 'py-1 px-3',
         size === '2' && 'py-2 px-6',
         variant === 'solid' && !isDisabled && 'bg-indigo-600 dark:bg-indigo-500',
-        variant === 'soft' && !isDisabled && 'bg-indigo-100 dark:bg-zinc-800',
+        variant === 'soft' && !isDisabled && 'bg-indigo-100 dark:bg-[#1d1930]',
         variant === 'outline' && !isDisabled && 'border border-zinc-300 dark:border-zinc-700 bg-transparent',
         variant === 'solid' && isDisabled && 'bg-zinc-300 dark:bg-zinc-700',
-        variant === 'soft' && isDisabled && 'bg-zinc-200 dark:bg-zinc-800/80',
-        variant === 'outline' && isDisabled && 'border border-zinc-200 dark:border-zinc-800 bg-transparent',
+        variant === 'soft' && isDisabled && 'bg-zinc-200 dark:bg-[#1d1930]/80',
+        variant === 'outline' && isDisabled && 'border border-zinc-200 dark:border-[#35303F] bg-transparent',
         className,
       )}
       disabled={isDisabled}

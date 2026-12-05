@@ -28,7 +28,7 @@ import { saveFile } from '@/lib/file'
 import { settingsBackupFilename } from '@/lib/settings-transfer'
 
 const surfaceCls =
-  'overflow-hidden rounded-[24px] bg-white dark:bg-zinc-900'
+  'overflow-hidden rounded-[24px] bg-white dark:bg-[#13101E]'
 const sectionLabelCls = 'mb-2 px-1 text-[11px] uppercase tracking-[0.18em] text-zinc-600 dark:text-zinc-500'
 const TERMS_OF_USE_URL = 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/'
 const PRIVACY_POLICY_URL = 'https://inks.page/p/privacy'
@@ -43,7 +43,7 @@ const mergeBackups = [
 
 const SettingsBadge: React.FC<{ label: string }> = ({ label }) => {
   return (
-    <View className="rounded-full border border-zinc-300 dark:border-zinc-700 bg-zinc-200 dark:bg-zinc-950 px-3 py-1">
+    <View className="rounded-full border border-zinc-300 dark:border-zinc-700 bg-zinc-200 dark:bg-[#080808] px-3 py-1">
       <NouText className="text-xs text-zinc-700 dark:text-zinc-300">{label}</NouText>
     </View>
   )
@@ -402,7 +402,7 @@ export const SettingsModalTabSync = () => {
                     {busyAction === 'manage' ? t('sync.manageIos') : t('sync.restore')}
                   </NouText>,
                 )}
-                <View className="gap-2 rounded-2xl border border-zinc-300 dark:border-zinc-800 bg-zinc-100/80 dark:bg-zinc-950/70 px-4 py-3">
+                <View className="gap-2 rounded-2xl border border-zinc-300 dark:border-[#35303F] bg-zinc-100/80 dark:bg-[#080808]/70 px-4 py-3">
                   <NouText className="text-xs leading-5 text-zinc-600 dark:text-zinc-400">
                     {t('sync.legalNotice')}
                   </NouText>
@@ -426,7 +426,7 @@ export const SettingsModalTabSync = () => {
                   <NouText className="text-sm text-zinc-600 dark:text-zinc-400">{t('sync.activeViaIos')}</NouText>
                 ) : (
                   <NouLink href="https://noutube.inks.page/app">
-                    <View className="items-center rounded-full border border-zinc-300 bg-zinc-100 px-5 py-2.5 dark:border-zinc-700 dark:bg-zinc-950">
+                    <View className="items-center rounded-full border border-zinc-300 bg-zinc-100 px-5 py-2.5 dark:border-zinc-700 dark:bg-[#080808]">
                       <NouText className="text-sm text-zinc-900 dark:text-zinc-100">{t('sync.managePlan')}</NouText>
                     </View>
                   </NouLink>

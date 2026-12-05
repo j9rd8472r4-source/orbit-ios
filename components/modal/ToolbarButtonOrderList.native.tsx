@@ -244,9 +244,9 @@ const ToolbarButtonRow: React.FC<{
         transform: [{ translateY: dragging ? dragY : shift }],
       }}
       className={clsx(
-        'bg-white dark:bg-zinc-900',
+        'bg-white dark:bg-[#13101E]',
         dragging && 'rounded-2xl',
-        index < count - 1 && !dragging && 'border-b-2 border-zinc-100 dark:border-zinc-950',
+        index < count - 1 && !dragging && 'border-b-2 border-zinc-100 dark:border-[#080808]',
       )}
     >
       <Pressable
@@ -264,7 +264,7 @@ const ToolbarButtonRow: React.FC<{
           }
         }}
       >
-        <View className="h-10 w-10 items-center justify-center rounded-2xl bg-zinc-100 dark:bg-zinc-950">
+        <View className="h-10 w-10 items-center justify-center rounded-2xl bg-zinc-100 dark:bg-[#080808]">
           <MaterialIcons name={buttonIcon[id]} color={isDark ? tw('zinc-300') : tw('slate-600')} size={18} />
         </View>
         <NouText className="flex-1 font-medium" numberOfLines={1}>

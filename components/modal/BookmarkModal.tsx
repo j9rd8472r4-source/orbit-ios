@@ -114,7 +114,7 @@ const BookmarkModalContent: React.FC<{
         </NouText>
         <NouText className="mb-2 font-semibold text-zinc-700 dark:text-zinc-300">{t('modals.title')}</NouText>
         <TextInput
-          className="rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-4 py-3 text-zinc-900 dark:text-white"
+          className="rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-[#13101E] px-4 py-3 text-zinc-900 dark:text-white"
           value={title}
           onChangeText={setTitle}
           placeholder="Later"
@@ -128,18 +128,18 @@ const BookmarkModalContent: React.FC<{
         <Pressable
           accessibilityRole="button"
           onPress={() => setFolderPickerShown(!folderPickerShown)}
-          className="flex-row items-center gap-3 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-4 py-3 active:bg-zinc-100 dark:active:bg-zinc-800"
+          className="flex-row items-center gap-3 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-[#13101E] px-4 py-3 active:bg-zinc-100 dark:active:bg-zinc-800"
         >
           <MaterialIcons name="folder" size={22} color={tw('zinc-400')} />
           <NouText className="flex-1">{folder?.name || t('modals.noFolder')}</NouText>
           <MaterialIcons name={folderPickerShown ? 'expand-less' : 'expand-more'} size={24} color={tw('zinc-400')} />
         </Pressable>
         {folderPickerShown ? (
-          <View className="mt-2 max-h-[220px] overflow-hidden rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900">
+          <View className="mt-2 max-h-[220px] overflow-hidden rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-[#13101E]">
             <FlatList
               data={filteredFolders}
               keyExtractor={(item) => item.id}
-              ItemSeparatorComponent={() => <View className="h-px bg-zinc-200 dark:bg-zinc-800" />}
+              ItemSeparatorComponent={() => <View className="h-px bg-zinc-200 dark:bg-[#1d1930]" />}
               renderItem={({ item }) => {
                 const selected = item.id === selectedFolderId
                 return (
@@ -147,7 +147,7 @@ const BookmarkModalContent: React.FC<{
                     onPress={() => onChangeFolder(item)}
                     className={clsx(
                       'flex-row items-center gap-3 px-4 py-3 active:bg-zinc-100 dark:active:bg-zinc-800',
-                      selected && 'bg-indigo-50 dark:bg-zinc-800',
+                      selected && 'bg-indigo-50 dark:bg-[#1d1930]',
                     )}
                   >
                     <MaterialIcons name={item.id === NEW_FOLDER_ID ? 'create-new-folder' : 'folder'} size={22} color={tw('zinc-400')} />

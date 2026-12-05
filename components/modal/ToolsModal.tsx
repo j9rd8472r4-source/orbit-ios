@@ -200,7 +200,7 @@ export const ToolsModal = () => {
         <View className="gap-1">
           <NouText className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">URL</NouText>
           <TextInput
-            className="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-2 text-sm text-zinc-900 dark:text-zinc-100"
+            className="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-[#13101E] p-2 text-sm text-zinc-900 dark:text-zinc-100"
             value={url}
             onChangeText={(v) => {
               setUrl(v)
@@ -222,7 +222,7 @@ export const ToolsModal = () => {
           <View className="gap-1">
             <NouText className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">{t('modals.folder')}</NouText>
             <Pressable
-              className="flex-row items-center gap-2 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-2 active:bg-zinc-100 dark:active:bg-zinc-800"
+              className="flex-row items-center gap-2 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-[#13101E] p-2 active:bg-zinc-100 dark:active:bg-zinc-800"
               disabled={isPickingFolder}
               onPress={async () => {
                 setFolderError('')
@@ -329,7 +329,7 @@ export const ToolsModal = () => {
                   key={dUrl}
                   className={
                     d.phase === 'done'
-                      ? 'rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900 p-4 gap-2'
+                      ? 'rounded-xl border border-zinc-200 dark:border-[#35303F] bg-white/80 dark:bg-[#13101E] p-4 gap-2'
                       : d.phase === 'error'
                         ? 'rounded-xl border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/30 p-4 gap-2'
                         : 'rounded-xl border border-sky-200 dark:border-sky-900 bg-sky-50/70 dark:bg-sky-950/30 p-4 gap-2'
@@ -379,7 +379,7 @@ export const ToolsModal = () => {
                         {!!d.savedPath && (
                           <Pressable
                             onPress={() => openSavedFile(d.savedPath)}
-                            className="bg-zinc-200 dark:bg-zinc-800 px-3 py-1.5 rounded-lg active:bg-zinc-300 dark:active:bg-zinc-700"
+                            className="bg-zinc-200 dark:bg-[#1d1930] px-3 py-1.5 rounded-lg active:bg-zinc-300 dark:active:bg-zinc-700"
                           >
                             <NouText className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
                               {isIos ? t('modals.exportDownload') : t('buttons.open')}
@@ -389,7 +389,7 @@ export const ToolsModal = () => {
                         {nIf(!!d.savedPath && !isAndroid && !isIos,
                           <Pressable
                             onPress={() => mainClient.openFolder(d.savedPath)}
-                            className="bg-zinc-200 dark:bg-zinc-800 px-3 py-1.5 rounded-lg active:bg-zinc-300 dark:active:bg-zinc-700"
+                            className="bg-zinc-200 dark:bg-[#1d1930] px-3 py-1.5 rounded-lg active:bg-zinc-300 dark:active:bg-zinc-700"
                           >
                             <NouText className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
                               {t('buttons.show')}
@@ -400,7 +400,7 @@ export const ToolsModal = () => {
                           onPress={() => {
                             clearDownloadEntry(dUrl)
                           }}
-                          className="bg-zinc-200 dark:bg-zinc-800 px-3 py-1.5 rounded-lg active:bg-zinc-300 dark:active:bg-zinc-700"
+                          className="bg-zinc-200 dark:bg-[#1d1930] px-3 py-1.5 rounded-lg active:bg-zinc-300 dark:active:bg-zinc-700"
                         >
                           <NouText className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
                             {t('buttons.clear')}
@@ -419,7 +419,7 @@ export const ToolsModal = () => {
                           onPress={() => {
                             clearDownloadEntry(dUrl)
                           }}
-                          className="bg-zinc-200 dark:bg-zinc-800 px-3 py-1.5 rounded-lg active:bg-zinc-300 dark:active:bg-zinc-700"
+                          className="bg-zinc-200 dark:bg-[#1d1930] px-3 py-1.5 rounded-lg active:bg-zinc-300 dark:active:bg-zinc-700"
                         >
                           <NouText className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
                             {t('buttons.clear')}
@@ -450,7 +450,7 @@ export const ToolsModal = () => {
                   className={
                     isPinned
                       ? 'rounded-xl border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/40 p-4 gap-3'
-                      : 'rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 p-4 gap-3'
+                      : 'rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-[#13101E] p-4 gap-3'
                   }
                 >
                   <View className="flex-row items-center gap-3">

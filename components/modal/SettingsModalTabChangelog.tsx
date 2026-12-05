@@ -10,7 +10,7 @@ import { t } from 'i18next'
 import { getReleaseFeedQuery } from '@/lib/query/changelog'
 import { useTwColor } from '@/lib/theme'
 
-const surfaceCls = 'overflow-hidden rounded-[24px] bg-white dark:bg-zinc-900'
+const surfaceCls = 'overflow-hidden rounded-[24px] bg-white dark:bg-[#13101E]'
 
 function formatReleaseDate(value: string) {
   const date = new Date(value)
@@ -70,12 +70,12 @@ export const SettingsChangelogContent = () => {
             onPress={() => {
               void Linking.openURL(entry.url)
             }}
-            className="rounded-[24px] bg-white dark:bg-zinc-900 px-4 py-4 active:bg-zinc-200/80 dark:active:bg-zinc-800/80"
+            className="rounded-[24px] bg-white dark:bg-[#13101E] px-4 py-4 active:bg-zinc-200/80 dark:active:bg-zinc-800/80"
           >
             <View className="flex-row items-start gap-3">
               <View
                 className={clsx(
-                  'mt-0.5 h-10 w-10 items-center justify-center rounded-2xl border bg-zinc-100 dark:bg-zinc-950',
+                  'mt-0.5 h-10 w-10 items-center justify-center rounded-2xl border bg-zinc-100 dark:bg-[#080808]',
                   isCurrent ? 'border-blue-500' : 'border-transparent',
                 )}
               >

@@ -368,14 +368,14 @@ export const FeedContent: React.FC<{ showClose?: boolean; onClose?: () => void; 
       : menuItems
 
   const content = (
-    <View className="flex-1 bg-zinc-100 dark:bg-zinc-950">
+    <View className="flex-1 bg-zinc-100 dark:bg-[#080808]">
       <View className="px-3 py-3">
         <View className="flex-row items-center gap-2">
           {nIf(
             mode === 'manage' || showClose,
             <Pressable
               onPress={mode === 'manage' ? () => setModeIndex(0) : onClose}
-              className="h-11 w-11 items-center justify-center rounded-full bg-zinc-200 dark:bg-zinc-900"
+              className="h-11 w-11 items-center justify-center rounded-full bg-zinc-200 dark:bg-[#13101E]"
             >
               <MaterialIcons name={mode === 'manage' ? 'arrow-back' : 'close'} color={iconColor} size={22} />
             </Pressable>,
@@ -383,7 +383,7 @@ export const FeedContent: React.FC<{ showClose?: boolean; onClose?: () => void; 
           <NouText className="flex-1 text-lg font-semibold">{t('modals.feeds')}</NouText>
           <Pressable
             onPress={() => setActiveMenu((value) => (value === 'folder' ? undefined : 'folder'))}
-            className="max-w-[150px] flex-row items-center gap-2 rounded-full bg-zinc-200 dark:bg-zinc-900 px-3 py-2"
+            className="max-w-[150px] flex-row items-center gap-2 rounded-full bg-zinc-200 dark:bg-[#13101E] px-3 py-2"
           >
             {renderFilterAvatar({ icon: currentFilterIcon, thumbnail: currentFilterThumbnail })}
             <NouText className="flex-1 text-sm" numberOfLines={1}>
@@ -394,7 +394,7 @@ export const FeedContent: React.FC<{ showClose?: boolean; onClose?: () => void; 
           {mode === 'manage' ? (
             <Pressable
               onPress={() => setActiveMenu((value) => (value === 'sort' ? undefined : 'sort'))}
-              className="max-w-[110px] flex-row items-center gap-2 rounded-full bg-zinc-200 dark:bg-zinc-900 px-3 py-2"
+              className="max-w-[110px] flex-row items-center gap-2 rounded-full bg-zinc-200 dark:bg-[#13101E] px-3 py-2"
             >
               <MaterialIcons name="swap-vert" color={iconColor} size={16} />
               <NouText className="flex-1 text-sm" numberOfLines={1}>
@@ -405,7 +405,7 @@ export const FeedContent: React.FC<{ showClose?: boolean; onClose?: () => void; 
           ) : (
             <Pressable
               onPress={() => setModeIndex(1)}
-              className="h-11 w-11 items-center justify-center rounded-full bg-zinc-200 dark:bg-zinc-900"
+              className="h-11 w-11 items-center justify-center rounded-full bg-zinc-200 dark:bg-[#13101E]"
             >
               <MaterialIcons name="settings" color={iconColor} size={20} />
             </Pressable>
@@ -432,8 +432,8 @@ export const FeedContent: React.FC<{ showClose?: boolean; onClose?: () => void; 
           removeClippedSubviews={true}
           ListEmptyComponent={
             <View className="px-6 py-12">
-              <View className="items-center rounded-3xl bg-white dark:bg-zinc-900 px-5 py-8">
-                <View className="mb-4 h-14 w-14 items-center justify-center rounded-full bg-zinc-200 dark:bg-zinc-800">
+              <View className="items-center rounded-3xl bg-white dark:bg-[#13101E] px-5 py-8">
+                <View className="mb-4 h-14 w-14 items-center justify-center rounded-full bg-zinc-200 dark:bg-[#1d1930]">
                   <MaterialIcons
                     name={updatesEmptyState.icon as any}
                     color={updatesEmptyState.icon === 'rss-feed' ? '#f97316' : iconColor}
@@ -451,7 +451,7 @@ export const FeedContent: React.FC<{ showClose?: boolean; onClose?: () => void; 
                         disabled={action.disabled}
                         className={clsx(
                           'rounded-full border px-4 py-2',
-                          action.tone === 'accent' ? 'border-orange-700 bg-orange-500/10' : 'border-zinc-300 dark:border-zinc-700 bg-zinc-200 dark:bg-zinc-800',
+                          action.tone === 'accent' ? 'border-orange-700 bg-orange-500/10' : 'border-zinc-300 dark:border-zinc-700 bg-zinc-200 dark:bg-[#1d1930]',
                           action.disabled && 'opacity-60',
                         )}
                       >
@@ -509,17 +509,17 @@ export const FeedContent: React.FC<{ showClose?: boolean; onClose?: () => void; 
           <Pressable className="absolute inset-0" onPress={() => setActiveMenu(undefined)} />
           {activeMenu === 'folder' ? (
             <View
-              className={isWeb ? 'absolute right-3 top-[68px] w-[320px] overflow-hidden rounded-2xl border border-zinc-300 dark:border-zinc-800 bg-white dark:bg-zinc-900' : 'absolute right-3 top-[68px] w-[320px] overflow-hidden rounded-2xl border border-zinc-300 dark:border-zinc-800 bg-white dark:bg-zinc-900'}
+              className={isWeb ? 'absolute right-3 top-[68px] w-[320px] overflow-hidden rounded-2xl border border-zinc-300 dark:border-[#35303F] bg-white dark:bg-[#13101E]' : 'absolute right-3 top-[68px] w-[320px] overflow-hidden rounded-2xl border border-zinc-300 dark:border-[#35303F] bg-white dark:bg-[#13101E]'}
               style={{ top: MENU_TOP, maxHeight: 420 }}
             >
               {shouldShowFilterInput ? (
-                <View className="border-b-2 border-zinc-100 dark:border-zinc-950 px-3 py-3">
+                <View className="border-b-2 border-zinc-100 dark:border-[#080808] px-3 py-3">
                   <TextInput
                     value={filterMenuQuery}
                     onChangeText={setFilterMenuQuery}
                     placeholder={t('feeds.filterDropdownPlaceholder')}
                     placeholderTextColor={gray.gray11}
-                    className="rounded-xl border border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-950 px-3 py-2 text-zinc-900 dark:text-white"
+                    className="rounded-xl border border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-[#080808] px-3 py-2 text-zinc-900 dark:text-white"
                   />
                 </View>
               ) : null}
@@ -532,7 +532,7 @@ export const FeedContent: React.FC<{ showClose?: boolean; onClose?: () => void; 
                     onPress={item.onPress}
                     className={
                       index < visibleMenuItems.length - 1
-                        ? 'border-b-2 border-zinc-100 dark:border-zinc-950 px-4 py-3 active:bg-zinc-200 dark:active:bg-zinc-800'
+                        ? 'border-b-2 border-zinc-100 dark:border-[#080808] px-4 py-3 active:bg-zinc-200 dark:active:bg-zinc-800'
                         : 'px-4 py-3 active:bg-zinc-200 dark:active:bg-zinc-800'
                     }
                   >
@@ -552,14 +552,14 @@ export const FeedContent: React.FC<{ showClose?: boolean; onClose?: () => void; 
             </View>
           ) : (
             <View
-              className={isWeb ? 'absolute right-3 top-[68px] w-[280px] overflow-hidden rounded-2xl border border-zinc-300 dark:border-zinc-800 bg-white dark:bg-zinc-900' : 'absolute right-3 top-[68px] w-[280px] overflow-hidden rounded-2xl border border-zinc-300 dark:border-zinc-800 bg-white dark:bg-zinc-900'}
+              className={isWeb ? 'absolute right-3 top-[68px] w-[280px] overflow-hidden rounded-2xl border border-zinc-300 dark:border-[#35303F] bg-white dark:bg-[#13101E]' : 'absolute right-3 top-[68px] w-[280px] overflow-hidden rounded-2xl border border-zinc-300 dark:border-[#35303F] bg-white dark:bg-[#13101E]'}
               style={{ top: MENU_TOP }}
             >
               {visibleMenuItems.map((item, index) => (
                 <Pressable
                   key={item.key}
                   onPress={item.onPress}
-                  className={index < visibleMenuItems.length - 1 ? 'border-b-2 border-zinc-100 dark:border-zinc-950 px-4 py-3 active:bg-zinc-200 dark:active:bg-zinc-800' : 'px-4 py-3 active:bg-zinc-200 dark:active:bg-zinc-800'}
+                  className={index < visibleMenuItems.length - 1 ? 'border-b-2 border-zinc-100 dark:border-[#080808] px-4 py-3 active:bg-zinc-200 dark:active:bg-zinc-800' : 'px-4 py-3 active:bg-zinc-200 dark:active:bg-zinc-800'}
                 >
                   <View className="flex-row items-center gap-3">
                     <MaterialIcons name={item.icon as any} color={iconColor} size={16} />
@@ -590,7 +590,7 @@ export const FeedModal = () => {
   return nIf(
     feedModalOpen,
     isNarrowNative ? (
-      <View className="absolute inset-0 z-10 bg-zinc-100 dark:bg-zinc-950">
+      <View className="absolute inset-0 z-10 bg-zinc-100 dark:bg-[#080808]">
         <SafeAreaView className="flex-1" edges={['top']}>
           <FeedContent showClose onClose={onClose} />
         </SafeAreaView>

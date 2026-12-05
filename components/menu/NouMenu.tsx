@@ -106,7 +106,7 @@ export const NouMenu: React.FC<{
         side={side}
         onCloseAutoFocus={onCloseAutoFocus}
         variant="soft"
-        className="z-50 max-h-[70vh] overflow-auto rounded-xl border border-zinc-300/70 dark:border-zinc-800/80 shadow-xl shadow-zinc-900/15 dark:shadow-black/40"
+        className="z-50 max-h-[70vh] overflow-auto rounded-xl border border-zinc-300/70 dark:border-[#35303F]/80 shadow-xl shadow-zinc-900/15 dark:shadow-black/40"
       >
         {menuItems}
       </DropdownMenu.Content>

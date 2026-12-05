@@ -47,6 +47,7 @@ import {
 import { navigateHistory } from '@/lib/history-navigation'
 import { togglePictureInPicture } from '@/lib/picture-in-picture'
 import { useTwColor } from '@/lib/theme'
+import { signal } from '@/components/signal/tokens'
 
 const getTabLabel = (tab: { title?: string; pageUrl?: string; url?: string }) => {
   if (tab.title) {
@@ -140,7 +141,8 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
   const isSidebarLayout = isWeb && isHorizontal
   const colorScheme = useColorScheme()
   const isDark = colorScheme !== 'light'
-  const headerControlColor = isDark ? tw(colors.icon) : tw(colors.iconLight)
+  // Signal 5.0: the pushed-page bar of original Signal, navy with yellow icons
+  const headerControlColor = isDark ? signal.brand : tw(colors.iconLight)
 
   useEffect(() => {
     const webview = getNoutube()
@@ -329,7 +331,7 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
     setLeadingOverflow((prev) => (prev.start === start && prev.end === end ? prev : { start, end }))
   }
   const leadingHorizontal = !isWeb || !isHorizontal
-  const headerBackground = tw(isDark ? 'zinc-800' : 'zinc-100')
+  const headerBackground = isDark ? signal.header : tw('zinc-100')
 
   const menuCheck = (checked: boolean) =>
     checked ? <MaterialIcons name="check" size={16} color={headerControlColor} /> : undefined
@@ -406,7 +408,7 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
       style={animatedStyle}
       onLayout={(e) => ui$.headerHeight.set(e.nativeEvent.layout.height)}
       className={clsx(
-        'bg-zinc-100 dark:bg-zinc-800 flex-row justify-between px-2 py-1',
+        'bg-zinc-100 dark:bg-[#13101E] flex-row justify-between px-2 py-1',
         isWeb && 'lg:w-14 lg:flex-none lg:flex-col lg:px-1 lg:py-2',
         isWeb &&
           autoHideSidebar &&
@@ -661,7 +663,7 @@ export const NouHeader: React.FC<{ getNoutube: () => any }> = ({ getNoutube }) =
                           'rounded-full px-2 py-1',
                           desktopMode
                             ? 'bg-indigo-500/20 border border-indigo-400/40'
-                            : 'bg-zinc-200 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700',
+                            : 'bg-zinc-200 dark:bg-[#1d1930] border border-zinc-300 dark:border-[#35303F]',
                         )}
                       >
                         <NouText

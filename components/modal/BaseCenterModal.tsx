@@ -52,7 +52,7 @@ export const BaseCenterModal: React.FC<{
   const topAligned = align === 'top' || (align === 'keyboard' && keyboardVisible)
 
   const innerCls = clsx(
-    'rounded-lg bg-zinc-100 dark:bg-gray-950 w-[30rem] lg:w-[40rem] xl:w-[50rem] max-w-[80vw]',
+    'rounded-lg bg-zinc-100 dark:bg-[#080808] w-[30rem] lg:w-[40rem] xl:w-[50rem] max-w-[80vw]',
     containerClassName,
   )
 
@@ -62,7 +62,7 @@ export const BaseCenterModal: React.FC<{
         className={clsx('flex-1 items-center', topAligned ? 'justify-start' : 'justify-center', className)}
         style={topAligned ? { paddingTop: insets.top + 12 } : undefined}
       >
-        <Pressable className="absolute inset-0 bg-zinc-300/80 dark:bg-gray-600/80" onPress={handleBackdropPress} />
+        <Pressable className="absolute inset-0 bg-zinc-300/80 dark:bg-black/80" onPress={handleBackdropPress} />
         <KeyboardAvoidingView
           behavior={isIos ? 'padding' : 'height'}
           pointerEvents="box-none"
