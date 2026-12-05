@@ -18,6 +18,16 @@ class PlaybackHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path)
         params = parse_qs(url.query)
+        if url.path in ("/ordinary", "/shell"):
+            page = b'<!doctype html><meta name="viewport" content="width=device-width"><body>'
+            print(f"ORDINARY_HTTP {params.get('run', ['shell'])[0]} document {time.time() * 1000:.1f}", flush=True)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(page)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(page)
+            return
         if url.path == "/watch":
             page = """<!doctype html><meta name=viewport content="width=device-width">
                 <video playsinline muted preload=auto width=320></video>
@@ -42,6 +52,7 @@ class PlaybackHandler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         name = params.get("run", [""])[0]
+        print(f"ORDINARY_HTTP {name} media-request {time.time() * 1000:.1f}", flush=True)
         with lane:
             if name not in seen:
                 seen.add(name)
@@ -60,6 +71,7 @@ class PlaybackHandler(BaseHTTPRequestHandler):
                 self.send_error(416)
                 return
             self.send_response(206 if bounds else 200)
+            print(f"ORDINARY_HTTP {name} media-headers {time.time() * 1000:.1f}", flush=True)
             self.send_header("Content-Type", "video/mp4")
             self.send_header("Content-Length", str(end - offset + 1))
             self.send_header("Cache-Control", "no-store")

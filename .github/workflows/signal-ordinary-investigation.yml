@@ -1,0 +1,55 @@
+name: Signal ordinary playback investigation
+on:
+  push:
+    branches: [signal-5.2-investigation]
+jobs:
+  ordinary:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [local, public-web]
+    runs-on: macos-26
+    timeout-minutes: 17
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$X"
+      - uses: oven-sh/setup-bun@v2
+        if: matrix.mode == 'public-web'
+      - name: Bundle pinned comparison sources
+        if: matrix.mode == 'public-web'
+        env:
+          OUT: ${{ runner.temp }}/ordinary-public-web
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT"
+          build_bundle() {
+            local key="$1" sha="$2"
+            git worktree add --detach "$RUNNER_TEMP/$key" "$sha"
+            (
+              cd "$RUNNER_TEMP/$key"
+              bun link
+              bun install --frozen-lockfile
+              bun build --target browser content/main.ts --outfile "$OUT/$key.js"
+            )
+          }
+          build_bundle pristine d623235eed0224f0221beec2a31ed722398abe75
+          build_bundle signal50 a0021e83b5430b00c8387417915f571ee84ee727
+          build_bundle signal51 d440fee5735d48874b2b7da4582e7e327379f773
+      - name: Measure native WKWebView
+        env:
+          MODE: ${{ matrix.mode }}
+          OUT: ${{ runner.temp }}/ordinary-${{ matrix.mode }}
+        run: bash tests/ios/run-signal-ordinary-probe.sh "$OUT" "--$MODE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ordinary-${{ matrix.mode }}
+          path: |
+            ${{ runner.temp }}/ordinary-${{ matrix.mode }}/results.log
+            ${{ runner.temp }}/ordinary-${{ matrix.mode }}/server.log
+          if-no-files-found: ignore
