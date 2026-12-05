@@ -97,7 +97,11 @@ struct WebShell: UIViewRepresentable {
         host.addSubview(web)
         #if DEBUG
         if let path = ProcessInfo.processInfo.environment["SIGNAL_RENDER_FIXTURE"] {
-            context.coordinator.openRenderFixture(URL(fileURLWithPath: path), in: web)
+            let coordinator = context.coordinator
+            DispatchQueue.main.async { [weak web, weak coordinator] in
+                guard let web else { return }
+                coordinator?.openRenderFixture(URL(fileURLWithPath: path), in: web)
+            }
         }
         #endif
         return host
@@ -186,7 +190,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     private var usesSignalWebPlayback = false
     fileprivate func closeSignalPlayback() { signalPlayback.close() }
     #if DEBUG
+    private var isRunningRenderFixture = false
     fileprivate func openRenderFixture(_ url: URL, in web: WKWebView) {
+        isRunningRenderFixture = true
         usesSignalWebPlayback = true
         signalPlayback.openFixture(url, in: web)
     }
@@ -320,6 +326,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         // Where the video goes (Web/video.js): "watch" (top of its page), "mini" (the bar above the tabs) or "hidden",
         // with the page's rectangle for it in points.
         case "videoLayout":
+            #if SIGNAL && DEBUG
+            if isRunningRenderFixture { break }
+            #endif
             let mode = VideoPlayer.Mode(rawValue: body["mode"] as? String ?? "") ?? .hidden
             let n = { (k: String) -> CGFloat in CGFloat((body[k] as? NSNumber)?.doubleValue ?? 0) }
             let rect = CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h"))
