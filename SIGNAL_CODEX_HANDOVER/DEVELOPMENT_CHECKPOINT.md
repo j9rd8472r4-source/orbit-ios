@@ -47,5 +47,12 @@ reads this first, then `START_HERE.md`.
 ### 7. Handover documents (done)
 - This folder: all documents, reports, design sources, screenshots. Secrets grep clean.
 
-### 8. Build (see BUILD_AND_RELEASE_GUIDE)
-- Push `signal-5.0-work` to `signal-4.0`, CI builds `Signal-5.0-ipa`, verify, save to `Orbit/builds/SIGNALbuilds/`.
+### 8. Build (done)
+- First build (ab6de12) had `UIUserInterfaceStyle = Automatic`: expo-splash-screen forces that when the splash config has a
+  `dark` entry. Removed the entry (both colours were #080808); `tests/signal-diagnostics.node.mjs` now guards it.
+- Shipped build: commit a0021e8, CI run 47486955176. `Orbit/builds/SIGNALbuilds/Signal-5.0.ipa`, 43,196,349 bytes,
+  SHA-256 `9d834a6d04e6d09e35a034faf5dc0e7d1e6a0587f673426450bc365bf92c5cf9` (matches the CI log). Info.plist:
+  `app.signal.noutube`, 5.0, 500, Dark, UIAppFonts Inter.ttf; `unzip -t` clean.
+
+### 9. Next
+- The owner's iPhone check, then REMAINING_ROADMAP from the top.
