@@ -11,6 +11,7 @@ import { EmbedVideoModal } from '@/components/modal/EmbedVideoModal'
 import NouTubeViewModule, { NouTubeView } from '@/modules/nou-tube-view'
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native'
 import { useSignalPreload } from '@/lib/hooks/useSignalPreload'
+import { signalBenchmarkOpen$ } from '@/lib/signal-benchmark-state'
 import { activeSlot, plainWatchId, preparationLoads } from '@/lib/signal-preload-policy'
 import { setPageUrl } from '@/lib/page'
 import { advanceQueue, trackQueuePlaying } from '@/lib/queue'
@@ -450,7 +451,8 @@ export const MainPageContent: React.FC<{ contentJs: string; onFirstNavigationFin
   const nativeRef = useRef<typeof NouTubeViewModule>(null)
   const playerRef = useRef<typeof NouTubeViewModule>(null)
   // Preparation is part of Signal on iOS, not a setting; the hook still suspends it on restrictions and resource warnings.
-  const preload = useSignalPreload(isIos, nativeRef, () => {
+  const benchmarkOpen = useValue(signalBenchmarkOpen$)
+  const preload = useSignalPreload(isIos && !benchmarkOpen, nativeRef, () => {
     const entries = queue$.bookmarks.peek()
     const current = entries.findIndex((entry) => plainWatchId(entry.url, true) === plainWatchId(ui$.pageUrl.peek(), true))
     return entries[current + 1]?.url
@@ -541,6 +543,12 @@ export const MainPageContent: React.FC<{ contentJs: string; onFirstNavigationFin
     desktopMode,
   )
   const getNoutube = useCallback(() => ui$.webview.get() || nativeRef.current, [])
+  useEffect(() => {
+    if (!benchmarkOpen) return
+    const source = getNoutube()
+    executeQuietly(source, 'document.querySelectorAll("video,audio").forEach(v=>v.pause())')
+    return () => { void Promise.resolve(source?.claimMediaSession?.()).catch(() => {}) }
+  }, [benchmarkOpen, getNoutube])
   const nativeDoubleTapHeader = isAndroid && doubleTapToToggleHeader
   // Native has no vertical sidebar layout, so the toolbar overlays the page in
   // portrait and landscape alike.

@@ -16,8 +16,8 @@ const intentFilters = [
 ]
 
 module.exports = ({ config }: { config: ExpoConfig }) => {
-  const signalVersion = '5.1'
-  const signalBuild = '501'
+  const signalVersion = '5.4'
+  const signalBuild = '504'
   return {
     // The NouTube-based iOS builds share an identity separate from Signal 3.x.
     name: 'Signal',
@@ -26,7 +26,7 @@ module.exports = ({ config }: { config: ExpoConfig }) => {
     // Signal 5.0: the approved Header Wedge icon (opaque 1024 px, project library signal-icon-options/HeaderWedge-1024.png)
     icon: './assets/images/icon.png',
     scheme: 'noutube',
-    // Dark Aerospace: the window, WebKit (prefers-color-scheme) and the launch are dark; Settings › Appearance can still pick Light
+    // Dark Aerospace: the window, WebKit (prefers-color-scheme) and the launch are dark; Settings > Appearance can still pick Light
     userInterfaceStyle: 'dark',
     ios: {
       supportsTablet: true,

@@ -26,10 +26,12 @@ import { installSignalVideoStartup } from './signal-video-startup'
 import { installSignalPreload } from './signal-preload'
 import { installSignalTheme, refreshSignalTheme } from './signal-theme'
 import { installSignalInteractions } from './signal-interactions'
+import { installSignalBenchmark } from './signal-benchmark'
 
 try {
   observeSignalPlayback()
   installSignalPreload()
+  installSignalBenchmark()
   installSignalVideoStartup()
   if ((window as any).NouTubePreferH264) {
     installH264ify()
@@ -141,7 +143,7 @@ function installDoubleTapGestures() {
   let lastTapY = 0
   let multiTouchSequence = false
 
-  // YouTube uses double-tap inside the player to seek ±10s, so never steal it there.
+  // YouTube uses double-tap inside the player to seek �10s, so never steal it there.
   const isIgnored = (target: Element) =>
     Boolean(
       target.closest(

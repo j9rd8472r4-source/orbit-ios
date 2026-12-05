@@ -2,6 +2,7 @@ import { Pressable, ScrollView, View, useColorScheme } from 'react-native'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useState } from 'react'
 import { clsx, isIos, isWeb, nIf } from '@/lib/utils'
 import { exportSignalDiagnostics } from '@/lib/signal-diagnostics'
+import { signalBenchmarkOpen$ } from '@/lib/signal-benchmark-state'
 import { useValue } from '@legendapp/state/react'
 import { auth$ } from '@/states/auth'
 import { settings$ } from '@/states/settings'
@@ -347,6 +348,17 @@ export const SettingsTree = forwardRef<
                     onPress={() => pushPage('tools')}
                     isLast={!isIos}
                   />,
+                )}
+                {isIos && (
+                  <SettingsNavRow
+                    title="Guided playback test"
+                    description="Measure video starts on this iPhone in under 10 minutes"
+                    icon="timer"
+                    onPress={() => {
+                      ui$.settingsModalOpen.set(false)
+                      signalBenchmarkOpen$.set(true)
+                    }}
+                  />
                 )}
                 {isIos && (
                   <SettingsNavRow

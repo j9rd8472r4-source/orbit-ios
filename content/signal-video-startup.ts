@@ -1,6 +1,7 @@
 import { emit } from './utils'
 
-type Stage = 'navigation' | 'responseHeaders' | 'response' | 'playerReady' | 'buffering' | 'mediaLoad' | 'canPlay' | 'firstStall' | 'playing' | 'firstFrame' | 'continuous'
+type Stage = 'activation' | 'navigation' | 'documentResponse' | 'documentReady' | 'watchRequest' | 'watchDispatch' | 'responseHeaders' | 'watchParsed' | 'response' | 'playerReady' | 'buffering' | 'mediaLoad' | 'canPlay' | 'firstStall' | 'playing' | 'firstFrame' | 'continuous'
+export type SignalWatchRequestTiming = { requested: number; dispatched?: number; headers?: number }
 type Trace = {
   target: string
   started: number
@@ -34,6 +35,7 @@ let continuityStart = -1
 let sawFrame = false
 let frameAttempts = 0
 let lastHintAt = 0
+const validVideoId = (id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(id)
 
 function absoluteTime(time = performance.now()) {
   return performance.timeOrigin + time
@@ -53,7 +55,7 @@ function setSession(key: string, value: string | null) {
 function targetId(url: URL) {
   if (!['m.youtube.com', 'www.youtube.com', 'youtube.com'].includes(url.hostname)) return
   const id = url.pathname === '/watch' ? url.searchParams.get('v') : url.pathname.match(/^\/(?:shorts|live)\/([^/]+)$/)?.[1]
-  return typeof id === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : undefined
+  return validVideoId(id) ? id : undefined
 }
 
 function currentId() {
@@ -112,10 +114,18 @@ function responseOrigin(data: PlayerResponse) {
 
 // Observe only the successful response NouTube already receives for the
 // selected video. This hint opens a connection; it never downloads media.
-export function noteSignalPlayerResponse(data: PlayerResponse, headersAt?: number) {
+export function noteSignalPlayerResponse(data: PlayerResponse, timing?: SignalWatchRequestTiming) {
+  if (timing && typeof data?.videoDetails?.videoId === 'string') {
+    ;(window as any).SignalBenchmarkResponse?.(data.videoDetails.videoId, timing)
+  }
   if (data?.playabilityStatus?.status === 'OK') rememberMediaOrigin(responseOrigin(data))
   if (!selection || data?.videoDetails?.videoId !== selection.target) return
-  if (headersAt !== undefined) stage('responseHeaders', absoluteTime(headersAt))
+  if (timing && absoluteTime(timing.requested) >= selection.started && selection.stages.watchParsed === undefined) {
+    stage('watchRequest', absoluteTime(timing.requested))
+    if (timing.dispatched !== undefined) stage('watchDispatch', absoluteTime(timing.dispatched))
+    if (timing.headers !== undefined) stage('responseHeaders', absoluteTime(timing.headers))
+    stage('watchParsed')
+  }
   stage('response')
   if (data.playabilityStatus?.status !== 'OK' || selection.hinted ||
       absoluteTime() - Math.max(lastHintAt, Number(getSession(hintKey))) < config!.hintIntervalMs ||
@@ -221,15 +231,19 @@ export function installSignalVideoStartup() {
     const age = saved ? absoluteTime() - saved.started : -1
     if (saved && saved.target === currentId() && saved.document !== performance.timeOrigin &&
         age >= 0 && age < config.traceTimeoutMs) {
-      startTrace({ ...saved, stages: {}, hinted: false })
+      startTrace({ ...saved, stages: { activation: saved.stages?.activation }, hinted: false })
       stage('navigation', performance.timeOrigin)
       const navigation = performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined
-      if (navigation?.responseStart) stage('responseHeaders', absoluteTime(navigation.responseStart))
+      if (navigation?.responseStart) stage('documentResponse', absoluteTime(navigation.responseStart))
+      const restored = selection
+      const markReady = () => { if (selection === restored) stage('documentReady') }
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', markReady, { once: true })
+      else if (document.readyState) markReady()
     }
   } catch {}
   setSession(traceKey, null)
   ;(window as any).SignalBeginFallback = (target: string, started: number) => {
-    if (!/^[\\w-]{11}$/.test(target) || !Number.isFinite(started)) return
+    if (!validVideoId(target) || !Number.isFinite(started)) return
     const trace: Trace = { target, started, document: performance.timeOrigin,
       cohort: sawFrame || getSession(seenKey) ? 'subsequent' : 'cold', stages: {}, hinted: false }
     setSession(traceKey, JSON.stringify(trace))
@@ -257,7 +271,7 @@ export function installSignalVideoStartup() {
     finish('superseded')
     const trace: Trace = {
       target, started: tap, document: performance.timeOrigin,
-      cohort: sawFrame || getSession(seenKey) ? 'subsequent' : 'cold', stages: {}, hinted: false,
+      cohort: sawFrame || getSession(seenKey) ? 'subsequent' : 'cold', stages: { activation: clicked - tap }, hinted: false,
     }
     startTrace(trace)
     setSession(traceKey, JSON.stringify(trace))

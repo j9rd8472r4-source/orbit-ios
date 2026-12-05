@@ -3,7 +3,7 @@ import Constants from 'expo-constants'
 import { Platform } from 'react-native'
 import { File, Paths } from 'expo-file-system'
 import { shareAsync } from 'expo-sharing'
-import { diagnosticEvent, retainedDiagnostics, summarizeVideoStartup, summarizeSignalPreload, summarizeTapLatency, DIAGNOSTIC_LIMIT, type DiagnosticEvent } from './signal-diagnostics-data'
+import { diagnosticEvent, retainedDiagnostics, summarizeVideoStartup, summarizeOrdinaryStartup, summarizeSignalPreload, summarizeTapLatency, DIAGNOSTIC_LIMIT, type DiagnosticEvent } from './signal-diagnostics-data'
 
 const key = 'signal:diagnostics:v1'
 const enabled = Platform.OS === 'ios'
@@ -74,7 +74,7 @@ export async function exportSignalDiagnostics(blockAds: boolean) {
   const config = Constants.expoConfig
   const retained = retainedDiagnostics(events, now)
   const report = {
-    schema: 5,
+    schema: 6,
     exportedAt: new Date(now).toISOString(),
     version: signalVersion ?? config?.version,
     build: config?.extra?.signalBuild ?? config?.ios?.buildNumber,
@@ -84,6 +84,7 @@ export async function exportSignalDiagnostics(blockAds: boolean) {
     storageIssue,
     eventLimit: DIAGNOSTIC_LIMIT,
     videoStartup: summarizeVideoStartup(retained.filter((event) => event.build === signalBuild)),
+    ordinary: summarizeOrdinaryStartup(retained.filter((event) => event.build === signalBuild)),
     preload: summarizeSignalPreload(retained.filter((event) => event.build === signalBuild)),
     taps: summarizeTapLatency(retained.filter((event) => event.build === signalBuild)),
     events: retained,
