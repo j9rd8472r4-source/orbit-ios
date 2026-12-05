@@ -1,0 +1,49 @@
+name: Signal 6.0 playback prototype
+on:
+  push:
+    branches: [signal-6.0-player-probe]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: PlaybackProbe
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode and generate the isolated project
+        run: |
+          set -euo pipefail
+          X=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$X"
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Build the standalone iPhone prototype
+        run: |
+          set -o pipefail
+          xcodebuild -project SignalPlaybackProbe.xcodeproj -scheme SignalPlaybackProbe -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' | tee "$RUNNER_TEMP/signal-probe-build.log" | tail -80
+      - name: Package and verify the prototype
+        run: |
+          set -euo pipefail
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/SignalPlaybackProbe.app Payload/
+          APP=Payload/SignalPlaybackProbe.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")" = app.signal.videos.playbackprobe
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Info.plist")" = 6.0
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$APP/Info.plist")" = 600
+          test -s "$APP/watch.js" && test -s "$APP/embed.html"
+          file "$APP/SignalPlaybackProbe" | grep arm64
+          zip -qry Signal-6.0-PlaybackProbe.ipa Payload
+          unzip -tq Signal-6.0-PlaybackProbe.ipa
+          shasum -a 256 Signal-6.0-PlaybackProbe.ipa
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Signal-6.0-PlaybackProbe
+          path: |
+            PlaybackProbe/Signal-6.0-PlaybackProbe.ipa
+            ${{ runner.temp }}/signal-probe-build.log

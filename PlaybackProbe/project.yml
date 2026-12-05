@@ -1,0 +1,27 @@
+name: SignalPlaybackProbe
+options:
+  deploymentTarget:
+    iOS: '16.0'
+targets:
+  SignalPlaybackProbe:
+    type: application
+    platform: iOS
+    sources:
+      - Probe.swift
+      - path: Resources
+        buildPhase: resources
+    settings:
+      base:
+        SWIFT_VERSION: '5.0'
+        PRODUCT_BUNDLE_IDENTIFIER: app.signal.videos.playbackprobe
+        MARKETING_VERSION: '6.0'
+        CURRENT_PROJECT_VERSION: '600'
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Signal Playback Lab
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        TARGETED_DEVICE_FAMILY: '1,2'
+schemes:
+  SignalPlaybackProbe:
+    build:
+      targets:
+        SignalPlaybackProbe: all

@@ -1,0 +1,33 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<style>html,body,#player{background:black;margin:0;width:100%;height:100%}</style>
+<div id="player"></div>
+<script>
+const videoId = '__VIDEO_ID__';
+const send = (event, values = {}) => webkit.messageHandlers.signalEmbed.postMessage({event, id:videoId, document:performance.timeOrigin, at:Date.now(), ...values});
+let player, ready = false, restricted = false;
+function sync(event) {
+  send(event, {position:player.getCurrentTime(), duration:player.getDuration()});
+}
+function onYouTubeIframeAPIReady() {
+  player = new YT.Player('player', {videoId, playerVars:{playsinline:1, controls:1, autoplay:1, origin:location.origin}, events:{
+    onReady: () => { ready = true; send('ready'); },
+    onStateChange: ({data}) => {
+      const state = ({0:'ended',1:'playing',2:'paused',3:'waiting',5:'cued'})[data];
+      if (state && !restricted) sync(state);
+    },
+    onAutoplayBlocked: () => send('play-rejected'),
+    onError: ({data}) => { restricted = true; send('embed-error',{code:data}); }
+  }});
+}
+window.signalEmbedCommand = (kind, _) => {
+  if (!ready || restricted) return false;
+  if (kind === 'play') { player.playVideo(); return true; }
+  if (kind === 'pause') { player.pauseVideo(); return true; }
+  // The public IFrame API does not expose a reliable ad state. Use the provider scrubber.
+  return false;
+};
+setInterval(() => { if (ready && !restricted && player.getPlayerState() === 1) sync('progress'); }, 1000);
+</script>
+<script src="https://www.youtube.com/iframe_api" onerror="send('embed-script-error')"></script>
