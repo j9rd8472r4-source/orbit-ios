@@ -1294,9 +1294,13 @@
     // for the 14 days kept, and the event log. Ids of videos are included (they stay on this phone unless you copy them).
     async vDiagnostics() {
       const days = Object.keys(D.vStats || {}).sort().reverse();
+      const firstReportDay = dayKey(new Date(new Date().setDate(new Date().getDate() - 6)));
+      const currentReportDays = days.filter(day => day >= firstReportDay).map(day => D.vStats[day]);
       const W = D.vWatch || { total: 0, by: {}, hours: [] };
       const top = Object.entries(W.by || {}).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([name, sec]) => ({ name, sec: Math.round(sec), art: ((D.watched.find(x => x.v && x.v.channel === name) || {}).v || {}).channelArt || '' }));
       return {
+        watchReports: Object.fromEntries(['reqReports', 'reportsAccepted', 'reportsFailed'].map(name =>
+          [name, currentReportDays.reduce((sum, day) => sum + (+day[name] || 0), 0)])),
         watch: { total: Math.round(W.total || 0), since: W.since || null, top, hours: Array.from({ length: 24 }, (_, i) => Math.round((W.hours || [])[i] || 0)), videos: D.watched.length },
         labels: (await configP)?.signal?.diagnosticLabels || {},
         now: Date.now(), startedAt: startedAtIso, app: window.APP_INFO || null, ua: (typeof navigator !== 'undefined' && navigator.userAgent) || '',

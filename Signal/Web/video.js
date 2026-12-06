@@ -1832,7 +1832,7 @@ function VDiagScreen(body, setTitle) {
       <section class="signal-settings-page"><h2>Right now</h2><div class="vdiag-rows">
         ${row('Connection', netName(d.net))}${row('Player setting', PLAYER_NAMES[d.mode] || d.mode)}${row('Waiting before asking YouTube', hold)}
         ${row('Wi-Fi', conn('wifi'))}${row('Mobile data', conn('cell'))}
-        ${row('Watch reports (last 7 days)', `${d.reqReports || 0} attempted, ${d.reportsAccepted || 0} accepted, ${d.reportsFailed || 0} failed`)}
+        ${row('Watch reports (last 7 days)', `${d.watchReports.reqReports} attempted, ${d.watchReports.reportsAccepted} accepted, ${d.watchReports.reportsFailed} failed`)}
         ${row('Previews', 'Cached streams only')}${row('Wi-Fi recovery', 'Checked on the next play')}
         ${[1, 5, 60].map((minutes, i) => row(`Requests in the last ${minutes} min`, d.recentRequests[i])).join('')}</div></section>
       <section class="signal-settings-page"><h2>Per build</h2><div class="vdiag-table"><table><tr><th>Build</th>${DAY_COLS.map(([, n]) => `<th>${esc(n)}</th>`).join('')}<th>Start s</th></tr>${days || '<tr><td>No builds counted yet</td></tr>'}</table></div></section>
