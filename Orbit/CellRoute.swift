@@ -55,7 +55,7 @@ final class CellRoute {
     var useCell: Bool {
         lock.lock(); defer { lock.unlock() }
         cellFailures.removeAll { Date().timeIntervalSince($0) > 120 }
-        return cell && wifi && cellFailures.count < 2
+        return cell && wifi && cellFailures.count < 2 && CellProxy.shared.port > 0
     }
     func noteCellFailure() { lock.lock(); cellFailures.append(Date()); lock.unlock() }
     func noteCellSuccess() { lock.lock(); cellFailures.removeAll(); lock.unlock() }
@@ -323,10 +323,10 @@ final class WatchReports {
 
     // First picture on screen.
     func started(position: Double, duration: Double) {
-        guard active, !sentPlayback, let u = playbackURL else { return }
+        guard active, !sentPlayback else { return }
         sentPlayback = true
         segStart = position; lastPos = position
-        send(u, ["cmt": f(position), "len": f(duration)])
+        if let u = playbackURL { send(u, ["cmt": f(position), "len": f(duration)]) }
     }
 
     // Twice a second from the player clock.
@@ -356,7 +356,7 @@ final class WatchReports {
     }
 
     private func watchtime(st: Double, et: Double, duration: Double, state: String, final: Bool = false) {
-        guard let u = watchtimeURL, et >= st else { return }
+        guard let u = watchtimeURL, et - st >= 1, st.isFinite, et.isFinite else { return }
         var p = ["cmt": f(et), "st": f(st), "et": f(et), "state": state]
         if duration > 0 { p["len"] = f(duration) }
         if final { p["final"] = "1" }
@@ -379,8 +379,9 @@ final class WatchReports {
         let viaCell = cell && CellRoute.shared.useCell
         let done = onSent
         Task.detached {
-            if viaCell, (try? await CellHTTP.fetch(req, timeout: 8)) != nil { await MainActor.run { done?() }; return }
-            if (try? await URLSession.shared.data(for: req)) != nil { await MainActor.run { done?() } }
+            if viaCell, let r = try? await CellHTTP.fetch(req, timeout: 8), (200..<300).contains(r.status) { await MainActor.run { done?() }; return }
+            if let (_, response) = try? await URLSession.shared.data(for: req),
+               let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) { await MainActor.run { done?() } }
         }
     }
 }
