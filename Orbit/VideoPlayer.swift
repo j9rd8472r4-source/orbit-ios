@@ -295,7 +295,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         urlAt = Date(); needsFresh = false; lastGoodPosition = 0
         // 3.10: looked up over mobile data and Wi-Fi is up too: the stream lists and the opening seconds come over mobile
         // data as well, everything after that over Wi-Fi (HDFirstLoader + CellProxy)
-        usedCell = !plain && (hints?.cell ?? false) && CellRoute.shared.split
+        usedCell = !plain && (hints?.cell ?? false) && CellRoute.shared.useCell
         let warm = warmAssets.removeValue(forKey: url.absoluteString)
         let asset = plain ? AVURLAsset(url: url) : usedCell ? HDFirstLoader.shared.asset(for: url, cellFrom: live ? -1 : start, allCell: allCell) : (warm ?? HDFirstLoader.shared.asset(for: url))
         let item = AVPlayerItem(asset: asset)
@@ -3443,10 +3443,10 @@ final class HDFirstLoader: NSObject, AVAssetResourceLoaderDelegate {
         req.setValue(VideoUA.value, forHTTPHeaderField: "User-Agent")
         Task {
             var body: Data?, status = 0
-            if CellRoute.shared.cellUp, let r = try? await CellHTTP.fetch(req, timeout: 6) {
+            if CellRoute.shared.useCell, let r = try? await CellHTTP.fetch(req, timeout: 6) {
                 CellRoute.shared.noteCellSuccess(); body = r.body; status = r.status
             } else {
-                if CellRoute.shared.cellUp { CellRoute.shared.noteCellFailure() }
+                if CellRoute.shared.useCell { CellRoute.shared.noteCellFailure() }
                 if let (d, resp) = try? await URLSession.shared.data(for: req) { body = d; status = (resp as? HTTPURLResponse)?.statusCode ?? 0 }
             }
             guard let body, status > 0, status < 400, let text = String(data: body, encoding: .utf8) else {
