@@ -4,20 +4,23 @@ import Network
 // Network availability for video startup. A satisfied path can still fail a real media request.
 final class CellRoute {
     static let shared = CellRoute()
-    static let requestTimeout: TimeInterval = {
+    private static let settings: [String: Any] = {
         guard let file = Bundle.main.url(forResource: "phone-config", withExtension: "json", subdirectory: "Web"),
               let data = try? Data(contentsOf: file),
               let config = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let signal = config["signal"] as? [String: Any],
-              let timeout = signal["routeTimeoutSeconds"] as? Double, timeout > 0 else { return 5 }
-        return timeout
+              let signal = config["signal"] as? [String: Any] else { return [:] }
+        return signal
     }()
+    static let requestTimeout = settings["routeTimeoutSeconds"] as? Double ?? 5
+    static let qualityFloor = settings["routeQualityFloorKbps"] as? Double ?? 320
+    static let qualityMaxAge = settings["routeQualityMaxAgeSeconds"] as? Double ?? 90
     private let cellMonitor = NWPathMonitor(requiredInterfaceType: .cellular)
     private let wifiMonitor = NWPathMonitor(requiredInterfaceType: .wifi)
     private let queue = DispatchQueue(label: "signal.cellroute")
     private let lock = NSLock()
     private var cell = false, wifi = false, started = false
     private var cellFailures: [Date] = []
+    private var samples: [NWInterface.InterfaceType: (kbps: Double, at: Date)] = [:]
     var onChange: (() -> Void)?
 
     func start() {
@@ -35,6 +38,8 @@ final class CellRoute {
         let before = (cell, wifi)
         if let c { cell = c }
         if let w { wifi = w }
+        if before.0 != cell { samples[.cellular] = nil }
+        if before.1 != wifi { samples[.wifi] = nil }
         let changed = before != (cell, wifi)
         lock.unlock()
         if changed { DispatchQueue.main.async { self.onChange?() } }
@@ -50,7 +55,25 @@ final class CellRoute {
         cellFailures.removeAll { Date().timeIntervalSince($0) > 120 }
         // The first-frame route needs the local segment server. If it has not bound yet,
         // use the normal path rather than claiming a cellular start that becomes Wi-Fi.
-        return cell && wifi && cellFailures.count < 2 && CellProxy.shared.port > 0
+        guard cell && wifi && cellFailures.count < 2 && CellProxy.shared.port > 0 else { return false }
+        if let cellRate = recentRate(.cellular), cellRate < Self.qualityFloor {
+            return cellRate > (recentRate(.wifi) ?? Self.qualityFloor)
+        }
+        return true
+    }
+    private func recentRate(_ path: NWInterface.InterfaceType) -> Double? {
+        guard let sample = samples[path], Date().timeIntervalSince(sample.at) < Self.qualityMaxAge else { return nil }
+        return sample.kbps
+    }
+    var keepCellular: Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let wifiRate = recentRate(.wifi), wifiRate < Self.qualityFloor else { return false }
+        return (recentRate(.cellular) ?? Self.qualityFloor) >= wifiRate
+    }
+    func recordTransfer(_ path: NWInterface.InterfaceType, bytes: Int, seconds: TimeInterval) {
+        guard bytes >= 32_768, seconds > 0 else { return }
+        lock.lock(); defer { lock.unlock() }
+        samples[path] = (Double(bytes) * 0.008 / seconds, Date())
     }
     func noteCellFailure() { lock.lock(); cellFailures.append(Date()); lock.unlock() }
     func noteCellSuccess() { lock.lock(); cellFailures.removeAll(); lock.unlock() }
@@ -198,7 +221,9 @@ final class MediaRoute {
     private var logged = Set<String>()
     private let onEvent: (String, String, Int) -> Void
 
-    init(onEvent: @escaping (String, String, Int) -> Void) { self.onEvent = onEvent }
+    init(onEvent: @escaping (String, String, Int) -> Void) {
+        self.onEvent = onEvent
+    }
 
     func record(_ stage: String, _ interface: NWInterface.InterfaceType, _ status: Int) {
         let name = interface == .wifi ? "wifi" : "cell"
@@ -210,6 +235,7 @@ final class MediaRoute {
 
     func didDisplayFrame() {
         lock.lock(); defer { lock.unlock() }
+        if !pinned && CellRoute.shared.keepCellular { return }
         if !pinned { preferred = .wifi }
     }
 
@@ -351,7 +377,11 @@ final class CellProxy {
         let timeout = CellRoute.requestTimeout
         func attempt(_ path: NWInterface.InterfaceType) async throws -> CellHTTP.Response {
             do {
+                let start = ProcessInfo.processInfo.systemUptime
                 let response = try await CellHTTP.fetch(req, timeout: timeout, interface: path, mediaOnly: true)
+                if stage == "media", (200..<300).contains(response.status) {
+                    CellRoute.shared.recordTransfer(path, bytes: response.body.count, seconds: ProcessInfo.processInfo.systemUptime - start)
+                }
                 route.record(stage, path, response.status)
                 return response
             } catch {

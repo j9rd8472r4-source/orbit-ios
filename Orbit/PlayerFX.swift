@@ -155,7 +155,7 @@ final class PlayerFXView: UIView {
 
     private func received(_ t: String, _ b: [String: Any]) {
         switch t {
-        case "ready": ready = true; sized = .zero; setNeedsLayout()
+        case "ready": ready = true; sized = .zero; setNeedsLayout(); layoutIfNeeded(); onMessage?("ready")
         case "hot":
             if let x = b["x"] as? Double, let y = b["y"] as? Double, let w = b["w"] as? Double, let h = b["h"] as? Double {
                 hot = CGRect(x: x, y: y, width: w, height: h).insetBy(dx: -6, dy: -6)

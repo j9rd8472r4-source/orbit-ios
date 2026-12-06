@@ -43,7 +43,48 @@
     if (!ok) bump('reqFailed');
     lastRequestAt = Date.now();
   }
+  const waitingRequests = [], sharedRequests = new Map();
+  let activeRequests = 0, activeOptional = 0;
+  function drainRequests() {
+    while (activeRequests < 3) {
+      const index = waitingRequests.findIndex(job => job.priority < 2 || (!activeOptional && activeRequests < 2));
+      if (index < 0) return;
+      const [job] = waitingRequests.splice(index, 1);
+      activeRequests++;
+      if (job.priority === 2) activeOptional++;
+      const finish = () => {
+        activeRequests--;
+        if (job.priority === 2) activeOptional--;
+        drainRequests();
+      };
+      job.run().then(value => { finish(); job.resolve(value); }, error => { finish(); job.reject(error); });
+    }
+  }
+  function queueRequest(priority, key, run) {
+    const pending = key && sharedRequests.get(key);
+    if (pending) return pending;
+    const promise = new Promise((resolve, reject) => {
+      waitingRequests.push({ priority, run, resolve, reject });
+      waitingRequests.sort((a, b) => a.priority - b.priority);
+      drainRequests();
+    });
+    if (key) {
+      sharedRequests.set(key, promise);
+      const remove = () => { if (sharedRequests.get(key) === promise) sharedRequests.delete(key); };
+      promise.then(remove, remove);
+    }
+    return promise;
+  }
   async function net(url, o = {}) {
+    if (!window.VIDEO_ONLY || !/^https:\/\/(?:www\.|music\.)?youtube\.com\//.test(url)) return sendNetRequest(url, o);
+    const player = url.includes('/v1/player?');
+    const shareable = /\/v1\/(?:player|browse|next|search)\?/.test(url);
+    const key = shareable ? JSON.stringify([url, o.method, o.headers, o.body, o.route, videoNetworkEpoch]) : null;
+    const response = await queueRequest(player ? 0 : o.priority ?? 1, key, () => sendNetRequest(url, o));
+    const copy = response.clone?.() || response;
+    return { status: copy.status, ok: copy.ok, route: copy.route, retryAfter: copy.retryAfter, json: () => copy.json(), text: () => copy.text() };
+  }
+  async function sendNetRequest(url, o = {}) {
     const kind = countRequest(url), key = `${url}|${o.body ? String(o.body).slice(0, 4000) : ''}`;
     requestSeen(key, kind);
     let r;
@@ -54,11 +95,11 @@
     requestFinished(key, kind, r.ok);
     if (r.status === 599) { throw new Error((await r.text()) || 'No connection.'); }   // the request itself failed (offline, timeout)
     // 3.10: route 'cell' = the app sent it over mobile data (Wi-Fi was up too); otherwise the phone's current connection
-    return { status: r.status, ok: r.ok, retryAfter: r.headers?.get('Retry-After'), route: r.headers?.get('X-Signal-Route') || '', json: () => r.json(), text: () => r.text() };
+    return { status: r.status, ok: r.ok, retryAfter: r.headers?.get('Retry-After'), route: r.headers?.get('X-Signal-Route') || '', json: () => r.json(), text: () => r.text(), clone: typeof r.clone === 'function' ? () => { const c = r.clone(); return { status: c.status, ok: c.ok, retryAfter: c.headers.get('Retry-After'), route: c.headers.get('X-Signal-Route') || '', json: () => c.json(), text: () => c.text() }; } : null };
   }
   // 3.10 (point 2): YouTube's visitor id is kept in the saved data between launches (yt.js createYT)
   const yt = window.OrbitYT.createYT({ net });
-  const videoYT = window.OrbitYT.createYT({ net, playerVisitorOnly: true, visitorStore: { get: () => D.vPlayerVisitor || '', set: v => { D.vPlayerVisitor = v || ''; save(); } } });
+  const videoYT = window.OrbitYT.createYT({ net, playerVisitorOnly: true, visitorStore: { get: () => D.vPlayerVisitor || '', set: v => { if (D.vPlayerVisitor !== v) { D.vPlayerVisitor = v || ''; save(); } } } });
   // Signal only: native code reads WebKit's signed-in cookies. The page gets data, never cookies or auth headers.
   async function signed(kind, id = "", extra = null) {
     const counted = kind !== 'status' ? countRequest('signed', kind === 'next' ? (extra?.continuation ? 'Comments / next page' : 'Watch page') : kind === 'page' ? ({ FEplaylist_aggregation: 'Playlists', FEhistory: 'History', FEwhat_to_watch: 'Home', FEsubscriptions: 'Subscriptions' }[id] || 'Browse') : kind === 'subs' ? 'Subscriptions' : 'Other account activity') : null, key = `signed|${kind}|${id}|${extra ? JSON.stringify(extra).slice(0, 4000) : ''}`;
@@ -145,14 +186,26 @@
   let D;
   try { D = NATIVE ? window.orbitSaved : JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { D = null; }
   D = { ...blank, ...(D && D.v === 1 ? D : {}) };
-  let saveTimer = 0;
+  let saveTimer = 0, volatileTimer = 0;
+  const volatileKeys = new Set(['cache', 'vLog', 'vStats', 'vBuilds', 'vSession', 'vRequestTimes', 'vPageCounts']);
+  function saveVolatile() {
+    if (!(NATIVE && window.VIDEO_ONLY)) return save();
+    if (volatileTimer) return;
+    volatileTimer = setTimeout(() => {
+      volatileTimer = 0;
+      const data = JSON.stringify(Object.fromEntries([...volatileKeys].map(key => [key, D[key] ?? null])));
+      window.webkit.messageHandlers.orbit.postMessage({ cmd: 'saveVolatile', data });
+    }, 2500);
+  }
   function save() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
-      const s = JSON.stringify(D);
+      const s = JSON.stringify(D, NATIVE && window.VIDEO_ONLY
+        ? (key, value) => volatileKeys.has(key) ? undefined : value : null);
       if (NATIVE) window.webkit.messageHandlers.orbit.postMessage({ cmd: 'save', data: s });
       else try { localStorage.setItem(KEY, s); } catch { /* full or private: the session still works */ }
     }, 300);
+    if (NATIVE && window.VIDEO_ONLY) saveVolatile();
     syncSoon();
   }
   const cacheGet = k => D.cache[k] || null;
@@ -160,7 +213,7 @@
     D.cache[k] = { data, at: Date.now() };
     const keys = Object.keys(D.cache);
     if (keys.length > 250) keys.sort((a, b) => D.cache[a].at - D.cache[b].at).slice(0, keys.length - 250).forEach(x => delete D.cache[x]);   // bounded
-    save();
+    saveVolatile();
   };
   // Answers from the catalogue are reused for a while in memory (going back to a screen is instant).
   const memo = new Map();
@@ -419,7 +472,7 @@
       const log = Array.isArray(D.vLog) ? D.vLog : (D.vLog = []);
       log.push({ t: Date.now(), ev, net: netKind || '?', mode: playerMode(), ...extra });
       if (log.length > 200) log.splice(0, log.length - 200);
-      save();
+      saveVolatile();
     } catch { /* never break playback over a log line */ }
   }
   function netSeen(what, net) {
@@ -448,13 +501,15 @@
     const ks = Object.keys(B); if (ks.length > 40) ks.sort((x, y) => B[x].first - B[y].first).slice(0, ks.length - 40).forEach(x => delete B[x]);
     const S = D.vSession = D.vSession && typeof D.vSession === 'object' && D.vSession.c ? D.vSession : { at: now, build: bk, c: {} };
     S.c[name] = (S.c[name] || 0) + by;
-    save();
+    saveVolatile();
   }
   const refused = (epoch, requestNet) => {
     const net = requestNet || netKind;
     bump('refused'); if (net === 'wifi') bump('refusedWifi');
     // A response from Wi-Fi can arrive after a switch to mobile data (or vice versa).
-    if (epoch !== videoNetworkEpoch || refusalHold()) return;
+    if (epoch !== videoNetworkEpoch) return;
+    const existing = D.vNetworkHolds?.[net];
+    if (existing && Date.now() - existing.at < REFUSAL_HOLD * 2 ** Math.max(0, Math.min(2, (existing.n || 1) - 1))) return;
     const n = refusalsHere(net) + 1;
     D.vRefusals = [...(Array.isArray(D.vRefusals) ? D.vRefusals : []).filter(r => r && Date.now() - r.at < REFUSAL_WINDOW), { at: Date.now(), net }].slice(-10);
     const hold = { at: Date.now(), net, n };
@@ -495,9 +550,9 @@
     bump('videoLookups');
     try {
       const s = await videoYT.vstream(id, splitNet, phase => logEv(phase, { id, attempt }));
-      const used = s.route === 'cell' ? 'cell' : requestNet;
+      const used = s.route || requestNet;
       if (used === 'cell' && splitNet) bump('cellLookups');
-      logEv('lookup', { id, attempt, ok: true, ms: Date.now() - t0, source, live: s.live || undefined, route: s.route === 'cell' ? 'cell' : undefined });
+      logEv('lookup', { id, attempt, ok: true, ms: Date.now() - t0, source, live: s.live || undefined, route: used || undefined });
       const wasRefused = used === 'wifi' && D.vNet && D.vNet.wifi && (D.vNet.wifi.refused || 0) > (D.vNet.wifi.ok || 0);
       netSeen('ok', used); save();
       if (wasRefused) { logEv('wifiBack'); s.wifiBack = true; }
@@ -506,9 +561,9 @@
       return s;
     } catch (e) {
       const p = explainStream(e);
-      const used = e.route === 'cell' ? 'cell' : requestNet;
+      const used = e.route || requestNet;
       p.raw = String(e.message || '').slice(0, 300);   // YouTube's own words
-      logEv('lookup', { id, attempt, recentRequests: [1, 5, 60].map(m => (D.vRequestTimes || []).filter(t => t > Date.now() - m * 60000).length), ok: false, ms: Date.now() - t0, kind: p.kind, msg: p.raw, source, route: e.route === 'cell' ? 'cell' : undefined });
+      logEv('lookup', { id, attempt, recentRequests: [1, 5, 60].map(m => (D.vRequestTimes || []).filter(t => t > Date.now() - m * 60000).length), ok: false, ms: Date.now() - t0, kind: p.kind, msg: p.raw, source, route: used || undefined });
       if (p.kind === 'refused') { netSeen('refused', used); refused(epoch, used); }
       else if (p.kind === 'rateLimited') {
         const raw = String(e.retryAfter ?? '').trim();
@@ -517,6 +572,7 @@
         const fallback = rateLimitFallbackMinutes;
         const until = Number.isFinite(end) ? Math.max(end, Date.now()) : Date.now() + fallback * 60000;
         D.vRateUntil = Math.max(D.vRateUntil || 0, until);
+        save();
         bump(p.kind);
       } else if (p.kind === 'missingFormat') bump(p.kind);
       throw p;
@@ -695,7 +751,7 @@
         while (network && spaced && foregroundVideoLookups.size) await Promise.allSettled([...foregroundVideoLookups]);
         if (epoch !== recommendationEpoch) return null;
         let got;
-        try { got = await get(); } catch { continue; }
+        try { got = network && spaced ? await queueRequest(2, null, get) : await get(); } catch { continue; }
         asked = asked || network;
         if (epoch !== recommendationEpoch || !signedHome) return null;
         signedHome.value = { ...signedHome.value, [field]: got };

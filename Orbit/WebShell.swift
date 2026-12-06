@@ -111,18 +111,32 @@ enum Library {
     // The saved library as a JS literal ("null" if there is none). A damaged file is set aside, never thrown away.
     static func load() -> String {
         guard let data = try? Data(contentsOf: file) else { return "null" }
-        if (try? JSONSerialization.jsonObject(with: data)) != nil, let s = String(data: data, encoding: .utf8) { return s }
+        if var root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            #if SIGNAL
+            if let extra = try? Data(contentsOf: volatileFile),
+               let state = (try? JSONSerialization.jsonObject(with: extra)) as? [String: Any] {
+                for key in volatileKeys { if let value = state[key] { root[key] = value } }
+            }
+            #endif
+            if let json = try? JSONSerialization.data(withJSONObject: root), let s = String(data: json, encoding: .utf8) { return s }
+        }
         try? FileManager.default.moveItem(at: file, to: file.deletingLastPathComponent().appendingPathComponent("Library-damaged-\(Int(Date().timeIntervalSince1970)).json"))
         return "null"
     }
 
     private static let queue = DispatchQueue(label: "orbit.library")
+    private static let volatileKeys = ["cache", "vLog", "vStats", "vBuilds", "vSession", "vRequestTimes", "vPageCounts"]
+    private static var volatileFile: URL { file.deletingLastPathComponent().appendingPathComponent("Signal-session.json") }
+    static func saveVolatile(_ json: String) {
+        queue.async { try? Data(json.utf8).write(to: volatileFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+    }
     static func save(_ json: String) {
         queue.async { try? Data(json.utf8).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
     }
 }
 
 final class Bridge: NSObject, WKScriptMessageHandler {
+    private var recoveryCover: UIView?
     weak var web: WKWebView? { didSet {
         video.web = web
         #if SIGNAL
@@ -194,7 +208,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         path.pathUpdateHandler = { [weak self] p in
             guard p.status == .satisfied else { return }   // a moment offline isn't a new network
             let kind = p.usesInterfaceType(.wifi) ? "wifi" : p.usesInterfaceType(.cellular) ? "cell" : "other"
-            DispatchQueue.main.async { guard let self, kind != self.netKind else { return }; self.netKind = kind; self.sendNet() }
+            DispatchQueue.main.async { guard let self, kind != self.netKind else { return }; self.netKind = kind; self.scheme.networkKind = kind; self.sendNet() }
         }
         path.start(queue: .global(qos: .utility))
         #if SIGNAL
@@ -229,6 +243,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             Downloads.shared.update(want: decode([Track].self, body["want"]) ?? [], kept: body["kept"] as? [String],
                                     autoMB: (body["autoMB"] as? NSNumber)?.doubleValue, parallel: int("parallel"))
         case "save": if let data = body["data"] as? String { Library.save(data) }
+        #if SIGNAL
+        case "saveVolatile": if let data = body["data"] as? String { Library.saveVolatile(data) }
+        #endif
         case "play": if let tracks = decode([Track].self, body["tracks"]) { video.close(); player.play(tracks, at: int("index") ?? 0) }
         case "toggle": if !player.isPlaying { video.close() }; player.toggle()   // music starting ends a video
         case "next": player.next()
@@ -241,6 +258,19 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "addToQueue": if let t = decode(Track.self, body["track"]) { player.addToQueue(t) }
         case "radio": if let t = decode(Track.self, body["track"]) { video.close(); player.startRadio(t) }
         // A video (Web/video.js): its HLS address from YouTube, and where to start (resume point).
+        case "videoPreparing":
+            guard let v = body["video"] as? [String: Any], let id = v["id"] as? String,
+                  id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { break }
+            let info = VideoPlayer.Info(id: id, title: v["title"] as? String ?? "", channel: v["channel"] as? String ?? "",
+                                       art: (v["art"] as? String).flatMap { URL(string: $0) }, generation: int("generation"))
+            closeEmbed()
+            video.prepareLookup(info)
+        case "videoHomeDrawn":
+            video.warmPlayerEffects()
+            if let cover = recoveryCover {
+                recoveryCover = nil
+                UIView.animate(withDuration: 0.2, animations: { cover.alpha = 0 }, completion: { _ in cover.removeFromSuperview() })
+            }
         case "playVideo":
             guard let v = body["video"] as? [String: Any], let id = v["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil,
                   let s = body["url"] as? String, let url = URL(string: s), url.scheme == "https" else { break }
@@ -535,6 +565,23 @@ extension Bridge: WKNavigationDelegate {
     // old data and then save over the newer file).
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         if webView === embed { closeEmbed(); return }
+        #if SIGNAL
+        recoveryCover?.removeFromSuperview()
+        let cover = UIView(frame: webView.bounds)
+        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cover.backgroundColor = UIColor(Color.appBg)
+        let status = UILabel(frame: cover.bounds)
+        status.text = "Restoring Home…"
+        status.textColor = .label
+        status.textAlignment = .center
+        status.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cover.addSubview(status)
+        webView.addSubview(cover)
+        recoveryCover = cover
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self, weak cover] in
+            if let cover, self?.recoveryCover === cover { cover.removeFromSuperview(); self?.recoveryCover = nil }
+        }
+        #endif
         let scripts = webView.configuration.userContentController
         let others = scripts.userScripts.filter { !$0.source.hasPrefix("window.orbitSaved") && !$0.source.hasPrefix("window.signalReloaded") }
         scripts.removeAllUserScripts()
@@ -613,6 +660,7 @@ extension WKWebView {
 }
 
 final class AppScheme: NSObject, WKURLSchemeHandler {
+    var networkKind = ""
     private var live = Set<ObjectIdentifier>()   // tasks still waiting: answering one WebKit cancelled would crash
     private var inFlight = [ObjectIdentifier: URLSessionDataTask]()   // their network requests, cancelled when WebKit gives up
     private let session = URLSession(configuration: .default)
@@ -731,13 +779,14 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
     }
 
     private func normal(_ task: WKURLSchemeTask, _ req: URLRequest, _ key: ObjectIdentifier) {
+        let route = networkKind
         let request = session.dataTask(with: req) { [weak self] data, response, error in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.inFlight.removeValue(forKey: key)
                 if (error as? URLError)?.code == .cancelled { return }   // WebKit stopped it (see stop)
                 if let http = response as? HTTPURLResponse, let data {
-                    self.reply(task, http.statusCode, http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream", data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"))
+                    self.reply(task, http.statusCode, http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream", data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"), route: route.isEmpty ? nil : route)
                 } else {
                     let timedOut = (error as? URLError)?.code == .timedOut
                     self.reply(task, 599, "text/plain", Data((timedOut ? "Timed out." : "No connection.").utf8))

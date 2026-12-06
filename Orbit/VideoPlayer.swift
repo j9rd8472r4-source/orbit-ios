@@ -242,7 +242,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     }
     private func showTime() {
         let t = timeline
-        view.update(position: t.p, duration: t.d, playing: playing || resumeAfterSeek, buffering: waitingForMedia || resumeAfterSeek, behindLive: t.behind)
+        let starting = active && !startedReported && unavailable == nil
+        view.update(position: t.p, duration: t.d, playing: playing || resumeAfterSeek || starting, buffering: waitingForMedia || resumeAfterSeek || starting, behindLive: t.behind)
     }
     private func goLive() { if let r = liveRange { seek(to: CMTime(seconds: r.end, preferredTimescale: 600), resume: true) } }
     private var playing: Bool { av.timeControlStatus != .paused }
@@ -259,7 +260,32 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
 
     // MARK: - From the page
 
+    private var lookupPreparing = false
+
+    func warmPlayerEffects() { view.warmPlayerEffects() }
+
+    func prepareLookup(_ info: Info) {
+        if active { close() }
+        lookupPreparing = true
+        active = true
+        self.info = info
+        startedReported = false
+        currentURL = nil
+        unavailable = nil
+        view.setUnavailable(nil)
+        view.setTitle(info.title, channel: info.channel)
+        view.showStartupPoster(true)
+        mode = .watch
+        view.showControls(true)
+        layout(animated: false)
+        view.setBuffering(true)
+        loadArtwork(info.art, for: info.id)
+    }
+
     func play(_ info: Info, url: URL, start: Double, live: Bool) {
+        let prepared = lookupPreparing && self.info?.generation == info.generation && self.info?.id == info.id
+        lookupPreparing = false
+        view.showStartupPoster(true)
         // 3.10: the page's notes about the stream ride in the address's #fragment (StreamHints); YouTube never sees them.
         // A retry of the same address (no fragment) keeps the notes it had.
         let (url, parsedHints) = StreamHints.split(url)
@@ -280,13 +306,12 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         active = true
         seekSequence += 1
         seeking = false; scrubbing = false; chaseTarget = nil
-        view.setBuffering(false)
+        if !prepared { view.setBuffering(true); artwork = nil }
         self.info = info
-        artwork = nil
         pendingStart = live ? 0 : start
         isLive = live
         view.setLive(live)
-        view.setTitle(info.title, channel: info.channel)
+        if !prepared { view.setTitle(info.title, channel: info.channel) }
         view.showPreview(nil)
         view.setChapters(chaptersFor.id == info.id ? chaptersFor.list : [])
         view.setMoreArt(upNextFor.id == info.id ? upNextFor.url : nil)
@@ -382,7 +407,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         if pendingStart > 0 { startWhenReady = true } else { startWhenReady = false; av.rate = speed }
         if mode == .hidden { mode = .watch }
         view.showControls(true)
-        loadArtwork(info.art, for: info.id)
+        if !prepared { loadArtwork(info.art, for: info.id) }
         updateNowPlaying()
         layout(animated: false)
     }
@@ -393,11 +418,13 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     private var mediaRoute: MediaRoute?
     private let watch = WatchReports()
     private func confirmFirstFrame() {
-        guard !startedReported, active, !seeking, !startWhenReady, pendingStart == 0,
+        guard !lookupPreparing, !startedReported, active, !seeking, !startWhenReady, pendingStart == 0,
               av.currentItem?.status == .readyToPlay, av.timeControlStatus == .playing,
               view.surface.playerLayer.isReadyForDisplay else { return }
         startedReported = true
         startupBufferObserver = nil
+        view.showStartupPoster(false)
+        view.setBuffering(false)
         mediaRoute?.didDisplayFrame()
         report("started")
         watch.started(position: position, duration: duration)
@@ -458,6 +485,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     // Stops the video for good (✕ on the mini bar, or music started): its resume point goes to the page first.
     func close() {
         guard active else { return }
+        lookupPreparing = false
+        view.showStartupPoster(false)
         watch.finish(position: position, duration: duration)
         report("closed")
         mediaRoute?.cancel(); mediaRoute = nil
@@ -481,6 +510,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     // Play only shows that again. Nothing is loaded and no sound is taken.
     private(set) var unavailable: String?
     func showUnavailable(_ info: Info, message: String) {
+        lookupPreparing = false
+        view.showStartupPoster(false)
         mediaRoute?.cancel(); mediaRoute = nil
         if active, self.info?.id != info.id { report("progress") }
         watch.finish(position: position, duration: duration)
@@ -1441,64 +1472,6 @@ final class CutButton: UIButton {
 // - full screen only: Like, Dislike, Comments, Save, Share, More in one bar, and "More videos"
 // A tap shows/hides the controls (they hide after 3 s while playing); double-tap a side skips 10 s.
 // As the mini bar: the picture on the left, title and channel, play/pause and ✕. As a Short: just the picture.
-#if SIGNAL
-// Counter Orbit 04, drawn from the approved 64-unit vector.
-private final class CounterOrbitView: UIView {
-    private let outer = CAShapeLayer(), inner = CAShapeLayer()
-
-    init() {
-        let diameter: CGFloat = 44.28
-        super.init(frame: CGRect(x: 0, y: 0, width: diameter, height: diameter))
-        isUserInteractionEnabled = false
-        isAccessibilityElement = true
-        accessibilityLabel = "Buffering video"
-        isHidden = true
-        let unit = diameter / 64
-        let center = CGPoint(x: bounds.midX, y: bounds.midY)
-        let cream = UIColor(red: 238.0 / 255, green: 232.0 / 255, blue: 220.0 / 255, alpha: 1)
-        for (ring, radius, width, length, color) in [
-            (outer, CGFloat(25), CGFloat(4.2), CGFloat(90), VideoView.red),
-            (inner, CGFloat(16), CGFloat(4.3), CGFloat(48), cream),
-        ] {
-            ring.frame = bounds
-            ring.path = UIBezierPath(arcCenter: center, radius: radius * unit, startAngle: 0,
-                                     endAngle: length / radius, clockwise: true).cgPath
-            ring.fillColor = nil; ring.strokeColor = color.cgColor
-            ring.lineWidth = width * unit; ring.lineCap = .round
-            layer.addSublayer(ring)
-        }
-        let dot = CAShapeLayer(), radius = 4.7 * unit
-        dot.path = UIBezierPath(ovalIn: CGRect(x: center.x - radius, y: center.y - radius,
-                                             width: 2 * radius, height: 2 * radius)).cgPath
-        dot.fillColor = VideoView.red.cgColor
-        layer.addSublayer(dot)
-        NotificationCenter.default.addObserver(self, selector: #selector(updateMotion),
-                                               name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    func setVisible(_ visible: Bool) {
-        guard visible == isHidden else { return }
-        isHidden = !visible
-        updateMotion()
-    }
-
-    @objc private func updateMotion() {
-        for (ring, turns, duration) in [(outer, 1.0, 1.05), (inner, -1.0, 1.30)] {
-            ring.removeAnimation(forKey: "orbit")
-            if isHidden || UIAccessibility.isReduceMotionEnabled { continue }
-            let animation = CABasicAnimation(keyPath: "transform.rotation.z")
-            animation.fromValue = 0
-            animation.toValue = turns * 2 * Double.pi
-            animation.duration = duration
-            animation.repeatCount = .infinity
-            ring.add(animation, forKey: "orbit")
-        }
-    }
-}
-#endif
-
 final class VideoView: UIView, UIGestureRecognizerDelegate {
     enum Style { case inline, full, mini, short }
     enum Action { case toggle, seekBy(Double), seekTo(Double), scrub(Double), hold(Bool), dragProgress(Double), previous, next, fullScreen, minimise, expand, close, settings, autoplay, share, comments, save, rate, dislike, upNext, pick(String), chapters, miniMoved(CGRect), captions, segmentSkip, segmentKeep, segmentUndo, openYouTube, goLive }
@@ -1584,7 +1557,6 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     // Signal's mini player is a video card (about 16:9); Orbit's is a wide bar with the title.
     private var miniCard: Bool { style == .mini && bounds.height > 0 && bounds.width / bounds.height < 2.6 }
     #if SIGNAL
-    private let spinner = CounterOrbitView()
     private var pendingBuffer: DispatchWorkItem?
     #else
     private let spinner = UIActivityIndicatorView(style: .large)
@@ -1831,8 +1803,8 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         line.addSubview(lineFill); addSubview(line)
         #if !SIGNAL
         spinner.color = .white; spinner.hidesWhenStopped = true
-        #endif
         addSubview(spinner)
+        #endif
         skipLabel.textColor = .white; skipLabel.font = Self.display(16); skipLabel.textAlignment = .center
         skipLabel.backgroundColor = UIColor.black.withAlphaComponent(0.55); skipLabel.alpha = 0
         Self.badgeStyle(skipLabel)
@@ -1875,6 +1847,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             case "keep": self.onAction?(.segmentKeep)
             case "undo": self.onAction?(.segmentUndo)
             case "now": self.onAction?(.segmentSkip)
+            case "ready": if self.bufferShown { self.startCustomBuffer() }
             case "bufDone": self.bufferHandoff = min(0, self.bufferHandoff + 1); self.refreshGlyph(self.playPause)
             default: break
             }
@@ -2027,6 +2000,18 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     }
 
     func setTitle(_ title: String, channel: String) { resetZoom(); zoomBadge.alpha = 0; titleLabel.text = title; channelLabel.text = channel; miniTitle.text = title; miniChannel.text = channel; poster.image = nil }
+    func showStartupPoster(_ visible: Bool) {
+        surface.alpha = visible ? 0 : 1
+        #if SIGNAL
+        backgroundColor = visible ? .clear : .black
+        #endif
+    }
+    func warmPlayerEffects() {
+        #if SIGNAL
+        fx.start()
+        #endif
+    }
+
     func setPoster(_ image: UIImage) { poster.image = image }
 
     // Autoplay on: a red pill, like YouTube's switch.
@@ -2095,7 +2080,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         if !eligible {
             pendingBuffer?.cancel(); pendingBuffer = nil
             showBuffer(false)
-        } else if spinner.isHidden && pendingBuffer == nil {
+        } else if !bufferShown && pendingBuffer == nil {
             let work = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 self.pendingBuffer = nil
@@ -2111,21 +2096,20 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     }
 
     #if SIGNAL
-    // 3.0: the chosen loader (Customisation › Buffering) in the play/pause slot; when playback starts its exit hands over
-    // into the icon popping in. Reduce Motion, or before the animation layer is ready: the plain spinner.
+    // The selected loader owns the slot. Keep the poster visible if its renderer is still warming up.
+    private func startCustomBuffer() {
+        let style = PlayerFXPrefs.style("buf")
+        guard fx.ready, !fx.isHidden, !bufferWeb, style != "none" else { return }
+        bufferWeb = true
+        fx.buffer(style: style, at: playPause.center, size: 44 * controlScale)
+    }
+
     private func showBuffer(_ visible: Bool) {
         if visible {
-            guard !bufferShown else { return }
             bufferShown = true
-            let s = PlayerFXPrefs.style("buf")
-            bufferWeb = fx.ready && !fx.isHidden && s != "none"
-            if bufferWeb {
-                spinner.setVisible(false)
-                fx.buffer(style: s, at: playPause.center, size: 44 * controlScale)
-            } else { spinner.setVisible(true) }
+            startCustomBuffer()
             refreshGlyph(playPause)
         } else {
-            spinner.setVisible(false)
             guard bufferShown else { return }
             bufferShown = false
             if bufferWeb, !fx.isHidden {
@@ -2729,7 +2713,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         fx.isHidden = !(style == .inline || style == .full) || inPip || locked
         if !fx.isHidden { fx.start() }
         #endif
+        #if !SIGNAL
         spinner.center = CGPoint(x: b.midX, y: b.midY)
+        #endif
         line.frame = CGRect(x: 0, y: b.height - 2, width: b.width, height: 2)
         let ps = pipNote.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
         pipNote.frame = CGRect(x: b.midX - ps.width / 2, y: b.midY - ps.height / 2, width: ps.width, height: ps.height)
