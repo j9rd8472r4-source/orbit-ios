@@ -400,21 +400,22 @@
     // waiting (the launch warm-up and the first song used to send one each); a failure isn't remembered.
     let visitorP = null;
     const ensureVisitor = () => (loadVisitor(), visitor ? Promise.resolve() : (visitorP = visitorP || yt.suggest('a').catch(() => {}).finally(() => { visitorP = null; })));
-    async function player(id, cant, split = splitLookup, onPhase) {
+    async function player(id, cant, split = splitLookup, onPhase, scheduling) {
       if (!VIDEO_ID.test(id)) throw new Error('bad id');
       loadVisitor();
       if (!visitor) await ensureVisitor();   // known: no wait at all
-      onPhase?.('lookupSent');
       const r = await net('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'User-Agent': VISION.userAgent, 'X-YouTube-Client-Name': '101', 'X-YouTube-Client-Version': VISION.clientVersion, ...(visitor ? { 'X-Goog-Visitor-Id': visitor } : {}) },
         body: JSON.stringify({ context: { client: { ...VISION, gl, visitorData: visitor } }, videoId: id, contentCheckOk: true, racyCheckOk: true }),
         ...(split ? { route: 'lookup' } : {}),
+        ...scheduling,
+        onSend: () => onPhase?.('lookupSent'),
       }).catch(err => { err.network = true; throw err; });   // the request itself failed: offline, timeout
       onPhase?.('lookupReturned');
       const route = r.route || '';
       // A 400 can describe this video or the request itself. It does not establish that the visitor id was rejected.
-      if (r.status === 429) throw Object.assign(new Error('YouTube is receiving too many requests. Try again later.'), { rateLimited: true, retryAfter: r.retryAfter, route });
+      if (r.status === 429) throw Object.assign(new Error('YouTube is receiving too many requests. Try again later.'), { rateLimited: true, retryAfter: r.retryAfter, route, routeEstimated: r.routeEstimated });
       const j = await r.json().catch(() => ({}));
       if (visitorStore && r.ok !== false && j.responseContext?.visitorData) keepVisitor(j.responseContext.visitorData, true);
       const st = j.playabilityStatus || {};
@@ -425,8 +426,10 @@
         e.bot = st.status === 'LOGIN_REQUIRED' && /\bbot\b/i.test(reason);
         e.age = st.status === 'LOGIN_REQUIRED' && !e.bot && /\bage\b/i.test(reason);
         e.route = route;
+        e.routeEstimated = r.routeEstimated;
         throw e;
       }
+      j.signalRouteEstimated = r.routeEstimated;
       Object.defineProperty(j, 'signalRoute', { value: route, enumerable: false });
       return j;
     }
@@ -662,7 +665,7 @@
         return parseFeed(await r.text(), id);
       },
       // The video's HLS address: sound and picture together in every quality. AVPlayer plays it natively (PiP, background).
-      async vstream(id, split, onPhase) { return streamOf(await player(id, "This video can't play", split, onPhase)); },
+      async vstream(id, split, onPhase, scheduling) { return streamOf(await player(id, "This video can't play", split, onPhase, scheduling)); },
     };
     return yt;
   }
@@ -682,7 +685,7 @@
     const sd = (j && j.streamingData) || {}, d = (j && j.videoDetails) || {};
     if (!/^https:\/\//.test(sd.hlsManifestUrl || '')) throw Object.assign(new Error('No playable stream for this video.'), { missingFormat: true });
     const expire = +(/\/expire\/(\d+)/.exec(sd.hlsManifestUrl) || [])[1] || Math.floor(Date.now() / 1000) + 3600;
-    return { url: sd.hlsManifestUrl, expire, duration: +d.lengthSeconds || null, live: !!d.isLive, storyboard: storyboardOf(j), captions: captionsOf(j), route: (j && j.signalRoute) || '', tracking: trackingOf(j) };
+    return { url: sd.hlsManifestUrl, expire, duration: +d.lengthSeconds || null, live: !!d.isLive, storyboard: storyboardOf(j), captions: captionsOf(j), routeEstimated: j.signalRouteEstimated, route: (j && j.signalRoute) || '', tracking: trackingOf(j) };
   }
   const out = { createYT, newUploads, diversify, moreToken, streamOf, upgradeVideoThumbnail, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { trackingOf, captionsOf, liveChatOf, liveChatToken, sortsIn, descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitYT = out;

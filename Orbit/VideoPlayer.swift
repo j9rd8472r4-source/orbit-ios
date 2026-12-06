@@ -143,6 +143,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         view.surface.playerLayer.player = av
         view.isHidden = true
         view.tag = PageView.floatTag   // the page keeps it on top of itself (WebShell.swift PageView)
+        view.onLoaderDrawn = { [weak self] in self?.report("loaderDrawn") }
         view.onAction = { [weak self] in self?.handle($0) }
         view.miniTarget = { [weak self] in self?.miniRect() ?? .zero }
         // 2.38: captions follow the picture closely (a tenth of a second); does nothing while captions are off
@@ -285,6 +286,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     func play(_ info: Info, url: URL, start: Double, live: Bool) {
         let prepared = lookupPreparing && self.info?.generation == info.generation && self.info?.id == info.id
         lookupPreparing = false
+        cancelStoryboardRequest()
         view.showStartupPoster(true)
         // 3.10: the page's notes about the stream ride in the address's #fragment (StreamHints); YouTube never sees them.
         // A retry of the same address (no fragment) keeps the notes it had.
@@ -322,9 +324,10 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         let plain = airPlayActive
         currentURL = url; usedHDFirst = !plain
         urlAt = Date(); needsFresh = false; lastGoodPosition = 0
+        let openingHeight = quality == .zero ? CellRoute.shared.openingHeight(cellular: hints?.cell == true) : 720
         let asset: AVURLAsset
         if !plain, hints?.cell == true, CellRoute.shared.split,
-           let (proxy, route) = CellProxy.shared.begin(url, onEvent: { [weak self] stage, network, status in
+           let (proxy, route) = CellProxy.shared.begin(url, openingHeight: openingHeight, onEvent: { [weak self] stage, network, status in
                DispatchQueue.main.async {
                    guard let self, self.info?.id == info.id, self.info?.generation == info.generation else { return }
                    self.report("routeMedia", extra: ["stage": stage, "network": network, "status": status])
@@ -333,7 +336,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             mediaRoute = route
             asset = AVURLAsset(url: proxy)
         } else {
-            asset = plain ? AVURLAsset(url: url) : (warmAssets.removeValue(forKey: url.absoluteString) ?? HDFirstLoader.shared.asset(for: url))
+            asset = plain ? AVURLAsset(url: url) : ((openingHeight == 720 ? warmAssets.removeValue(forKey: url.absoluteString) : nil) ?? HDFirstLoader.shared.asset(for: url, maxHeight: openingHeight))
         }
         let item = AVPlayerItem(asset: asset)
         if ytCaptions.id != info.id { ytCaptions = ("", [], []) }
@@ -484,6 +487,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
 
     // Stops the video for good (✕ on the mini bar, or music started): its resume point goes to the page first.
     func close() {
+        cancelStoryboardRequest()
         guard active else { return }
         lookupPreparing = false
         view.showStartupPoster(false)
@@ -983,7 +987,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         if !scrubbing { scrubbing = true; scrubWasPlaying = playing; view.setBuffering(false); pausePlayback() }
         // Like YouTube: the storyboard frame for that moment, over the whole video, at once (no seeking while you drag;
         // one exact seek when you let go). Without a storyboard (yet), the old way: seeks that chase the finger.
+        storyboardPosition = s
         if let frame = storyboardFrame(at: s) { view.showPreview(frame); return }
+        if board.id == info?.id, board.sb.count > 0 { return }
         chaseTarget = timeline.base + s
         if !chasing { chase() }
     }
@@ -991,22 +997,50 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     // YouTube's storyboard: fetched as soon as the video starts (a few small sprite sheets), cut into frames on demand.
     struct Storyboard { let urls: [URL]; let w: Int; let h: Int; let count: Int; let cols: Int; let rows: Int; let interval: Double }
     private var board: (id: String, sb: Storyboard, sheets: [Int: CGImage]) = ("", Storyboard(urls: [], w: 0, h: 0, count: 0, cols: 0, rows: 0, interval: 0), [:])
+    private var storyboardTask: URLSessionDataTask?
+    private var requestedSheet: Int?
+    private var storyboardPosition: Double = 0
+
+    private func cancelStoryboardRequest() {
+        storyboardTask?.cancel()
+        storyboardTask = nil
+        requestedSheet = nil
+    }
+
     func setStoryboard(_ id: String, _ sb: Storyboard) {
         guard board.id != id else { return }
+        cancelStoryboardRequest()
         board = (id, sb, [:])
-        for (i, url) in sb.urls.enumerated() {
-            URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-                guard let data, let image = UIImage(data: data)?.cgImage else { return }
-                DispatchQueue.main.async { if self?.board.id == id { self?.board.sheets[i] = image } }
-            }.resume()
-        }
     }
     private func storyboardFrame(at t: Double) -> UIImage? {
         let sb = board.sb
         guard board.id == info?.id, duration > 0, sb.count > 0 else { return nil }
         let i = max(0, min(sb.count - 1, sb.interval > 0 ? Int(t * 1000 / sb.interval) : Int(t / duration * Double(sb.count))))
         let per = sb.cols * sb.rows, k = i % per
-        guard let sheet = board.sheets[i / per] else { return nil }
+        let index = i / per
+        guard let sheet = board.sheets[index] else {
+            if storyboardTask == nil, requestedSheet != index, sb.urls.indices.contains(index) {
+                cancelStoryboardRequest()
+                requestedSheet = index
+                let id = board.id, generation = info?.generation
+                let task = URLSession.shared.dataTask(with: sb.urls[index]) { [weak self] data, _, error in
+                    guard (error as? URLError)?.code != .cancelled else { return }
+                    let image = data.flatMap { UIImage(data: $0)?.cgImage }
+                    DispatchQueue.main.async {
+                        guard let self, self.info?.generation == generation, self.board.id == id,
+                              self.requestedSheet == index else { return }
+                        self.storyboardTask = nil
+                        self.board.sheets[index] = image
+                        if self.scrubbing, let frame = self.storyboardFrame(at: self.storyboardPosition) {
+                            self.view.showPreview(frame)
+                        }
+                    }
+                }
+                storyboardTask = task
+                task.resume()
+            }
+            return nil
+        }
         // the sheet's real size decides each frame's (YouTube scales some sheets)
         let fw = CGFloat(sheet.width) / CGFloat(sb.cols), fh = CGFloat(sheet.height) / CGFloat(sb.rows)
         guard let frame = sheet.cropping(to: CGRect(x: CGFloat(k % sb.cols) * fw, y: CGFloat(k / sb.cols) * fh, width: fw, height: fh).integral) else { return nil }
@@ -1397,6 +1431,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             if Date().timeIntervalSince(playPressedAt) < 15 { _ = askFresh() }
             return
         }
+        if !startedReported, streamStale(), askFresh() { return }
         if retryNormalStartup(item) { return }
         failureReported = true
         let denied = mediaForbidden(item)
@@ -1573,6 +1608,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     private let fx = PlayerFXView()
     private var ccOn = false, ccAvailable = true, atEnd = false
     private var fxHidden: [ObjectIdentifier: Int] = [:]          // glyphs stepping aside while their copy animates
+    var onLoaderDrawn: (() -> Void)?
     private var bufferShown = false, bufferWeb = false, bufferHandoff = 0
     private var speedWeb = false
     private var sponsorEndWork: DispatchWorkItem?
@@ -1848,6 +1884,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             case "undo": self.onAction?(.segmentUndo)
             case "now": self.onAction?(.segmentSkip)
             case "ready": if self.bufferShown { self.startCustomBuffer() }
+            case "bufDrawn": if self.bufferShown { self.onLoaderDrawn?() }
             case "bufDone": self.bufferHandoff = min(0, self.bufferHandoff + 1); self.refreshGlyph(self.playPause)
             default: break
             }
@@ -3403,9 +3440,9 @@ final class HDFirstLoader: NSObject, AVAssetResourceLoaderDelegate {
     static let scheme = "signalhls"
     private let queue = DispatchQueue(label: "signal.hdfirst")
 
-    func asset(for url: URL) -> AVURLAsset {
+    func asset(for url: URL, maxHeight: Int = 720) -> AVURLAsset {
         guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false), c.scheme == "https" else { return AVURLAsset(url: url) }
-        c.scheme = Self.scheme
+        c.scheme = maxHeight == 720 ? Self.scheme : "\(Self.scheme)-\(maxHeight)"
         guard let custom = c.url else { return AVURLAsset(url: url) }
         let asset = AVURLAsset(url: custom)
         asset.resourceLoader.setDelegate(self, queue: queue)
@@ -3414,7 +3451,8 @@ final class HDFirstLoader: NSObject, AVAssetResourceLoaderDelegate {
 
     func resourceLoader(_ loader: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest) -> Bool {
         guard let u = request.request.url, var c = URLComponents(url: u, resolvingAgainstBaseURL: false) else { return false }
-        guard c.scheme == Self.scheme else { return false }
+        guard let scheme = c.scheme, scheme == Self.scheme || scheme.hasPrefix(Self.scheme + "-") else { return false }
+        let maxHeight = Int(scheme.dropFirst(Self.scheme.count + 1)) ?? 720
         c.scheme = "https"
         guard let real = c.url else { return false }
         var req = URLRequest(url: real, timeoutInterval: 15)
@@ -3423,7 +3461,7 @@ final class HDFirstLoader: NSObject, AVAssetResourceLoaderDelegate {
             guard let data, ((response as? HTTPURLResponse)?.statusCode ?? 0) < 400, let text = String(data: data, encoding: .utf8) else {
                 request.finishLoading(with: error ?? URLError(.badServerResponse)); return
             }
-            request.dataRequest?.respond(with: Data(Self.hdFirst(text).utf8))
+            request.dataRequest?.respond(with: Data(Self.hdFirst(text, maxHeight: maxHeight).utf8))
             request.finishLoading()
         }.resume()
         return true

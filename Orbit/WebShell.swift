@@ -224,6 +224,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         #if SIGNAL
         CellRoute.shared.onChange = { [weak self] in self?.sendNet(); self?.probeVideoRouteWhenIdle() }
         CellRoute.shared.start()
+        DispatchQueue.main.async { [weak self] in self?.video.warmPlayerEffects() }
         #endif
         // The PC link in the background (BackgroundSync.swift): leaving the app writes the library and syncs in iOS's
         // grace period; coming back shows the page what happened while it was away.
@@ -797,7 +798,7 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
                 self.inFlight.removeValue(forKey: key)
                 if (error as? URLError)?.code == .cancelled { return }   // WebKit stopped it (see stop)
                 if let http = response as? HTTPURLResponse, let data {
-                    self.reply(task, http.statusCode, http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream", data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"), route: route.isEmpty ? nil : route)
+                    self.reply(task, http.statusCode, http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream", data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"), route: route.isEmpty ? nil : route, estimatedRoute: true)
                 } else {
                     let timedOut = (error as? URLError)?.code == .timedOut
                     self.reply(task, 599, "text/plain", Data((timedOut ? "Timed out." : "No connection.").utf8))
@@ -808,10 +809,11 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         request.resume()
     }
 
-    private func reply(_ task: WKURLSchemeTask, _ status: Int, _ type: String, _ data: Data, retryAfter: String? = nil, route: String? = nil) {
+    private func reply(_ task: WKURLSchemeTask, _ status: Int, _ type: String, _ data: Data, retryAfter: String? = nil, route: String? = nil, estimatedRoute: Bool = false) {
         var headers = ["Content-Type": type, "Cache-Control": "no-store"]
         headers["Retry-After"] = retryAfter
         headers["X-Signal-Route"] = route
+        if estimatedRoute { headers["X-Signal-Route-Estimated"] = "1" }
         guard live.remove(ObjectIdentifier(task)) != nil, let url = task.request.url,
               let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers) else { return }
         task.didReceive(response)

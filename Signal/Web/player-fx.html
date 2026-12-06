@@ -127,6 +127,10 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
     slot.style.left = x + 'px'; slot.style.top = y + 'px'; slot.style.transform = `scale(${sz / 44})`;
     document.body.appendChild(slot);
     bf = { style, st, slot, s: st.start(slot) };
+    const current = bf;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (bf === current && !bf.stopping) post({ t: 'bufDrawn' });
+    }));
   }
   function bufOff(playing, show) {
     const b = bf; if (!b || b.stopping) return;

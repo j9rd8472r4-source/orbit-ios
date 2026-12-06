@@ -20,7 +20,8 @@ final class CellRoute {
     private let lock = NSLock()
     private var cell = false, wifi = false, started = false
     private var cellFailures: [Date] = []
-    private var samples: [NWInterface.InterfaceType: (kbps: Double, at: Date)] = [:]
+    private var samples: [NWInterface.InterfaceType: [(kbps: Double, at: Date)]] = [:]
+    private var pathGeneration: [NWInterface.InterfaceType: Int] = [:]
     private var lastMedia: (url: URL, at: Date)?
     private var lastProbe = Date.distantPast
     var onChange: (() -> Void)?
@@ -40,8 +41,8 @@ final class CellRoute {
         let before = (cell, wifi)
         if let c { cell = c }
         if let w { wifi = w }
-        if before.0 != cell { samples[.cellular] = nil }
-        if before.1 != wifi { samples[.wifi] = nil }
+        if c != nil { samples[.cellular] = nil; pathGeneration[.cellular, default: 0] += 1; cellFailures.removeAll() }
+        if w != nil { samples[.wifi] = nil; pathGeneration[.wifi, default: 0] += 1 }
         let changed = before != (cell, wifi)
         lock.unlock()
         if changed { DispatchQueue.main.async { self.onChange?() } }
@@ -64,18 +65,35 @@ final class CellRoute {
         return true
     }
     private func recentRate(_ path: NWInterface.InterfaceType) -> Double? {
-        guard let sample = samples[path], Date().timeIntervalSince(sample.at) < Self.qualityMaxAge else { return nil }
-        return sample.kbps
+        let now = Date()
+        let rates = (samples[path] ?? []).filter { now.timeIntervalSince($0.at) < Self.qualityMaxAge }.map(\.kbps).sorted()
+        guard !rates.isEmpty else { return nil }
+        return rates[rates.count / 2]
     }
     var keepCellular: Bool {
         lock.lock(); defer { lock.unlock() }
         guard let wifiRate = recentRate(.wifi), wifiRate < Self.qualityFloor else { return false }
         return (recentRate(.cellular) ?? Self.qualityFloor) >= wifiRate
     }
-    func recordTransfer(_ path: NWInterface.InterfaceType, bytes: Int, seconds: TimeInterval) {
+    func openingHeight(cellular: Bool) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        let path: NWInterface.InterfaceType = cellular || (cell && !wifi) ? .cellular : .wifi
+        let slow = Self.settings["slowOpeningKbps"] as? Double ?? 1400
+        let height = Self.settings["slowOpeningHeight"] as? Int ?? 360
+        return (recentRate(path) ?? slow) < slow ? height : 720
+    }
+
+    func generation(_ path: NWInterface.InterfaceType) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return pathGeneration[path, default: 0]
+    }
+
+    func recordTransfer(_ path: NWInterface.InterfaceType, bytes: Int, seconds: TimeInterval, generation: Int) {
         guard bytes >= 32_768, seconds > 0 else { return }
         lock.lock(); defer { lock.unlock() }
-        samples[path] = (Double(bytes) * 0.008 / seconds, Date())
+        guard pathGeneration[path, default: 0] == generation else { return }
+        let previous = samples[path] ?? []
+        samples[path] = Array(previous.suffix(4)) + [(Double(bytes) * 0.008 / seconds, Date())]
     }
     func rememberMedia(_ url: URL) {
         lock.lock(); defer { lock.unlock() }
@@ -85,10 +103,10 @@ final class CellRoute {
         lock.lock()
         guard cell, wifi, let media = lastMedia, Date().timeIntervalSince(media.at) < Self.qualityMaxAge,
               Date().timeIntervalSince(lastProbe) >= Self.qualityMaxAge else { lock.unlock(); return }
-        let paths = [NWInterface.InterfaceType.wifi, .cellular].filter { recentRate($0) == nil }
+        let paths = [NWInterface.InterfaceType.wifi, .cellular].filter { recentRate($0) == nil }.map { ($0, pathGeneration[$0, default: 0]) }
         if !paths.isEmpty { lastProbe = Date() }
         lock.unlock()
-        for path in paths {
+        for (path, generation) in paths {
             Task {
                 let start = ProcessInfo.processInfo.systemUptime
                 var request = URLRequest(url: media.url)
@@ -96,7 +114,7 @@ final class CellRoute {
                 let response = try? await CellHTTP.fetch(request, timeout: 2, redirects: 0, interface: path,
                                                          mediaOnly: true, byteLimit: 128 * 1024)
                 if let response, response.status == 206 {
-                    recordTransfer(path, bytes: response.body.count, seconds: ProcessInfo.processInfo.systemUptime - start)
+                    recordTransfer(path, bytes: response.body.count, seconds: response.transferSeconds ?? (ProcessInfo.processInfo.systemUptime - start), generation: generation)
                 }
             }
         }
@@ -109,13 +127,14 @@ final class CellRoute {
 // ("Connection: close"), no compression, redirects followed. Enough for YouTube's player answers, HLS lists and segments.
 enum CellHTTP {
     struct Response { let status: Int; let headers: [String: String]; let body: Data
+        var transferSeconds: TimeInterval?
         var url: URL = URL(fileURLWithPath: "/")
         func header(_ name: String) -> String? { headers[name.lowercased()] }
     }
     private static let queue = DispatchQueue(label: "signal.cellhttp", attributes: .concurrent)
     private static let limit = 48 << 20
 
-    static func fetch(_ req: URLRequest, timeout: TimeInterval, redirects: Int = 4, interface: NWInterface.InterfaceType = .cellular, mediaOnly: Bool = false, byteLimit: Int? = nil) async throws -> Response {
+    static func fetch(_ req: URLRequest, timeout: TimeInterval, redirects: Int = 4, interface: NWInterface.InterfaceType = .cellular, mediaOnly: Bool = false, byteLimit: Int? = nil, onProgress: (() -> Void)? = nil) async throws -> Response {
         guard timeout > 0 else { throw URLError(.timedOut) }
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
         guard let url = req.url, url.scheme == "https", let host = url.host, !mediaOnly || isMedia(url) else { throw URLError(.badURL) }
@@ -131,16 +150,17 @@ enum CellHTTP {
         if method != "GET" || !body.isEmpty { head += "Content-Length: \(body.count)\r\n" }
         head += "\r\n"
         var wire = Data(head.utf8); wire.append(body)
-        let raw = try await exchange(host: host, port: UInt16(url.port ?? 443), request: wire, timeout: timeout, interface: interface, resetOnData: mediaOnly && byteLimit == nil, byteLimit: byteLimit ?? limit)
-        guard var r = parse(raw, final: true) else { throw URLError(.cannotParseResponse) }
+        let (raw, transferSeconds) = try await exchange(host: host, port: UInt16(url.port ?? 443), request: wire, timeout: timeout, interface: interface, resetOnData: mediaOnly && byteLimit == nil, byteLimit: byteLimit ?? limit, headOnly: method == "HEAD", onProgress: onProgress)
+        guard var r = parse(raw, final: true, headOnly: method == "HEAD") else { throw URLError(.cannotParseResponse) }
         if [301, 302, 303, 307, 308].contains(r.status), redirects > 0, let loc = r.header("location"), let next = URL(string: loc, relativeTo: url)?.absoluteURL {
             var again = req
             again.url = next
-            if r.status == 303 || (r.status != 307 && r.status != 308 && method == "POST") { again.httpMethod = "GET"; again.httpBody = nil }
+            if (r.status == 303 && method != "HEAD") || (r.status != 307 && r.status != 308 && method == "POST") { again.httpMethod = "GET"; again.httpBody = nil }
             return try await fetch(again, timeout: mediaOnly ? timeout : deadline - ProcessInfo.processInfo.systemUptime,
-                                   redirects: redirects - 1, interface: interface, mediaOnly: mediaOnly, byteLimit: byteLimit)
+                                   redirects: redirects - 1, interface: interface, mediaOnly: mediaOnly, byteLimit: byteLimit, onProgress: onProgress)
         }
         r.url = url
+        r.transferSeconds = transferSeconds
         return r
     }
 
@@ -151,25 +171,30 @@ enum CellHTTP {
 
     private final class Once {
         private let lock = NSLock()
-        private var cont: CheckedContinuation<Data, Error>?
-        init(_ c: CheckedContinuation<Data, Error>) { cont = c }
-        func finish(_ result: Result<Data, Error>) {
+        private var cont: CheckedContinuation<(Data, TimeInterval?), Error>?
+        init(_ c: CheckedContinuation<(Data, TimeInterval?), Error>) { cont = c }
+        func finish(_ result: Result<(Data, TimeInterval?), Error>) {
             lock.lock(); let c = cont; cont = nil; lock.unlock()
             c?.resume(with: result)
         }
     }
 
-    private static func exchange(host: String, port: UInt16, request: Data, timeout: TimeInterval, interface: NWInterface.InterfaceType, resetOnData: Bool, byteLimit: Int) async throws -> Data {
+    private static func exchange(host: String, port: UInt16, request: Data, timeout: TimeInterval, interface: NWInterface.InterfaceType, resetOnData: Bool, byteLimit: Int, headOnly: Bool, onProgress: (() -> Void)?) async throws -> (Data, TimeInterval?) {
         let params = NWParameters(tls: NWProtocolTLS.Options(), tcp: NWProtocolTCP.Options())
         params.requiredInterfaceType = interface
         params.prohibitExpensivePaths = false
         let connectionQueue = DispatchQueue(label: "signal.http-request", target: queue)
         let conn = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port) ?? .https, using: params)
-        return try await withCheckedThrowingContinuation { (c: CheckedContinuation<Data, Error>) in
+        return try await withCheckedThrowingContinuation { (c: CheckedContinuation<(Data, TimeInterval?), Error>) in
             let once = Once(c)
             var buffer = Data()
+            var firstByte: TimeInterval?
+            var lastProgress: TimeInterval = 0
+            func result() -> (Data, TimeInterval?) {
+                (buffer, firstByte.map { ProcessInfo.processInfo.systemUptime - $0 }.flatMap { $0 >= 0.04 ? $0 : nil })
+            }
             let timer = DispatchSource.makeTimerSource(queue: connectionQueue)
-            func done(_ result: Result<Data, Error>) {
+            func done(_ result: Result<(Data, TimeInterval?), Error>) {
                 timer.cancel()
                 once.finish(result)
                 conn.cancel()
@@ -180,13 +205,16 @@ enum CellHTTP {
             func receive() {
                 conn.receive(minimumIncompleteLength: 1, maximumLength: 512 * 1024) { data, _, complete, error in
                     if let data, !data.isEmpty {
+                        let now = ProcessInfo.processInfo.systemUptime
+                        if firstByte == nil { firstByte = now }
                         buffer.append(data)
+                        if now - lastProgress >= 0.5 { onProgress?(); lastProgress = now }
                         if resetOnData { timer.schedule(deadline: .now() + timeout) }
                     }
                     if buffer.count > byteLimit { return done(.failure(URLError(.dataLengthExceedsMaximum))) }
-                    if parse(buffer, final: false) != nil { return done(.success(buffer)) }
-                    if complete { return done(buffer.isEmpty ? .failure(URLError(.networkConnectionLost)) : .success(buffer)) }
-                    if let error { return done(buffer.isEmpty ? .failure(error) : .success(buffer)) }
+                    if parse(buffer, final: false, headOnly: headOnly) != nil { return done(.success(result())) }
+                    if complete { return done(buffer.isEmpty ? .failure(URLError(.networkConnectionLost)) : .success(result())) }
+                    if let error { return done(buffer.isEmpty ? .failure(error) : .success(result())) }
                     receive()
                 }
             }
@@ -205,13 +233,14 @@ enum CellHTTP {
     }
 
     // A whole response (headers + full body) or nil while more is needed. final: the connection ended, take what's there.
-    static func parse(_ data: Data, final: Bool) -> Response? {
+    static func parse(_ data: Data, final: Bool, headOnly: Bool = false) -> Response? {
         guard let split = data.range(of: Data("\r\n\r\n".utf8)), let headText = String(data: data[..<split.lowerBound], encoding: .utf8) else { return nil }
         var lines = headText.components(separatedBy: "\r\n")
         let statusLine = lines.removeFirst().split(separator: " ")
         guard statusLine.count >= 2, let status = Int(statusLine[1]) else { return nil }
         var headers = [String: String]()
         for l in lines { if let i = l.firstIndex(of: ":") { headers[l[..<i].lowercased()] = l[l.index(after: i)...].trimmingCharacters(in: .whitespaces) } }
+        if headOnly { return Response(status: status, headers: headers, body: Data()) }
         let rest = data[split.upperBound...]
         if headers["transfer-encoding"]?.lowercased().contains("chunked") == true {
             var out = Data(), i = rest.startIndex
@@ -246,8 +275,20 @@ final class MediaRoute {
     private var cancelled = false
     private var logged = Set<String>()
     private let onEvent: (String, String, Int) -> Void
+    let openingHeight: Int
+    private var lastProgress: TimeInterval = 0
 
-    init(onEvent: @escaping (String, String, Int) -> Void) {
+    func byteProgress(_ interface: NWInterface.InterfaceType) {
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.lock()
+        let shouldLog = !cancelled && now - lastProgress >= 0.5
+        if shouldLog { lastProgress = now }
+        lock.unlock()
+        if shouldLog { onEvent("bytes", interface == .wifi ? "wifi" : "cell", 0) }
+    }
+
+    init(openingHeight: Int, onEvent: @escaping (String, String, Int) -> Void) {
+        self.openingHeight = openingHeight
         self.onEvent = onEvent
     }
 
@@ -320,9 +361,9 @@ final class CellProxy {
 
     private var active: MediaRoute?
 
-    func begin(_ url: URL, onEvent: @escaping (String, String, Int) -> Void) -> (URL, MediaRoute)? {
+    func begin(_ url: URL, openingHeight: Int, onEvent: @escaping (String, String, Int) -> Void) -> (URL, MediaRoute)? {
         guard CellHTTP.isMedia(url), port != 0 else { return nil }
-        let route = MediaRoute(onEvent: onEvent)
+        let route = MediaRoute(openingHeight: openingHeight, onEvent: onEvent)
         guard let address = local(url, route: route, playlist: true) else { return nil }
         lock.lock()
         active = route
@@ -373,6 +414,7 @@ final class CellProxy {
         }
         let isHead = parts[0] == "HEAD", playlist = comps.path == "/playlist.m3u8"
         var req = URLRequest(url: target)
+        req.httpMethod = isHead ? "HEAD" : "GET"
         req.setValue(VideoUA.value, forHTTPHeaderField: "User-Agent")
         if !playlist, let range { req.setValue(range, forHTTPHeaderField: "Range") }
         Task {
@@ -383,7 +425,7 @@ final class CellProxy {
                     headers[key] = response.header(key)
                 }
                 var body = response.body
-                if playlist, (200..<300).contains(response.status) {
+                if playlist, !isHead, (200..<300).contains(response.status) {
                     guard let original = String(data: body, encoding: .utf8),
                           let rewritten = rewrite(original, base: response.url, route: route) else {
                         throw URLError(.cannotParseResponse)
@@ -391,6 +433,7 @@ final class CellProxy {
                     body = Data(rewritten.utf8)
                     headers = ["content-type": "application/vnd.apple.mpegurl", "cache-control": "no-store"]
                 }
+                if isHead, !playlist { headers["content-length"] = response.header("content-length") }
                 send(c, status: response.status, headers: headers, body: body, head: isHead)
             } catch {
                 send(c, status: 502, headers: [:], body: Data(), head: isHead)
@@ -404,9 +447,11 @@ final class CellProxy {
         func attempt(_ path: NWInterface.InterfaceType) async throws -> CellHTTP.Response {
             do {
                 let start = ProcessInfo.processInfo.systemUptime
-                let response = try await CellHTTP.fetch(req, timeout: timeout, interface: path, mediaOnly: true)
+                let generation = CellRoute.shared.generation(path)
+                let response = try await CellHTTP.fetch(req, timeout: timeout, interface: path, mediaOnly: true,
+                                                        onProgress: { route.byteProgress(path) })
                 if stage == "media", (200..<300).contains(response.status) {
-                    CellRoute.shared.recordTransfer(path, bytes: response.body.count, seconds: ProcessInfo.processInfo.systemUptime - start)
+                    CellRoute.shared.recordTransfer(path, bytes: response.body.count, seconds: response.transferSeconds ?? (ProcessInfo.processInfo.systemUptime - start), generation: generation)
                     CellRoute.shared.rememberMedia(response.url)
                 }
                 route.record(stage, path, response.status)
@@ -428,7 +473,7 @@ final class CellProxy {
     private func rewrite(_ text: String, base: URL, route: MediaRoute) -> String? {
         guard text.hasPrefix("#EXTM3U") else { return nil }
         let master = text.contains("#EXT-X-STREAM-INF:")
-        let input = master ? HDFirstLoader.hdFirst(text) : text
+        let input = master ? HDFirstLoader.hdFirst(text, maxHeight: route.openingHeight) : text
         func mapped(_ raw: String, playlist: Bool) -> String? {
             guard let url = URL(string: raw, relativeTo: base)?.absoluteURL else { return nil }
             return local(url, route: route, playlist: playlist)?.absoluteString
@@ -455,7 +500,8 @@ final class CellProxy {
     private func send(_ c: NWConnection, status: Int, headers: [String: String], body: Data, head: Bool) {
         var h = "HTTP/1.1 \(status) \(HTTPURLResponse.localizedString(forStatusCode: status).capitalized)\r\n"
         for (k, v) in headers { h += "\(k): \(v)\r\n" }
-        h += "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        if !head { h += "Content-Length: \(body.count)\r\n" }
+        h += "Connection: close\r\n\r\n"
         var out = Data(h.utf8)
         if !head { out.append(body) }
         c.send(content: out, isComplete: true, completion: .contentProcessed { _ in c.cancel() })

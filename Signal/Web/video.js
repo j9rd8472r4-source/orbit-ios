@@ -607,20 +607,15 @@ function placeDiag(playback) {
   const retry = $('[data-diag-retry]', b);
   if (retry) retry.onclick = () => { if (Date.now() < d.heldUntil) return toast(tip); playVideo(playback.v, { replace: true, queue: playback.queue, retried: true }); };
 }
-// The start check, 12 s after a tap with nothing playing (a black box and no message, 2.8 and before):
-// - Signal's player: its stream address is dropped and the video starts once more with a fresh one (an address from
-//   another network, or an expired one, plays black instead of failing)
-// - YouTube's player: reload the embed once, without another stream lookup.
-// Once per tap, never in a loop; after that, or in the YouTube's player you chose, it says so with a way out.
+// Report an idle startup without discarding the signed address. Native handles evidence of expiry.
 function stuck(playback) {
   if (VS !== playback || playback.started || playback.failed || (playback.embed && (playback.embed.said || playback.embed.blocked))) return;
   const idleFor = performance.now() - playback.lastStartupProgress;
   if (idleFor < 12e3) return setTimeout(() => stuck(playback), 12e3 - idleFor);
   call('vCount', 'slowStart').catch(() => {});
   call('vLogEvent', 'slowStart', { id: playback.v.id, retried: !!playback.retried, youtube: !!playback.embed }).catch(() => {});
-  const v = playback.v, again = () => { if (VS === playback) playVideo(v, { replace: true, queue: playback.queue, retried: true }); };
-  if (!playback.retried) {
-    if (!playback.embed) return call('forgetStream', v.id).catch(() => {}).then(again);
+  const v = playback.v;
+  if (!playback.retried && playback.embed) {
     // 2.18: YouTube's player stayed black: it is loaded once more (Signal's player isn't asked again: after a refusal that
     // was just another refused request)
     playback.retried = true; playback.started = false;
@@ -774,7 +769,16 @@ window.orbitVideo = e => {
   if (!e) return;
   if (e.event === 'closed' && e.generation != null && VS?.generation !== e.generation) return;
   if (e.event === 'routeFallback') { if (VS?.generation === e.generation) VS.lastStartupProgress = performance.now(); call('vLogEvent', 'routeFallback', { id: e.id }).catch(() => {}); return; }
-  if (e.event === 'routeMedia') { if (VS?.generation === e.generation && e.status >= 200 && e.status < 300) VS.lastStartupProgress = performance.now(); call('vLogEvent', 'routeMedia', { id: e.id, stage: e.stage, route: e.network, status: e.status }).catch(() => {}); return; }
+  if (e.event === 'routeMedia') {
+    if (VS?.generation === e.generation && (e.stage === 'bytes' || (e.status >= 200 && e.status < 300))) VS.lastStartupProgress = performance.now();
+    if (e.stage !== 'bytes') call('vLogEvent', 'routeMedia', { id: e.id, attempt: e.generation, stage: e.stage, route: e.network, status: e.status }).catch(() => {});
+    return;
+  }
+  if (e.event === 'loaderDrawn' && VS?.generation === e.generation && !VS.loaderDrawn) {
+    VS.loaderDrawn = true;
+    call('vLogEvent', 'loaderDrawn', { id: e.id, attempt: e.generation, ms: Math.round(performance.now() - VS.tapped) }).catch(() => {});
+    return;
+  }
   if (e.id && e.position != null) call('vProgress', e.id, e.position, e.duration).catch(() => {});
   // the player stopped: always heard, even from an older start of this video (else its box stays black, "playing").
   // 2.28: except while YouTube's player has the video: opening it closes Signal's player first (a retry after Signal's
@@ -906,7 +910,7 @@ function closeWatch() {
   if (!top || !$('.watch', top.el)) return;
   const nativeOn = document.documentElement.classList.contains('vnative-on') && VS && !VS.embed && (!VS.failed || VS.unplayable);
   if (nativeOn) return leaveWatch();   // Signal's player is playing: it minimises as usual
-  if (VS && !VS.short) { VS = null; send('videoClose'); document.documentElement.classList.remove('vnative-on', 'vembed-on', 'pip-on'); }
+  if (VS && !VS.short) { call('vAbandonPlay', VS.v.id).catch(() => {}); VS = null; send('videoClose'); document.documentElement.classList.remove('vnative-on', 'vembed-on', 'pip-on'); }
   closePanel();
   leaveWatch();
 }
@@ -1175,14 +1179,26 @@ function VideoScreen(body) {
       // Build in an inert tree, so WebKit only sees the final DOM changes.
       draw(home, searches, draft);
       const prior = new Map(cards.map(card => [card.dataset.vid, card]));
+      const refSelector = '[data-video], [data-vref], [data-vshort]';
+      const refs = node => [...node.querySelectorAll(refSelector)].flatMap(el =>
+        [el.dataset.video, el.dataset.vref, el.dataset.vshort].filter(Boolean).map(ref => ref.split(':')[0]));
+      const priorRefs = new Set(refs(out));
+      const comparable = node => node.outerHTML.replace(/ data-(?:video|vref)="[^"]*"/g, '');
       let cursor = out.firstElementChild;
       for (const fresh of [...draft.content.children]) {
         const kept = fresh.dataset.vid && prior.get(fresh.dataset.vid);
-        const node = kept && kept.textContent === fresh.textContent && $('img', kept)?.getAttribute('src') === $('img', fresh)?.getAttribute('src') ? kept : fresh;
+        const node = kept && comparable(kept) === comparable(fresh) ? kept : fresh;
+        if (node === kept) {
+          kept.dataset.video = fresh.dataset.video;
+          const freshActions = fresh.querySelectorAll('[data-vref]');
+          kept.querySelectorAll('[data-vref]').forEach((el, i) => { el.dataset.vref = freshActions[i].dataset.vref; });
+        }
         if (node !== cursor) out.insertBefore(node, cursor);
         cursor = node.nextElementSibling;
       }
       while (cursor) { const next = cursor.nextElementSibling; cursor.remove(); cursor = next; }
+      const currentRefs = new Set(refs(out));
+      for (const key of priorRefs) if (!currentRefs.has(key)) lists.delete(key);
     } else {
       draw(home, searches);
     }
@@ -1199,7 +1215,14 @@ function VideoScreen(body) {
     const searches = await call('vSearches').catch(() => []);
     const cached = quiet ? null : await call('vHomeCached').catch(() => null);
     if (!current()) return;
-    if (cached) { draw(cached, searches); observeCards(); schedulePreview(); requestAnimationFrame(() => { if (current()) send('videoHomeDrawn'); }); } else if (!quiet) out.innerHTML = skeleton();
+    const homePainted = () => requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (!current()) return;
+      splashDone();
+      call('vLogEvent', 'homeDrawn', { ms: Math.round(performance.now()) }).catch(() => {});
+      send('videoHomeDrawn');
+    }));
+    if (cached) { draw(cached, searches); observeCards(); schedulePreview(); homePainted(); }
+    else if (!quiet) out.innerHTML = skeleton();
     if (!force && cached) await splashFinished;
     if (!current()) return;
     try {
@@ -1207,11 +1230,7 @@ function VideoScreen(body) {
       if (current()) {
         if (quiet || cached) refreshFeed(h, searches); else draw(h, searches);
         observeCards(); schedulePreview();
-        requestAnimationFrame(() => {
-          if (!current()) return;
-          call('vLogEvent', 'homeDrawn').catch(() => {});
-          send('videoHomeDrawn');
-        });
+        homePainted();
       }
     } catch (e) {
       if (!current()) return;
@@ -1777,6 +1796,7 @@ const LOG_TEXT = {
   cellAll: () => 'A Wi-Fi part was refused: playing this video fully over mobile data',
   routeFallback: () => 'Video startup failed through the network handoff. Retrying on the normal connection.',
   homeRefresh: () => 'Home refresh started', homeDrawn: () => 'Home feed drawn',
+  loaderDrawn: e => `Custom loader drawn after ${e.ms} ms`,
   playFeedback: e => `Play feedback after ${e.ms} ms`, homeFrameGap: e => `Home scroll frame gap of ${e.ms} ms`,
   webRecovered: () => 'Web process terminated and Home reloaded', webCreated: () => 'Web view created',
   playTap: () => 'Playback requested',
@@ -1903,7 +1923,7 @@ function VDiagScreen(body, setTitle) {
     const conn = n => { const x = (d.networks || {})[n] || {}; return `played ${whenText(x.ok)}, blocked ${whenText(x.refused)}`; };
     const hold = d.hold && d.hold.active ? `until ${whenText(d.hold.until)}` : 'not waiting';
     const a = d.app || {};
-    const log = d.log.slice(0, 120).map(e => `<div class="vdiag-log"><time>${esc(new Date(e.t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }))}</time><span>${esc((LOG_TEXT[e.ev] || (() => e.ev))(e))}</span><small>${esc(netName(e.net))}${e.id ? ` · ${esc(e.id)}` : ''}</small></div>`).join('');
+    const log = d.log.slice(0, 120).map(e => `<div class="vdiag-log"><time>${esc(new Date(e.t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' }))}</time><span>${esc((LOG_TEXT[e.ev] || (() => e.ev))(e))}</span><small>${esc(netName(e.route || e.net) + (e.routeEstimated ? ' (estimated)' : ''))}${e.id ? ` · ${esc(e.id)}` : ''}</small></div>`).join('');
     const days = (d.builds || []).slice().reverse().map(x => `<tr><th>${esc(buildName(x))}</th>${DAY_COLS.map(([k]) => `<td>${+x.c[k] || 0}</td>`).join('')}<td>${x.c.started ? (x.c.startMs / x.c.started / 1000).toFixed(1) : '–'}</td></tr>`).join('');
     body.innerHTML = `<h1 class="big">Diagnostics</h1>
       <div data-vbuilds>${buildRate(d, selBuild)}</div>
@@ -1924,7 +1944,7 @@ function VDiagScreen(body, setTitle) {
         ${row('Title lookups (10 min)', `${d.caches.titleLookups10m} of 20`)}${row('Library', `${d.library.watched} watched, ${d.library.saved} saved, ${d.library.subs} subscriptions`)}</div></section>`;
     $('[data-diag-all]', body).onclick = () => {
       const text = [`Signal diagnostics ${new Date(d.now).toISOString()}`, ...[...body.querySelectorAll('.vdiag-row')].map(r => `${r.children[0].textContent}: ${r.children[1].textContent}`),
-        '', 'Log (newest first):', ...d.log.slice(0, 200).map(e => `${new Date(e.t).toISOString()} ${netName(e.net)} ${(LOG_TEXT[e.ev] || (() => e.ev))(e)}${e.id ? ` ${e.id}` : ''}`),
+        '', 'Log (newest first):', ...d.log.slice(0, 200).map(e => `${new Date(e.t).toISOString()} ${netName(e.route || e.net)}${e.routeEstimated ? ' (estimated)' : ''} ${(LOG_TEXT[e.ev] || (() => e.ev))(e)}${e.id ? ` ${e.id}` : ''}`),
         '', 'Raw:', JSON.stringify(d)].join('\n');
       copyText(text);
     };

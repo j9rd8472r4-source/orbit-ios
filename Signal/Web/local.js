@@ -80,11 +80,15 @@
     const player = url.includes('/v1/player?');
     const shareable = /\/v1\/(?:player|browse|next|search)\?/.test(url);
     const key = shareable ? JSON.stringify([url, o.method, o.headers, o.body, o.route, videoNetworkEpoch]) : null;
-    const response = await queueRequest(player ? 0 : o.priority ?? 1, key, () => sendNetRequest(url, o));
+    const response = await queueRequest(o.priority ?? (player ? 0 : 1), key, async () => {
+      if (player && o.shouldSend && !o.shouldSend()) throw new DOMException('Playback was superseded.', 'AbortError');
+      return sendNetRequest(url, o);
+    });
     const copy = response.clone?.() || response;
-    return { status: copy.status, ok: copy.ok, route: copy.route, retryAfter: copy.retryAfter, json: () => copy.json(), text: () => copy.text() };
+    return { status: copy.status, ok: copy.ok, route: copy.route, routeEstimated: copy.routeEstimated, retryAfter: copy.retryAfter, json: () => copy.json(), text: () => copy.text() };
   }
   async function sendNetRequest(url, o = {}) {
+    o.onSend?.();
     const kind = countRequest(url), key = `${url}|${o.body ? String(o.body).slice(0, 4000) : ''}`;
     requestSeen(key, kind);
     let r;
@@ -95,7 +99,7 @@
     requestFinished(key, kind, r.ok);
     if (r.status === 599) { throw new Error((await r.text()) || 'No connection.'); }   // the request itself failed (offline, timeout)
     // 3.10: route 'cell' = the app sent it over mobile data (Wi-Fi was up too); otherwise the phone's current connection
-    return { status: r.status, ok: r.ok, retryAfter: r.headers?.get('Retry-After'), route: r.headers?.get('X-Signal-Route') || '', json: () => r.json(), text: () => r.text(), clone: typeof r.clone === 'function' ? () => { const c = r.clone(); return { status: c.status, ok: c.ok, retryAfter: c.headers.get('Retry-After'), route: c.headers.get('X-Signal-Route') || '', json: () => c.json(), text: () => c.text() }; } : null };
+    return { status: r.status, ok: r.ok, retryAfter: r.headers?.get('Retry-After'), route: r.headers?.get('X-Signal-Route') || '', routeEstimated: r.headers?.get('X-Signal-Route-Estimated') === '1', json: () => r.json(), text: () => r.text(), clone: typeof r.clone === 'function' ? () => { const c = r.clone(); return { status: c.status, ok: c.ok, retryAfter: c.headers.get('Retry-After'), route: c.headers.get('X-Signal-Route') || '', routeEstimated: c.headers.get('X-Signal-Route-Estimated') === '1', json: () => c.json(), text: () => c.text() }; } : null };
   }
   // 3.10 (point 2): YouTube's visitor id is kept in the saved data between launches (yt.js createYT)
   const yt = window.OrbitYT.createYT({ net });
@@ -552,10 +556,13 @@
     const epoch = videoNetworkEpoch, requestNet = netKind, t0 = Date.now();
     bump('videoLookups');
     try {
-      const s = await videoYT.vstream(id, splitNet, phase => logEv(phase, { id, attempt }));
+      const s = await videoYT.vstream(id, splitNet, phase => logEv(phase, { id, attempt }), {
+        priority: source === 'Play' ? 0 : 1,
+        shouldSend: source === 'Play' ? () => foregroundVideoId === id : undefined,
+      });
       const used = s.route || requestNet;
       if (used === 'cell' && splitNet) bump('cellLookups');
-      logEv('lookup', { id, attempt, ok: true, ms: Date.now() - t0, source, live: s.live || undefined, route: used || undefined });
+      logEv('lookup', { id, attempt, ok: true, ms: Date.now() - t0, source, live: s.live || undefined, route: used || undefined, routeEstimated: s.routeEstimated || !s.route });
       const wasRefused = used === 'wifi' && D.vNet && D.vNet.wifi && (D.vNet.wifi.refused || 0) > (D.vNet.wifi.ok || 0);
       netSeen('ok', used); save();
       if (wasRefused) { logEv('wifiBack'); s.wifiBack = true; }
@@ -563,10 +570,11 @@
       delete s.route; delete s.tracking;
       return s;
     } catch (e) {
+      if (e.name === "AbortError") throw e;
       const p = explainStream(e);
       const used = e.route || requestNet;
       p.raw = String(e.message || '').slice(0, 300);   // YouTube's own words
-      logEv('lookup', { id, attempt, recentRequests: [1, 5, 60].map(m => (D.vRequestTimes || []).filter(t => t > Date.now() - m * 60000).length), ok: false, ms: Date.now() - t0, kind: p.kind, msg: p.raw, source, route: used || undefined });
+      logEv('lookup', { id, attempt, recentRequests: [1, 5, 60].map(m => (D.vRequestTimes || []).filter(t => t > Date.now() - m * 60000).length), ok: false, ms: Date.now() - t0, kind: p.kind, msg: p.raw, source, route: used || undefined, routeEstimated: e.routeEstimated || !e.route });
       if (p.kind === 'refused') { netSeen('refused', used); refused(epoch, used); }
       else if (p.kind === 'rateLimited') {
         const raw = String(e.retryAfter ?? '').trim();
@@ -603,10 +611,11 @@
     }
   }
   const foregroundVideoLookups = new Set();
+  let foregroundVideoId = null;
   async function videoStream(id, source, attempt) {
     // A background wait owns no cache entry. A tap can start the request during that wait.
     if (source !== 'Play' && !streams.has('v:' + id)) await settleFirstLookup();
-    if (source === 'Play') firstLookup = false;
+    if (source === 'Play') { firstLookup = false; foregroundVideoId = id; }
     const lookup = cachedStream('v:' + id, () => resolveVideo(id, source, attempt));
     if (source !== 'Play') return lookup;
     foregroundVideoLookups.add(lookup);
@@ -894,6 +903,7 @@
 
   // ---- the calls (main/api.js names)
   const calls = {
+    vAbandonPlay(id) { if (foregroundVideoId === id) foregroundVideoId = null; },
     // Search (core/search.js): the typed query, a short word's top completion, or ONE correction when the results are
     // weak (your own artist/song words first, then YouTube's suggestion), ranked with exact matches protected and your
     // likes, plays and picks breaking ties. typing: the last word is still being written (no correction lane).
