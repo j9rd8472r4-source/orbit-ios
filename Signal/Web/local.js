@@ -58,7 +58,7 @@
   }
   // 3.10 (point 2): YouTube's visitor id is kept in the saved data between launches (yt.js createYT)
   const yt = window.OrbitYT.createYT({ net });
-  const splitYT = window.OrbitYT.createYT({ net, splitLookup: true, visitorStore: { get: () => D.vVisitor || '', set: v => { D.vVisitor = v || ''; save(); } } });
+  const videoYT = window.OrbitYT.createYT({ net, playerVisitorOnly: true, visitorStore: { get: () => D.vPlayerVisitor || '', set: v => { D.vPlayerVisitor = v || ''; save(); } } });
   // Signal only: native code reads WebKit's signed-in cookies. The page gets data, never cookies or auth headers.
   async function signed(kind, id = "", extra = null) {
     const counted = kind !== 'status' ? countRequest('signed', kind === 'next' ? (extra?.continuation ? 'Comments / next page' : 'Watch page') : kind === 'page' ? ({ FEplaylist_aggregation: 'Playlists', FEhistory: 'History', FEwhat_to_watch: 'Home', FEsubscriptions: 'Subscriptions' }[id] || 'Browse') : kind === 'subs' ? 'Subscriptions' : 'Other account activity') : null, key = `signed|${kind}|${id}|${extra ? JSON.stringify(extra).slice(0, 4000) : ''}`;
@@ -431,7 +431,7 @@
     'videoOpens', 'heldOpens', 'videoLookups', 'missingFormat', 'rateLimited', 'mediaForbidden', 'nativeStartFailed', 'nativeInterrupted',
     'reqStreams', 'reqPreviews', 'reqPages', 'reqTitles', 'reqFeeds', 'reqSegments', 'reqChat', 'sponsorSkips', 'watchSec',
     'reqFailed', 'reqDup', 'reqRetry', 'cacheHit', 'cacheMiss', 'reqOverlap',   // 3.2: request quality
-    'reqReports', 'cellLookups', 'cellAll'];   // 3.10: watch reports sent, lookups over mobile data, videos played all over mobile data
+    'reqReports', 'reportsAccepted', 'reportsFailed', 'cellLookups', 'cellAll'];
   // 3.1: the phone's own calendar day (it was UTC, so Melbourne mornings counted as the day before)
   const dayKey = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   function bump(name, by = 1) {
@@ -490,14 +490,14 @@
     if (s.tracking && s.tracking.watchtime) parts.push(`wt=${encodeURIComponent(s.tracking.watchtime)}`);
     return parts.length ? `${String(s.url).split('#')[0]}#${parts.join('&')}` : s.url;
   }
-  async function resolveVideo(id, source) {
+  async function resolveVideo(id, source, attempt) {
     const epoch = videoNetworkEpoch, requestNet = netKind, t0 = Date.now();
     bump('videoLookups');
     try {
-      const s = await (splitNet ? splitYT : yt).vstream(id);
+      const s = await videoYT.vstream(id, splitNet, phase => logEv(phase, { id, attempt }));
       const used = s.route === 'cell' ? 'cell' : requestNet;
       if (used === 'cell' && splitNet) bump('cellLookups');
-      logEv('lookup', { id, ok: true, ms: Date.now() - t0, source, live: s.live || undefined, route: s.route === 'cell' ? 'cell' : undefined });
+      logEv('lookup', { id, attempt, ok: true, ms: Date.now() - t0, source, live: s.live || undefined, route: s.route === 'cell' ? 'cell' : undefined });
       const wasRefused = used === 'wifi' && D.vNet && D.vNet.wifi && (D.vNet.wifi.refused || 0) > (D.vNet.wifi.ok || 0);
       netSeen('ok', used); save();
       if (wasRefused) { logEv('wifiBack'); s.wifiBack = true; }
@@ -508,7 +508,7 @@
       const p = explainStream(e);
       const used = e.route === 'cell' ? 'cell' : requestNet;
       p.raw = String(e.message || '').slice(0, 300);   // YouTube's own words
-      logEv('lookup', { id, recentRequests: [1, 5, 60].map(m => (D.vRequestTimes || []).filter(t => t > Date.now() - m * 60000).length), ok: false, ms: Date.now() - t0, kind: p.kind, msg: p.raw, source, route: e.route === 'cell' ? 'cell' : undefined });
+      logEv('lookup', { id, attempt, recentRequests: [1, 5, 60].map(m => (D.vRequestTimes || []).filter(t => t > Date.now() - m * 60000).length), ok: false, ms: Date.now() - t0, kind: p.kind, msg: p.raw, source, route: e.route === 'cell' ? 'cell' : undefined });
       if (p.kind === 'refused') { netSeen('refused', used); refused(epoch, used); }
       else if (p.kind === 'rateLimited') {
         const raw = String(e.retryAfter ?? '').trim();
@@ -543,7 +543,16 @@
       await wait(Math.min(left, busy ? 1000 : SETTLE_MS - quietFor));
     }
   }
-  const videoStream = (id, source) => cachedStream(`v:${id}`, () => { const w = settleFirstLookup(); return w ? w.then(() => resolveVideo(id, source)) : resolveVideo(id, source); });
+  const foregroundVideoLookups = new Set();
+  async function videoStream(id, source, attempt) {
+    // A background wait owns no cache entry. A tap can start the request during that wait.
+    if (source !== 'Play' && !streams.has('v:' + id)) await settleFirstLookup();
+    if (source === 'Play') firstLookup = false;
+    const lookup = cachedStream('v:' + id, () => resolveVideo(id, source, attempt));
+    if (source !== 'Play') return lookup;
+    foregroundVideoLookups.add(lookup);
+    try { return await lookup; } finally { foregroundVideoLookups.delete(lookup); }
+  }
   function previewStream(id) {
     const key = `v:${id}`;
     const stream = streams.get(key);
@@ -683,6 +692,8 @@
         if (field === 'shorts' && signedHome?.value?.shorts?.length) continue;
         const network = !keptFresh(key, ms);
         if (network && asked && spaced) await wait(EXTRA_GAP_MS);
+        while (network && spaced && foregroundVideoLookups.size) await Promise.allSettled([...foregroundVideoLookups]);
+        if (epoch !== recommendationEpoch) return null;
         let got;
         try { got = await get(); } catch { continue; }
         asked = asked || network;
@@ -1030,7 +1041,7 @@
     setVSponsors(on) { D.vSponsors = !!on; save(); return D.vSponsors; },
     vSponsorsOn: () => D.vSponsors !== false,
     // 3.10: counts the app reports itself (WatchReports, the mobile-data fallback in VideoPlayer.swift)
-    vNativeCount(name) { if (name === 'reqReports' || name === 'cellAll') { bump(name); if (name === 'cellAll') logEv('cellAll'); } return true; },
+    vNativeCount(name) { if (['reqReports', 'reportsAccepted', 'reportsFailed', 'cellAll'].includes(name)) { bump(name); if (name === 'cellAll') logEv('cellAll'); } return true; },
     vSkipped() { bump('sponsorSkips'); },
     // Blue dots on Subscriptions: channels with a video you haven't seen (per channel: the video ids seen; see yt.js newUploads).
     async vSubDots(videos) {
@@ -1134,7 +1145,7 @@
         return e;
       };
       if (!why && holding()) { if (!how.continued) bump('heldOpens'); throw fail(problem('held', 'held')); }
-      if (!why) try { s = await videoStream(v.id, how.auto ? 'Autoplay' : 'Play'); } catch (e) {
+      if (!why) try { s = await videoStream(v.id, how.auto ? 'Autoplay' : 'Play', how.attempt); } catch (e) {
         if (/members|join this channel/i.test(e.raw || e.message || '')) { D.vMembers = Object.fromEntries([...Object.entries(D.vMembers || {}), [v.id, Date.now()]].slice(-300)); save(); e.members = true; e.kind = 'members'; e.message = 'Members only. Join the channel on YouTube to watch it.'; }
         if (!['refused', 'missingFormat', 'rateLimited'].includes(e.kind)) bump(e.kind);   // (those were counted at the lookup)
         throw fail(e);   // the page says what happened and what to do
@@ -1510,7 +1521,8 @@
   // addresses, now instead of on the first tap.
   setTimeout(() => {
     if (window.VIDEO_ONLY) { logEv('launch', { version: (window.APP_INFO || {}).version || null, build: (window.APP_INFO || {}).build || null }); }
-    if (typeof yt.warmup === 'function') yt.warmup().catch(() => {});   // (test stand-ins may not have it)
+    const warmClient = window.VIDEO_ONLY ? videoYT : yt;
+    if (typeof warmClient.warmup === 'function') warmClient.warmup().catch(() => {});   // (test stand-ins may not have it)
     if (!window.VIDEO_ONLY) speculate(D.history.slice(-4).reverse().map(h => h.t).filter(Boolean));   // Signal: no song lookups at launch
   }, 0);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { sync(); } });

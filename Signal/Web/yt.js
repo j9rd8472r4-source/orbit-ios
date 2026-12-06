@@ -368,7 +368,7 @@
     }).filter(Boolean);
   }
 
-  function createYT({ net, gl = 'AU', visitorStore = null, splitLookup = false }) {
+  function createYT({ net, gl = 'AU', visitorStore = null, splitLookup = false, playerVisitorOnly = false }) {
     // 3.10 (point 2, Nozza 2026-12-06): YouTube's visitor id is kept between launches (visitorStore: the phone's saved
     // data), so Signal looks like the same returning device instead of a brand-new stranger on every launch, and it follows
     // the id YouTube's own player answers hand back (a real app does both). Nothing here is borrowed from another site.
@@ -378,10 +378,10 @@
       if (loaded) return;
       try { const v = visitorStore.get && visitorStore.get(); loaded = true; if (!visitor && typeof v === 'string' && v.length <= 200) visitor = v; } catch { /* not ready yet */ }
     };
-    const keepVisitor = v => {
-      if (!v || typeof v !== 'string' || v === visitor || v.length > 200) return;
+    const keepVisitor = (v, fromPlayer = false) => {
+      if (!v || typeof v !== 'string' || v.length > 200 || (v === visitor && !fromPlayer)) return;
       visitor = v;
-      try { if (visitorStore && visitorStore.set) visitorStore.set(v); } catch { /* not saved: fine for this launch */ }
+      try { if (visitorStore && visitorStore.set && (!playerVisitorOnly || fromPlayer)) visitorStore.set(v); } catch { /* not saved: fine for this launch */ }
     };
     async function api(ep, body) {
       loadVisitor();
@@ -400,21 +400,23 @@
     // waiting (the launch warm-up and the first song used to send one each); a failure isn't remembered.
     let visitorP = null;
     const ensureVisitor = () => (loadVisitor(), visitor ? Promise.resolve() : (visitorP = visitorP || yt.suggest('a').catch(() => {}).finally(() => { visitorP = null; })));
-    async function player(id, cant) {
+    async function player(id, cant, split = splitLookup, onPhase) {
       if (!VIDEO_ID.test(id)) throw new Error('bad id');
       loadVisitor();
       if (!visitor) await ensureVisitor();   // known: no wait at all
+      onPhase?.('lookupSent');
       const r = await net('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'User-Agent': VISION.userAgent, 'X-YouTube-Client-Name': '101', 'X-YouTube-Client-Version': VISION.clientVersion, ...(visitor ? { 'X-Goog-Visitor-Id': visitor } : {}) },
         body: JSON.stringify({ context: { client: { ...VISION, gl, visitorData: visitor } }, videoId: id, contentCheckOk: true, racyCheckOk: true }),
-        ...(splitLookup ? { route: 'lookup' } : {}),
+        ...(split ? { route: 'lookup' } : {}),
       }).catch(err => { err.network = true; throw err; });   // the request itself failed: offline, timeout
+      onPhase?.('lookupReturned');
       const route = r.route || '';
       // A 400 can describe this video or the request itself. It does not establish that the visitor id was rejected.
       if (r.status === 429) throw Object.assign(new Error('YouTube is receiving too many requests. Try again later.'), { rateLimited: true, retryAfter: r.retryAfter, route });
       const j = await r.json().catch(() => ({}));
-      if (visitorStore && j.responseContext?.visitorData) keepVisitor(j.responseContext.visitorData);
+      if (visitorStore && r.ok !== false && j.responseContext?.visitorData) keepVisitor(j.responseContext.visitorData, true);
       const st = j.playabilityStatus || {};
       if (st.status !== 'OK') {
         // What the answer means (local.js explainStream): e.bot = YouTube's bot check on this connection, the only refusal
@@ -660,7 +662,7 @@
         return parseFeed(await r.text(), id);
       },
       // The video's HLS address: sound and picture together in every quality. AVPlayer plays it natively (PiP, background).
-      async vstream(id) { return streamOf(await player(id, "This video can't play")); },
+      async vstream(id, split, onPhase) { return streamOf(await player(id, "This video can't play", split, onPhase)); },
     };
     return yt;
   }

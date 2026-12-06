@@ -82,13 +82,13 @@ enum CellHTTP {
         if method != "GET" || !body.isEmpty { head += "Content-Length: \(body.count)\r\n" }
         head += "\r\n"
         var wire = Data(head.utf8); wire.append(body)
-        let raw = try await exchange(host: host, port: UInt16(url.port ?? 443), request: wire, timeout: timeout, interface: interface)
+        let raw = try await exchange(host: host, port: UInt16(url.port ?? 443), request: wire, timeout: timeout, interface: interface, resetOnData: mediaOnly)
         guard var r = parse(raw, final: true) else { throw URLError(.cannotParseResponse) }
         if [301, 302, 303, 307, 308].contains(r.status), redirects > 0, let loc = r.header("location"), let next = URL(string: loc, relativeTo: url)?.absoluteURL {
             var again = req
             again.url = next
             if r.status == 303 || (r.status != 307 && r.status != 308 && method == "POST") { again.httpMethod = "GET"; again.httpBody = nil }
-            return try await fetch(again, timeout: deadline - ProcessInfo.processInfo.systemUptime,
+            return try await fetch(again, timeout: mediaOnly ? timeout : deadline - ProcessInfo.processInfo.systemUptime,
                                    redirects: redirects - 1, interface: interface, mediaOnly: mediaOnly)
         }
         r.url = url
@@ -110,7 +110,7 @@ enum CellHTTP {
         }
     }
 
-    private static func exchange(host: String, port: UInt16, request: Data, timeout: TimeInterval, interface: NWInterface.InterfaceType) async throws -> Data {
+    private static func exchange(host: String, port: UInt16, request: Data, timeout: TimeInterval, interface: NWInterface.InterfaceType, resetOnData: Bool) async throws -> Data {
         let params = NWParameters(tls: NWProtocolTLS.Options(), tcp: NWProtocolTCP.Options())
         params.requiredInterfaceType = interface
         params.prohibitExpensivePaths = false
@@ -119,10 +119,21 @@ enum CellHTTP {
         return try await withCheckedThrowingContinuation { (c: CheckedContinuation<Data, Error>) in
             let once = Once(c)
             var buffer = Data()
-            func done(_ result: Result<Data, Error>) { once.finish(result); conn.cancel() }
+            let timer = DispatchSource.makeTimerSource(queue: connectionQueue)
+            func done(_ result: Result<Data, Error>) {
+                timer.cancel()
+                once.finish(result)
+                conn.cancel()
+            }
+            timer.setEventHandler { done(.failure(URLError(.timedOut))) }
+            timer.schedule(deadline: .now() + timeout)
+            timer.resume()
             func receive() {
                 conn.receive(minimumIncompleteLength: 1, maximumLength: 512 * 1024) { data, _, complete, error in
-                    if let data { buffer.append(data) }
+                    if let data, !data.isEmpty {
+                        buffer.append(data)
+                        if resetOnData { timer.schedule(deadline: .now() + timeout) }
+                    }
                     if buffer.count > limit { return done(.failure(URLError(.dataLengthExceedsMaximum))) }
                     if parse(buffer, final: false) != nil { return done(.success(buffer)) }
                     if complete { return done(buffer.isEmpty ? .failure(URLError(.networkConnectionLost)) : .success(buffer)) }
@@ -141,7 +152,6 @@ enum CellHTTP {
                 }
             }
             conn.start(queue: connectionQueue)
-            connectionQueue.asyncAfter(deadline: .now() + timeout) { done(.failure(URLError(.timedOut))) }
         }
     }
 
@@ -437,7 +447,8 @@ final class WatchReports {
     private var startedAt = Date()
     private var segStart: Double = 0, lastPos: Double = 0, lastTick = Date(), lastSent = Date.distantPast
     private var sentPlayback = false, active = false, wasPlaying = false
-    var onSent: (() -> Void)?
+    var onResult: ((String) -> Void)?
+    private var needsAnchor = false
 
     func begin(_ hints: StreamHints?, start: Double) {
         finish(position: lastPos, duration: 0)
@@ -446,7 +457,7 @@ final class WatchReports {
         let alphabet = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
         cpn = String((0..<16).map { _ in alphabet[Int.random(in: 0..<64)] })
         startedAt = Date(); segStart = start; lastPos = start; lastTick = Date(); lastSent = Date()
-        sentPlayback = false; active = true; wasPlaying = false
+        sentPlayback = false; active = true; wasPlaying = false; needsAnchor = false
     }
 
     // First picture on screen.
@@ -457,9 +468,23 @@ final class WatchReports {
         if let u = playbackURL { send(u, ["cmt": f(position), "len": f(duration)]) }
     }
 
+    func discontinuity(position: Double, duration: Double) {
+        guard active, sentPlayback, !needsAnchor else { return }
+        watchtime(st: segStart, et: position, duration: duration, state: "paused")
+        needsAnchor = true
+        wasPlaying = false
+    }
+
     // Twice a second from the player clock.
     func tick(position: Double, duration: Double, playing: Bool) {
         guard active, sentPlayback else { return }
+        if needsAnchor {
+            guard playing else { return }
+            segStart = position
+            lastPos = position
+            lastTick = Date()
+            needsAnchor = false
+        }
         let wall = Date().timeIntervalSince(lastTick)
         lastTick = Date()
         if abs(position - lastPos) > wall + 4 {   // a seek: report what was watched up to it, then start a new stretch
@@ -479,7 +504,7 @@ final class WatchReports {
     func finish(position: Double, duration: Double) {
         guard active else { return }
         active = false
-        guard sentPlayback else { return }
+        guard sentPlayback, !needsAnchor else { return }
         watchtime(st: segStart, et: position, duration: duration, state: "paused", final: true)
     }
 
@@ -505,11 +530,19 @@ final class WatchReports {
         var req = URLRequest(url: url, timeoutInterval: 10)
         req.setValue(VideoUA.value, forHTTPHeaderField: "User-Agent")
         let viaCell = cell && CellRoute.shared.useCell
-        let done = onSent
+        let done = onResult
+        done?("reqReports")
         Task.detached {
-            if viaCell, let r = try? await CellHTTP.fetch(req, timeout: 8), (200..<300).contains(r.status) { await MainActor.run { done?() }; return }
-            if let (_, response) = try? await URLSession.shared.data(for: req),
-               let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) { await MainActor.run { done?() } }
+            let status: Int?
+            if viaCell {
+                status = (try? await CellHTTP.fetch(req, timeout: 8, redirects: 0))?.status
+            } else if let (_, response) = try? await URLSession.shared.data(for: req) {
+                status = (response as? HTTPURLResponse)?.statusCode
+            } else {
+                status = nil
+            }
+            let accepted = status.map { (200..<300).contains($0) } ?? false
+            await MainActor.run { done?(accepted ? "reportsAccepted" : "reportsFailed") }
         }
     }
 }

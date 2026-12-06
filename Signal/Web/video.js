@@ -466,7 +466,11 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
   const playback = VS = { v, generation: adopted ? adopted.generation : ++nextVideoGeneration, related: [], queue: remaining, back, inARow: auto ? (previous?.inARow || 0) + 1 : 0 };
   playback.tapped = performance.now();
   playback.retried = retried;
-  setTimeout(() => stuck(playback), 12e3);   // the start check (below)
+  playback.loading = true;
+  call('vLogEvent', 'playTap', { id: v.id, attempt: playback.generation }).catch(() => {});
+  const lookup = NATIVE && !preparedEmbed
+    ? prioritisePlay(call('vPlay', v, { auto, continued: retried, attempt: playback.generation }))
+    : null;
   // 2.41: autoplay while the video is small (the mini player, or the app away): it stays small, like YouTube's, and its
   // Up next list loads quietly (the same request its watch page makes) so autoplay can carry on after it
   const stayMini = auto && !onWatch;
@@ -489,9 +493,16 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
   if (!NATIVE) return toast('Videos play in the iPhone app.');
   loadSegments(playback);
   try {
-    const r = preparedEmbed || await prioritisePlay(call('vPlay', v, { auto, continued: retried }));
+    let deadline;
+    const r = preparedEmbed || await Promise.race([lookup, new Promise((_, reject) => {
+      deadline = setTimeout(() => reject(new Error("The video lookup timed out. Try again.")), 30e3);
+    })]).finally(() => clearTimeout(deadline));
     if (VS !== playback) return;
+    playback.loading = false;
+    document.querySelectorAll('.watch-screen').forEach(screen => screen.classList.remove('lookup-pending'));
     refreshHomeSubDots();
+    playback.lastStartupProgress = performance.now();
+    setTimeout(() => stuck(playback), 12e3);
     if (r.embed) return openEmbed(playback, r);
     if (r.wifiBack) toast('Wi-Fi works again for Signal');
     if (!adopted) send('playVideo', { video: { id: v.id, title: ORIG.get(v.id) || v.title, channel: v.channel, art: (v.art || '').split('#')[0] }, generation: playback.generation, url: r.url, start: r.start, live: r.live, autoplay: vAutoOn });
@@ -505,6 +516,8 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
   } catch (e) {
     if (VS !== playback || adopted) return;   // (adopted: it's already playing in the app)
     if (e.members) { membersKnown.add(v.id); v.members = true; document.querySelectorAll(`[data-vid="${CSS.escape(v.id)}"] .vthumb`).forEach(t => { if (!$('.vmembers', t)) t.insertAdjacentHTML('afterbegin', badge(v)); }); }
+    playback.loading = false;
+    document.querySelectorAll('.watch-screen').forEach(screen => screen.classList.remove('lookup-pending'));
     playback.failed = true;
     showUnplayable(playback, e.members ? 'Members only' : e.message, e.diag || null, e.kind);
   }
@@ -581,6 +594,8 @@ function placeDiag(playback) {
 // Once per tap, never in a loop; after that, or in the YouTube's player you chose, it says so with a way out.
 function stuck(playback) {
   if (VS !== playback || playback.started || playback.failed || (playback.embed && (playback.embed.said || playback.embed.blocked))) return;
+  const idleFor = performance.now() - playback.lastStartupProgress;
+  if (idleFor < 12e3) return setTimeout(() => stuck(playback), 12e3 - idleFor);
   call('vCount', 'slowStart').catch(() => {});
   call('vLogEvent', 'slowStart', { id: playback.v.id, retried: !!playback.retried, youtube: !!playback.embed }).catch(() => {});
   const v = playback.v, again = () => { if (VS === playback) playVideo(v, { replace: true, queue: playback.queue, retried: true }); };
@@ -737,8 +752,8 @@ async function prepareAutoNext() {
 // From the app: progress | ended | next | previous | minimise | expand | closed | error
 window.orbitVideo = e => {
   if (!e) return;
-  if (e.event === 'routeFallback') { call('vLogEvent', 'routeFallback', { id: e.id }).catch(() => {}); return; }
-  if (e.event === 'routeMedia') { call('vLogEvent', 'routeMedia', { id: e.id, stage: e.stage, route: e.network, status: e.status }).catch(() => {}); return; }
+  if (e.event === 'routeFallback') { if (VS?.generation === e.generation) VS.lastStartupProgress = performance.now(); call('vLogEvent', 'routeFallback', { id: e.id }).catch(() => {}); return; }
+  if (e.event === 'routeMedia') { if (VS?.generation === e.generation && e.status >= 200 && e.status < 300) VS.lastStartupProgress = performance.now(); call('vLogEvent', 'routeMedia', { id: e.id, stage: e.stage, route: e.network, status: e.status }).catch(() => {}); return; }
   if (e.id && e.position != null) call('vProgress', e.id, e.position, e.duration).catch(() => {});
   // the player stopped: always heard, even from an older start of this video (else its box stays black, "playing").
   // 2.28: except while YouTube's player has the video: opening it closes Signal's player first (a retry after Signal's
@@ -755,11 +770,12 @@ window.orbitVideo = e => {
   }
   if (e.event === 'away' && VS && VS.v.id === e.id) { prepareAutoNext().catch(() => {}); return; }
   // 3.10: the app sent one of YouTube's watch reports (counted per video in Diagnostics), or fell back to mobile data for a whole video
-  if (e.event === 'watchReport' || e.event === 'cellAll') { call('vNativeCount', e.event === 'watchReport' ? 'reqReports' : 'cellAll').catch(() => {}); return; }
+  if (['reqReports', 'reportsAccepted', 'reportsFailed', 'cellAll'].includes(e.event)) { call('vNativeCount', e.event).catch(() => {}); return; }
   if (e.generation != null && VS?.generation !== e.generation) return;
-  // its position is moving: it plays, so the start check (stuck) leaves it alone even if the "started" report was missed
-  // (2.10: a playing video was restarted from 0:00 twelve seconds in, around a turn to full screen and back)
-  if (VS && !VS.short && VS.v.id === e.id && e.position > 0.5) VS.started = true;
+  if (VS && VS.v.id === e.id && ['playerReady', 'bufferProgress'].includes(e.event)) {
+    VS.lastStartupProgress = performance.now();
+    if (e.event === 'playerReady') call('vLogEvent', 'playerReady', { id: e.id, attempt: e.generation }).catch(() => {});
+  }
   if (e.event === 'ended' && vAutoOn && VS?.v.id === e.id) playNextVideo(true);
   if (e.event === 'next' && VS?.v.id === e.id) { if (VS.short) { const n = VS.short.nextElementSibling; if (n) n.scrollIntoView({ behavior: 'smooth' }); } else playNextVideo(); }
   if (e.event === 'previous' && VS && VS.back.length) playVideo(VS.back[VS.back.length - 1], { replace: true, fromBack: true });
@@ -799,7 +815,7 @@ window.orbitVideo = e => {
     VS.started = true;
     VS.timingRecorded = true;
     call('vTiming', Math.round(performance.now() - VS.tapped)).catch(() => {});
-    call('vLogEvent', 'started', { id: VS.v.id, ms: Math.round(performance.now() - VS.tapped) }).catch(() => {});
+    call('vLogEvent', 'started', { id: VS.v.id, attempt: e.generation, ms: Math.round(performance.now() - VS.tapped) }).catch(() => {});
   }
   if (e.event === 'embed') embedEvent(e);
   if (e.event === 'skipped') segmentSkipped(e);
@@ -1684,6 +1700,10 @@ const LOG_TEXT = {
   launch: e => `App opened${e.version ? ` (${e.version})` : ''}`, net: e => (e.split != null ? (e.split ? 'Wi-Fi and mobile data both on: lookups and opening seconds use mobile data' : 'Lookups use the current connection') : `Connection: ${netName(e.from)} → ${netName(e.to)}`),
   cellAll: () => 'A Wi-Fi part was refused: playing this video fully over mobile data',
   routeFallback: () => 'Video startup failed through the network handoff. Retrying on the normal connection.',
+  playTap: () => 'Playback requested',
+  lookupSent: () => 'Stream lookup sent',
+  lookupReturned: () => 'Stream lookup returned',
+  playerReady: () => 'Player item ready',
   routeMedia: e => `${e.stage === 'playlist' ? 'Playlist' : 'Media'} over ${netName(e.route)}: ${e.status ? `HTTP ${e.status}` : 'connection failed'}`,
   lookup: e => (e.ok ? `Stream lookup OK${e.route === 'cell' ? ' over mobile data' : ''}${e.ms ? ` in ${e.ms} ms` : ''}${e.source ? ' (' + e.source + ')' : e.quiet ? ' (background)' : ''}` : `Stream lookup failed${e.route === 'cell' ? ' over mobile data' : ''}${e.source ? ' (' + e.source + ')' : e.quiet ? ' (background)' : ''}: ${DIAG_KIND[e.kind] || e.kind}${e.msg ? ` "${e.msg}"` : ''}`),
   staleResume: e => `Stream address expired after a long pause: fresh one asked for, from ${Math.floor((e.at || 0) / 60)}:${String((e.at || 0) % 60).padStart(2, '0')}`,
@@ -1812,6 +1832,7 @@ function VDiagScreen(body, setTitle) {
       <section class="signal-settings-page"><h2>Right now</h2><div class="vdiag-rows">
         ${row('Connection', netName(d.net))}${row('Player setting', PLAYER_NAMES[d.mode] || d.mode)}${row('Waiting before asking YouTube', hold)}
         ${row('Wi-Fi', conn('wifi'))}${row('Mobile data', conn('cell'))}
+        ${row('Watch reports (last 7 days)', `${d.reqReports || 0} attempted, ${d.reportsAccepted || 0} accepted, ${d.reportsFailed || 0} failed`)}
         ${row('Previews', 'Cached streams only')}${row('Wi-Fi recovery', 'Checked on the next play')}
         ${[1, 5, 60].map((minutes, i) => row(`Requests in the last ${minutes} min`, d.recentRequests[i])).join('')}</div></section>
       <section class="signal-settings-page"><h2>Per build</h2><div class="vdiag-table"><table><tr><th>Build</th>${DAY_COLS.map(([, n]) => `<th>${esc(n)}</th>`).join('')}<th>Start s</th></tr>${days || '<tr><td>No builds counted yet</td></tr>'}</table></div></section>
@@ -2071,6 +2092,7 @@ function WatchScreen(v) {
     const playback = VS;
     const isCurrent = () => body.isConnected && VS === playback;
     screen.classList.add('watch-screen');
+    screen.classList.toggle('lookup-pending', !!playback?.loading);
     setGlow(screen, v.id);
     const poster = `<div class="wtopbar aero-play" data-aero="play"></div><button class="wposter" data-vreplay aria-label="Play">${img(v.art)}<span class="vplay">${icon('play')}</span><span class="wpip">${icon('pip')}<small>Playing in picture in picture</small></span></button><button class="wdown" data-wdown aria-label="Close the video">${icon('down')}</button>`;
     const head = (t, meta) => `<button class="whead" data-wdesc><h1 class="wtitle" data-vt="${esc(v.id)}">${esc(ORIG.get(v.id) || t)}</h1><span class="wmeta">${esc(meta)} <b>...more</b></span></button>`;

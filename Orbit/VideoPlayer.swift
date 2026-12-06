@@ -127,6 +127,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     private var failureObserver: NSObjectProtocol?
     private var failureReported = false
     private var statusObserver: NSKeyValueObservation?
+    private var startupBufferObserver: NSKeyValueObservation?
+    private var startupBufferEnd: Double = 0
     private var rateObserver: NSKeyValueObservation?
     private var lastReport = Date.distantPast
 
@@ -134,7 +136,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         self.music = music
         super.init()
         music.video = self
-        watch.onSent = { [weak self] in self?.report("watchReport") }   // 3.10: counted in Diagnostics (requests per video)
+        watch.onResult = { [weak self] event in
+            self?.web?.evaluateJavaScript("window.orbitVideo && window.orbitVideo({ event: '\(event)' })", completionHandler: nil)
+        }
         av.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         view.surface.playerLayer.player = av
         view.isHidden = true
@@ -148,15 +152,11 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         av.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] _ in
             guard let self, self.active else { return }
             self.showTime()
-            // "started" also from the clock: the play-state observer only fires on a change, and a video that starts while the
-            // player was already "playing" never sent it (the page then restarted it after 12 s)
-            if !self.startedReported, self.active, self.position > 0.3, self.av.timeControlStatus == .playing { self.markStarted() }
+            self.confirmFirstFrame()
             if Date().timeIntervalSince(self.lastReport) >= 5 { self.report("progress") }
-            if self.active, !self.seeking, self.pendingStart == 0,
-               self.av.timeControlStatus == .playing, self.view.surface.playerLayer.isReadyForDisplay {
-                self.mediaRoute?.didDisplayFrame()
+            if !self.seeking && !self.scrubbing && !self.chasing {
+                self.watch.tick(position: self.position, duration: self.duration, playing: self.av.timeControlStatus == .playing)
             }
-            self.watch.tick(position: self.position, duration: self.duration, playing: self.av.timeControlStatus == .playing)
             self.skipSegment()
         }
         rateObserver = av.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
@@ -165,7 +165,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
                 self.showTime()
                 self.updateNowPlaying()
                 // the first real playback of this video: the page takes its poster away now (Shorts), not on a timer
-                if !self.startedReported, self.active, self.av.timeControlStatus == .playing { self.markStarted() }
+                self.confirmFirstFrame()
             }
         }
         // Turning the phone: full screen sideways, back to the page upright.
@@ -318,7 +318,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         if let old = endObserver { NotificationCenter.default.removeObserver(old) }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             guard let self else { return }
-            if self.mode == .short { self.av.seek(to: .zero); self.av.play(); return }   // Shorts loop, like YouTube
+            if self.mode == .short { self.seek(to: .zero, resume: true); return }   // Shorts loop, like YouTube
             // 2.41: screen off or in another app the page is asleep and can't start the next video, so autoplay stopped
             // there. The page hands over the next video (its stream already looked up) when you leave the app, and the
             // player starts it itself; the page catches up when it wakes ("autoNext").
@@ -338,9 +338,21 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             guard let item else { return }
             self?.failed(item)
         }
+        startupBufferEnd = 0
+        startupBufferObserver = item.observe(\.loadedTimeRanges, options: [.new]) { [weak self] item, _ in
+            DispatchQueue.main.async {
+                guard let self, self.av.currentItem === item, !self.startedReported else { return }
+                let end = item.loadedTimeRanges.map { CMTimeRangeGetEnd($0.timeRangeValue).seconds }
+                    .filter { $0.isFinite }.max() ?? 0
+                guard end > self.startupBufferEnd + 0.1 else { return }
+                self.startupBufferEnd = end
+                self.report("bufferProgress")
+            }
+        }
         statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             DispatchQueue.main.async {
                 guard let self, self.av.currentItem === item else { return }
+                if item.status == .readyToPlay { self.report("playerReady") }
                 if item.status == .readyToPlay, self.pendingStart > 0 {   // resume where you stopped, then play (not from 0 first)
                     let start = self.pendingStart
                     self.pendingStart = 0
@@ -380,8 +392,13 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     private var currentHints: StreamHints?
     private var mediaRoute: MediaRoute?
     private let watch = WatchReports()
-    private func markStarted() {
+    private func confirmFirstFrame() {
+        guard !startedReported, active, !seeking, !startWhenReady, pendingStart == 0,
+              av.currentItem?.status == .readyToPlay, av.timeControlStatus == .playing,
+              view.surface.playerLayer.isReadyForDisplay else { return }
         startedReported = true
+        startupBufferObserver = nil
+        mediaRoute?.didDisplayFrame()
         report("started")
         watch.started(position: position, duration: duration)
     }
@@ -407,7 +424,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     }
     private func askFresh() -> Bool {
         guard active, info != nil, mode != .short, unavailable == nil else { return false }
-        av.pause()
+        pausePlayback()
         view.setBuffering(true)
         report("staleResume", extra: ["position": needsFresh ? lastGoodPosition : position])
         return true
@@ -450,7 +467,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         view.setBuffering(false)
         pip?.stopPictureInPicture()
         if let observer = failureObserver { NotificationCenter.default.removeObserver(observer); failureObserver = nil }
-        av.pause()
+        pausePlayback()
         av.replaceCurrentItem(with: nil)
         info = nil
         mode = .hidden
@@ -468,7 +485,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         if active, self.info?.id != info.id { report("progress") }
         watch.finish(position: position, duration: duration)
         if let observer = failureObserver { NotificationCenter.default.removeObserver(observer); failureObserver = nil }
-        av.pause()
+        pausePlayback()
         av.replaceCurrentItem(with: nil)
         active = true
         seekSequence += 1
@@ -494,8 +511,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     func remote(_ command: Command) {
         switch command {
         case .play: if !refreshIfStale() { av.play() }
-        case .pause: av.pause()
-        case .toggle: if playing { av.pause() } else if !refreshIfStale() { av.play() }
+        case .pause: pausePlayback()
+        case .toggle: if playing { pausePlayback() } else if !refreshIfStale() { av.play() }
         case .next: report("next")
         case .previous: seek(to: .zero)
         case .seek(let s): seek(to: CMTime(seconds: s, preferredTimescale: 600))
@@ -764,7 +781,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         }
         switch action {
         case .openYouTube: report("openYouTube")
-        case .toggle: if playing { av.pause() } else if !refreshIfStale() { if !isLive, duration > 0, position >= duration - 0.5 { av.seek(to: .zero) }; av.play() }
+        case .toggle: if playing { pausePlayback() } else if !refreshIfStale() { if !isLive, duration > 0, position >= duration - 0.5 { seek(to: .zero, resume: true) } else { av.play() } }
         case .goLive: goLive()
         case .seekBy(let s):
             // Taps in a row add up from where the last one aimed (the player may not have got there yet). Live: never past live.
@@ -903,6 +920,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     private var seeking = false, seekSequence = 0
     private var chaseTarget: Double?
     private func seek(to time: CMTime, exact: Bool = false, resume: Bool = false) {
+        watch.discontinuity(position: position, duration: duration)
         seekSequence += 1
         let sequence = seekSequence
         seeking = true
@@ -925,8 +943,13 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         }
     }
 
+    private func pausePlayback() {
+        watch.discontinuity(position: position, duration: duration)
+        av.pause()
+    }
+
     private func scrub(to s: Double) {
-        if !scrubbing { scrubbing = true; scrubWasPlaying = playing; view.setBuffering(false); av.pause() }
+        if !scrubbing { scrubbing = true; scrubWasPlaying = playing; view.setBuffering(false); pausePlayback() }
         // Like YouTube: the storyboard frame for that moment, over the whole video, at once (no seeking while you drag;
         // one exact seek when you let go). Without a storyboard (yet), the old way: seeks that chase the finger.
         if let frame = storyboardFrame(at: s) { view.showPreview(frame); return }

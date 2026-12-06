@@ -2229,3 +2229,15 @@ html.video-only .vsignal-card.vsignal-card { border-bottom-left-radius: 10px; bo
 .vb-bars u { position: absolute; left: 0; right: 0; bottom: 0; text-align: center; text-decoration: none; font: 600 11px var(--sys); color: #7E7990; }
 .vb-bars hr { position: absolute; left: 0; right: 0; bottom: calc(16px + (100% - 34px) * var(--h)); margin: 0; border: 0; border-top: 1.5px dashed #00D975; z-index: 1; }
 .vsession .vbtn { margin-top: 12px; width: 100%; }
+
+.watch-screen.lookup-pending .wposter { pointer-events: none; }
+.watch-screen.lookup-pending .vplay svg { visibility: hidden; }
+.watch-screen.lookup-pending .vplay::after {
+  content: ""; position: absolute; inset: 28%; border: 2px solid currentColor;
+  border-right-color: transparent; border-radius: 50%;
+  animation: signal-lookup-spin .8s linear infinite;
+}
+@keyframes signal-lookup-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .watch-screen.lookup-pending .vplay::after { animation: none; }
+}
