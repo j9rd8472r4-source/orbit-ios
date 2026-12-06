@@ -391,7 +391,7 @@
       });
       if (r.status !== 200) throw new Error(`YouTube Music answered ${r.status}`);
       const j = await r.json();
-      if (!visitor && j.responseContext && j.responseContext.visitorData) keepVisitor(j.responseContext.visitorData);
+      if (j.responseContext && j.responseContext.visitorData) keepVisitor(j.responseContext.visitorData);
       return j;
     }
     const rows = j => all(j, 'musicResponsiveListItemRenderer');
@@ -411,7 +411,7 @@
         route: 'lookup',   // 3.10: over mobile data when Wi-Fi is up too (WebShell.swift relay, CellRoute.swift)
       }).catch(err => { err.network = true; throw err; });   // the request itself failed: offline, timeout
       const route = r.route || '';
-      if (r.status === 400) { visitor = ''; try { if (visitorStore && visitorStore.set) visitorStore.set(''); } catch { /* */ } }   // a rejected id isn't kept
+      // A 400 can describe this video or the request itself. It does not establish that the visitor id was rejected.
       if (r.status === 429) throw Object.assign(new Error('YouTube is receiving too many requests. Try again later.'), { rateLimited: true, retryAfter: r.retryAfter, route });
       const j = await r.json().catch(() => ({}));
       if (j.responseContext && j.responseContext.visitorData) keepVisitor(j.responseContext.visitorData);
@@ -436,7 +436,9 @@
         body: JSON.stringify({ context: { client: { ...VWEB, gl, ...(visitor ? { visitorData: visitor } : {}) } }, ...body }),
       });
       if (r.status !== 200) throw new Error(`YouTube answered ${r.status}`);
-      return r.json();
+      const j = await r.json();
+      if (j.responseContext && j.responseContext.visitorData) keepVisitor(j.responseContext.visitorData);
+      return j;
     }
 
     const yt = {
