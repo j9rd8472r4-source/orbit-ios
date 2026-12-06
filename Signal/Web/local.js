@@ -57,7 +57,8 @@
     return { status: r.status, ok: r.ok, retryAfter: r.headers?.get('Retry-After'), route: r.headers?.get('X-Signal-Route') || '', json: () => r.json(), text: () => r.text() };
   }
   // 3.10 (point 2): YouTube's visitor id is kept in the saved data between launches (yt.js createYT)
-  const yt = window.OrbitYT.createYT({ net, visitorStore: { get: () => D.vVisitor || '', set: v => { D.vVisitor = v || ''; save(); } } });
+  const yt = window.OrbitYT.createYT({ net });
+  const splitYT = window.OrbitYT.createYT({ net, splitLookup: true, visitorStore: { get: () => D.vVisitor || '', set: v => { D.vVisitor = v || ''; save(); } } });
   // Signal only: native code reads WebKit's signed-in cookies. The page gets data, never cookies or auth headers.
   async function signed(kind, id = "", extra = null) {
     const counted = kind !== 'status' ? countRequest('signed', kind === 'next' ? (extra?.continuation ? 'Comments / next page' : 'Watch page') : kind === 'page' ? ({ FEplaylist_aggregation: 'Playlists', FEhistory: 'History', FEwhat_to_watch: 'Home', FEsubscriptions: 'Subscriptions' }[id] || 'Browse') : kind === 'subs' ? 'Subscriptions' : 'Other account activity') : null, key = `signed|${kind}|${id}|${extra ? JSON.stringify(extra).slice(0, 4000) : ''}`;
@@ -393,9 +394,10 @@
   window.orbitNet = e => {
     const kind = String((e && e.kind) || '');
     const split = !!(e && e.split);
-    if (split !== splitNet) { splitNet = split; logEv('net', { split }); }
+    const splitChanged = split !== splitNet;
+    if (splitChanged) { splitNet = split; logEv('net', { split }); }
     // a stream address from the last network may not play on this one: the next video asks again
-    if (netKind && kind && kind !== netKind) {
+    if (splitChanged || (netKind && kind && kind !== netKind)) {
       videoNetworkEpoch++;
       for (const k of streams.keys()) if (k.startsWith('v:')) streams.delete(k);
     }
@@ -492,7 +494,7 @@
     const epoch = videoNetworkEpoch, requestNet = netKind, t0 = Date.now();
     bump('videoLookups');
     try {
-      const s = await yt.vstream(id);
+      const s = await (splitNet ? splitYT : yt).vstream(id);
       const used = s.route === 'cell' ? 'cell' : requestNet;
       if (used === 'cell' && splitNet) bump('cellLookups');
       logEv('lookup', { id, ok: true, ms: Date.now() - t0, source, live: s.live || undefined, route: s.route === 'cell' ? 'cell' : undefined });

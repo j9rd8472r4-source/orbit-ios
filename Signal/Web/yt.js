@@ -368,7 +368,7 @@
     }).filter(Boolean);
   }
 
-  function createYT({ net, gl = 'AU', visitorStore = null }) {
+  function createYT({ net, gl = 'AU', visitorStore = null, splitLookup = false }) {
     // 3.10 (point 2, Nozza 2026-12-06): YouTube's visitor id is kept between launches (visitorStore: the phone's saved
     // data), so Signal looks like the same returning device instead of a brand-new stranger on every launch, and it follows
     // the id YouTube's own player answers hand back (a real app does both). Nothing here is borrowed from another site.
@@ -391,7 +391,7 @@
       });
       if (r.status !== 200) throw new Error(`YouTube Music answered ${r.status}`);
       const j = await r.json();
-      if (j.responseContext && j.responseContext.visitorData) keepVisitor(j.responseContext.visitorData);
+      if ((!visitor || visitorStore) && j.responseContext?.visitorData) keepVisitor(j.responseContext.visitorData);
       return j;
     }
     const rows = j => all(j, 'musicResponsiveListItemRenderer');
@@ -408,13 +408,13 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'User-Agent': VISION.userAgent, 'X-YouTube-Client-Name': '101', 'X-YouTube-Client-Version': VISION.clientVersion, ...(visitor ? { 'X-Goog-Visitor-Id': visitor } : {}) },
         body: JSON.stringify({ context: { client: { ...VISION, gl, visitorData: visitor } }, videoId: id, contentCheckOk: true, racyCheckOk: true }),
-        route: 'lookup',   // 3.10: over mobile data when Wi-Fi is up too (WebShell.swift relay, CellRoute.swift)
+        ...(splitLookup ? { route: 'lookup' } : {}),
       }).catch(err => { err.network = true; throw err; });   // the request itself failed: offline, timeout
       const route = r.route || '';
       // A 400 can describe this video or the request itself. It does not establish that the visitor id was rejected.
       if (r.status === 429) throw Object.assign(new Error('YouTube is receiving too many requests. Try again later.'), { rateLimited: true, retryAfter: r.retryAfter, route });
       const j = await r.json().catch(() => ({}));
-      if (j.responseContext && j.responseContext.visitorData) keepVisitor(j.responseContext.visitorData);
+      if (visitorStore && j.responseContext?.visitorData) keepVisitor(j.responseContext.visitorData);
       const st = j.playabilityStatus || {};
       if (st.status !== 'OK') {
         // What the answer means (local.js explainStream): e.bot = YouTube's bot check on this connection, the only refusal
@@ -437,7 +437,7 @@
       });
       if (r.status !== 200) throw new Error(`YouTube answered ${r.status}`);
       const j = await r.json();
-      if (j.responseContext && j.responseContext.visitorData) keepVisitor(j.responseContext.visitorData);
+      if (visitorStore && j.responseContext?.visitorData) keepVisitor(j.responseContext.visitorData);
       return j;
     }
 

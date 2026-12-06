@@ -737,6 +737,8 @@ async function prepareAutoNext() {
 // From the app: progress | ended | next | previous | minimise | expand | closed | error
 window.orbitVideo = e => {
   if (!e) return;
+  if (e.event === 'routeFallback') { call('vLogEvent', 'routeFallback', { id: e.id }).catch(() => {}); return; }
+  if (e.event === 'routeMedia') { call('vLogEvent', 'routeMedia', { id: e.id, stage: e.stage, route: e.network, status: e.status }).catch(() => {}); return; }
   if (e.id && e.position != null) call('vProgress', e.id, e.position, e.duration).catch(() => {});
   // the player stopped: always heard, even from an older start of this video (else its box stays black, "playing").
   // 2.28: except while YouTube's player has the video: opening it closes Signal's player first (a retry after Signal's
@@ -1681,6 +1683,8 @@ async function playerPanel(redraw) {
 const LOG_TEXT = {
   launch: e => `App opened${e.version ? ` (${e.version})` : ''}`, net: e => (e.split != null ? (e.split ? 'Wi-Fi and mobile data both on: lookups and opening seconds use mobile data' : 'Lookups use the current connection') : `Connection: ${netName(e.from)} → ${netName(e.to)}`),
   cellAll: () => 'A Wi-Fi part was refused: playing this video fully over mobile data',
+  routeFallback: () => 'Video startup failed through the network handoff. Retrying on the normal connection.',
+  routeMedia: e => `${e.stage === 'playlist' ? 'Playlist' : 'Media'} over ${netName(e.route)}: ${e.status ? `HTTP ${e.status}` : 'connection failed'}`,
   lookup: e => (e.ok ? `Stream lookup OK${e.route === 'cell' ? ' over mobile data' : ''}${e.ms ? ` in ${e.ms} ms` : ''}${e.source ? ' (' + e.source + ')' : e.quiet ? ' (background)' : ''}` : `Stream lookup failed${e.route === 'cell' ? ' over mobile data' : ''}${e.source ? ' (' + e.source + ')' : e.quiet ? ' (background)' : ''}: ${DIAG_KIND[e.kind] || e.kind}${e.msg ? ` "${e.msg}"` : ''}`),
   staleResume: e => `Stream address expired after a long pause: fresh one asked for, from ${Math.floor((e.at || 0) / 60)}:${String((e.at || 0) % 60).padStart(2, '0')}`,
   settle: e => `First stream lookup waits ${(e.ms / 1000).toFixed(1)} s for startup requests to finish`,

@@ -714,7 +714,8 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         if r.route == "lookup", CellRoute.shared.useCell {
             Task { @MainActor in
                 do {
-                    let res = try await CellHTTP.fetch(req, timeout: min(4, r.timeout ?? 4))
+                    let limit = CellRoute.requestTimeout
+                    let res = try await CellHTTP.fetch(req, timeout: min(limit, r.timeout ?? limit))
                     CellRoute.shared.noteCellSuccess()
                     guard self.live.contains(key) else { return }
                     self.reply(task, res.status, res.header("content-type") ?? "application/octet-stream", res.body, retryAfter: res.header("retry-after"), route: "cell")

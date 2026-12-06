@@ -1,24 +1,17 @@
 import Foundation
 import Network
 
-// Signal 3.10 (Nozza, 2026-12-06): "mobile data for the first frame".
-//
-// What we learned: when YouTube's bot check refuses Signal on home Wi-Fi, turning Wi-Fi off, starting the video on mobile
-// data, then turning Wi-Fi back on plays the rest fine. Only the stream lookup (and the first media requests) are judged
-// by the connection; the rest of the video streams happily over Wi-Fi.
-//
-// So, always and with no setting (Nozza's call, an exception to AI_HANDOFF rule 9 he made himself):
-//   - Wi-Fi and mobile data both up: the stream lookup, the stream lists and the opening seconds go over mobile data
-//     (Network.framework connections bound to the cellular interface), and AVPlayer fetches everything after that over
-//     Wi-Fi as normal. If mobile data is too weak to answer in time, it quietly falls back to Wi-Fi.
-//   - Wi-Fi only, or mobile data only: everything uses what there is, exactly as before.
-//
-// Pieces: CellRoute (is mobile data usable right now?), CellHTTP (a small HTTPS/1.1 client bound to mobile data),
-// CellProxy (a 127.0.0.1 server AVPlayer fetches the opening segments from; it fetches them over mobile data) and
-// WatchReports (point 3: YouTube's own watch-time reports, with the real position). HDFirstLoader (VideoPlayer.swift)
-// rewrites the HLS lists so the opening segments point at CellProxy.
+// Network availability for video startup. A satisfied path can still fail a real media request.
 final class CellRoute {
     static let shared = CellRoute()
+    static let requestTimeout: TimeInterval = {
+        guard let file = Bundle.main.url(forResource: "phone-config", withExtension: "json", subdirectory: "Web"),
+              let data = try? Data(contentsOf: file),
+              let config = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let signal = config["signal"] as? [String: Any],
+              let timeout = signal["routeTimeoutSeconds"] as? Double, timeout > 0 else { return 5 }
+        return timeout
+    }()
     private let cellMonitor = NWPathMonitor(requiredInterfaceType: .cellular)
     private let wifiMonitor = NWPathMonitor(requiredInterfaceType: .wifi)
     private let queue = DispatchQueue(label: "signal.cellroute")
@@ -55,6 +48,8 @@ final class CellRoute {
     var useCell: Bool {
         lock.lock(); defer { lock.unlock() }
         cellFailures.removeAll { Date().timeIntervalSince($0) > 120 }
+        // The first-frame route needs the local segment server. If it has not bound yet,
+        // use the normal path rather than claiming a cellular start that becomes Wi-Fi.
         return cell && wifi && cellFailures.count < 2 && CellProxy.shared.port > 0
     }
     func noteCellFailure() { lock.lock(); cellFailures.append(Date()); lock.unlock() }
@@ -65,15 +60,19 @@ final class CellRoute {
 // ("Connection: close"), no compression, redirects followed. Enough for YouTube's player answers, HLS lists and segments.
 enum CellHTTP {
     struct Response { let status: Int; let headers: [String: String]; let body: Data
+        var url: URL = URL(fileURLWithPath: "/")
         func header(_ name: String) -> String? { headers[name.lowercased()] }
     }
     private static let queue = DispatchQueue(label: "signal.cellhttp", attributes: .concurrent)
     private static let limit = 48 << 20
 
-    static func fetch(_ req: URLRequest, timeout: TimeInterval, redirects: Int = 4) async throws -> Response {
-        guard let url = req.url, url.scheme == "https", let host = url.host else { throw URLError(.badURL) }
-        var path = url.path.isEmpty ? "/" : url.path
-        if let q = url.query { path += "?" + q }
+    static func fetch(_ req: URLRequest, timeout: TimeInterval, redirects: Int = 4, interface: NWInterface.InterfaceType = .cellular, mediaOnly: Bool = false) async throws -> Response {
+        guard timeout > 0 else { throw URLError(.timedOut) }
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        guard let url = req.url, url.scheme == "https", let host = url.host, !mediaOnly || isMedia(url) else { throw URLError(.badURL) }
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw URLError(.badURL) }
+        var path = components.percentEncodedPath.isEmpty ? "/" : components.percentEncodedPath
+        if let q = components.percentEncodedQuery { path += "?" + q }
         let method = req.httpMethod ?? "GET"
         var head = "\(method) \(path) HTTP/1.1\r\nHost: \(host)\r\nConnection: close\r\nAccept-Encoding: identity\r\n"
         for (k, v) in req.allHTTPHeaderFields ?? [:] where !["host", "connection", "accept-encoding", "content-length"].contains(k.lowercased()) {
@@ -83,15 +82,22 @@ enum CellHTTP {
         if method != "GET" || !body.isEmpty { head += "Content-Length: \(body.count)\r\n" }
         head += "\r\n"
         var wire = Data(head.utf8); wire.append(body)
-        let raw = try await exchange(host: host, port: UInt16(url.port ?? 443), request: wire, timeout: timeout)
-        guard let r = parse(raw, final: true) else { throw URLError(.cannotParseResponse) }
+        let raw = try await exchange(host: host, port: UInt16(url.port ?? 443), request: wire, timeout: timeout, interface: interface)
+        guard var r = parse(raw, final: true) else { throw URLError(.cannotParseResponse) }
         if [301, 302, 303, 307, 308].contains(r.status), redirects > 0, let loc = r.header("location"), let next = URL(string: loc, relativeTo: url)?.absoluteURL {
             var again = req
             again.url = next
             if r.status == 303 || (r.status != 307 && r.status != 308 && method == "POST") { again.httpMethod = "GET"; again.httpBody = nil }
-            return try await fetch(again, timeout: timeout, redirects: redirects - 1)
+            return try await fetch(again, timeout: deadline - ProcessInfo.processInfo.systemUptime,
+                                   redirects: redirects - 1, interface: interface, mediaOnly: mediaOnly)
         }
+        r.url = url
         return r
+    }
+
+    static func isMedia(_ url: URL) -> Bool {
+        url.scheme == "https" && url.host?.hasSuffix(".googlevideo.com") == true
+            && (url.port == nil || url.port == 443) && url.user == nil && url.password == nil
     }
 
     private final class Once {
@@ -104,10 +110,11 @@ enum CellHTTP {
         }
     }
 
-    private static func exchange(host: String, port: UInt16, request: Data, timeout: TimeInterval) async throws -> Data {
+    private static func exchange(host: String, port: UInt16, request: Data, timeout: TimeInterval, interface: NWInterface.InterfaceType) async throws -> Data {
         let params = NWParameters(tls: NWProtocolTLS.Options(), tcp: NWProtocolTCP.Options())
-        params.requiredInterfaceType = .cellular
+        params.requiredInterfaceType = interface
         params.prohibitExpensivePaths = false
+        let connectionQueue = DispatchQueue(label: "signal.http-request", target: queue)
         let conn = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port) ?? .https, using: params)
         return try await withCheckedThrowingContinuation { (c: CheckedContinuation<Data, Error>) in
             let once = Once(c)
@@ -133,8 +140,8 @@ enum CellHTTP {
                 default: break
                 }
             }
-            conn.start(queue: queue)
-            queue.asyncAfter(deadline: .now() + timeout) { done(.failure(URLError(.timedOut))) }
+            conn.start(queue: connectionQueue)
+            connectionQueue.asyncAfter(deadline: .now() + timeout) { done(.failure(URLError(.timedOut))) }
         }
     }
 
@@ -170,8 +177,55 @@ enum CellHTTP {
     }
 }
 
-// AVPlayer can't choose a network, so the opening segments are pointed at this local server (127.0.0.1 only), which
-// fetches them over mobile data (and over the normal route if mobile data fails), then hands them to AVPlayer.
+// A single AVPlayer item uses one session. Every media request checks that session
+// when it starts. A transport failure pins the item to the surviving path.
+final class MediaRoute {
+    let id = UUID().uuidString
+    private let lock = NSLock()
+    private var preferred: NWInterface.InterfaceType = .cellular
+    private var pinned = false
+    private var cancelled = false
+    private var logged = Set<String>()
+    private let onEvent: (String, String, Int) -> Void
+
+    init(onEvent: @escaping (String, String, Int) -> Void) { self.onEvent = onEvent }
+
+    func record(_ stage: String, _ interface: NWInterface.InterfaceType, _ status: Int) {
+        let name = interface == .wifi ? "wifi" : "cell"
+        lock.lock()
+        let shouldLog = !cancelled && logged.insert("\(stage):\(name):\(status)").inserted
+        lock.unlock()
+        if shouldLog { onEvent(stage, name, status) }
+    }
+
+    func didDisplayFrame() {
+        lock.lock(); defer { lock.unlock() }
+        if !pinned { preferred = .wifi }
+    }
+
+    func cancel() {
+        lock.lock(); defer { lock.unlock() }
+        cancelled = true
+    }
+
+    func interface() -> NWInterface.InterfaceType? {
+        lock.lock(); defer { lock.unlock() }
+        return cancelled ? nil : preferred
+    }
+
+    func fallback(from failed: NWInterface.InterfaceType) -> NWInterface.InterfaceType? {
+        lock.lock(); defer { lock.unlock() }
+        guard !cancelled else { return nil }
+        let other: NWInterface.InterfaceType = failed == .wifi ? .cellular : .wifi
+        guard other == .wifi ? CellRoute.shared.wifiUp : CellRoute.shared.cellUp else { return nil }
+        if pinned { return preferred == failed ? nil : preferred }
+        // A cellular request begun before the handoff can fail after it.
+        if preferred == failed { preferred = other }
+        pinned = true
+        return other
+    }
+}
+
 final class CellProxy {
     static let shared = CellProxy()
     private var listener: NWListener?
@@ -202,11 +256,29 @@ final class CellProxy {
         l.start(queue: queue)
     }
 
-    // The local address AVPlayer should fetch `url` from (nil if the server isn't up: the segment then loads normally).
-    func local(_ url: URL) -> String? {
+    private var active: MediaRoute?
+
+    func begin(_ url: URL, onEvent: @escaping (String, String, Int) -> Void) -> (URL, MediaRoute)? {
+        guard CellHTTP.isMedia(url), port != 0 else { return nil }
+        let route = MediaRoute(onEvent: onEvent)
+        guard let address = local(url, route: route, playlist: true) else { return nil }
+        lock.lock()
+        active = route
+        lock.unlock()
+        return (address, route)
+    }
+
+    private func local(_ url: URL, route: MediaRoute, playlist: Bool) -> URL? {
         let p = port
-        guard p > 0, let enc = url.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
-        return "http://127.0.0.1:\(p)/s?u=\(enc)"
+        guard p > 0, CellHTTP.isMedia(url),
+              let encoded = url.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
+        let path = playlist ? "playlist.m3u8" : "media"
+        return URL(string: "http://127.0.0.1:\(p)/\(path)?id=\(route.id)&u=\(encoded)")
+    }
+
+    private func lookup(_ id: String?) -> MediaRoute? {
+        lock.lock(); defer { lock.unlock() }
+        return active?.id == id ? active : nil
     }
 
     private func serve(_ c: NWConnection) {
@@ -229,32 +301,88 @@ final class CellProxy {
         let parts = (lines.first ?? "").split(separator: " ")
         var range: String?
         for l in lines.dropFirst() where l.lowercased().hasPrefix("range:") { range = String(l.dropFirst(6)).trimmingCharacters(in: .whitespaces) }
-        guard parts.count >= 2, let comps = URLComponents(string: "http://127.0.0.1" + parts[1]), comps.path == "/s",
-              let raw = comps.queryItems?.first(where: { $0.name == "u" })?.value, let target = URL(string: raw),
-              target.scheme == "https", target.host?.hasSuffix(".googlevideo.com") == true else {
+        guard parts.count >= 2, parts[0] == "GET" || parts[0] == "HEAD",
+              let comps = URLComponents(string: "http://127.0.0.1" + parts[1]),
+              ["/playlist.m3u8", "/media"].contains(comps.path),
+              let route = lookup(comps.queryItems?.first(where: { $0.name == "id" })?.value),
+              let raw = comps.queryItems?.first(where: { $0.name == "u" })?.value,
+              let target = URL(string: raw), CellHTTP.isMedia(target) else {
             return send(c, status: 400, headers: [:], body: Data(), head: false)
         }
-        let isHead = parts[0] == "HEAD"
-        var req = URLRequest(url: target, timeoutInterval: 20)
+        let isHead = parts[0] == "HEAD", playlist = comps.path == "/playlist.m3u8"
+        var req = URLRequest(url: target)
         req.setValue(VideoUA.value, forHTTPHeaderField: "User-Agent")
-        if let range { req.setValue(range, forHTTPHeaderField: "Range") }
+        if !playlist, let range { req.setValue(range, forHTTPHeaderField: "Range") }
         Task {
-            var status = 502, headers = [String: String](), body = Data()
             do {
-                let r = try await CellHTTP.fetch(req, timeout: 12)
-                CellRoute.shared.noteCellSuccess()
-                status = r.status; body = r.body
-                for k in ["content-type", "content-range", "accept-ranges"] { if let v = r.header(k) { headers[k] = v } }
-            } catch {
-                CellRoute.shared.noteCellFailure()
-                // mobile data failed: the normal route, so the video still starts
-                if let (data, resp) = try? await URLSession.shared.data(for: req), let http = resp as? HTTPURLResponse {
-                    status = http.statusCode; body = data
-                    for k in ["Content-Type", "Content-Range", "Accept-Ranges"] { if let v = http.value(forHTTPHeaderField: k) { headers[k.lowercased()] = v } }
+                let response = try await fetch(req, route: route, stage: playlist ? "playlist" : "media")
+                var headers = [String: String]()
+                for key in ["content-type", "content-range", "accept-ranges"] {
+                    headers[key] = response.header(key)
                 }
+                var body = response.body
+                if playlist, (200..<300).contains(response.status) {
+                    guard let original = String(data: body, encoding: .utf8),
+                          let rewritten = rewrite(original, base: response.url, route: route) else {
+                        throw URLError(.cannotParseResponse)
+                    }
+                    body = Data(rewritten.utf8)
+                    headers = ["content-type": "application/vnd.apple.mpegurl", "cache-control": "no-store"]
+                }
+                send(c, status: response.status, headers: headers, body: body, head: isHead)
+            } catch {
+                send(c, status: 502, headers: [:], body: Data(), head: isHead)
             }
-            self.send(c, status: status, headers: headers, body: body, head: isHead)
         }
+    }
+
+    private func fetch(_ req: URLRequest, route: MediaRoute, stage: String) async throws -> CellHTTP.Response {
+        guard let interface = route.interface() else { throw URLError(.cancelled) }
+        let timeout = CellRoute.requestTimeout
+        func attempt(_ path: NWInterface.InterfaceType) async throws -> CellHTTP.Response {
+            do {
+                let response = try await CellHTTP.fetch(req, timeout: timeout, interface: path, mediaOnly: true)
+                route.record(stage, path, response.status)
+                return response
+            } catch {
+                route.record(stage, path, 0)
+                throw error
+            }
+        }
+        do {
+            return try await attempt(interface)
+        } catch {
+            if interface == .cellular { CellRoute.shared.noteCellFailure() }
+            guard let other = route.fallback(from: interface) else { throw error }
+            return try await attempt(other)
+        }
+    }
+
+    private func rewrite(_ text: String, base: URL, route: MediaRoute) -> String? {
+        guard text.hasPrefix("#EXTM3U") else { return nil }
+        let master = text.contains("#EXT-X-STREAM-INF:")
+        let input = master ? HDFirstLoader.hdFirst(text) : text
+        func mapped(_ raw: String, playlist: Bool) -> String? {
+            guard let url = URL(string: raw, relativeTo: base)?.absoluteURL else { return nil }
+            return local(url, route: route, playlist: playlist)?.absoluteString
+        }
+        var output: [String] = []
+        for raw in input.components(separatedBy: "\n") {
+            var line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !line.isEmpty && !line.hasPrefix("#") {
+                guard let url = mapped(line, playlist: master) else { return nil }
+                line = url
+            } else if line.hasPrefix("#EXT-X-"),
+                      let range = line.range(of: #"\bURI="[^"]+""#, options: .regularExpression) {
+                let reference = String(line[range].dropFirst(5).dropLast())
+                let child = ["#EXT-X-MEDIA:", "#EXT-X-I-FRAME-STREAM-INF:", "#EXT-X-RENDITION-REPORT:"]
+                    .contains(where: { line.hasPrefix($0) })
+                guard let url = mapped(reference, playlist: child) else { return nil }
+                line.replaceSubrange(range, with: "URI=\"\(url)\"")
+            }
+            output.append(line)
+        }
+        return output.joined(separator: "\n")
     }
 
     private func send(_ c: NWConnection, status: Int, headers: [String: String], body: Data, head: Bool) {
@@ -277,7 +405,7 @@ struct StreamHints {
     var playback: URL?
     var watchtime: URL?
     static func split(_ url: URL) -> (URL, StreamHints?) {
-        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false), let frag = c.fragment, !frag.isEmpty else { return (url, nil) }
+        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false), let frag = c.percentEncodedFragment, !frag.isEmpty else { return (url, nil) }
         c.fragment = nil
         var h = StreamHints()
         for item in URLComponents(string: "s://h/?" + frag)?.queryItems ?? [] {
