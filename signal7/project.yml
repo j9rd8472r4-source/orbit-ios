@@ -1,0 +1,39 @@
+# Signal 7.0: minimal native iPhone app (UIKit + one WKWebView). No React Native, Expo, Python or pods.
+# Build: xcodegen generate && xcodebuild (see .github/workflows/signal7.yml).
+name: Signal7
+options:
+  deploymentTarget:
+    iOS: "16.4"
+settings:
+  base:
+    MARKETING_VERSION: "7.0"
+    CURRENT_PROJECT_VERSION: "700"
+    SWIFT_VERSION: "5.0"
+targets:
+  Signal7:
+    type: application
+    platform: iOS
+    sources:
+      - path: Signal7
+        excludes: ["*.js", "Info.plist"]
+      - path: Signal7/signal7.js
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.signal.seven   # new identity: installs next to every older Signal
+        PRODUCT_NAME: Signal7
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        DEAD_CODE_STRIPPING: YES
+    info:
+      path: Signal7/Info.plist
+      properties:
+        CFBundleDisplayName: Signal 7
+        CFBundleShortVersionString: "7.0"
+        CFBundleVersion: "700"
+        UILaunchScreen:
+          UIColorName: ""
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UIViewControllerBasedStatusBarAppearance: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        ITSAppUsesNonExemptEncryption: false

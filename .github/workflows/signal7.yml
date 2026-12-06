@@ -1,0 +1,47 @@
+# Signal 7.0 (signal7/): unsigned IPA for Sideloadly. Artifact: Signal-<version>-ipa.
+name: Build Signal 7
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-qoa3lm]
+    paths: ['signal7/**', '.github/workflows/signal7.yml']
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    defaults:
+      run:
+        working-directory: signal7
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the page script
+        run: node --check Signal7/signal7.js && node --test tests/page-script.test.mjs
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        run: xcodegen generate
+
+      - name: Build for iPhone (unsigned)
+        run: >
+          xcodebuild -project Signal7.xcodeproj -scheme Signal7 -configuration Release
+          -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build
+          CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+
+      - name: Package Signal-<version>.ipa
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Signal7.app Payload/
+          V=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Payload/Signal7.app/Info.plist)
+          zip -qry "Signal-$V.ipa" Payload
+          ls -la "Signal-$V.ipa"
+          du -sh Payload/Signal7.app
+          echo "SIGNAL_V=$V" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Signal-${{ env.SIGNAL_V }}-ipa
+          path: signal7/Signal-${{ env.SIGNAL_V }}.ipa
