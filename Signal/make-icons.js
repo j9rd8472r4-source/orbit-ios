@@ -30,9 +30,12 @@ const cut = (x0, y0, x1, y1, c) => poly([[x0, y0], [x1, y0], [x1, y1 - c], [x1 -
 // ---- the icons: layers painted in order over a gradient ink background
 const D = Math.PI / 180;
 const ICONS = {
-  // Signal 2.4's default, "Pass Through": a tilted amber band with the beacon (a dot, waves both ways) cut out of it;
+  // 2.35: the default (AppIcon) is "Header Wedge"; Track Beacon (TrackBeacon) is a choice. Both are finished images.
+  // 2.23: the default (AppIcon) was "Track Beacon", a finished image (icon-src/TrackBeacon-1024.png, its SVG beside it),
+  // copied in at the end rather than drawn. Signal 2.4's old default, "Pass Through", stays a choice under its own name.
+  // "Pass Through": a tilted amber band with the beacon (a dot, waves both ways) cut out of it;
   // the waves carry on past the band's edges, amber outside it and ink inside. Signal's colours, not Orbit's.
-  AppIcon: (() => {
+  PassThrough: (() => {
     const tilt = (deg, f) => { const c = Math.cos(-deg * D), s = Math.sin(-deg * D); return (x, y) => { const dx = x - 0.5, dy = y - 0.5; return f(0.5 + dx * c - dy * s, 0.5 + dx * s + dy * c); }; };
     const beacon = (rs, w, dot, deg) => (x, y) => circle(0.5, 0.5, dot)(x, y) || rs.some(r =>
       ring(0.5, 0.5, r, r + w, -deg * D, deg * D)(x, y) || ring(0.5, 0.5, r, r + w, (180 - deg) * D, 180 * D)(x, y) || ring(0.5, 0.5, r, r + w, -180 * D, (-180 + deg) * D)(x, y));
@@ -162,6 +165,15 @@ for (const [name, layers] of Object.entries(ICONS)) {
   fs.writeFileSync(path.join(here, 'icons', `${name}.png`), render(layers, 180));
   console.log(name);
 }
+
+// The default icon is an image, not a drawing: copy it in (and its 180 px preview, icons/AppIcon.png, is kept as made).
+// 2.35: the default is "Header Wedge" (Dark Aerospace: the striped S and its waves on a starfield, the header's four
+// streaks at its slope; icon-src/HeaderWedge-1024.png, SVG beside it). 2.23-2.34's "Track Beacon" stays a choice.
+fs.copyFileSync(path.join(here, 'icon-src', 'HeaderWedge-1024.png'), path.join(here, 'Assets.xcassets', 'AppIcon.appiconset', 'icon.png'));
+fs.mkdirSync(path.join(here, 'Assets.xcassets', 'TrackBeacon.appiconset'), { recursive: true });
+fs.writeFileSync(path.join(here, 'Assets.xcassets', 'TrackBeacon.appiconset', 'Contents.json'), contents);
+fs.copyFileSync(path.join(here, 'icon-src', 'TrackBeacon-1024.png'), path.join(here, 'Assets.xcassets', 'TrackBeacon.appiconset', 'icon.png'));
+console.log('AppIcon (Header Wedge), TrackBeacon (Track Beacon)');
 
 // A contact sheet of the choices, 3 across.
 const all = Object.keys(ICONS), T = 300, G = 24, cols = 3, rows = Math.ceil(all.length / cols);

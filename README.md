@@ -30,7 +30,7 @@ Signal is now the shared app for the user and their mum. Its bottom navigation i
 
 The workflow reads the Signal version from the built app and names its file `Signal-<version>.ipa` and artifact `Signal-<version>-ipa`. Bump the version and build in `project.yml`. Keep the bundle ID `app.signal.videos` for Sideloadly updates.
 
-Current source version is Signal 1.38 (build 43), with the O2A Home wordmark, blue subscription dots, HD-first thumbnails, quicker previews, a preloaded You tab and the native Counter Orbit buffering indicator.
+Current source version is Signal 2.19 (build 81). You > Player shows actual lookup refusals separately from opens that used the fallback timer. Missing HLS formats and rate limits try the official YouTube player for that video. A late refusal cannot put a new Wi-Fi or mobile connection on hold.
 
 The shared video app in the styled look: its own screens in `orbit-app/signal/` (copied to `Signal/Web` by `sync-web.js`, which adds `mode.js`), target **Signal**, bundle id `app.signal.videos`. The native account handler is built only with the `SIGNAL` switch. Cookies are used for signed-in browsing and subscriptions; streams remain anonymous. Icon: `node Videos/make-icon.js signal`. Artifact **Signal-ipa**.
 

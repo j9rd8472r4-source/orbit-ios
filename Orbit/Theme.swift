@@ -12,15 +12,15 @@ extension Color {
     static let orbitText = Color(hex: 0xece6d6)
     static let orbitSub = Color(hex: 0xa29c8c)
     #if SIGNAL
-    static let orbitAccent = Color(hex: 0xffb21f)   // Signal 2.3 "Afterglow": amber (app.config.js signal.accent)
+    static let orbitAccent = Color(hex: 0xffff00)   // Signal 2.34 Dark Aerospace: the brand yellow (app.config.js signal.accent)
     #else
     static let orbitAccent = Color(hex: 0xff3322)
     #endif
     // Behind the screens while they load: Orbit is dark; the Videos app follows the device (light or dark).
-    #if VIDEOS
+    #if SIGNAL
+    static let appBg = Color(hex: 0x080808)   // Signal 2.34: one theme, Dark Aerospace (the feed's #080808), whatever the phone's setting
+    #elseif VIDEOS
     static let appBg = Color(UIColor.systemBackground)
-    #elseif SIGNAL
-    static let appBg = Color(hex: 0x0b0a08)   // Signal 2.3's warm black (app.config.js signal.palette.bg)
     #else
     static let appBg = orbitBg
     #endif

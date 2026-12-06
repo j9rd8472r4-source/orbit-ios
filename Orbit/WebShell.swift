@@ -2,6 +2,7 @@ import SwiftUI
 import WebKit
 import Combine
 import Network
+import UserNotifications
 
 // The app's screens are web pages bundled inside the app (Web/, copied from orbit-app/phone by ios/sync-web.js) and shown
 // full screen here, so Orbit works anywhere, with no PC. The same pages run in the desktop's iPhone preview.
@@ -31,7 +32,11 @@ struct WebShell: UIViewRepresentable {
         // The installed version and build (You > Settings shows them, so you can tell whether the phone is up to date)
         let info = Bundle.main.infoDictionary ?? [:]
         let digits = { (key: String) in String((info[key] as? String ?? "").filter { $0.isNumber || $0 == "." }) }
-        config.userContentController.addUserScript(WKUserScript(source: "window.APP_INFO = { version: '\(digits("CFBundleShortVersionString"))', build: '\(digits("CFBundleVersion"))' };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        // 2.29: also iOS and the phone model, for Settings › Diagnostics
+        var sys = utsname(); uname(&sys)
+        let model = withUnsafeBytes(of: &sys.machine) { raw in String(decoding: raw.prefix(while: { $0 != 0 }), as: UTF8.self) }.filter { $0.isLetter || $0.isNumber || $0 == "," }
+        let os = UIDevice.current.systemVersion.filter { $0.isNumber || $0 == "." }
+        config.userContentController.addUserScript(WKUserScript(source: "window.APP_INFO = { version: '\(digits("CFBundleShortVersionString"))', build: '\(digits("CFBundleVersion"))', os: '\(os)', device: '\(model)' };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.setURLSchemeHandler(context.coordinator.scheme, forURLScheme: "orbit")
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []   // Home's muted previews start by themselves, like YouTube's
@@ -50,6 +55,9 @@ struct WebShell: UIViewRepresentable {
         web.isOpaque = false
         web.backgroundColor = UIColor(Color.appBg)
         web.scrollView.backgroundColor = UIColor(Color.appBg)
+        #endif
+        #if SIGNAL
+        SignalAppearance.follow(web)
         #endif
         web.scrollView.contentInsetAdjustmentBehavior = .never   // the page handles the notch and home bar itself
         web.scrollView.bounces = false
@@ -103,18 +111,32 @@ enum Library {
     // The saved library as a JS literal ("null" if there is none). A damaged file is set aside, never thrown away.
     static func load() -> String {
         guard let data = try? Data(contentsOf: file) else { return "null" }
-        if (try? JSONSerialization.jsonObject(with: data)) != nil, let s = String(data: data, encoding: .utf8) { return s }
+        if var root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            #if SIGNAL
+            if let extra = try? Data(contentsOf: volatileFile),
+               let state = (try? JSONSerialization.jsonObject(with: extra)) as? [String: Any] {
+                for key in volatileKeys { if let value = state[key] { root[key] = value } }
+            }
+            #endif
+            if let json = try? JSONSerialization.data(withJSONObject: root), let s = String(data: json, encoding: .utf8) { return s }
+        }
         try? FileManager.default.moveItem(at: file, to: file.deletingLastPathComponent().appendingPathComponent("Library-damaged-\(Int(Date().timeIntervalSince1970)).json"))
         return "null"
     }
 
     private static let queue = DispatchQueue(label: "orbit.library")
+    private static let volatileKeys = ["cache", "vLog", "vStats", "vBuilds", "vSession", "vRequestTimes", "vPageCounts"]
+    private static var volatileFile: URL { file.deletingLastPathComponent().appendingPathComponent("Signal-session.json") }
+    static func saveVolatile(_ json: String) {
+        queue.async { try? Data(json.utf8).write(to: volatileFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+    }
     static func save(_ json: String) {
         queue.async { try? Data(json.utf8).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
     }
 }
 
 final class Bridge: NSObject, WKScriptMessageHandler {
+    private var recoveryCover: UIView?
     weak var web: WKWebView? { didSet {
         video.web = web
         #if SIGNAL
@@ -167,7 +189,18 @@ final class Bridge: NSObject, WKScriptMessageHandler {
               let json = String(data: data, encoding: .utf8) else { return }
         web?.evaluateJavaScript("window.orbitOffline && window.orbitOffline(\(json))", completionHandler: nil)
     }
-    private func sendNet() { if !netKind.isEmpty { web?.evaluateJavaScript("window.orbitNet && window.orbitNet({ kind: '\(netKind)' })", completionHandler: nil) } }
+    // 3.10: split = Wi-Fi and mobile data both up, so stream lookups go over mobile data (CellRoute.swift)
+    private func sendNet() {
+        guard !netKind.isEmpty else { return }
+        let lookup = CellRoute.shared.useCell ? "cell" : netKind
+        web?.evaluateJavaScript("window.orbitNet && window.orbitNet({ kind: '\(netKind)', split: \(CellRoute.shared.split), lookup: '\(lookup)' })", completionHandler: nil)
+    }
+    private func probeVideoRouteWhenIdle() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, !self.video.active, UIApplication.shared.applicationState == .active else { return }
+            CellRoute.shared.probeWhileIdle()
+        }
+    }
     static let embedBase = URL(string: "https://\(Bundle.main.bundleIdentifier ?? "app.signal.videos")/")!
 
     init(player: Player) {
@@ -185,9 +218,14 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         path.pathUpdateHandler = { [weak self] p in
             guard p.status == .satisfied else { return }   // a moment offline isn't a new network
             let kind = p.usesInterfaceType(.wifi) ? "wifi" : p.usesInterfaceType(.cellular) ? "cell" : "other"
-            DispatchQueue.main.async { guard let self, kind != self.netKind else { return }; self.netKind = kind; self.sendNet() }
+            DispatchQueue.main.async { guard let self, kind != self.netKind else { return }; self.netKind = kind; self.scheme.networkKind = kind; self.sendNet() }
         }
         path.start(queue: .global(qos: .utility))
+        #if SIGNAL
+        CellRoute.shared.onChange = { [weak self] in self?.sendNet(); self?.probeVideoRouteWhenIdle() }
+        CellRoute.shared.start()
+        DispatchQueue.main.async { [weak self] in self?.video.warmPlayerEffects() }
+        #endif
         // The PC link in the background (BackgroundSync.swift): leaving the app writes the library and syncs in iOS's
         // grace period; coming back shows the page what happened while it was away.
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
@@ -216,6 +254,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             Downloads.shared.update(want: decode([Track].self, body["want"]) ?? [], kept: body["kept"] as? [String],
                                     autoMB: (body["autoMB"] as? NSNumber)?.doubleValue, parallel: int("parallel"))
         case "save": if let data = body["data"] as? String { Library.save(data) }
+        #if SIGNAL
+        case "saveVolatile": if let data = body["data"] as? String { Library.saveVolatile(data) }
+        #endif
         case "play": if let tracks = decode([Track].self, body["tracks"]) { video.close(); player.play(tracks, at: int("index") ?? 0) }
         case "toggle": if !player.isPlaying { video.close() }; player.toggle()   // music starting ends a video
         case "next": player.next()
@@ -228,6 +269,20 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "addToQueue": if let t = decode(Track.self, body["track"]) { player.addToQueue(t) }
         case "radio": if let t = decode(Track.self, body["track"]) { video.close(); player.startRadio(t) }
         // A video (Web/video.js): its HLS address from YouTube, and where to start (resume point).
+        case "videoPreparing":
+            guard let v = body["video"] as? [String: Any], let id = v["id"] as? String,
+                  id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { break }
+            let info = VideoPlayer.Info(id: id, title: v["title"] as? String ?? "", channel: v["channel"] as? String ?? "",
+                                       art: (v["art"] as? String).flatMap { URL(string: $0) }, generation: int("generation"))
+            closeEmbed()
+            video.prepareLookup(info)
+        case "videoHomeDrawn":
+            video.warmPlayerEffects()
+            probeVideoRouteWhenIdle()
+            if let cover = recoveryCover {
+                recoveryCover = nil
+                UIView.animate(withDuration: 0.2, animations: { cover.alpha = 0 }, completion: { _ in cover.removeFromSuperview() })
+            }
         case "playVideo":
             guard let v = body["video"] as? [String: Any], let id = v["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil,
                   let s = body["url"] as? String, let url = URL(string: s), url.scheme == "https" else { break }
@@ -235,6 +290,12 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             video.autoplay = body["autoplay"] as? Bool ?? true
             closeEmbed()
             video.play(info, url: url, start: (body["start"] as? NSNumber)?.doubleValue ?? 0, live: body["live"] as? Bool ?? false)
+        // 2.25: a video that can't play (Web/video.js showUnplayable): Signal's player takes it anyway, saying why
+        case "videoUnavailable":
+            guard let v = body["video"] as? [String: Any], let id = v["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { break }
+            let info = VideoPlayer.Info(id: id, title: v["title"] as? String ?? "", channel: v["channel"] as? String ?? "", art: (v["art"] as? String).flatMap { URL(string: $0) }, generation: int("generation"))
+            closeEmbed()
+            video.showUnavailable(info, message: String((body["message"] as? String ?? "This video can't play.").prefix(200)))
         // A likely next tap's stream (Web/video.js): its stream list loads now so playing it starts sooner.
         case "videoWarm":
             if let s = body["url"] as? String, let url = URL(string: s), url.scheme == "https", url.host?.hasSuffix(".googlevideo.com") == true { video.warmUp(url) }
@@ -273,23 +334,58 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             <div id="p"></div><script>
             const post = m => window.webkit.messageHandlers.signalEmbed.postMessage(m);
             const states = { '-1': 'unstarted', 0: 'ended', 1: 'playing', 2: 'paused', 3: 'buffering', 5: 'cued' };
-            let player, timer;
+            let player, timer, stage = 'script';
+            // 2.28: how far it got, said in the box and to the page if YouTube's player hasn't answered in 10 s (it used to
+            // stay black and silent: 0 starts in 7 days on Nozza's phone)
+            setTimeout(() => { if (stage === 'ready') return; document.body.insertAdjacentHTML('beforeend', `<p style="position:absolute;left:12px;right:12px;bottom:8px;margin:0;color:#aaa;font:13px -apple-system">YouTube's player didn't load (${stage}).</p>`); post({ state: 'error', code: stage === 'script' ? -2 : stage === 'api' ? -3 : -4 }); }, 10000);
             const where = state => post({ state, position: player.getCurrentTime(), duration: player.getDuration() });
+            // Signal 2.20: sponsor segments (SponsorBlock, sent by the app once known): each is skipped once, the page says so
+            let segments = [];
+            window.signalSegments = list => { segments = list.map(s => ({ ...s, done: false })); };
+            window.signalSeek = t => { if (player && player.seekTo) player.seekTo(t, true); };
+            setInterval(() => {
+              if (!player || !player.getCurrentTime || player.getPlayerState() !== 1) return;
+              const t = player.getCurrentTime(), s = segments.find(s => !s.done && t >= s.from && t < s.to - 0.5);
+              if (!s) return;
+              s.done = true; player.seekTo(s.to, true);
+              post({ state: 'skipped', from: s.from, to: s.to, category: s.category });
+            }, 500);
             function onYouTubeIframeAPIReady() {
+              stage = 'player';
               player = new YT.Player('p', { videoId: '\(id)', playerVars: { playsinline: 1, rel: 0, autoplay: 1, start: \(start), origin: location.origin },
                 events: {
-                  onReady: () => post({ state: 'ready' }),
+                  onReady: () => { stage = 'ready'; post({ state: 'ready' }); },
                   onStateChange: e => { clearInterval(timer); if (e.data === 1) timer = setInterval(() => where('progress'), 5000); if (e.data === 0 || e.data === 2) where(states[e.data]); else if (states[e.data]) post({ state: states[e.data] }); },
-                  onError: e => post({ state: 'error', code: e.data }),
+                  onError: e => { stage = 'ready'; post({ state: 'error', code: e.data }); },
                   onAutoplayBlocked: () => post({ state: 'blocked' }),
                 } });
             }
-            </script><script src="https://www.youtube.com/iframe_api"></script>
+            </script><script src="https://www.youtube.com/iframe_api" onload="if (stage === 'script') stage = 'api'" onerror="post({ state: 'error', code: -2 })"></script>
             """
             view.loadHTMLString(html, baseURL: Bridge.embedBase)
             web.addSubview(view)
             embed = view
         case "videoClose": video.close(); closeEmbed()
+        case "videoUpNext":
+            guard let id = body["id"] as? String, let art = body["art"] as? String, art.hasPrefix("https://i.ytimg.com/") || art.hasPrefix("https://i9.ytimg.com/") else { break }
+            video.setUpNextArt(id, URL(string: art))
+        case "videoAutoplay": video.autoplay = body["on"] as? Bool ?? true   // the page's More › Autoplay (2.21)
+        #if SIGNAL
+        // 3.0: the player's animation choices (Settings › Look › Customisation; Web/motion.js SFX.set)
+        case "playerFx":
+            if let p = body["prefs"] as? [String: Any] {
+                var m: [String: String] = [:]
+                for (k, v) in p { if let v = v as? String, k.count <= 6, v.count <= 12 { m[k] = v } }
+                PlayerFXPrefs.chosen = m
+            }
+        #endif
+        // 2.41: the next video for autoplay while the page sleeps (screen off, another app): its stream, looked up by the page
+        case "videoNextUp":
+            guard let forId = body["forId"] as? String, let v = body["video"] as? [String: Any], let id = v["id"] as? String,
+                  id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil,
+                  let s = body["url"] as? String, let url = URL(string: s), url.scheme == "https" else { break }
+            let info = VideoPlayer.Info(id: id, title: v["title"] as? String ?? "", channel: v["channel"] as? String ?? "", art: (v["art"] as? String).flatMap { URL(string: $0) }, generation: int("generation"))
+            video.setNextUp(forId: forId, info: info, url: url, start: (body["start"] as? NSNumber)?.doubleValue ?? 0, live: body["live"] as? Bool ?? false)
         case "videoChapters":
             guard let id = body["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { break }
             let list = (body["chapters"] as? [[String: Any]] ?? []).prefix(100).compactMap { c -> (String, Double)? in
@@ -309,6 +405,19 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             }
             video.setHeat(id, heat, Array(marks))
         // Scrub previews (Web/video.js, from YouTube's storyboard): the sprite sheets and how frames sit in them.
+        case "videoCaptions":   // 2.38: the video's caption tracks (YouTube's timedtext addresses only)
+            guard let id = body["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { break }
+            let tracks = (body["tracks"] as? [[String: Any]] ?? []).prefix(40).compactMap { t -> VideoPlayer.CaptionTrack? in
+                guard let s = t["url"] as? String, s.hasPrefix("https://www.youtube.com/api/timedtext?"), let url = URL(string: s) else { return nil }
+                return VideoPlayer.CaptionTrack(url: url, lang: t["lang"] as? String ?? "", name: t["name"] as? String ?? "Captions",
+                                                asr: t["asr"] as? Bool ?? false, translatable: t["translatable"] as? Bool ?? false)
+            }
+            let langs = (body["langs"] as? [[String: Any]] ?? []).prefix(200).compactMap { l -> VideoPlayer.CaptionLang? in
+                guard let code = l["code"] as? String, code.range(of: #"^[A-Za-z-]{2,12}$"#, options: .regularExpression) != nil,
+                      let name = l["name"] as? String, !name.isEmpty else { return nil }
+                return VideoPlayer.CaptionLang(code: code, name: name)
+            }
+            video.setCaptions(id, Array(tracks), Array(langs))
         case "videoStoryboard":
             guard let id = body["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { break }
             let urls = (body["urls"] as? [String] ?? []).prefix(80).compactMap { s -> URL? in
@@ -323,6 +432,23 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "playbackTimings":
             web?.evaluateJavaScript("window.orbitPlaybackTimings && window.orbitPlaybackTimings(\(player.timingsJSON()))", completionHandler: nil)
         case "copyText": if let text = body["text"] as? String { UIPasteboard.general.string = String(text.prefix(200_000)) }
+        // 2.29/2.31: a local notification (Signal: "Wi-Fi works again", once a check on Wi-Fi has confirmed it). iOS asks for permission
+        // the first time. Nothing leaves the phone.
+        case "notifyAt":
+            guard let id = body["id"] as? String, id.range(of: #"^[a-z.]{1,40}$"#, options: .regularExpression) != nil,
+                  let at = (body["at"] as? NSNumber)?.doubleValue else { break }
+            let title = String((body["title"] as? String ?? "").prefix(80)), text = String((body["body"] as? String ?? "").prefix(240))
+            let center = UNUserNotificationCenter.current()
+            center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                guard granted else { return }
+                let content = UNMutableNotificationContent()
+                content.title = title; content.body = text; content.sound = .default
+                let wait = max(1, at / 1000 - Date().timeIntervalSince1970)
+                center.removePendingNotificationRequests(withIdentifiers: [id])
+                center.add(UNNotificationRequest(identifier: id, content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false)))
+            }
+        case "notifyCancel":
+            if let id = body["id"] as? String { UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id]) }
         // A playlist cover from the photo library, framed in iOS's own square crop (move and scale), like the system apps.
         case "pickCover": if let id = int("id") { pickCover(id) }
         case "haptic": UIImpactFeedbackGenerator(style: body["style"] as? String == "medium" ? .medium : .light).impactOccurred()
@@ -339,7 +465,25 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             }
             video.showMore(Array(sections))
         case "videoToggle": video.toggle()
-        case "videoSeek": if let s = (body["seconds"] as? NSNumber)?.doubleValue { video.remote(.seek(s)) }
+        case "videoSeek":
+            guard let s = (body["seconds"] as? NSNumber)?.doubleValue, s.isFinite, s >= 0 else { break }
+            if let embed, body["embed"] as? Bool == true { embed.evaluateJavaScript("window.signalSeek && signalSeek(\(s))", completionHandler: nil) }
+            else { video.remote(.seek(s)) }
+        // Sponsor segments for a video (Signal 2.20; Web/local.js vSegments, from SponsorBlock): Signal's player skips them
+        // itself (also in picture in picture, with the page asleep); YouTube's player gets them in its own page.
+        case "videoSegments":
+            guard let id = body["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { break }
+            let list = (body["segments"] as? [[String: Any]] ?? []).prefix(40).compactMap { m -> VideoPlayer.Segment? in
+                let n = { (k: String) in (m[k] as? NSNumber)?.doubleValue }
+                guard let from = n("from"), let to = n("to"), from.isFinite, to.isFinite, from >= 0, to - from >= 1 else { return nil }
+                let c = m["category"] as? String ?? "sponsor"
+                return VideoPlayer.Segment(from: from, to: to, category: c.range(of: #"^[a-z_]{1,20}$"#, options: .regularExpression) != nil ? c : "sponsor")
+            }
+            video.setSegments(id, Array(list))
+            let rows: [[String: Any]] = list.map { ["from": $0.from, "to": $0.to, "category": $0.category] }
+            if let embed, embedVideo.id == id, let data = try? JSONSerialization.data(withJSONObject: rows), let json = String(data: data, encoding: .utf8) {
+                embed.evaluateJavaScript("window.signalSegments && signalSegments(\(json))", completionHandler: nil)
+            }
         case "shuffle": player.toggleShuffle()
         case "repeat": player.cycleRepeat()
         #if SIGNAL
@@ -433,10 +577,30 @@ extension Bridge: WKNavigationDelegate {
     // old data and then save over the newer file).
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         if webView === embed { closeEmbed(); return }
+        #if SIGNAL
+        recoveryCover?.removeFromSuperview()
+        let cover = UIView(frame: webView.bounds)
+        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cover.backgroundColor = UIColor(Color.appBg)
+        let status = UILabel(frame: cover.bounds)
+        status.text = "Restoring Home…"
+        status.textColor = .label
+        status.textAlignment = .center
+        status.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cover.addSubview(status)
+        webView.addSubview(cover)
+        recoveryCover = cover
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self, weak cover] in
+            if let cover, self?.recoveryCover === cover { cover.removeFromSuperview(); self?.recoveryCover = nil }
+        }
+        #endif
         let scripts = webView.configuration.userContentController
-        let others = scripts.userScripts.filter { !$0.source.hasPrefix("window.orbitSaved") }
+        let others = scripts.userScripts.filter { !$0.source.hasPrefix("window.orbitSaved") && !$0.source.hasPrefix("window.signalReloaded") }
         scripts.removeAllUserScripts()
         scripts.addUserScript(WKUserScript(source: "window.orbitSaved = \(Library.load());", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        // Signal 2.22: a page put back after iOS stopped it isn't a launch: no launch animation (it showed after a Home
+        // refresh that used a lot of memory)
+        scripts.addUserScript(WKUserScript(source: "window.signalReloaded = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         others.forEach { scripts.addUserScript($0) }
         webView.reload()
     }
@@ -451,6 +615,11 @@ extension Bridge {
         if let c = (m["code"] as? NSNumber)?.intValue { e["code"] = c }
         if let p = (m["position"] as? NSNumber)?.doubleValue, p.isFinite { e["position"] = p }
         if let d = (m["duration"] as? NSNumber)?.doubleValue, d.isFinite { e["duration"] = d }
+        if state == "skipped" {
+            if let f = (m["from"] as? NSNumber)?.doubleValue, f.isFinite { e["from"] = f }
+            if let t = (m["to"] as? NSNumber)?.doubleValue, t.isFinite { e["to"] = t }
+            if let c = m["category"] as? String, c.range(of: #"^[a-z_]{1,20}$"#, options: .regularExpression) != nil { e["category"] = c }
+        }
         guard let data = try? JSONSerialization.data(withJSONObject: e), let json = String(data: data, encoding: .utf8) else { return }
         web?.evaluateJavaScript("window.orbitVideo && window.orbitVideo(\(json))", completionHandler: nil)
     }
@@ -503,10 +672,11 @@ extension WKWebView {
 }
 
 final class AppScheme: NSObject, WKURLSchemeHandler {
+    var networkKind = ""
     private var live = Set<ObjectIdentifier>()   // tasks still waiting: answering one WebKit cancelled would crash
     private var inFlight = [ObjectIdentifier: URLSessionDataTask]()   // their network requests, cancelled when WebKit gives up
     private let session = URLSession(configuration: .default)
-    private static let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "json": "application/json", "svg": "image/svg+xml", "png": "image/png"]
+    private static let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "json": "application/json", "svg": "image/svg+xml", "png": "image/png", "ttf": "font/ttf", "txt": "text/plain"]
     // https anywhere; plain http only to the home network or Tailscale (a linked PC).
     private static let privateHttp = try! NSRegularExpression(pattern: #"^http://(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.|[\w-]+\.ts\.net)"#, options: [.caseInsensitive])
 
@@ -587,7 +757,7 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
     }
 
     private func relay(_ task: WKURLSchemeTask, _ url: URL) {
-        struct Req: Decodable { let url: String; let method: String?; let headers: [String: String]?; let body: String?; let timeout: Double? }
+        struct Req: Decodable { let url: String; let method: String?; let headers: [String: String]?; let body: String?; let timeout: Double?; let route: String? }
         guard let raw = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "r" })?.value,
               let r = try? JSONDecoder().decode(Req.self, from: Data(raw.utf8)),
               let target = URL(string: r.url),
@@ -598,13 +768,37 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         r.headers?.forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) }
         if r.method == "POST" { req.httpBody = Data((r.body ?? "").utf8) }
         let key = ObjectIdentifier(task)
+        // 3.10: the stream lookup goes over mobile data when Wi-Fi and mobile data are both up (CellRoute.swift). Mobile data
+        // that can't answer within 4 s ("not strong enough") falls back to the normal route. The answer says which was used
+        // (X-Signal-Route), so a refusal is remembered for the connection that was actually refused.
+        if r.route == "lookup", CellRoute.shared.useCell {
+            Task { @MainActor in
+                do {
+                    let limit = CellRoute.requestTimeout
+                    let res = try await CellHTTP.fetch(req, timeout: min(limit, r.timeout ?? limit))
+                    CellRoute.shared.noteCellSuccess()
+                    guard self.live.contains(key) else { return }
+                    self.reply(task, res.status, res.header("content-type") ?? "application/octet-stream", res.body, retryAfter: res.header("retry-after"), route: "cell")
+                } catch {
+                    CellRoute.shared.noteCellFailure()
+                    guard self.live.contains(key) else { return }
+                    self.normal(task, req, key)
+                }
+            }
+            return
+        }
+        normal(task, req, key)
+    }
+
+    private func normal(_ task: WKURLSchemeTask, _ req: URLRequest, _ key: ObjectIdentifier) {
+        let route = networkKind
         let request = session.dataTask(with: req) { [weak self] data, response, error in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.inFlight.removeValue(forKey: key)
                 if (error as? URLError)?.code == .cancelled { return }   // WebKit stopped it (see stop)
                 if let http = response as? HTTPURLResponse, let data {
-                    self.reply(task, http.statusCode, http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream", data)
+                    self.reply(task, http.statusCode, http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream", data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"), route: route.isEmpty ? nil : route, estimatedRoute: true)
                 } else {
                     let timedOut = (error as? URLError)?.code == .timedOut
                     self.reply(task, 599, "text/plain", Data((timedOut ? "Timed out." : "No connection.").utf8))
@@ -615,9 +809,13 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         request.resume()
     }
 
-    private func reply(_ task: WKURLSchemeTask, _ status: Int, _ type: String, _ data: Data) {
+    private func reply(_ task: WKURLSchemeTask, _ status: Int, _ type: String, _ data: Data, retryAfter: String? = nil, route: String? = nil, estimatedRoute: Bool = false) {
+        var headers = ["Content-Type": type, "Cache-Control": "no-store"]
+        headers["Retry-After"] = retryAfter
+        headers["X-Signal-Route"] = route
+        if estimatedRoute { headers["X-Signal-Route-Estimated"] = "1" }
         guard live.remove(ObjectIdentifier(task)) != nil, let url = task.request.url,
-              let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": type, "Cache-Control": "no-store"]) else { return }
+              let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers) else { return }
         task.didReceive(response)
         task.didReceive(data)
         task.didFinish()
@@ -674,6 +872,41 @@ extension Bridge: UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         true
+    }
+}
+#endif
+
+#if SIGNAL
+// Signal 2.33: light or dark follows the phone (2.32 forced the window light, and the app's Info.plist forced dark, so it
+// never followed). The web view takes the phone's setting like any view; only the status bar is set here: its text stays
+// dark over Signal's yellow top bar in both modes. SwiftUI has no setting for that, so the window's root controller (the
+// SwiftUI host) answers .darkContent from its own class.
+enum SignalAppearance {
+    // 2.34 Dark Aerospace is Signal's only theme: a fixed #080808 behind the page, and light status-bar text over the dark
+    // #13101E header (the clock, signal, Wi-Fi and battery stay iOS's own). The phone's light/dark setting no longer matters.
+    private static var done = false
+    static func follow(_ web: WKWebView) {
+        let bg = UIColor(red: 8.0 / 255, green: 8.0 / 255, blue: 8.0 / 255, alpha: 1)
+        web.backgroundColor = bg
+        web.scrollView.backgroundColor = bg
+        web.overrideUserInterfaceStyle = .dark
+        let apply: () -> Void = { [weak web] in
+            guard let web, let root = web.window?.rootViewController else { return }
+            web.window?.overrideUserInterfaceStyle = .dark
+            if !done {
+                done = true
+                let sel = #selector(getter: UIViewController.preferredStatusBarStyle)
+                let block: @convention(block) (AnyObject) -> Int = { _ in UIStatusBarStyle.lightContent.rawValue }
+                if let m = class_getInstanceMethod(UIViewController.self, sel) {
+                    class_replaceMethod(type(of: root), sel, imp_implementationWithBlock(block), method_getTypeEncoding(m))
+                }
+            }
+            root.setNeedsStatusBarAppearanceUpdate()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { apply() }
+        for name in [UIApplication.didBecomeActiveNotification, UIApplication.willEnterForegroundNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in apply() }
+        }
     }
 }
 #endif
