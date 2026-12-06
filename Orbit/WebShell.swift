@@ -190,7 +190,17 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         web?.evaluateJavaScript("window.orbitOffline && window.orbitOffline(\(json))", completionHandler: nil)
     }
     // 3.10: split = Wi-Fi and mobile data both up, so stream lookups go over mobile data (CellRoute.swift)
-    private func sendNet() { if !netKind.isEmpty { web?.evaluateJavaScript("window.orbitNet && window.orbitNet({ kind: '\(netKind)', split: \(CellRoute.shared.split) })", completionHandler: nil) } }
+    private func sendNet() {
+        guard !netKind.isEmpty else { return }
+        let lookup = CellRoute.shared.useCell ? "cell" : netKind
+        web?.evaluateJavaScript("window.orbitNet && window.orbitNet({ kind: '\(netKind)', split: \(CellRoute.shared.split), lookup: '\(lookup)' })", completionHandler: nil)
+    }
+    private func probeVideoRouteWhenIdle() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, !self.video.active, UIApplication.shared.applicationState == .active else { return }
+            CellRoute.shared.probeWhileIdle()
+        }
+    }
     static let embedBase = URL(string: "https://\(Bundle.main.bundleIdentifier ?? "app.signal.videos")/")!
 
     init(player: Player) {
@@ -212,7 +222,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         }
         path.start(queue: .global(qos: .utility))
         #if SIGNAL
-        CellRoute.shared.onChange = { [weak self] in self?.sendNet() }
+        CellRoute.shared.onChange = { [weak self] in self?.sendNet(); self?.probeVideoRouteWhenIdle() }
         CellRoute.shared.start()
         #endif
         // The PC link in the background (BackgroundSync.swift): leaving the app writes the library and syncs in iOS's
@@ -267,6 +277,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             video.prepareLookup(info)
         case "videoHomeDrawn":
             video.warmPlayerEffects()
+            probeVideoRouteWhenIdle()
             if let cover = recoveryCover {
                 recoveryCover = nil
                 UIView.animate(withDuration: 0.2, animations: { cover.alpha = 0 }, completion: { _ in cover.removeFromSuperview() })

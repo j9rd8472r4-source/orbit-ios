@@ -47,7 +47,7 @@
   let activeRequests = 0, activeOptional = 0;
   function drainRequests() {
     while (activeRequests < 3) {
-      const index = waitingRequests.findIndex(job => job.priority < 2 || (!activeOptional && activeRequests < 2));
+      const index = waitingRequests.findIndex(job => job.priority === 0 || (activeRequests < 2 && (job.priority === 1 || !activeOptional)));
       if (index < 0) return;
       const [job] = waitingRequests.splice(index, 1);
       activeRequests++;
@@ -443,10 +443,13 @@
   // 3.10: Wi-Fi and mobile data both up ("split"): stream lookups go over mobile data (CellRoute.swift), so refusals and
   // the wait after one belong to mobile data, whatever the phone streams the video over.
   let splitNet = false;
-  const holdNet = () => (splitNet ? 'cell' : netKind);
+  let lookupKind = '';
+  const holdNet = () => lookupKind || (splitNet ? 'cell' : netKind);
   window.orbitNet = e => {
     const kind = String((e && e.kind) || '');
     const split = !!(e && e.split);
+    const priorLookup = holdNet();
+    lookupKind = ['cell', 'wifi', 'other'].includes(e?.lookup) ? e.lookup : '';
     const splitChanged = split !== splitNet;
     if (splitChanged) { splitNet = split; logEv('net', { split }); }
     // a stream address from the last network may not play on this one: the next video asks again
@@ -459,8 +462,8 @@
     if (kind) {
       const holds = D.vNetworkHolds || (D.vNetworkHolds = {});
       if (D.vRefused) holds[D.vRefused.net || kind] = D.vRefused;
-      D.vRefused = holds[holdNet()] || null;
-      save();
+      const hold = holds[holdNet()] || null;
+      if (D.vRefused !== hold || priorLookup !== holdNet()) { D.vRefused = hold; save(); }
     }
 
   };

@@ -479,6 +479,7 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
   playback.tapped = performance.now();
   playback.retried = retried;
   playback.loading = true;
+  if (window.VIDEO_ONLY && !adopted) document.documentElement.classList.remove('vnative-on');
   if (NATIVE && window.VIDEO_ONLY && !preparedEmbed && !adopted && !(auto && !onWatch)) {
     send('videoPreparing', { video: { id: v.id, title: v.title, channel: v.channel, art: (v.art || '').split('#')[0] }, generation: playback.generation });
   }
@@ -505,6 +506,9 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
   }
   else { const s = stacks[tab]; s.pop().el.remove(); push(WatchScreen(v)); }
   videoLayout();
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (VS === playback) call('vLogEvent', 'playFeedback', { id: v.id, attempt: playback.generation, ms: Math.round(performance.now() - playback.tapped) }).catch(() => {});
+  }));
   if (!NATIVE) return toast('Videos play in the iPhone app.');
   loadSegments(playback);
   try {
@@ -1223,6 +1227,21 @@ function VideoScreen(body) {
     const screen = body.closest('.screen');
     screen.classList.add('vhome-screen');
     observeCards = observeRecommendationCards(screen, out, () => homeFilter === 'Home' ? lastHome : null);
+    let sampleAt = 0;
+    screen.addEventListener('scroll', () => {
+      const now = performance.now();
+      if (now - sampleAt < 5000) return;
+      sampleAt = now;
+      let last, frames = 0, longest = 0;
+      function sample(t) {
+        if (!screen.isConnected || document.hidden) return;
+        if (last != null) longest = Math.max(longest, t - last);
+        last = t;
+        if (++frames < 10) requestAnimationFrame(sample);
+        else if (longest > 33) call('vLogEvent', 'homeFrameGap', { ms: Math.round(longest) }).catch(() => {});
+      }
+      requestAnimationFrame(sample);
+    }, { passive: true });
     pullToRefresh(screen, out, () => refresh(true, true));
     // like YouTube's Home, it never runs out: near the end, the next page of your recommendations (signed in)
     let loadingMore = false;
@@ -1758,6 +1777,7 @@ const LOG_TEXT = {
   cellAll: () => 'A Wi-Fi part was refused: playing this video fully over mobile data',
   routeFallback: () => 'Video startup failed through the network handoff. Retrying on the normal connection.',
   homeRefresh: () => 'Home refresh started', homeDrawn: () => 'Home feed drawn',
+  playFeedback: e => `Play feedback after ${e.ms} ms`, homeFrameGap: e => `Home scroll frame gap of ${e.ms} ms`,
   webRecovered: () => 'Web process terminated and Home reloaded', webCreated: () => 'Web view created',
   playTap: () => 'Playback requested',
   lookupSent: () => 'Stream lookup sent',

@@ -21,6 +21,8 @@ final class CellRoute {
     private var cell = false, wifi = false, started = false
     private var cellFailures: [Date] = []
     private var samples: [NWInterface.InterfaceType: (kbps: Double, at: Date)] = [:]
+    private var lastMedia: (url: URL, at: Date)?
+    private var lastProbe = Date.distantPast
     var onChange: (() -> Void)?
 
     func start() {
@@ -75,6 +77,30 @@ final class CellRoute {
         lock.lock(); defer { lock.unlock() }
         samples[path] = (Double(bytes) * 0.008 / seconds, Date())
     }
+    func rememberMedia(_ url: URL) {
+        lock.lock(); defer { lock.unlock() }
+        lastMedia = (url, Date())
+    }
+    func probeWhileIdle() {
+        lock.lock()
+        guard cell, wifi, let media = lastMedia, Date().timeIntervalSince(media.at) < Self.qualityMaxAge,
+              Date().timeIntervalSince(lastProbe) >= Self.qualityMaxAge else { lock.unlock(); return }
+        let paths = [NWInterface.InterfaceType.wifi, .cellular].filter { recentRate($0) == nil }
+        if !paths.isEmpty { lastProbe = Date() }
+        lock.unlock()
+        for path in paths {
+            Task {
+                let start = ProcessInfo.processInfo.systemUptime
+                var request = URLRequest(url: media.url)
+                request.setValue("bytes=0-65535", forHTTPHeaderField: "Range")
+                let response = try? await CellHTTP.fetch(request, timeout: 2, redirects: 0, interface: path,
+                                                         mediaOnly: true, byteLimit: 128 * 1024)
+                if let response, response.status == 206 {
+                    recordTransfer(path, bytes: response.body.count, seconds: ProcessInfo.processInfo.systemUptime - start)
+                }
+            }
+        }
+    }
     func noteCellFailure() { lock.lock(); cellFailures.append(Date()); lock.unlock() }
     func noteCellSuccess() { lock.lock(); cellFailures.removeAll(); lock.unlock() }
 }
@@ -89,7 +115,7 @@ enum CellHTTP {
     private static let queue = DispatchQueue(label: "signal.cellhttp", attributes: .concurrent)
     private static let limit = 48 << 20
 
-    static func fetch(_ req: URLRequest, timeout: TimeInterval, redirects: Int = 4, interface: NWInterface.InterfaceType = .cellular, mediaOnly: Bool = false) async throws -> Response {
+    static func fetch(_ req: URLRequest, timeout: TimeInterval, redirects: Int = 4, interface: NWInterface.InterfaceType = .cellular, mediaOnly: Bool = false, byteLimit: Int? = nil) async throws -> Response {
         guard timeout > 0 else { throw URLError(.timedOut) }
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
         guard let url = req.url, url.scheme == "https", let host = url.host, !mediaOnly || isMedia(url) else { throw URLError(.badURL) }
@@ -105,14 +131,14 @@ enum CellHTTP {
         if method != "GET" || !body.isEmpty { head += "Content-Length: \(body.count)\r\n" }
         head += "\r\n"
         var wire = Data(head.utf8); wire.append(body)
-        let raw = try await exchange(host: host, port: UInt16(url.port ?? 443), request: wire, timeout: timeout, interface: interface, resetOnData: mediaOnly)
+        let raw = try await exchange(host: host, port: UInt16(url.port ?? 443), request: wire, timeout: timeout, interface: interface, resetOnData: mediaOnly && byteLimit == nil, byteLimit: byteLimit ?? limit)
         guard var r = parse(raw, final: true) else { throw URLError(.cannotParseResponse) }
         if [301, 302, 303, 307, 308].contains(r.status), redirects > 0, let loc = r.header("location"), let next = URL(string: loc, relativeTo: url)?.absoluteURL {
             var again = req
             again.url = next
             if r.status == 303 || (r.status != 307 && r.status != 308 && method == "POST") { again.httpMethod = "GET"; again.httpBody = nil }
             return try await fetch(again, timeout: mediaOnly ? timeout : deadline - ProcessInfo.processInfo.systemUptime,
-                                   redirects: redirects - 1, interface: interface, mediaOnly: mediaOnly)
+                                   redirects: redirects - 1, interface: interface, mediaOnly: mediaOnly, byteLimit: byteLimit)
         }
         r.url = url
         return r
@@ -133,7 +159,7 @@ enum CellHTTP {
         }
     }
 
-    private static func exchange(host: String, port: UInt16, request: Data, timeout: TimeInterval, interface: NWInterface.InterfaceType, resetOnData: Bool) async throws -> Data {
+    private static func exchange(host: String, port: UInt16, request: Data, timeout: TimeInterval, interface: NWInterface.InterfaceType, resetOnData: Bool, byteLimit: Int) async throws -> Data {
         let params = NWParameters(tls: NWProtocolTLS.Options(), tcp: NWProtocolTCP.Options())
         params.requiredInterfaceType = interface
         params.prohibitExpensivePaths = false
@@ -157,7 +183,7 @@ enum CellHTTP {
                         buffer.append(data)
                         if resetOnData { timer.schedule(deadline: .now() + timeout) }
                     }
-                    if buffer.count > limit { return done(.failure(URLError(.dataLengthExceedsMaximum))) }
+                    if buffer.count > byteLimit { return done(.failure(URLError(.dataLengthExceedsMaximum))) }
                     if parse(buffer, final: false) != nil { return done(.success(buffer)) }
                     if complete { return done(buffer.isEmpty ? .failure(URLError(.networkConnectionLost)) : .success(buffer)) }
                     if let error { return done(buffer.isEmpty ? .failure(error) : .success(buffer)) }
@@ -381,6 +407,7 @@ final class CellProxy {
                 let response = try await CellHTTP.fetch(req, timeout: timeout, interface: path, mediaOnly: true)
                 if stage == "media", (200..<300).contains(response.status) {
                     CellRoute.shared.recordTransfer(path, bytes: response.body.count, seconds: ProcessInfo.processInfo.systemUptime - start)
+                    CellRoute.shared.rememberMedia(response.url)
                 }
                 route.record(stage, path, response.status)
                 return response
