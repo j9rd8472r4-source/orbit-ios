@@ -143,7 +143,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         view.surface.playerLayer.player = av
         view.isHidden = true
         view.tag = PageView.floatTag   // the page keeps it on top of itself (WebShell.swift PageView)
+        #if SIGNAL
         view.onLoaderDrawn = { [weak self] in self?.report("loaderDrawn") }
+        #endif
         view.onAction = { [weak self] in self?.handle($0) }
         view.miniTarget = { [weak self] in self?.miniRect() ?? .zero }
         // 2.38: captions follow the picture closely (a tenth of a second); does nothing while captions are off
