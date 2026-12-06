@@ -134,6 +134,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         self.music = music
         super.init()
         music.video = self
+        watch.onSent = { [weak self] in self?.report("watchReport") }   // 3.10: counted in Diagnostics (requests per video)
         av.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         view.surface.playerLayer.player = av
         view.isHidden = true
@@ -149,8 +150,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             self.showTime()
             // "started" also from the clock: the play-state observer only fires on a change, and a video that starts while the
             // player was already "playing" never sent it (the page then restarted it after 12 s)
-            if !self.startedReported, self.active, self.position > 0.3, self.av.timeControlStatus == .playing { self.startedReported = true; self.report("started") }
+            if !self.startedReported, self.active, self.position > 0.3, self.av.timeControlStatus == .playing { self.markStarted() }
             if Date().timeIntervalSince(self.lastReport) >= 5 { self.report("progress") }
+            self.watch.tick(position: self.position, duration: self.duration, playing: self.av.timeControlStatus == .playing)
             self.skipSegment()
         }
         rateObserver = av.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
@@ -159,7 +161,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
                 self.showTime()
                 self.updateNowPlaying()
                 // the first real playback of this video: the page takes its poster away now (Shorts), not on a timer
-                if !self.startedReported, self.active, self.av.timeControlStatus == .playing { self.startedReported = true; self.report("started") }
+                if !self.startedReported, self.active, self.av.timeControlStatus == .playing { self.markStarted() }
             }
         }
         // Turning the phone: full screen sideways, back to the page upright.
@@ -254,6 +256,15 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     // MARK: - From the page
 
     func play(_ info: Info, url: URL, start: Double, live: Bool) {
+        // 3.10: the page's notes about the stream ride in the address's #fragment (StreamHints); YouTube never sees them.
+        // A retry of the same address (no fragment) keeps the notes it had.
+        let (url, parsedHints) = StreamHints.split(url)
+        let newStream = parsedHints != nil || url != currentURL || self.info?.id != info.id
+        let hints = parsedHints ?? (newStream ? nil : currentHints)
+        if newStream { cellAllTried = false; watch.begin(hints, start: live ? 0 : start) }
+        currentHints = hints
+        let allCell = forceAllCell
+        forceAllCell = false
         // 2.24: the audio session becomes active (and other apps' sound stops) only now, when a video starts, not at launch
         try? AVAudioSession.sharedInstance().setActive(true)
         if active, self.info?.id != info.id { report("progress") }   // the one being replaced keeps its resume point
@@ -282,7 +293,11 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         let plain = airPlayActive
         currentURL = url; usedHDFirst = !plain
         urlAt = Date(); needsFresh = false; lastGoodPosition = 0
-        let asset = plain ? AVURLAsset(url: url) : (warmAssets.removeValue(forKey: url.absoluteString) ?? HDFirstLoader.shared.asset(for: url))
+        // 3.10: looked up over mobile data and Wi-Fi is up too: the stream lists and the opening seconds come over mobile
+        // data as well, everything after that over Wi-Fi (HDFirstLoader + CellProxy)
+        usedCell = !plain && (hints?.cell ?? false) && CellRoute.shared.split
+        let warm = warmAssets.removeValue(forKey: url.absoluteString)
+        let asset = plain ? AVURLAsset(url: url) : usedCell ? HDFirstLoader.shared.asset(for: url, cellFrom: live ? -1 : start, allCell: allCell) : (warm ?? HDFirstLoader.shared.asset(for: url))
         let item = AVPlayerItem(asset: asset)
         if ytCaptions.id != info.id { ytCaptions = ("", [], []) }
         captionsOff(remember: false)
@@ -303,6 +318,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
                 return
             }
             self.view.showControls(true)
+            self.watch.finish(position: self.position, duration: self.duration)
             self.report("ended")
         }
         if let old = failureObserver { NotificationCenter.default.removeObserver(old) }
@@ -320,6 +336,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
                         DispatchQueue.main.async { if let self, self.av.currentItem === item, self.startWhenReady { self.startWhenReady = false; self.av.rate = self.speed } }
                     }
                 } else if item.status == .failed, !self.failureReported {
+                    if self.retryAllCell(item) { return }
                     if self.usedHDFirst, !self.startedReported, !self.mediaForbidden(item), let url = self.currentURL, let info = self.info {
                         // the reordered stream list failed: once more from YouTube's own address, at the same spot
                         let at = self.position
@@ -348,6 +365,16 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
 
     // ---- speed: pre-warming and the HD-first stream list
     private var startedReported = false
+    // 3.10 (CellRoute.swift): what the page said about this stream (lookup over mobile data, YouTube's report addresses),
+    // whether its opening seconds came over mobile data, and the one retry with every segment over mobile data
+    private var currentHints: StreamHints?
+    private var usedCell = false, cellAllTried = false, forceAllCell = false
+    private let watch = WatchReports()
+    private func markStarted() {
+        startedReported = true
+        report("started", extra: usedCell ? ["route": cellAllTried ? "cellAll" : "cell"] : [:])
+        watch.started(position: position, duration: duration)
+    }
     private var currentURL: URL?, usedHDFirst = false, startWhenReady = false, lastStart: Double = 0, airPlayOverride = false
     // 3.9: YouTube's stream addresses stop working after about 6 hours. A video paused overnight and played in the morning
     // asked the dead address again, failed, and looked like a block. Now pressing play on an old address asks the page for
@@ -381,6 +408,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     // The page's likeliest next taps (Web/video.js: a finger on a card, the first cards, the previewing one): their stream
     // lists load now, so tapping one skips those round trips. A few at a time; the oldest go.
     func warmUp(_ url: URL) {
+        let (url, hints) = StreamHints.split(url)
+        if hints?.cell == true, CellRoute.shared.split { return }   // 3.10: its lists will come over mobile data when it plays
         let key = url.absoluteString
         guard warmAssets[key] == nil, currentURL != url, !airPlayActive else { return }
         let asset = HDFirstLoader.shared.asset(for: url)
@@ -402,6 +431,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     // Stops the video for good (✕ on the mini bar, or music started): its resume point goes to the page first.
     func close() {
         guard active else { return }
+        watch.finish(position: position, duration: duration)
         report("closed")
         active = false
         seekSequence += 1
@@ -424,6 +454,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     private(set) var unavailable: String?
     func showUnavailable(_ info: Info, message: String) {
         if active, self.info?.id != info.id { report("progress") }
+        watch.finish(position: position, duration: duration)
         if let observer = failureObserver { NotificationCenter.default.removeObserver(observer); failureObserver = nil }
         av.pause()
         av.replaceCurrentItem(with: nil)
@@ -1279,6 +1310,18 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         item.errorLog()?.events.last?.errorStatusCode == 403
     }
 
+    // 3.10: the opening seconds came over mobile data and the rest over Wi-Fi, and YouTube refused a Wi-Fi part (or the
+    // video never started): once, the whole video again with every part over mobile data, from the same spot.
+    private func retryAllCell(_ item: AVPlayerItem) -> Bool {
+        guard usedCell, !cellAllTried, CellRoute.shared.cellUp, !startedReported || mediaForbidden(item), let url = currentURL, let info else { return false }
+        cellAllTried = true
+        forceAllCell = true
+        let at = position
+        report("cellAll")
+        play(info, url: url, start: at > 1 ? at : lastStart, live: isLive)
+        return true
+    }
+
     private func failed(_ item: AVPlayerItem) {
         guard active, av.currentItem === item, !failureReported else { return }
         // 3.9: an address that has expired (or a 403 after a long pause) isn't a block: the next press of play gets a fresh
@@ -1290,6 +1333,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             if Date().timeIntervalSince(playPressedAt) < 15 { _ = askFresh() }
             return
         }
+        if retryAllCell(item) { return }
         failureReported = true
         let denied = mediaForbidden(item)
         let message = denied ? "YouTube declined this video stream." : "This video couldn't play."
@@ -3338,6 +3382,7 @@ func presentOnTop(_ vc: UIViewController, done: (() -> Void)? = nil) {
 final class HDFirstLoader: NSObject, AVAssetResourceLoaderDelegate {
     static let shared = HDFirstLoader()
     static let scheme = "signalhls"
+    static let cellScheme = "signalcell"   // 3.10: every list through here (over mobile data), opening segments via CellProxy
     private let queue = DispatchQueue(label: "signal.hdfirst")
 
     func asset(for url: URL) -> AVURLAsset {
@@ -3349,8 +3394,25 @@ final class HDFirstLoader: NSObject, AVAssetResourceLoaderDelegate {
         return asset
     }
 
+    // 3.10: cellFrom = where playback starts (seconds; -1 = live, the newest segments), allCell = every segment over mobile data.
+    func asset(for url: URL, cellFrom: Double, allCell: Bool) -> AVURLAsset {
+        guard let custom = Self.cellURL(url, from: cellFrom, all: allCell) else { return asset(for: url) }
+        let asset = AVURLAsset(url: custom)
+        asset.resourceLoader.setDelegate(self, queue: queue)
+        return asset
+    }
+    private static func cellURL(_ real: URL, from: Double, all: Bool) -> URL? {
+        guard var c = URLComponents(url: real, resolvingAgainstBaseURL: false), c.scheme == "https" else { return nil }
+        c.scheme = cellScheme
+        c.fragment = nil
+        c.queryItems = (c.queryItems ?? []) + [URLQueryItem(name: "sg_from", value: String(format: "%.2f", from))] + (all ? [URLQueryItem(name: "sg_all", value: "1")] : [])
+        return c.url
+    }
+
     func resourceLoader(_ loader: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest) -> Bool {
-        guard let u = request.request.url, var c = URLComponents(url: u, resolvingAgainstBaseURL: false), c.scheme == Self.scheme else { return false }
+        guard let u = request.request.url, var c = URLComponents(url: u, resolvingAgainstBaseURL: false) else { return false }
+        if c.scheme == Self.cellScheme { return cellLoad(request, c) }
+        guard c.scheme == Self.scheme else { return false }
         c.scheme = "https"
         guard let real = c.url else { return false }
         var req = URLRequest(url: real, timeoutInterval: 15)
@@ -3363,6 +3425,85 @@ final class HDFirstLoader: NSObject, AVAssetResourceLoaderDelegate {
             request.finishLoading()
         }.resume()
         return true
+    }
+
+    // 3.10: a list fetched over mobile data (the normal route if mobile data fails). The top-level list (HD entry first)
+    // gets its entries pointed back here; a media list gets its opening segments (and init segment) pointed at CellProxy.
+    private func cellLoad(_ request: AVAssetResourceLoadingRequest, _ comps: URLComponents) -> Bool {
+        var c = comps
+        let items = c.queryItems ?? []
+        let from = Double(items.first(where: { $0.name == "sg_from" })?.value ?? "") ?? 0
+        let all = items.contains { $0.name == "sg_all" }
+        let rest = items.filter { $0.name != "sg_from" && $0.name != "sg_all" }
+        c.queryItems = rest.isEmpty ? nil : rest
+        c.scheme = "https"
+        guard let real = c.url else { return false }
+        var req = URLRequest(url: real, timeoutInterval: 15)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue(VideoUA.value, forHTTPHeaderField: "User-Agent")
+        Task {
+            var body: Data?, status = 0
+            if CellRoute.shared.cellUp, let r = try? await CellHTTP.fetch(req, timeout: 6) {
+                CellRoute.shared.noteCellSuccess(); body = r.body; status = r.status
+            } else {
+                if CellRoute.shared.cellUp { CellRoute.shared.noteCellFailure() }
+                if let (d, resp) = try? await URLSession.shared.data(for: req) { body = d; status = (resp as? HTTPURLResponse)?.statusCode ?? 0 }
+            }
+            guard let body, status > 0, status < 400, let text = String(data: body, encoding: .utf8) else {
+                request.finishLoading(with: URLError(.badServerResponse)); return
+            }
+            let out = text.contains("#EXT-X-STREAM-INF") ? Self.pointLists(Self.hdFirst(text), base: real, from: from, all: all)
+                : Self.pointSegments(text, base: real, from: from, all: all)
+            request.dataRequest?.respond(with: Data(out.utf8))
+            request.finishLoading()
+        }
+        return true
+    }
+
+    // Top-level list: each entry (and each audio group's URI) comes back through cellLoad.
+    static func pointLists(_ text: String, base: URL, from: Double, all: Bool) -> String {
+        func remap(_ s: String) -> String {
+            guard let abs = URL(string: s, relativeTo: base)?.absoluteURL, let u = cellURL(abs, from: from, all: all) else { return s }
+            return u.absoluteString
+        }
+        return text.components(separatedBy: "\n").map { line -> String in
+            let l = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if l.isEmpty { return line }
+            if !l.hasPrefix("#") { return remap(l) }
+            if l.hasPrefix("#EXT-X-MEDIA:") { return replaceURI(l, remap) }
+            return line
+        }.joined(separator: "\n")
+    }
+
+    // Media list: the segments that show the first picture (from `from` to 8 s after; live: the newest 3) and the init
+    // segment point at CellProxy; the rest stay YouTube's own addresses, which AVPlayer fetches over Wi-Fi.
+    static func pointSegments(_ text: String, base: URL, from: Double, all: Bool) -> String {
+        var lines = text.components(separatedBy: "\n")
+        let live = !text.contains("#EXT-X-ENDLIST")
+        var segs: [(index: Int, t0: Double, t1: Double)] = []
+        var t = 0.0, pending = 0.0
+        for (i, raw) in lines.enumerated() {
+            let l = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if l.hasPrefix("#EXTINF:") { pending = Double(l.dropFirst(8).split(separator: ",").first ?? "") ?? 0 }
+            else if !l.isEmpty, !l.hasPrefix("#") { segs.append((i, t, t + pending)); t += pending; pending = 0 }
+        }
+        let chosen: [Int]
+        if all { chosen = segs.map { $0.index } }
+        else if live || from < 0 { chosen = segs.suffix(3).map { $0.index } }
+        else { chosen = segs.filter { $0.t1 > from - 0.5 && $0.t0 < from + 8 }.map { $0.index } }
+        func local(_ s: String) -> String {
+            guard let abs = URL(string: s, relativeTo: base)?.absoluteURL, abs.host?.hasSuffix(".googlevideo.com") == true, let p = CellProxy.shared.local(abs) else { return s }
+            return p
+        }
+        for i in chosen { lines[i] = local(lines[i].trimmingCharacters(in: .whitespacesAndNewlines)) }
+        for i in lines.indices where lines[i].hasPrefix("#EXT-X-MAP:") { lines[i] = replaceURI(lines[i], local) }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func replaceURI(_ line: String, _ f: (String) -> String) -> String {
+        guard let r = line.range(of: #"URI="[^"]*""#, options: .regularExpression) else { return line }
+        let inner = String(line[r].dropFirst(5).dropLast())
+        return line.replacingCharacters(in: r, with: "URI=\"\(f(inner))\"")
     }
 
     // The list with its best H.264 entry (height up to maxHeight, then bandwidth) moved to be the first entry; nothing else changes.

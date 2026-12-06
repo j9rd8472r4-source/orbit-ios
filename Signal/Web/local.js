@@ -48,14 +48,16 @@
     requestSeen(key, kind);
     let r;
     try {
-      r = await fetch(`net?r=${encodeURIComponent(JSON.stringify({ url, method: o.method || 'GET', headers: o.headers || {}, body: o.body, timeout: o.timeout || 20 }))}`,
+      r = await fetch(`net?r=${encodeURIComponent(JSON.stringify({ url, method: o.method || 'GET', headers: o.headers || {}, body: o.body, timeout: o.timeout || 20, ...(o.route ? { route: o.route } : {}) }))}`,
       { headers: CODE ? { Authorization: `Bearer ${CODE}` } : {} });
     } catch (e) { requestFinished(key, kind, false); throw e; }
     requestFinished(key, kind, r.ok);
     if (r.status === 599) { throw new Error((await r.text()) || 'No connection.'); }   // the request itself failed (offline, timeout)
-    return { status: r.status, ok: r.ok, retryAfter: r.headers?.get('Retry-After'), json: () => r.json(), text: () => r.text() };
+    // 3.10: route 'cell' = the app sent it over mobile data (Wi-Fi was up too); otherwise the phone's current connection
+    return { status: r.status, ok: r.ok, retryAfter: r.headers?.get('Retry-After'), route: r.headers?.get('X-Signal-Route') || '', json: () => r.json(), text: () => r.text() };
   }
-  const yt = window.OrbitYT.createYT({ net });
+  // 3.10 (point 2): YouTube's visitor id is kept in the saved data between launches (yt.js createYT)
+  const yt = window.OrbitYT.createYT({ net, visitorStore: { get: () => D.vVisitor || '', set: v => { D.vVisitor = v || ''; save(); } } });
   // Signal only: native code reads WebKit's signed-in cookies. The page gets data, never cookies or auth headers.
   async function signed(kind, id = "", extra = null) {
     const counted = kind !== 'status' ? countRequest('signed', kind === 'next' ? (extra?.continuation ? 'Comments / next page' : 'Watch page') : kind === 'page' ? ({ FEplaylist_aggregation: 'Playlists', FEhistory: 'History', FEwhat_to_watch: 'Home', FEsubscriptions: 'Subscriptions' }[id] || 'Browse') : kind === 'subs' ? 'Subscriptions' : 'Other account activity') : null, key = `signed|${kind}|${id}|${extra ? JSON.stringify(extra).slice(0, 4000) : ''}`;
@@ -365,7 +367,7 @@
   const PLAYERS = ['signal', 'signalOnly', 'youtube', 'youtubeWifi'], REFUSAL_HOLD = 30 * 60e3, REFUSAL_WINDOW = 6 * 3600e3;
   // 2.29: 'signalOnly' is the same as 'signal' now (a refusal no longer opens YouTube's player in either)
   const playerMode = () => (PLAYERS.includes(D.vPlayer) && D.vPlayer !== 'signalOnly' ? D.vPlayer : 'signal');
-  const refusalsHere = () => (Array.isArray(D.vRefusals) ? D.vRefusals : []).filter(r => r && Date.now() - r.at < REFUSAL_WINDOW && (!r.net || !netKind || r.net === netKind)).length;
+  const refusalsHere = (net = holdNet()) => (Array.isArray(D.vRefusals) ? D.vRefusals : []).filter(r => r && Date.now() - r.at < REFUSAL_WINDOW && (!r.net || !net || r.net === net)).length;
   const holdMs = () => REFUSAL_HOLD * 2 ** Math.max(0, Math.min(2, (D.vRefused && D.vRefused.n ? D.vRefused.n : 1) - 1));
   // YouTube's player didn't start on this phone (it stayed black): for a day, no video is sent to it by itself
   const embedBroken = () => !!D.vEmbedFail && Date.now() - D.vEmbedFail < 24 * 3600e3;
@@ -384,8 +386,14 @@
   // a remembered refusal no longer applies.
   let netKind = '';
   let videoNetworkEpoch = 0;
+  // 3.10: Wi-Fi and mobile data both up ("split"): stream lookups go over mobile data (CellRoute.swift), so refusals and
+  // the wait after one belong to mobile data, whatever the phone streams the video over.
+  let splitNet = false;
+  const holdNet = () => (splitNet ? 'cell' : netKind);
   window.orbitNet = e => {
     const kind = String((e && e.kind) || '');
+    const split = !!(e && e.split);
+    if (split !== splitNet) { splitNet = split; logEv('net', { split }); }
     // a stream address from the last network may not play on this one: the next video asks again
     if (netKind && kind && kind !== netKind) {
       videoNetworkEpoch++;
@@ -396,7 +404,7 @@
     if (kind) {
       const holds = D.vNetworkHolds || (D.vNetworkHolds = {});
       if (D.vRefused) holds[D.vRefused.net || kind] = D.vRefused;
-      D.vRefused = holds[kind] || null;
+      D.vRefused = holds[holdNet()] || null;
       save();
     }
 
@@ -420,7 +428,8 @@
   const COUNTS = ['signal', 'refused', 'refusedWifi', 'youtube', 'youtubeFailed', 'opened', 'started', 'startMs', 'signalFailed', 'slowStart', 'age', 'unavailable', 'network',
     'videoOpens', 'heldOpens', 'videoLookups', 'missingFormat', 'rateLimited', 'mediaForbidden', 'nativeStartFailed', 'nativeInterrupted',
     'reqStreams', 'reqPreviews', 'reqPages', 'reqTitles', 'reqFeeds', 'reqSegments', 'reqChat', 'sponsorSkips', 'watchSec',
-    'reqFailed', 'reqDup', 'reqRetry', 'cacheHit', 'cacheMiss', 'reqOverlap'];   // 3.2: request quality
+    'reqFailed', 'reqDup', 'reqRetry', 'cacheHit', 'cacheMiss', 'reqOverlap',   // 3.2: request quality
+    'reqReports', 'cellLookups', 'cellAll'];   // 3.10: watch reports sent, lookups over mobile data, videos played all over mobile data
   // 3.1: the phone's own calendar day (it was UTC, so Melbourne mornings counted as the day before)
   const dayKey = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   function bump(name, by = 1) {
@@ -440,14 +449,18 @@
     save();
   }
   const refused = (epoch, requestNet) => {
-    bump('refused'); if ((requestNet || netKind) === 'wifi') bump('refusedWifi');
+    const net = requestNet || netKind;
+    bump('refused'); if (net === 'wifi') bump('refusedWifi');
     // A response from Wi-Fi can arrive after a switch to mobile data (or vice versa).
     if (epoch !== videoNetworkEpoch || refusalHold()) return;
-    const n = refusalsHere() + 1;
-    D.vRefusals = [...(Array.isArray(D.vRefusals) ? D.vRefusals : []).filter(r => r && Date.now() - r.at < REFUSAL_WINDOW), { at: Date.now(), net: netKind }].slice(-10);
-    D.vRefused = { at: Date.now(), net: netKind, n };
-    (D.vNetworkHolds ||= {})[netKind] = D.vRefused; save();
-    logEv('hold', { n, minutes: Math.round(holdMs() / 60e3) });
+    const n = refusalsHere(net) + 1;
+    D.vRefusals = [...(Array.isArray(D.vRefusals) ? D.vRefusals : []).filter(r => r && Date.now() - r.at < REFUSAL_WINDOW), { at: Date.now(), net }].slice(-10);
+    const hold = { at: Date.now(), net, n };
+    (D.vNetworkHolds ||= {})[net] = hold;
+    // 3.10: only the connection the next lookup will use is held (a refused Wi-Fi fallback doesn't stop mobile data)
+    if (net === holdNet()) D.vRefused = hold;
+    save();
+    logEv('hold', { n, net, minutes: Math.round(holdMs() / 60e3) });
   };
   // What a failed stream request means, and what the page offers for it (video.js showProblem). Only a refusal (the bot
   // check) holds Signal's player; an age gate, YouTube's "unavailable" and a failed connection don't say anything about the
@@ -465,21 +478,36 @@
     if (e.rateLimited) return problem(e.message, 'rateLimited');
     return problem(e.message || "This video can't play.", 'unavailable');
   };
+  // 3.10: notes for the app's player in the stream address's #fragment (never sent to YouTube; VideoPlayer.swift
+  // StreamHints): route=cell (looked up over mobile data: its opening seconds come over mobile data too), and YouTube's
+  // own watch-report addresses (point 3: the app sends them with the real position).
+  function withHints(s) {
+    const parts = [];
+    if (s.route === 'cell') parts.push('route=cell');
+    if (s.tracking && s.tracking.playback) parts.push(`pb=${encodeURIComponent(s.tracking.playback)}`);
+    if (s.tracking && s.tracking.watchtime) parts.push(`wt=${encodeURIComponent(s.tracking.watchtime)}`);
+    return parts.length ? `${String(s.url).split('#')[0]}#${parts.join('&')}` : s.url;
+  }
   async function resolveVideo(id, source) {
     const epoch = videoNetworkEpoch, requestNet = netKind, t0 = Date.now();
     bump('videoLookups');
     try {
       const s = await yt.vstream(id);
-      logEv('lookup', { id, ok: true, ms: Date.now() - t0, source, live: s.live || undefined });
-      const wasRefused = requestNet === 'wifi' && D.vNet && D.vNet.wifi && (D.vNet.wifi.refused || 0) > (D.vNet.wifi.ok || 0);
-      netSeen('ok', requestNet); save();
+      const used = s.route === 'cell' ? 'cell' : requestNet;
+      if (used === 'cell' && splitNet) bump('cellLookups');
+      logEv('lookup', { id, ok: true, ms: Date.now() - t0, source, live: s.live || undefined, route: s.route === 'cell' ? 'cell' : undefined });
+      const wasRefused = used === 'wifi' && D.vNet && D.vNet.wifi && (D.vNet.wifi.refused || 0) > (D.vNet.wifi.ok || 0);
+      netSeen('ok', used); save();
       if (wasRefused) { logEv('wifiBack'); s.wifiBack = true; }
+      s.url = withHints(s);
+      delete s.route; delete s.tracking;
       return s;
     } catch (e) {
       const p = explainStream(e);
+      const used = e.route === 'cell' ? 'cell' : requestNet;
       p.raw = String(e.message || '').slice(0, 300);   // YouTube's own words
-      logEv('lookup', { id, recentRequests: [1, 5, 60].map(m => (D.vRequestTimes || []).filter(t => t > Date.now() - m * 60000).length), ok: false, ms: Date.now() - t0, kind: p.kind, msg: p.raw, source });
-      if (p.kind === 'refused') { netSeen('refused', requestNet); refused(epoch, requestNet); }
+      logEv('lookup', { id, recentRequests: [1, 5, 60].map(m => (D.vRequestTimes || []).filter(t => t > Date.now() - m * 60000).length), ok: false, ms: Date.now() - t0, kind: p.kind, msg: p.raw, source, route: e.route === 'cell' ? 'cell' : undefined });
+      if (p.kind === 'refused') { netSeen('refused', used); refused(epoch, used); }
       else if (p.kind === 'rateLimited') {
         const raw = String(e.retryAfter ?? '').trim();
         const seconds = /^\d+$/.test(raw);
@@ -999,6 +1027,8 @@
     },
     setVSponsors(on) { D.vSponsors = !!on; save(); return D.vSponsors; },
     vSponsorsOn: () => D.vSponsors !== false,
+    // 3.10: counts the app reports itself (WatchReports, the mobile-data fallback in VideoPlayer.swift)
+    vNativeCount(name) { if (name === 'reqReports' || name === 'cellAll') { bump(name); if (name === 'cellAll') logEv('cellAll'); } return true; },
     vSkipped() { bump('sponsorSkips'); },
     // Blue dots on Subscriptions: channels with a video you haven't seen (per channel: the video ids seen; see yt.js newUploads).
     async vSubDots(videos) {

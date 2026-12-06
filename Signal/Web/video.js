@@ -752,6 +752,8 @@ window.orbitVideo = e => {
     return;
   }
   if (e.event === 'away' && VS && VS.v.id === e.id) { prepareAutoNext().catch(() => {}); return; }
+  // 3.10: the app sent one of YouTube's watch reports (counted per video in Diagnostics), or fell back to mobile data for a whole video
+  if (e.event === 'watchReport' || e.event === 'cellAll') { call('vNativeCount', e.event === 'watchReport' ? 'reqReports' : 'cellAll').catch(() => {}); return; }
   if (e.generation != null && VS?.generation !== e.generation) return;
   // its position is moving: it plays, so the start check (stuck) leaves it alone even if the "started" report was missed
   // (2.10: a playing video was restarted from 0:00 twelve seconds in, around a turn to full screen and back)
@@ -1677,11 +1679,12 @@ async function playerPanel(redraw) {
 // 2.29: Settings › Diagnostics. Everything Signal knows about how videos have been going on this phone, in plain words,
 // with Copy all (a readable summary plus the raw data, for Claude) and Clear log.
 const LOG_TEXT = {
-  launch: e => `App opened${e.version ? ` (${e.version})` : ''}`, net: e => `Connection: ${netName(e.from)} → ${netName(e.to)}`,
-  lookup: e => (e.ok ? `Stream lookup OK${e.ms ? ` in ${e.ms} ms` : ''}${e.source ? ' (' + e.source + ')' : e.quiet ? ' (background)' : ''}` : `Stream lookup failed${e.source ? ' (' + e.source + ')' : e.quiet ? ' (background)' : ''}: ${DIAG_KIND[e.kind] || e.kind}${e.msg ? ` "${e.msg}"` : ''}`),
+  launch: e => `App opened${e.version ? ` (${e.version})` : ''}`, net: e => (e.split != null ? (e.split ? 'Wi-Fi and mobile data both on: lookups and opening seconds use mobile data' : 'Lookups use the current connection') : `Connection: ${netName(e.from)} → ${netName(e.to)}`),
+  cellAll: () => 'A Wi-Fi part was refused: playing this video fully over mobile data',
+  lookup: e => (e.ok ? `Stream lookup OK${e.route === 'cell' ? ' over mobile data' : ''}${e.ms ? ` in ${e.ms} ms` : ''}${e.source ? ' (' + e.source + ')' : e.quiet ? ' (background)' : ''}` : `Stream lookup failed${e.route === 'cell' ? ' over mobile data' : ''}${e.source ? ' (' + e.source + ')' : e.quiet ? ' (background)' : ''}: ${DIAG_KIND[e.kind] || e.kind}${e.msg ? ` "${e.msg}"` : ''}`),
   staleResume: e => `Stream address expired after a long pause: fresh one asked for, from ${Math.floor((e.at || 0) / 60)}:${String((e.at || 0) % 60).padStart(2, '0')}`,
   settle: e => `First stream lookup waits ${(e.ms / 1000).toFixed(1)} s for startup requests to finish`,
-  hold: e => `Waiting ${e.minutes} min before asking again (refusal ${e.n} in a row)`, play: e => (e.ok ? `Played in ${e.player === 'youtube' ? "YouTube's player" : 'Signal'}` : `Couldn't play: ${DIAG_KIND[e.kind] || e.kind}`),
+  hold: e => `Waiting ${e.minutes} min before asking again${e.net ? ` on ${netName(e.net)}` : ''} (refusal ${e.n} in a row)`, play: e => (e.ok ? `Played in ${e.player === 'youtube' ? "YouTube's player" : 'Signal'}` : `Couldn't play: ${DIAG_KIND[e.kind] || e.kind}`),
   failed: e => `Shown as failed: ${e.msg || e.kind}`, wifiBack: () => 'Wi-Fi works again', wifiCheck: e => `Checked Wi-Fi with ${e.id}`, started: e => `First picture after ${(e.ms / 1000).toFixed(1)} s`,
   slowStart: e => `Nothing playing after 12 s${e.retried ? ' (second try)' : ''}`, playerError: e => `Signal's player stopped${e.afterStart ? ' during playback' : ' before starting'}${e.forbidden ? ' (403)' : ''}${e.msg ? `: ${e.msg}` : ''}`,
   youtubePlayerError: e => `YouTube's player error ${e.code}`,
@@ -1690,7 +1693,7 @@ const DAY_COLS = [['videoOpens', 'Opened'], ['videoLookups', 'Lookups'], ['refus
 // 2.41: how many requests Signal sends YouTube, averaged, at the top of Diagnostics: per video you open (the unit that
 // says whether the request cuts work), per day over the last 7 days, and today, with a bar for each of those days.
 // YouTube requests = stream lookups + pages + titles + feeds + live chat (SponsorBlock isn't YouTube and isn't counted).
-const YT_REQ = ['reqStreams', 'reqPages', 'reqTitles', 'reqFeeds', 'reqChat'];
+const YT_REQ = ['reqStreams', 'reqPages', 'reqTitles', 'reqFeeds', 'reqChat', 'reqReports'];
 // 2.44: watch time as people say it: 45s, 38m, 2h 14m, 31h
 const watchTime = sec => { sec = Math.round(+sec || 0); if (sec < 60) return `${sec}s`; const m = Math.round(sec / 60); if (m < 60) return `${m}m`; const h = Math.floor(m / 60); return h >= 24 ? `${h}h` : `${h}h ${m % 60}m`; };
 const hourName = h => `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'}`;
@@ -1699,7 +1702,7 @@ const vDayKey = (n = 0) => { const d = new Date(); d.setDate(d.getDate() - n); r
 // 3.2 (Nozza): Diagnostics by build, not by day (several builds ship a day). Everything here was counted on this phone,
 // per build: YouTube requests (playback = stream lookups; the rest = pages, titles, feeds, live chat), videos opened, watch
 // time, answers reused (cache), failed requests, duplicates and retries. Builds from before 3.2 have no numbers.
-const BUILD_CATS = [['reqStreams', 'Stream lookups', 'playback'], ['reqPages', 'Pages'], ['reqTitles', 'Titles'], ['reqFeeds', 'Feeds'], ['reqChat', 'Live chat']];
+const BUILD_CATS = [['reqStreams', 'Stream lookups', 'playback'], ['reqPages', 'Pages'], ['reqTitles', 'Titles'], ['reqFeeds', 'Feeds'], ['reqChat', 'Live chat'], ['reqReports', 'Watch reports']];   // 3.10: watch reports
 function buildFigures(c) {
   c = c || {};
   const total = YT_REQ.reduce((n, k) => n + (+c[k] || 0), 0), playback = +c.reqStreams || 0, opens = +c.videoOpens || 0, hours = (+c.watchSec || 0) / 3600;

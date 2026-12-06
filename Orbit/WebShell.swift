@@ -175,7 +175,8 @@ final class Bridge: NSObject, WKScriptMessageHandler {
               let json = String(data: data, encoding: .utf8) else { return }
         web?.evaluateJavaScript("window.orbitOffline && window.orbitOffline(\(json))", completionHandler: nil)
     }
-    private func sendNet() { if !netKind.isEmpty { web?.evaluateJavaScript("window.orbitNet && window.orbitNet({ kind: '\(netKind)' })", completionHandler: nil) } }
+    // 3.10: split = Wi-Fi and mobile data both up, so stream lookups go over mobile data (CellRoute.swift)
+    private func sendNet() { if !netKind.isEmpty { web?.evaluateJavaScript("window.orbitNet && window.orbitNet({ kind: '\(netKind)', split: \(CellRoute.shared.split) })", completionHandler: nil) } }
     static let embedBase = URL(string: "https://\(Bundle.main.bundleIdentifier ?? "app.signal.videos")/")!
 
     init(player: Player) {
@@ -196,6 +197,10 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             DispatchQueue.main.async { guard let self, kind != self.netKind else { return }; self.netKind = kind; self.sendNet() }
         }
         path.start(queue: .global(qos: .utility))
+        #if SIGNAL
+        CellRoute.shared.onChange = { [weak self] in self?.sendNet() }
+        CellRoute.shared.start()
+        #endif
         // The PC link in the background (BackgroundSync.swift): leaving the app writes the library and syncs in iOS's
         // grace period; coming back shows the page what happened while it was away.
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
@@ -692,7 +697,7 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
     }
 
     private func relay(_ task: WKURLSchemeTask, _ url: URL) {
-        struct Req: Decodable { let url: String; let method: String?; let headers: [String: String]?; let body: String?; let timeout: Double? }
+        struct Req: Decodable { let url: String; let method: String?; let headers: [String: String]?; let body: String?; let timeout: Double?; let route: String? }
         guard let raw = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "r" })?.value,
               let r = try? JSONDecoder().decode(Req.self, from: Data(raw.utf8)),
               let target = URL(string: r.url),
@@ -703,6 +708,28 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         r.headers?.forEach { req.setValue($0.value, forHTTPHeaderField: $0.key) }
         if r.method == "POST" { req.httpBody = Data((r.body ?? "").utf8) }
         let key = ObjectIdentifier(task)
+        // 3.10: the stream lookup goes over mobile data when Wi-Fi and mobile data are both up (CellRoute.swift). Mobile data
+        // that can't answer within 4 s ("not strong enough") falls back to the normal route. The answer says which was used
+        // (X-Signal-Route), so a refusal is remembered for the connection that was actually refused.
+        if r.route == "lookup", CellRoute.shared.useCell {
+            Task { @MainActor in
+                do {
+                    let res = try await CellHTTP.fetch(req, timeout: min(4, r.timeout ?? 4))
+                    CellRoute.shared.noteCellSuccess()
+                    guard self.live.contains(key) else { return }
+                    self.reply(task, res.status, res.header("content-type") ?? "application/octet-stream", res.body, retryAfter: res.header("retry-after"), route: "cell")
+                } catch {
+                    CellRoute.shared.noteCellFailure()
+                    guard self.live.contains(key) else { return }
+                    self.normal(task, req, key)
+                }
+            }
+            return
+        }
+        normal(task, req, key)
+    }
+
+    private func normal(_ task: WKURLSchemeTask, _ req: URLRequest, _ key: ObjectIdentifier) {
         let request = session.dataTask(with: req) { [weak self] data, response, error in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -720,9 +747,10 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         request.resume()
     }
 
-    private func reply(_ task: WKURLSchemeTask, _ status: Int, _ type: String, _ data: Data, retryAfter: String? = nil) {
+    private func reply(_ task: WKURLSchemeTask, _ status: Int, _ type: String, _ data: Data, retryAfter: String? = nil, route: String? = nil) {
         var headers = ["Content-Type": type, "Cache-Control": "no-store"]
         headers["Retry-After"] = retryAfter
+        headers["X-Signal-Route"] = route
         guard live.remove(ObjectIdentifier(task)) != nil, let url = task.request.url,
               let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers) else { return }
         task.didReceive(response)

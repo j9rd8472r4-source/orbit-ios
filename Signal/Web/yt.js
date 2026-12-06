@@ -368,16 +368,30 @@
     }).filter(Boolean);
   }
 
-  function createYT({ net, gl = 'AU' }) {
-    let visitor = '';
+  function createYT({ net, gl = 'AU', visitorStore = null }) {
+    // 3.10 (point 2, Nozza 2026-12-06): YouTube's visitor id is kept between launches (visitorStore: the phone's saved
+    // data), so Signal looks like the same returning device instead of a brand-new stranger on every launch, and it follows
+    // the id YouTube's own player answers hand back (a real app does both). Nothing here is borrowed from another site.
+    let visitor = '', loaded = !visitorStore;
+    // read on first use (the page's saved data isn't ready yet when this is created)
+    const loadVisitor = () => {
+      if (loaded) return;
+      try { const v = visitorStore.get && visitorStore.get(); loaded = true; if (!visitor && typeof v === 'string' && v.length <= 200) visitor = v; } catch { /* not ready yet */ }
+    };
+    const keepVisitor = v => {
+      if (!v || typeof v !== 'string' || v === visitor || v.length > 200) return;
+      visitor = v;
+      try { if (visitorStore && visitorStore.set) visitorStore.set(v); } catch { /* not saved: fine for this launch */ }
+    };
     async function api(ep, body) {
+      loadVisitor();
       const r = await net(`https://music.youtube.com/youtubei/v1/${ep}?prettyPrint=false`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://music.youtube.com', Referer: 'https://music.youtube.com/', ...(visitor ? { 'X-Goog-Visitor-Id': visitor } : {}) },
         body: JSON.stringify({ context: { client: { ...WEB, gl, ...(visitor ? { visitorData: visitor } : {}) } }, ...body }),
       });
       if (r.status !== 200) throw new Error(`YouTube Music answered ${r.status}`);
       const j = await r.json();
-      if (!visitor && j.responseContext && j.responseContext.visitorData) visitor = j.responseContext.visitorData;
+      if (!visitor && j.responseContext && j.responseContext.visitorData) keepVisitor(j.responseContext.visitorData);
       return j;
     }
     const rows = j => all(j, 'musicResponsiveListItemRenderer');
@@ -385,17 +399,22 @@
     // The visitor id YouTube's player wants comes with any answer. One request for it at a time, shared by everyone
     // waiting (the launch warm-up and the first song used to send one each); a failure isn't remembered.
     let visitorP = null;
-    const ensureVisitor = () => (visitor ? Promise.resolve() : (visitorP = visitorP || yt.suggest('a').catch(() => {}).finally(() => { visitorP = null; })));
+    const ensureVisitor = () => (loadVisitor(), visitor ? Promise.resolve() : (visitorP = visitorP || yt.suggest('a').catch(() => {}).finally(() => { visitorP = null; })));
     async function player(id, cant) {
       if (!VIDEO_ID.test(id)) throw new Error('bad id');
+      loadVisitor();
       if (!visitor) await ensureVisitor();   // known: no wait at all
       const r = await net('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'User-Agent': VISION.userAgent, 'X-YouTube-Client-Name': '101', 'X-YouTube-Client-Version': VISION.clientVersion, ...(visitor ? { 'X-Goog-Visitor-Id': visitor } : {}) },
         body: JSON.stringify({ context: { client: { ...VISION, gl, visitorData: visitor } }, videoId: id, contentCheckOk: true, racyCheckOk: true }),
+        route: 'lookup',   // 3.10: over mobile data when Wi-Fi is up too (WebShell.swift relay, CellRoute.swift)
       }).catch(err => { err.network = true; throw err; });   // the request itself failed: offline, timeout
-      if (r.status === 429) throw Object.assign(new Error('YouTube is receiving too many requests. Try again later.'), { rateLimited: true, retryAfter: r.retryAfter });
+      const route = r.route || '';
+      if (r.status === 400) { visitor = ''; try { if (visitorStore && visitorStore.set) visitorStore.set(''); } catch { /* */ } }   // a rejected id isn't kept
+      if (r.status === 429) throw Object.assign(new Error('YouTube is receiving too many requests. Try again later.'), { rateLimited: true, retryAfter: r.retryAfter, route });
       const j = await r.json().catch(() => ({}));
+      if (j.responseContext && j.responseContext.visitorData) keepVisitor(j.responseContext.visitorData);
       const st = j.playabilityStatus || {};
       if (st.status !== 'OK') {
         // What the answer means (local.js explainStream): e.bot = YouTube's bot check on this connection, the only refusal
@@ -403,12 +422,15 @@
         const reason = st.reason || '', e = new Error(reason || `${cant} (${st.status || r.status}).`);
         e.bot = st.status === 'LOGIN_REQUIRED' && /\bbot\b/i.test(reason);
         e.age = st.status === 'LOGIN_REQUIRED' && !e.bot && /\bage\b/i.test(reason);
+        e.route = route;
         throw e;
       }
+      Object.defineProperty(j, 'signalRoute', { value: route, enumerable: false });
       return j;
     }
     // YouTube itself (www.youtube.com, the WEB client): the Video tab's search, watch pages and channels.
     async function vapi(ep, body) {
+      loadVisitor();
       const r = await net(`https://www.youtube.com/youtubei/v1/${ep}?prettyPrint=false`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://www.youtube.com', ...(visitor ? { 'X-Goog-Visitor-Id': visitor } : {}) },
         body: JSON.stringify({ context: { client: { ...VWEB, gl, ...(visitor ? { visitorData: visitor } : {}) } }, ...body }),
@@ -641,6 +663,14 @@
     return yt;
   }
 
+  // 3.10 (point 3): YouTube's own watch-report addresses from a player answer (the app sends them with the real position,
+  // CellRoute.swift WatchReports). Only YouTube's /api/stats/ addresses are taken.
+  function trackingOf(j) {
+    const t = (j && j.playbackTracking) || {};
+    const ok = u => (typeof u === 'string' && /^https:\/\/(s|www|m)\.youtube\.com\/api\/stats\/[a-z]+/.test(u) ? u : '');
+    const playback = ok((t.videostatsPlaybackUrl || {}).baseUrl), watchtime = ok((t.videostatsWatchtimeUrl || {}).baseUrl);
+    return playback || watchtime ? { playback, watchtime } : null;
+  }
   // A player answer (anonymous or from your account) -> what Signal plays.
   function streamOf(j) {
     const st = (j && j.playabilityStatus) || {};
@@ -648,8 +678,8 @@
     const sd = (j && j.streamingData) || {}, d = (j && j.videoDetails) || {};
     if (!/^https:\/\//.test(sd.hlsManifestUrl || '')) throw Object.assign(new Error('No playable stream for this video.'), { missingFormat: true });
     const expire = +(/\/expire\/(\d+)/.exec(sd.hlsManifestUrl) || [])[1] || Math.floor(Date.now() / 1000) + 3600;
-    return { url: sd.hlsManifestUrl, expire, duration: +d.lengthSeconds || null, live: !!d.isLive, storyboard: storyboardOf(j), captions: captionsOf(j) };
+    return { url: sd.hlsManifestUrl, expire, duration: +d.lengthSeconds || null, live: !!d.isLive, storyboard: storyboardOf(j), captions: captionsOf(j), route: (j && j.signalRoute) || '', tracking: trackingOf(j) };
   }
-  const out = { createYT, newUploads, diversify, moreToken, streamOf, upgradeVideoThumbnail, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { captionsOf, liveChatOf, liveChatToken, sortsIn, descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
+  const out = { createYT, newUploads, diversify, moreToken, streamOf, upgradeVideoThumbnail, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { trackingOf, captionsOf, liveChatOf, liveChatToken, sortsIn, descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitYT = out;
 })(typeof window !== 'undefined' ? window : globalThis);
