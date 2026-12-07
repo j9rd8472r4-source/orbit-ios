@@ -315,8 +315,9 @@ function tintEl(el, url) { tintOf(url).then(c => { if (c && el.isConnected) el.s
 
 // Runs a screen's loader with a skeleton, and an error box with "Try again" if it fails.
 async function load(body, fn, kind) {
+  body.classList.remove('signal-loaded');
   body.innerHTML = skeleton(kind);
-  try { await fn(); markPlaying(); }
+  try { await fn(); if (window.VIDEO_ONLY) body.classList.add('signal-loaded'); markPlaying(); }
   catch (e) { body.innerHTML = errBox(e.message); $('[data-retry]', body).onclick = () => load(body, fn); }
 }
 
@@ -329,6 +330,54 @@ function markPlaying() {
 // ---------------------------------------------------------------- navigation: a stack of screens per tab
 const stacks = { home: [], search: [], video: [], library: [], vshorts: [], vsubs: [], vyou: [] };
 let tab = 'home';
+const stillMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const tabMotion = new WeakMap();
+function selectSignalTab(next, selector) {
+  if (!next) return;
+  const parent = next.parentElement;
+  const buttons = [...parent.querySelectorAll(selector)];
+  const prior = buttons.find(el => el.classList.contains('on'));
+  if (prior === next) return;
+  const running = tabMotion.get(parent);
+  const from = (running?.button || prior)?.getBoundingClientRect();
+  const visual = running?.indicator?.getBoundingClientRect();
+  running?.animation.cancel();
+  running?.indicator.remove();
+  running?.button.classList.remove('moving-selection');
+  buttons.forEach(el => {
+    const selected = el === next;
+    el.classList.toggle('on', selected);
+    if (el.dataset.tab && el.dataset.tab !== 'create') {
+      if (selected) el.setAttribute('aria-current', 'page');
+      else el.removeAttribute('aria-current');
+    }
+  });
+  if (!window.VIDEO_ONLY || !from?.width || stillMotion() || !next.animate) return;
+  if (!next.offsetWidth) return;
+  const style = getComputedStyle(next);
+  const underline = parent.classList.contains('ch-tabs');
+  if (!underline && style.backgroundColor === 'rgba(0, 0, 0, 0)') return;
+  const indicator = document.createElement('span');
+  indicator.className = underline ? 'signal-selection signal-selection-line' : 'signal-selection';
+  if (!underline) indicator.style.backgroundColor = style.backgroundColor;
+  indicator.style.borderRadius = style.borderRadius;
+  next.prepend(indicator);
+  next.classList.add('moving-selection');
+  const end = indicator.getBoundingClientRect();
+  const start = visual || (underline ? { left: from.left + 10, top: from.bottom - 3, width: from.width - 20, height: 2 } : from);
+  const animation = indicator.animate([
+    { transform: `translate(${start.left - end.left}px, ${start.top - end.top}px) scale(${start.width / end.width}, ${start.height / end.height})` },
+    { transform: 'none' },
+  ], { duration: 240, easing: 'cubic-bezier(.2,.75,.2,1)' });
+  const current = { indicator, animation, button: next };
+  tabMotion.set(parent, current);
+  animation.finished.catch(() => {}).finally(() => {
+    if (tabMotion.get(parent) !== current) return;
+    tabMotion.delete(parent);
+    indicator.remove();
+    next.classList.remove('moving-selection');
+  });
+}
 function show() {
   for (const [k, stack] of Object.entries(stacks)) stack.forEach((s, i) => {
     const on = k === tab && i === stack.length - 1;
@@ -336,7 +385,7 @@ function show() {
     s.el.hidden = !on;
     if (on && s.y != null) { s.el.scrollTop = s.y; s.y = null; }
   });
-  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  selectSignalTab($('#tabs [data-tab="' + tab + '"]'), 'button');
 }
 function hideHeaderOnScroll(screen, header) {
   // Signal 2.37: like YouTube's, the header follows your finger: it slides up by exactly as much as you scroll down and

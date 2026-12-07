@@ -1168,7 +1168,7 @@
       }
       return null;
     },
-    vChannelTab: (id, params) => remember(`vchantab:${id}:${params}`, 30 * 60e3, () => yt.vchannelTab(String(id), String(params))),
+    vChannelTab: (id, params, home = false) => remember(`vchantab2:${id}:${home ? 'home:' : ''}${params || ''}`, 30 * 60e3, () => yt.vchannelTab(String(id), String(params || ''), !!home)),
     vPlaylist: id => remember(`vpl:${id}`, 30 * 60e3, () => yt.vplaylist(String(id))),
     // The Shorts feed: your account's Shorts (signed in), Shorts from channels you watch, and YouTube's own Shorts results,
     // mixed; then more of YouTube's with `token`. Works without an account.
@@ -1412,6 +1412,15 @@
     setVLearn(on) { D.vLearn = !!on; save(); return D.vLearn; },
     setVAutoplay(on) { D.vAutoplay = !!on; save(); return D.vAutoplay; },
     // 2.45: Settings › Look › Customisation, the motion style picked for each control (motion.js has the defaults)
+    vAppearance: () => ({ ...D.vAppearance }),
+    setVAppearance(toolbar, comments) {
+      const next = {};
+      if (['inverted', 'broadcast', 'split'].includes(toolbar)) next.toolbar = toolbar;
+      if (['accentRail', 'yellowMasthead', 'broadcastTerminal'].includes(comments)) next.comments = comments;
+      D.vAppearance = next;
+      save();
+      return { ...next };
+    },
     vFx: () => Object.assign({}, D.vFx || {}),
     setVFx(map) { const out = {}; for (const [k, v] of Object.entries(map || {})) if (/^[a-z]{2,6}$/.test(k) && /^[a-z]{2,12}$/.test(v)) out[k] = v; D.vFx = out; save(); return Object.assign({}, out); },
     async vHomeMore(token) {

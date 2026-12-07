@@ -53,6 +53,21 @@
   ];
   const PCTL = { pn: ['prev', 'next'], pp: ['play'], auto: ['auto'], cc: ['cc'], fs: ['fs'] };
   const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const appearance = {};
+  const applyAppearance = () => {
+    const root = document.documentElement;
+    for (const key of ['toolbar', 'comments']) {
+      if (appearance[key]) root.dataset[key] = appearance[key];
+      else delete root.dataset[key];
+    }
+  };
+  let appearanceConfig;
+  if (window.VIDEO_ONLY) appearanceConfig = Promise.all([call('signalConfig'), call('vAppearance')]).then(([config, saved]) => {
+    Object.assign(appearance, saved);
+    applyAppearance();
+    return config?.appearance;
+  }).catch(() => null);
+
   const cur = k => SFX.prefs[k] || SFX.DEFAULTS[k];
   function groupsOf(c) {
     if (c.groups) return c.groups;
@@ -73,16 +88,44 @@
   window.VCustomScreen = function (body, setTitle) {
     setTitle('Customisation');
     aeroTitleBar(body, 'vset-screen vcust-screen');
+    let variants;
     const draw = () => {
       let h = '<h1 class="big">Customisation</h1>', last = '';
+      if (variants) {
+        h += '<section class="signal-settings-page vset-group"><h2>Appearance</h2>';
+        for (const [key, label] of [['toolbar', 'Bottom toolbar'], ['comments', 'Comments preview']]) {
+          const choices = variants[key];
+          const selected = appearance[key] || choices[0][0];
+          h += `<div class="appearance-setting"><label for="appearance-${key}">${label}</label><select id="appearance-${key}" data-appearance="${key}">${choices.map(([id, name]) => `<option value="${id}"${id === selected ? ' selected' : ''}>${esc(name)}</option>`).join('')}</select></div>`;
+        }
+        h += '</section>';
+      }
       CTL.forEach(c => {
         if (c.sec !== last) { if (last) h += '</section>'; h += `<section class="signal-settings-page vset-group"><h2>${c.sec}${last ? '' : '<button class="vcust-reset" data-vcreset>Reset to defaults</button>'}</h2>`; last = c.sec; }
         h += `<button class="vlink" data-go="vcpick" data-arg="${c.k}">${ic(I[c.ic])}<span>${esc(c.name)}</span><small class="vcount">${esc(nameOf(c, cur(c.k)))}</small>${icon('back')}</button>`;
       });
       body.innerHTML = h + '</section>';
-      $('[data-vcreset]', body).onclick = e => { e.stopPropagation(); Object.keys(SFX.prefs).forEach(k => { SFX.prefs[k] = SFX.DEFAULTS[k]; }); saveAll(); buzz(); draw(); };
+      $('[data-vcreset]', body).onclick = e => {
+        e.stopPropagation();
+        Object.keys(SFX.prefs).forEach(k => { SFX.prefs[k] = SFX.DEFAULTS[k]; });
+        saveAll();
+        delete appearance.toolbar;
+        delete appearance.comments;
+        applyAppearance();
+        call('setVAppearance').catch(() => {});
+        buzz();
+        draw();
+      };
     };
     draw();
+    appearanceConfig?.then(config => { if (body.isConnected && config) { variants = config; draw(); } });
+    body.onchange = e => {
+      const key = e.target.dataset.appearance;
+      if (!variants?.[key]?.some(([id]) => id === e.target.value)) return;
+      appearance[key] = e.target.value;
+      applyAppearance();
+      call('setVAppearance', appearance.toolbar, appearance.comments).catch(e => toast(e.message));
+    };
     body.closest('.screen').addEventListener('vcust-changed', draw);
   };
 

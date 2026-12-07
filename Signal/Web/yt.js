@@ -139,7 +139,29 @@
       art: frame(l.contentId, l.contentImage), duration: dur ?? null, views: flat.find(t => /views?$|watching|^[\d.,]+[KMB]?$/.test(t)) || '', ago: flat.find(t => /ago$|^Streamed|^Premiere/.test(t)) || '', live: badge.some(b => /LIVE/i.test(b)),
       members: MEMBERS.test(JSON.stringify([all(l, 'badgeViewModel'), all(l, 'thumbnailBadgeViewModel'), all(l, 'metadataBadgeRenderer')])) || MEMBERS_ANY.test(JSON.stringify(l)) };
   }
-  const videosIn = j => all(j, 'videoRenderer').concat(all(j, 'playlistVideoRenderer')).map(fromRenderer).concat(all(j, 'lockupViewModel').map(fromLockup)).filter(Boolean);
+  const channelShelves = contents => {
+    const shelves = [];
+    const visit = node => {
+      if (!node || typeof node !== 'object') return;
+      const shelf = node.shelfRenderer || node.richShelfRenderer || node.horizontalListRenderer;
+      if (shelf) {
+        const title = text(shelf.title) || all(shelf.header, 'title').map(text).find(Boolean) || '';
+        const videos = uniq(videosIn(shelf));
+        const channels = all(shelf, 'gridChannelRenderer').filter(c => CHANNEL_ID.test(c.channelId || '')).map(c => ({
+          id: c.channelId, name: text(c.title), art: avatar(c.thumbnail), subs: text(c.subscriberCountText) || text(c.videoCountText),
+        }));
+        if (title && (videos.length || channels.length)) {
+          shelves.push({ title, videos, channels });
+          return;
+        }
+      }
+      for (const child of Object.values(node)) visit(child);
+    };
+    visit(contents);
+    return shelves;
+  };
+
+  const videosIn = j => all(j, 'videoRenderer').concat(all(j, 'playlistVideoRenderer'), all(j, 'gridVideoRenderer'), all(j, 'compactVideoRenderer')).map(fromRenderer).concat(all(j, 'lockupViewModel').map(fromLockup)).filter(Boolean);
   // The "load more" token at the end of a list (Up next, comments): YouTube's continuation.
   const moreToken = j => all(j, 'continuationItemRenderer').map(c => (all(c, 'continuationCommand')[0] || {}).token).filter(Boolean).pop() || null;
   // Comments in YouTube's current format (entity payloads), newest page first.
@@ -591,7 +613,7 @@
         const sorts = sortsIn(j);
         const about = ((all(h, 'descriptionPreviewViewModel')[0] || {}).description || {}).content || '';
         // every tab the channel has (Home, Videos, Shorts, Live, Playlists, Posts …), each with its own browse params
-        const tabs = all(j, 'tabRenderer').map(t => ({ title: t.title, params: decodeURIComponent(((t.endpoint || {}).browseEndpoint || {}).params || '') })).filter(t => t.title && t.params);
+        const tabs = all(j, 'tabRenderer').map(t => ({ title: t.title, params: decodeURIComponent(((t.endpoint || {}).browseEndpoint || {}).params || '') })).filter(t => t.title && (t.params || t.title === 'Home'));
         // the links line ("Twitch and 3 more links"): its text, and the real addresses behind YouTube's redirects (https only)
         const attr = all(h, 'attributionViewModel')[0];
         const links = attr ? [...new Set(all(attr, 'url').filter(u => typeof u === 'string').map(u => { try { const x = new URL(u, 'https://www.youtube.com'); return x.searchParams.get('q') || x.href; } catch { return ''; } }).filter(u => /^https:\/\//.test(u)))].slice(0, 10) : [];
@@ -601,15 +623,12 @@
       },
       // Any other channel tab by its params (vchannel's tabs): Home's shelves (videos, Shorts, recommended channels),
       // Shorts, Live (with Latest / Popular / Oldest), … Videos and Shorts come back in the usual shapes.
-      async vchannelTab(id, params) {
-        if (!CHANNEL_ID.test(id) || !/^[\w%=-]{4,200}$/.test(String(params))) throw new Error('bad channel tab');
-        const j = await vapi('browse', { browseId: id, params: String(params) });
+      async vchannelTab(id, params, home = false) {
+        if (!CHANNEL_ID.test(id) || ((!home || params) && !/^[\w%=-]{4,200}$/.test(String(params)))) throw new Error('bad channel tab');
+        const j = await vapi('browse', { browseId: id, ...(params ? { params: String(params) } : {}) });
         const sorts = sortsIn(j);
-        const shelves = all(j, 'shelfRenderer').map(s => ({
-          title: text(s.title),
-          videos: uniq(videosIn(s)),
-          channels: all(s, 'gridChannelRenderer').map(c => ({ id: c.channelId, name: text(c.title), art: avatar(c.thumbnail), subs: text(c.subscriberCountText) || text(c.videoCountText) })).filter(c => CHANNEL_ID.test(c.id || '')),
-        })).filter(s => s.title && (s.videos.length || s.channels.length));
+        const active = all(j, 'tabRenderer').find(t => t.selected)?.content || j.contents || j;
+        const shelves = channelShelves(active);
         const shortShelves = all(j, 'reelShelfRenderer').map(s => ({ title: text(s.title) || 'Shorts', shorts: shortsIn(s) })).filter(s => s.shorts.length);
         return { videos: uniq(videosIn(j)).map(v => ({ ...v, channelId: v.channelId || id })), shorts: shortsIn(j), shelves, shortShelves, sorts, more: moreToken(j) };
       },
@@ -687,6 +706,6 @@
     const expire = +(/\/expire\/(\d+)/.exec(sd.hlsManifestUrl) || [])[1] || Math.floor(Date.now() / 1000) + 3600;
     return { url: sd.hlsManifestUrl, expire, duration: +d.lengthSeconds || null, live: !!d.isLive, storyboard: storyboardOf(j), captions: captionsOf(j), routeEstimated: j.signalRouteEstimated, route: (j && j.signalRoute) || '', tracking: trackingOf(j) };
   }
-  const out = { createYT, newUploads, diversify, moreToken, streamOf, upgradeVideoThumbnail, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { trackingOf, captionsOf, liveChatOf, liveChatToken, sortsIn, descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
+  const out = { createYT, newUploads, diversify, moreToken, streamOf, upgradeVideoThumbnail, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { channelShelves, trackingOf, captionsOf, liveChatOf, liveChatToken, sortsIn, descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitYT = out;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -186,7 +186,8 @@ function openPanel(title, html, foot = '') {
   if (!el) { el = document.createElement('section'); el.id = 'vpanel'; document.body.append(el); dragToClose(el, closePanel, null, '.vpanel-body'); }
   el.innerHTML = `<i class="vpanel-grab"></i><div class="vpanel-head"><b>${title}</b><button data-vpanel-close aria-label="Close">×</button></div><div class="vpanel-body">${html}</div>${foot ? `<div class="vpanel-foot">${foot}</div>` : ''}`;
   el.hidden = false;
-  requestAnimationFrame(() => el.classList.add('open'));
+  requestAnimationFrame(() => { if (el.panelOpening) el.classList.add('open'); });
+  el.panelOpening = true;
   // on a Short, like YouTube: the video shrinks into the space above the panel instead of hiding behind it
   if (VS && VS.short) { document.documentElement.classList.add('shorts-panel'); videoLayout(); }
   el.onclick = e => {
@@ -200,7 +201,13 @@ function openPanel(title, html, foot = '') {
 }
 function closePanel() {
   if (document.documentElement.classList.contains('shorts-panel')) { document.documentElement.classList.remove('shorts-panel'); videoLayout(); }
-  const el = $('#vpanel'); if (el) { el.classList.remove('open'); setTimeout(() => { if (!el.classList.contains('open')) el.hidden = true; }, 250); } }
+  const el = $('#vpanel');
+  if (el) {
+    el.panelOpening = false;
+    el.classList.remove('open');
+    setTimeout(() => { if (!el.panelOpening) el.hidden = true; }, 300);
+  }
+}
 
 // 2.31 live chat, like YouTube's "Live chat" under a stream: newest at the bottom, following along unless you scroll up.
 // It asks YouTube only while this panel is open and Signal is on screen, as often as YouTube says (never under 6 s).
@@ -933,8 +940,17 @@ function leaveWatch() {
   const top = stacks[tab][stacks[tab].length - 1];
   if (!top || !$('.watch', top.el) || top.el.classList.contains('leaving')) return;
   if (peek && peek.top === top) { endPeek(); back(); return; }   // dragged down: the page is already gone, Home already showing
+  const destination = tab, stack = stacks[destination], under = stack[stack.length - 2]?.el;
+  if (under) under.classList.add('vpeek-under', 'watch-return');
   top.el.classList.add('leaving');
-  setTimeout(() => { if (stacks[tab][stacks[tab].length - 1] === top) back(); }, 230);
+  const finish = () => {
+    under?.classList.remove('vpeek-under', 'watch-return');
+    if (stack[stack.length - 1] !== top) return;
+    if (tab === destination) back();
+    else stack.pop().el.remove();
+  };
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) finish();
+  else setTimeout(finish, 230);
 }
 
 // Dragging the video down (the app sends drag progress p, 0..1, as it follows your finger), like YouTube: the screen
@@ -1130,7 +1146,7 @@ function VideoScreen(body) {
     const q = e.target.closest('[data-q]'); if (q) search(q.dataset.q);
     const filter = e.target.closest('[data-vfilter]');
     if (filter) {
-      homeFilter = filter.dataset.vfilter; body.querySelectorAll('[data-vfilter]').forEach(b => b.classList.toggle('on', b === filter)); draw(lastHome, lastSearches); observeCards();
+      homeFilter = filter.dataset.vfilter; selectSignalTab(filter, '[data-vfilter]'); draw(lastHome, lastSearches); observeCards();
       schedulePreview();
       // 3.8: right after launch Home leaves your subscriptions for later; opening Subs fetches them now
       if (homeFilter === 'Subs' && lastHome && lastHome.partial) {
@@ -2152,7 +2168,7 @@ function VResultsScreen(q) {
       }
       const chipButtons = () => (chipRow || body).querySelectorAll('[data-vsr]');
       chipButtons().forEach(b => { b.onclick = () => {
-        chipButtons().forEach(x => x.classList.toggle('on', x === b));
+        selectSignalTab(b, '[data-vsr]');
         chipNow = b.dataset.vsr;
         $('.vfeed', body).innerHTML = feed(b.dataset.vsr);
         if (screen) screen.scrollTop = 0;
@@ -2343,6 +2359,7 @@ function VChannelScreen(id) {
     const subbed = subs.some(s => s.id === id);
     const known = ['Home', 'Videos', 'Shorts', 'Live', 'Playlists', 'Posts'];
     const tabs = ((c.tabs || []).length ? c.tabs.map(t => t.title) : ['Videos', 'Playlists', 'Posts']).filter((t, i, l) => known.includes(t) && l.indexOf(t) === i && !(t === 'Shorts' && vNoShorts));
+    if (!tabs.includes('Home')) tabs.unshift('Home');
     if (!tabs.includes('Videos')) tabs.splice(tabs.includes('Home') ? 1 : 0, 0, 'Videos');
     const paramsOf = t => ((c.tabs || []).find(x => x.title === t) || {}).params;
     const first = tabs.includes('Home') ? 'Home' : 'Videos';
@@ -2353,20 +2370,21 @@ function VChannelScreen(id) {
       <button class="ch-sub ${subbed ? 'on' : ''}" data-vsub>${subbed ? 'Subscribed' : 'Subscribe'}</button>
       <div class="ch-tabs">${tabs.map(t => `<button class="${t === first ? 'on' : ''}" data-chtab="${t}">${t}</button>`).join('')}</div>
       <div class="ch-body"></div></div>`;
-    const out = $('.ch-body', body);
+    let out = $('.ch-body', body);
     let posts = [];
     // a list with Latest / Popular / Oldest (Videos, Live): the first order comes with the tab, the others by token
     let sortCtx = null, stopPager = null;
     const scroller = body.closest('.screen') || body;
-    const listTab = async (latest, sorts, order = 'Latest', what = 'videos', latestMore = null) => {
+    const listTab = async (latest, sorts, order = 'Latest', what = 'videos', latestMore = null, target = out) => {
       sortCtx = { latest, sorts, what, latestMore };
       if (stopPager) { stopPager(); stopPager = null; }
-      out.innerHTML = `<div class="ch-sorts">${['Latest', 'Popular', 'Oldest'].filter(s => s === 'Latest' || sorts[s]).map(s => `<button class="${s === order ? 'on' : ''}" data-chsort="${s}">${s}</button>`).join('')}</div><div class="ch-list">${skeleton(window.VIDEO_ONLY ? 'vrows' : undefined)}</div>`;
+      target.innerHTML = `<div class="ch-sorts">${['Latest', 'Popular', 'Oldest'].filter(s => s === 'Latest' || sorts[s]).map(s => `<button class="${s === order ? 'on' : ''}" data-chsort="${s}">${s}</button>`).join('')}</div><div class="ch-list">${skeleton(window.VIDEO_ONLY ? 'vrows' : undefined)}</div>`;
+      const requestedList = $('.ch-list', target);
       try {
         let list = latest, more = latestMore;
         if (order !== 'Latest') { const r = await call('vChannelSorted', id, sorts[order]); list = r.videos; more = r.more; }
-        const box = $('.ch-list', out);
-        if (!box) return;
+        const box = $('.ch-list', target);
+        if (!box?.isConnected || target !== out || box !== requestedList) return;
         vrowOwn = true; box.innerHTML = vlist(list, vrow) || `<p class="hint">No ${what}.</p>`; vrowOwn = false;
         // 3.1: Latest, Popular and Oldest keep going as you scroll, a page per request (a failed page stops it)
         const seen = new Set(list.map(v => v.id));
@@ -2378,19 +2396,33 @@ function VChannelScreen(id) {
           const fresh = r.videos.filter(v => v && !seen.has(v.id) && seen.add(v.id));
           vrowOwn = true; box.insertAdjacentHTML('beforeend', vlist(fresh, vrow)); vrowOwn = false;
         });
-      } catch (e) { $('.ch-list', out).innerHTML = `<p class="hint">${esc(e.message)}</p>`; }
+      } catch (e) { if (requestedList?.isConnected) requestedList.innerHTML = `<p class="hint">${esc(e.message)}</p>`; }
     };
     const shelfRow = (title, html) => `<section class="ch-shelf"><h2 class="sh">${esc(title)}</h2><div class="row-scroll">${html}</div></section>`;
     const render = {
-      Home: async () => {
-        const r = await call('vChannelTab', id, paramsOf('Home'));
-        const parts = r.shelves.map(s => (s.videos.length ? shelfRow(s.title, vlist(s.videos.slice(0, 12).map(v => ({ ...v, channel: v.channel || c.name })), vsmall)) : shelfRow(s.title, s.channels.map(chanCard).join(''))));
+      Home: async target => {
+        const r = await call('vChannelTab', id, paramsOf('Home'), true);
+        const shelves = [...r.shelves];
+        if (!shelves.some(s => /^videos$/i.test(s.title)) && c.videos?.length) {
+          shelves.push({ title: 'Videos', videos: c.videos, channels: [] });
+        }
+        const channelTile = (v, ref) => `<button class="vsmall" data-video="${ref}" data-vid="${esc(v.id)}"><div class="vthumb">${img(videoArt(v))}${badge(v)}${bar(v)}</div><span class="ct">${vtitle(v)}</span><span class="cs">${esc([v.views, v.ago].filter(Boolean).join(' · '))}</span></button>`;
+        const parts = shelves.map(s => {
+          const videos = s.videos.map(v => ({ ...v, channel: v.channel || c.name, channelId: v.channelId || id }));
+          if (/^videos$/i.test(s.title) && videos.length) {
+            vrowOwn = true;
+            const rows = vlist(videos.slice(0, 6), vrow);
+            vrowOwn = false;
+            return `<section class="ch-shelf ch-upload-list"><h2 class="sh"><button data-chtab="Videos">${esc(s.title)}<span aria-hidden="true">›</span></button></h2>${rows}</section>`;
+          }
+          return shelfRow(s.title, videos.length ? vlist(videos.slice(0, 12), channelTile) : s.channels.map(chanCard).join(''));
+        });
         if (!vNoShorts) r.shortShelves.forEach(s => parts.splice(Math.min(1, parts.length), 0, shortsRail(s.shorts, 'ch-rail')));
-        out.innerHTML = parts.join('') || '<p class="hint">Nothing on this channel’s Home yet.</p>';
+        target.innerHTML = parts.join('') || '<p class="hint">Nothing on this channel’s Home yet.</p>';
       },
       // 2.21: no Popular / Oldest chips came with the channel (an answer without them): the Videos tab is asked once
       // more on its own before showing Latest alone
-      Videos: async () => {
+      Videos: async target => {
         let sorts = c.sorts || {};
         if (!sorts.Popular && !sorts.Oldest && !c.sortsAsked && (c.videos || []).length >= 2) {
           c.sortsAsked = true;
@@ -2398,22 +2430,23 @@ function VChannelScreen(id) {
           const r = await call('vChannelTab', id, paramsOf('Videos') || 'EgZ2aWRlb3PyBgQKAjoA').catch(() => null);
           if (r && r.sorts && (r.sorts.Popular || r.sorts.Oldest)) c.sorts = sorts = r.sorts;
           if (r && r.videos && r.videos.length > (c.videos || []).length) { c.videos = r.videos; c.more = r.more; }
-          if (!$('[data-chtab="Videos"].on', body)) return;   // another tab was opened meanwhile
+          if (target !== out) return;   // another tab was opened meanwhile
         }
-        return listTab(c.videos, sorts, 'Latest', 'videos', c.more);
+        return listTab(c.videos, sorts, 'Latest', 'videos', c.more, target);
       },
-      Shorts: async () => {
+      Shorts: async target => {
         const r = await call('vChannelTab', id, paramsOf('Shorts'));
-        out.innerHTML = r.shorts.length ? `<div class="ch-shorts">${vlist(r.shorts, (v, ref) => `<button class="vshort-tile" data-vshort="${ref}" data-vid="${esc(v.id)}">${img(v.art)}<span>${vtitle(v)}</span>${v.views ? `<em>${esc(v.views)}</em>` : ''}</button>`)}</div>` : '<p class="hint">No Shorts.</p>';
+        target.innerHTML = r.shorts.length ? `<div class="ch-shorts">${vlist(r.shorts, (v, ref) => `<button class="vshort-tile" data-vshort="${ref}" data-vid="${esc(v.id)}">${img(v.art)}<span>${vtitle(v)}</span>${v.views ? `<em>${esc(v.views)}</em>` : ''}</button>`)}</div>` : '<p class="hint">No Shorts.</p>';
       },
-      Live: async () => { const r = await call('vChannelTab', id, paramsOf('Live')); return listTab(r.videos, r.sorts, 'Latest', 'streams', r.more); },
-      Playlists: async () => {
+      Live: async target => { const r = await call('vChannelTab', id, paramsOf('Live')); if (target === out) return listTab(r.videos, r.sorts, 'Latest', 'streams', r.more, target); },
+      Playlists: async target => {
         const list = await call('vChannelPlaylists', id);
-        out.innerHTML = list.length ? list.map(p => `<button class="ch-playlist" data-go="vplist" data-arg="${esc(p.id)}"><span class="ch-pl-art">${img(p.art)}<em>${icon('queue')}${esc((p.count || '').replace(/\s*videos?$/i, ''))}</em></span>
+        target.innerHTML = list.length ? list.map(p => `<button class="ch-playlist" data-go="vplist" data-arg="${esc(p.id)}"><span class="ch-pl-art">${img(p.art)}<em>${icon('queue')}${esc((p.count || '').replace(/\s*videos?$/i, ''))}</em></span>
           <span class="vtext"><b>${esc(p.title)}</b><small>${esc(c.name)} · Playlist</small></span></button>`).join('') : '<p class="hint">No playlists.</p>';
       },
-      Posts: async () => {
+      Posts: async target => {
         const list = await call('vChannelPosts', id);
+        if (target !== out) return;
         posts = list;
         const vids = list.filter(p => p.video).map(p => p.video), k = reg(vids);
         // like YouTube's posts: ⋮ (Share, Report), the text (times of day stay text), every picture in a swipeable row,
@@ -2428,8 +2461,13 @@ function VChannelScreen(id) {
     };
     const showTab = async t => {
       if (stopPager) { stopPager(); stopPager = null; }
-      out.innerHTML = skeleton();
-      try { await render[t](); } catch (err) { out.innerHTML = `<p class="hint">${esc(err.message)}</p>`; }
+      const target = document.createElement('div');
+      target.className = 'ch-body pending';
+      target.innerHTML = skeleton();
+      out.replaceWith(target);
+      out = target;
+      try { await render[t](target); } catch (err) { target.innerHTML = `<p class="hint">${esc(err.message)}</p>`; }
+      if (target === out) { target.classList.remove('pending'); target.classList.add('content-ready'); }
     };
     body.onclick = async e => {
       const pe = e.target.closest('[data-post]'), post = pe && posts[+pe.dataset.post];
@@ -2442,7 +2480,13 @@ function VChannelScreen(id) {
         });
       }
       const t = e.target.closest('[data-chtab]');
-      if (t) { body.querySelectorAll('[data-chtab]').forEach(b => b.classList.toggle('on', b === t)); t.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); return showTab(t.dataset.chtab); }
+      if (t) {
+        const selected = $('.ch-tabs [data-chtab="' + t.dataset.chtab + '"]', body);
+        if (selected?.classList.contains('on')) return;
+        selectSignalTab(selected, '.ch-tabs button');
+        selected?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: stillMotion() ? 'auto' : 'smooth' });
+        return showTab(t.dataset.chtab);
+      }
       const s = e.target.closest('[data-chsort]'); if (s && sortCtx) return listTab(sortCtx.latest, sortCtx.sorts, s.dataset.chsort, sortCtx.what, sortCtx.latestMore);
       // 2.44 (Nozza): the bio opens in place, all of it, pushing the page down by as many lines as it needs; its links
       // (and the channel's link list) open as usual. "Show less" folds it back.
