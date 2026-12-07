@@ -298,16 +298,18 @@
       }
       c.top.el.style.transition = u.style.transition = 'none';
       c.top.el.style.transform = `translateX(${d}px)`;
-      u.style.transform = `translateX(${-28 + 28 * d / w}%)`;
-      u.style.filter = `brightness(${0.6 + 0.4 * d / w})`;
+      const travel = window.VIDEO_ONLY ? (stillMotion() ? 0 : 7) : 28;
+      u.style.transform = `translateX(${-travel * (1 - Math.min(1, d / w))}%)`;
+      if (!window.VIDEO_ONLY) u.style.filter = `brightness(${0.6 + 0.4 * d / w})`;
     },
     end(c, dx, dy, vx) {
       if (c.legacy) { if (dx > 70) back(); return; }
       if (!c.shown) return;
       const w = innerWidth, done = dx > w * 0.33 || vx > FLICK, u = c.under.el;
       const ms = glide(c.top.el, done ? `translateX(${w}px)` : '', vx);
-      glide(u, done ? 'translateX(0)' : 'translateX(-28%)', vx, `, filter ${dur(vx)}ms`);
-      u.style.filter = done ? 'brightness(1)' : 'brightness(.6)';
+      const travel = window.VIDEO_ONLY ? (stillMotion() ? 0 : 7) : 28;
+      glide(u, done ? 'translateX(0)' : `translateX(-${travel}%)`, vx, window.VIDEO_ONLY ? '' : `, filter ${dur(vx)}ms`);
+      if (!window.VIDEO_ONLY) u.style.filter = done ? 'brightness(1)' : 'brightness(.6)';
       backFinish = () => {
         for (const el of [c.top.el, u]) { el.style.transition = el.style.transform = el.style.filter = ''; el.classList.remove('swiping', 'swipe-under'); }
         if (done) { haptic(); back(); } else u.hidden = true;
