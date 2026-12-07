@@ -170,7 +170,15 @@ let mbLast = 0;
 async function mb(path) {
   const wait = mbLast + 1100 - Date.now(); mbLast = Math.max(Date.now(), mbLast + 1100);
   if (wait > 0) await new Promise(res => setTimeout(res, wait));
-  return relay('https://musicbrainz.org/ws/2/' + path + (path.includes('?') ? '&' : '?') + 'fmt=json');
+  const url = 'https://musicbrainz.org/ws/2/' + path + (path.includes('?') ? '&' : '?') + 'fmt=json';
+  // MusicBrainz answers 503 when it is busy or the rate is exceeded: wait and ask again, twice at most
+  for (let i = 0; ; i++) {
+    try { return await relay(url); } catch (e) {
+      if (i >= 3 || !/HTTP 503/.test(String(e && e.message))) throw e;
+      await new Promise(res => setTimeout(res, 3000 * (i + 1)));
+      mbLast = Date.now();
+    }
+  }
 }
 const fold = s => String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, ' ').trim();
 function cleanTitle(t) {
@@ -198,7 +206,8 @@ async function lookFacts(track) {
   const q = `recording:"${title.replace(/"/g, '')}" AND artist:"${artist.replace(/"/g, '')}"`;
   const res = await mb('recording?limit=10&query=' + encodeURIComponent(q));
   const ft = fold(title), fa = fold(artist), dur = +track.duration || 0;
-  const ok = (res.recordings || []).filter(r => r.score >= 90 && fold(r.title) === ft
+  const ok = (res.recordings || []).filter(r => r.score >= 80 &&   // 3.0.1: a featured artist in the credit scores 84 (Uptown Funk)
+    fold(r.title) === ft
     && (r['artist-credit'] || []).some(c => fold(c.name || (c.artist && c.artist.name)) === fa)
     && (!dur || !r.length || Math.abs(r.length / 1000 - dur) <= 6) && !r.video);
   if (!ok.length) { console.log('[monolith] no unambiguous MusicBrainz match for', title, '/', artist); return { none: true, match: { method: 'none', confidence: 0 } }; }
