@@ -2,8 +2,8 @@
 // Gestures for Orbit's music screens (loaded after app.js; uses their globals: P, send, current, npView,
 // drawPlayer, stacks, tab, back, songMenu, sheet, toast, fromRef, pullToRefresh…).
 //  - full player: drag down (off the cover) to minimise (it follows the finger, snaps back if you don't go far enough);
-//    the cover is yours to play with: drag it to turn it in 3D, flick it to spin, double tap to flip it (the song's details
-//    are on the back), pinch it closed to hide it and see Pulsar (pinch open, double tap or Show cover brings it back); the
+//    the slab is yours to play with: drag it sideways to turn it (it springs back), double tap to turn it round (liner
+//    notes on the back), pinch it closed to hide it and see Pulsar (pinch open, double tap or Show cover brings it back); the
 //    cover sideways for next/previous, swipe up for the queue, pull the queue or lyrics down to go back to the cover
 //  - mini player: drag up to open the full player, swipe sideways for next/previous
 //  - back: drag from the left edge; the screen follows the finger with the previous one underneath
@@ -199,50 +199,14 @@
     settleTimer = setTimeout(() => { player.style.transition = ''; }, ms + 40);
   }
 
-  // The cover card (app.js .np-card): turned by the finger, spinning on after a flick (slowing down), then settling with
-  // the artwork facing front. The back is only a deliberate double tap. Reduce Motion: no flick spin.
-  const spin = (() => {
-    let rx = 0, ry = 0, wx = 0, wy = 0, base = { rx: 0, ry: 0 }, raf = 0;
-    const card = () => $('.np-card', player);
-    // Which face points at you is worked out here (the faces' blend effects make WebKit ignore backface-visibility).
-    const facingBack = () => Math.cos(ry * Math.PI / 180) * Math.cos(rx * Math.PI / 180) < 0;
-    const apply = (side = true) => { const c = card(); if (!c) return; c.style.transform = `rotateX(${rx}deg) rotateY(${ry}deg)`; if (window.OrbitSlabs) window.OrbitSlabs.light(c, rx, ry); if (side) c.classList.toggle('flipside', facingBack()); };
-    function run() {
-      cancelAnimationFrame(raf);
-      let last = performance.now();
-      const step = now => {
-        const dt = Math.min(48, now - last); last = now;
-        ry += wy * dt; rx += wx * dt;
-        wy *= Math.pow(0.9962, dt); wx *= Math.pow(0.994, dt);   // friction
-        if (Math.abs(wy) + Math.abs(wx) < 0.05) {
-          wy = wx = 0;
-          const ty = Math.round(ry / 360) * 360, k = Math.min(1, dt / 70);
-          ry += (ty - ry) * k; rx += (0 - rx) * k;
-          if (Math.abs(ty - ry) < 0.3 && Math.abs(rx) < 0.3) { ry = ty; rx = 0; apply(); raf = 0; return; }
-        }
-        apply(); raf = requestAnimationFrame(step);
-      };
-      raf = requestAnimationFrame(step);
-    }
-    return {
-      grab() {
-        cancelAnimationFrame(raf); raf = 0;
-        const c = card(); if (c) { c.style.transition = 'none'; if (!c.style.transform) rx = ry = 0; }   // a new song's card starts face front
-        base = { rx, ry };
-      },
-      drag(dx, dy) { ry = base.ry + dx * 0.55; rx = Math.max(-70, Math.min(70, base.rx - dy * 0.45)); apply(); },
-      release(vx, vy) { wy = motion.matches ? 0 : vx * 0.55; wx = motion.matches ? 0 : -vy * 0.3; run(); },
-      flip() {
-        const c = card(); if (!c) return;
-        cancelAnimationFrame(raf); raf = 0; wx = wy = 0;
-        if (!c.style.transform) rx = ry = 0;
-        ry = (Math.round(ry / 180) + 1) * 180; rx = 0;
-        c.style.transition = motion.matches ? 'none' : 'transform .6s cubic-bezier(.3, 1.35, .45, 1)';
-        apply(false);
-        setTimeout(() => c.classList.toggle('flipside', facingBack()), motion.matches ? 0 : 200);   // the faces swap as it passes edge-on
-      },
-    };
-  })();
+  // Orbit 3.0: the cover is the Monolith (monolith.js). A sideways drag turns it on its vertical axis with the finger
+  // (clamped) and it springs back when let go, critically damped: no flick spin, no coasting, no pitch.
+  const spin = {
+    grab() {},
+    drag(dx) { if (window.OrbitMonolith) window.OrbitMonolith.drag(dx); },
+    release() { if (window.OrbitMonolith) window.OrbitMonolith.release(); },
+    flip() { if (window.OrbitMonolith) window.OrbitMonolith.flip(); },
+  };
 
   // Slab gesture: track the FIRST finger, not the second finger's event target.
   // WKWebView reports the target of the newly landed finger on touchstart;
@@ -261,23 +225,17 @@
   // on iPhone UIKit owns the scale; DOM touch remains the desktop/PWA fallback.
   let nativePinch = null;
   // velocity: UIKit's pinch scale per second (WebShell.swift), so a quick flick counts even with little travel.
-  window.orbitNativePinch = (phase, scale, x, y, velocity) => {
-    const rip = window.OrbitSlabRip;
-    if (!rip) return false;
+  // Orbit 3.0: pinch in hides the slab (Pulsar alone), pinch out brings it back. The old pinch-out design change is gone.
+  window.orbitNativePinch = (phase, scale, x, y) => {
     if (phase === 'begin') {
       nativePinch = null;
       if (!openNow() || npView !== 'art') return false;
       const art = $('.np-art', player);
       if (!art) return false;
       const hidden = !!(window.coverIsHidden && window.coverIsHidden());
-      const point = {clientX:Number(x),clientY:Number(y)};
-      const hit = hidden
-        ? onCover(point, $('.np-stage',player), 80)
-        : onCover(point,art,90);
-      if (!hit) return false;
-      nativePinch = {hidden, spread:0, art, mode:null};
-      haptic();   // recognised: felt at once, before the slab turns
-      if (!hidden) rip.begin(current());
+      const point = { clientX: Number(x), clientY: Number(y) };
+      if (!(hidden ? onCover(point, $('.np-stage', player), 80) : onCover(point, art, 90))) return false;
+      nativePinch = { hidden, spread: 0, art, mode: null };
       dragEnded = Date.now();
       return true;
     }
@@ -285,35 +243,19 @@
     if (!p) return false;
     const value = Number(scale);
     if (Number.isFinite(value)) {
-      p.spread = Math.max(-170,Math.min(270,(value-1)*205));
-      if (phase==='move' && !p.hidden) {
-        if (p.mode!=='hide' && (p.spread>7 || p.mode==='rip')) { p.mode='rip'; rip.progress(p.spread); }
-        else if (p.mode!=='rip' && p.spread<-8) {
-          // Pinching in: the slab shrinks and fades under the fingers, then end() hides it (or springs back).
-          p.mode='hide'; p.art.style.transition='none';
-          p.art.style.transform='scale('+Math.max(.45,1+p.spread/190)+')';
-          p.art.style.opacity=String(Math.max(.35,1+p.spread/260));
-        }
+      p.spread = Math.max(-170, Math.min(270, (value - 1) * 205));
+      if (phase === 'move' && !p.hidden && p.spread < -8) {
+        p.mode = 'hide'; p.art.style.transition = 'none';
+        p.art.style.transform = 'scale(' + Math.max(.45, 1 + p.spread / 190) + ')';
+        p.art.style.opacity = String(Math.max(.35, 1 + p.spread / 260));
       }
     }
-    if (phase==='move') return true;
-    nativePinch=null;
-    p.art.style.transition=p.art.style.transform=p.art.style.opacity='';
-    if (phase==='cancel') {
-      if (!p.hidden) rip.cancel();
-    } else if (phase==='end') {
-      if (p.hidden && p.spread>25) {
-        window.coverShown(true);
-        haptic();
-      } else if (!p.hidden && p.mode!=='hide' && p.spread>0) {
-        // the spin decides: far enough or flicked, it changes design (and buzzes at edge-on); otherwise springs back
-        rip.progress(p.spread);
-        rip.finish(Number(velocity) || 0);
-      } else if (!p.hidden && p.spread<=-35) {
-        rip.cancel();
-        window.coverShown(false);
-        haptic('medium');
-      } else if (!p.hidden) rip.cancel();
+    if (phase === 'move') return true;
+    nativePinch = null;
+    p.art.style.transition = p.art.style.transform = p.art.style.opacity = '';
+    if (phase === 'end') {
+      if (p.hidden && p.spread > 25) { window.coverShown(true); haptic(); }
+      else if (!p.hidden && p.spread <= -35) { window.coverShown(false); haptic('medium'); }
     }
     dragEnded = Date.now();
     return true;
@@ -344,7 +286,6 @@
       start: ts.map(t => ({ id:t.identifier, x:t.clientX, y:t.clientY })),
       began: Date.now()
     };
-    if (!hidden && window.OrbitSlabRip) window.OrbitSlabRip.begin(current());
     // One-finger spin recognizers must not own the second finger.
     dragEnded = Date.now();
   }, { passive:true });
@@ -361,11 +302,7 @@
     p.d = d; p.t = now;
     p.spread = p.d - p.d0; // physical px, not a ratio (works for wide initial pinches)
     if (p.hidden) return;
-    if (p.spread > 9 || p.mode === 'rip') {
-      p.mode = 'rip';
-      // A two-finger tear stays attached to both hands as they separate.
-      if (window.OrbitSlabRip) window.OrbitSlabRip.progress(p.spread);
-    } else if (p.mode !== 'rip' && p.spread < -8) {
+    if (p.spread < -8) {
       p.mode = 'hide';
       p.art.style.transition = 'none';
       p.art.style.transform = 'scale(' + Math.max(.74, Math.min(1, 1 + p.spread / 240)) + ')';
@@ -383,13 +320,7 @@
     p.art.style.transition = '';
     p.art.style.transform = '';
     p.art.style.opacity = '';
-    if (cancelled) {
-      if (window.OrbitSlabRip) window.OrbitSlabRip.cancel();
-    } else if (p.mode === 'rip') {
-      // the spin decides (distance or a flick), as on iPhone
-      if (window.OrbitSlabRip) window.OrbitSlabRip.finish(p.v || 0);
-    } else {
-      if (window.OrbitSlabRip) window.OrbitSlabRip.cancel();
+    if (!cancelled) {
       if (p.hidden && p.spread > 25) { window.coverShown(true); haptic(); }
       else if (!p.hidden && p.spread < -35) { window.coverShown(false); haptic('medium'); }
     }
@@ -419,7 +350,7 @@
       return { base: at(player), list: e.target.closest('.np-list, .np-lyrics'), art: e.target.closest('.np-art'), stage: $('.np-stage', player) };
     },
     accept(c, axis, dx, dy) {
-      if (c.art && !(window.coverIsHidden && window.coverIsHidden())) { c.mode = 'spin'; spin.grab(); return true; }   // the cover: turn it, any direction
+      if (c.art && axis === 'x' && !(window.coverIsHidden && window.coverIsHidden())) { c.mode = 'spin'; return true; }   // the slab: sideways turns it
       if (axis === 'x') return false;
       if (c.list && (dy < 0 || c.list.scrollTop > 0)) return false;   // the list scrolls
       if (c.list && npView !== 'art') { c.mode = 'stage'; return true; }   // pull the queue / lyrics down: back to the cover
@@ -436,7 +367,7 @@
         c.stage.style.opacity = 1 - Math.min(0.5, Math.abs(d) / 320);
         return;
       }
-      if (c.mode === 'spin') spin.drag(dx, dy);
+      if (c.mode === 'spin') spin.drag(dx);
     },
     end(c, dx, dy, vx, vy) {
       if (c.mode === 'close') {
@@ -451,7 +382,7 @@
         glide(c.stage, '', go ? 0 : vy); c.stage.style.opacity = '';
         return;
       }
-      if (c.mode === 'spin') spin.release(vx, vy);
+      if (c.mode === 'spin') spin.release();
     },
   });
 

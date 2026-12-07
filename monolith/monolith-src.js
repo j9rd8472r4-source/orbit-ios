@@ -1,0 +1,491 @@
+// Orbit 3.0: the Monolith cover slab, drawn with three.js (r170, bundled; no CDN).
+// Source of Web/monolith.js. Build (needs three@0.170.0 and esbuild):
+//   npx esbuild monolith/monolith-src.js --bundle --minify --format=iife --outfile=Web/monolith.js
+// Spec: monolith-impl-pack/SPEC.md (approved 2026-12-07). What it does:
+//  - one thin portrait slab of two machined halves, in one of three metals picked per song (stable hash, nudged by a
+//    confident measured vibe, never three in a row, your own pick always wins)
+//  - the real cover as a perfect square on the front, nothing over it; a black glass window of 28 beat pillars under it
+//  - a line of light in the seam between the halves, coloured from the cover and reacting to the song (brightness with
+//    energy and the beat, hue stepping within ±18° on each bar); a soft glow behind it and on the floor
+//  - the slab never moves by itself: a drag turns it (yaw only, clamped) and it springs back, critically damped;
+//    a double tap turns it to the back (liner notes) and back again
+//  - renders on demand: only while something moves or the song plays, never while the player is hidden
+// Honesty: the pulse it reacts to is the measured tempo when VibeAnalyzer has one, otherwise the decorative pulse
+// (stage.js); nothing here labels the decorative pulse as measured.
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+
+const DIM = { W: 1, H: 1.24, D: 0.062, M: 0.08, GAP: 0.006, R: 0.009 };
+DIM.A = DIM.W - 2 * DIM.M;                       // cover square side: 0.84
+DIM.AY = DIM.H - DIM.M - DIM.A / 2;              // cover centre height
+DIM.WINH = 0.17; DIM.WINY = 0.157;               // pillar window: centre 0.157 above the bottom edge
+
+const MATERIALS = ['titanium', 'anodised', 'silver'];
+const NAMES = { titanium: 'Brushed titanium', anodised: 'Black anodised', silver: 'Polished silver' };
+const BACK_PALETTE = {
+  dark: { bg: '#121214', ink: '#ece8e1', mute: '#8d8981', acc: '#7aa8ff' },
+  cream: { bg: '#e4dccb', ink: '#15120e', mute: '#5a5145', acc: '#b13a0a' },
+};
+const backPaletteFor = mat => (mat === 'silver' ? 'cream' : 'dark');
+const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+
+// ------------------------------------------------------------------ material pick
+function hash(s) { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+const MANUAL = 'orbit.mono.manual.v1.';
+const manualOf = key => { try { const v = localStorage.getItem(MANUAL + encodeURIComponent(key)); return MATERIALS.includes(v) ? v : null; } catch { return null; } };
+const setManual = (key, m) => { try { if (m) localStorage.setItem(MANUAL + encodeURIComponent(key), m); else localStorage.removeItem(MANUAL + encodeURIComponent(key)); } catch { /* private mode */ } };
+const sessionPick = new Map(), recent = []; let lastId = null;   // this session only: what each song got, the play order's materials
+function weights(key, reading, auto) {
+  const w = { titanium: 1, anodised: 1, silver: 1 };
+  const h = hash(key); MATERIALS.forEach((m, i) => { w[m] += ((h >>> (i * 8)) & 255) / 255; });
+  // same gates as slabs.js selection(): a validated source, at least 8 s analysed, confidence .42 or more
+  if (auto && reading && reading.confidence >= 0.42 && reading.analyzedSeconds >= 8) {
+    const v = reading.measured || {}, n = x => (typeof x === 'number' ? x : 0.5);
+    w.silver += 0.8 * (n(v.brightness) + n(v.spaciousness) - 1);
+    w.anodised += 0.8 * (n(v.tension) + n(v.energy) + n(v.bass) - 1.5);
+    w.titanium += 0.8 * (n(v.warmth) + n(v.acoustic) - 1);
+  }
+  return w;
+}
+function pickMaterial(track) {
+  const S = window.OrbitSlabs, key = S ? S.key(track) : String(track && track.id);
+  const manual = manualOf(key);
+  if (manual) return { id: manual, manual: true };
+  const auto = !S || S.tune.auto !== false;
+  if (sessionPick.has(key)) return { id: sessionPick.get(key), manual: false };
+  const w = weights(key, auto && S ? S.record(track) : null, auto);
+  let best = MATERIALS.slice().sort((a, b) => w[b] - w[a])[0];
+  // variety: never a third in a row in the play order (automatic only; "Automatic slab metal" off is the pure hash)
+  if (auto && recent.length >= 2 && recent[recent.length - 1] === best && recent[recent.length - 2] === best) best = MATERIALS[(MATERIALS.indexOf(best) + 1) % 3];
+  sessionPick.set(key, best);
+  return { id: best, manual: false };
+}
+
+// ------------------------------------------------------------------ seam colour
+function parseColour(c) {
+  let m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c || ''); if (m) return [+m[1], +m[2], +m[3]];
+  m = /^#?([0-9a-f]{6})$/i.exec((c || '').trim()); return m ? [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16)) : null;
+}
+// The cover's colour (app.js tintOf), clamped so it always reads as light: saturation ≥ 55%, lightness 50 to 70%.
+// No colour (no art, or not resolved yet): Orbit red #ff3b2a.
+function seamBase(colour) {
+  const rgb = parseColour(colour); if (!rgb) return { h: 5, s: 1, l: 0.58 };
+  const [r, g, b] = rgb.map(v => v / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  let h = 0; if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  const s = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
+  return { h: (h * 60 + 360) % 360, s: Math.max(0.55, Math.min(1, s)), l: Math.min(0.7, Math.max(0.5, l)) };
+}
+const hslHex = ({ h, s, l }) => '#' + new THREE.Color().setHSL(((h % 360) + 360) % 360 / 360, s, l).getHexString();
+
+// ------------------------------------------------------------------ textures
+function brushedMap() {
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y++) { const v = Math.random() * 255 | 0; g.fillStyle = `rgba(${v},${v},${v},.16)`; g.fillRect(0, y, 256, 1); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
+}
+function glowMap() {
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+  const r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.35, 'rgba(255,255,255,.45)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+}
+function pillarCanvas(width = 1024) {
+  const h = Math.round(width * DIM.WINH / DIM.A), c = document.createElement('canvas'); c.width = width; c.height = h;
+  const g = c.getContext('2d'), N = 28, lv = new Float32Array(N).fill(0.03), seed = Float32Array.from({ length: N }, Math.random);
+  return { canvas: c, settled: () => lv.every(v => Math.abs(v - 0.03) < 0.004), draw(t, { playing, beat, colour }) {
+    for (let i = 0; i < N; i++) {
+      const mid = 1 - Math.abs(i / (N - 1) - 0.5) * 1.1;
+      const tgt = playing ? Math.min(1, 0.06 + 0.62 * mid * Math.sin(t * (0.9 + seed[i] * 2.6) + seed[i] * 9) ** 2 + 0.3 * beat * seed[i]) : 0.03;
+      lv[i] += (tgt - lv[i]) * (tgt > lv[i] ? 0.55 : 0.10);
+    }
+    g.clearRect(0, 0, width, h); const w = width / N, base = h - 14;
+    for (let i = 0; i < N; i++) {
+      const bh = 8 + lv[i] * (h - 34), x = i * w + w * 0.22, bw = w * 0.56, gr = g.createLinearGradient(0, base - bh, 0, base);
+      gr.addColorStop(0, colour); gr.addColorStop(1, colour + '70');
+      g.shadowColor = colour; g.shadowBlur = 16; g.fillStyle = gr; g.beginPath();
+      if (g.roundRect) g.roundRect(x, base - bh, bw, bh, bw / 2); else g.rect(x, base - bh, bw, bh);
+      g.fill(); g.shadowBlur = 0;
+      g.globalAlpha = 0.18; g.fillRect(x, base + 3, bw, Math.min(10, bh * 0.2)); g.globalAlpha = 1;
+    }
+  } };
+}
+
+// ------------------------------------------------------------------ the back: liner notes (spec §6)
+function wrapLines(g, text, max, lines) {
+  const words = String(text).split(/\s+/), out = []; let cur = '';
+  for (const w of words) { const t = cur ? cur + ' ' + w : w; if (g.measureText(t).width > max && cur) { out.push(cur); cur = w; } else cur = t; }
+  if (cur) out.push(cur);
+  if (out.length > lines) { out.length = lines; out[lines - 1] = out[lines - 1].replace(/\s*\S*$/, '') + '…'; }
+  return out;
+}
+function drawBack(data, palKey, width = 1024) {
+  const pal = BACK_PALETTE[palKey], H = Math.round(width * (DIM.H - 0.08) / (DIM.W - 0.08));
+  const c = document.createElement('canvas'); c.width = width; c.height = H; const g = c.getContext('2d'), P = 92, IW = width - 2 * P;
+  g.fillStyle = pal.bg; g.fillRect(0, 0, width, H);
+  // fine paper grain
+  for (let i = 0; i < 9000; i++) { g.fillStyle = Math.random() < 0.5 ? 'rgba(255,255,255,.025)' : 'rgba(0,0,0,.035)'; g.fillRect(Math.random() * width, Math.random() * H, 2, 2); }
+  const T = (t, x, y, f, col = pal.ink, max = IW) => { g.font = f; g.fillStyle = col; g.fillText(t, x, y, max); };
+  const sans = (z, w = 500) => `${w} ${z}px "Space Grotesk", -apple-system, sans-serif`;
+  const rule = y => { g.globalAlpha = 0.5; g.fillStyle = pal.mute; g.fillRect(P, y, IW, 2); g.globalAlpha = 1; };
+  let y = 150;
+  g.font = 'italic 400 92px "Instrument Serif", Georgia, serif';
+  for (const l of wrapLines(g, data.title, IW, 2)) { T(l, P, y, g.font); y += 84; }
+  y -= 22;
+  T(data.artist, P, y, sans(36, 600), pal.mute); y += 54;
+  if (data.description) { g.font = sans(27); for (const l of wrapLines(g, data.description, IW, 2)) { T(l, P, y, sans(27), pal.mute); y += 36; } }
+  y += 34;
+  const rows = [['Written by', data.writers], ['Produced by', data.producers], ['Label', data.label], ['Released', data.year], ['Length', data.length], ['ISRC', data.isrc]].filter(r => r[1]);
+  rows.forEach(([l, v]) => { T(l, P, y, sans(27), pal.mute); T(String(v), P + 270, y, sans(27, 600), pal.ink, IW - 270); y += 48; });
+  y += 4; rule(y); y += 62;
+  if (data.awards && data.awards.length) for (const a of data.awards.slice(0, 3)) {
+    T(`${a.won ? 'Winner' : 'Nominee'}, ${a.award}`, P, y, sans(29, 600), a.won ? pal.acc : pal.mute);
+    if (a.category || a.year) T([a.category, a.year].filter(Boolean).join(', '), P, y + 36, sans(24), pal.mute);
+    y += 84;
+  } else { T('No awards on record for this song.', P, y, sans(27), pal.mute); y += 56; }
+  rule(y - 18); y += 70;
+  const s = data.stats || {}, cells = [[String(s.plays || 0), 'your plays']];
+  if (s.listened) cells.push([s.listened, 'listened']);
+  if (s.rank) cells.push(['#' + s.rank, 'in your songs']);
+  if (s.bpm) cells.push([s.bpm + ' bpm', 'measured']);
+  cells.forEach(([v, l], i) => { const x = P + i * (IW / 4); g.font = '400 44px "Archivo Black", Impact, sans-serif'; g.fillStyle = pal.ink; g.fillText(v, x, y, IW / 4 - 14); T(l, x, y + 38, sans(23), pal.mute, IW / 4 - 14); });
+  if (s.firstPlayed) T(`First played ${s.firstPlayed}`, P, y + 100, sans(25), pal.mute);
+  T('Sources: ' + (data.sources || ['your plays']).join(' · '), P, H - 56, sans(21), pal.mute);
+  return c;
+}
+
+// ------------------------------------------------------------------ back data: MusicBrainz, Wikidata, Wikipedia
+// Every request goes through the app's relay (orbit://app/net), at most one MusicBrainz request a second, cached per
+// song for 30 days. Strict matching: a cleaned title plus the primary artist, and the length when both sides know it;
+// anything unclear shows no credits and no awards. Never another song's awards.
+const UA = 'OrbitMusicPlayer/3.0 (personal iPhone music player)';
+async function relay(url, headers = {}) {
+  const r = await fetch(`net?r=${encodeURIComponent(JSON.stringify({ url, method: 'GET', headers: { 'User-Agent': UA, Accept: 'application/json', ...headers }, timeout: 15 }))}`);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+let mbLast = 0;
+async function mb(path) {
+  const wait = mbLast + 1100 - Date.now(); mbLast = Math.max(Date.now(), mbLast + 1100);
+  if (wait > 0) await new Promise(res => setTimeout(res, wait));
+  return relay('https://musicbrainz.org/ws/2/' + path + (path.includes('?') ? '&' : '?') + 'fmt=json');
+}
+const fold = s => String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, ' ').trim();
+function cleanTitle(t) {
+  return String(t || '')
+    .replace(/\s*[([](official|lyric|lyrics|audio|visuali[sz]er|music video|video|hd|hq|4k|remaster(ed)?( \d{4})?|explicit|clean)[^)\]]*[)\]]/gi, '')
+    .replace(/\s*[([]\s*(feat|ft|with)\.?\s[^)\]]*[)\]]/gi, '')
+    .replace(/\s+(feat|ft)\.?\s.*$/i, '')
+    .replace(/\s*-\s*(official|lyric|lyrics|audio).*$/i, '')
+    .trim();
+}
+const CACHE = 'orbit.mono.back.v1.', TTL = 30 * 86400e3;
+const cacheGet = key => { try { const v = JSON.parse(localStorage.getItem(CACHE + encodeURIComponent(key)) || 'null'); return v && Date.now() - v.at < TTL ? v.data : null; } catch { return null; } };
+const cachePut = (key, data) => { try { localStorage.setItem(CACHE + encodeURIComponent(key), JSON.stringify({ at: Date.now(), data })); } catch { /* full */ } };
+const pending = new Map();
+function facts(track) {
+  const S = window.OrbitSlabs, key = S ? S.key(track) : String(track.id);
+  const hit = cacheGet(key); if (hit) return Promise.resolve(hit);
+  if (pending.has(key)) return pending.get(key);
+  const p = lookFacts(track).catch(e => ({ none: true, error: String(e && e.message || e) })).then(d => { if (!d.error) cachePut(key, d); pending.delete(key); return d; });
+  pending.set(key, p); return p;
+}
+async function lookFacts(track) {
+  const title = cleanTitle(track.title), artist = ((track.artists || [])[0] || {}).name || '';
+  if (!title || !artist) return { none: true };
+  const q = `recording:"${title.replace(/"/g, '')}" AND artist:"${artist.replace(/"/g, '')}"`;
+  const res = await mb('recording?limit=10&query=' + encodeURIComponent(q));
+  const ft = fold(title), fa = fold(artist), dur = +track.duration || 0;
+  const ok = (res.recordings || []).filter(r => r.score >= 90 && fold(r.title) === ft
+    && (r['artist-credit'] || []).some(c => fold(c.name || (c.artist && c.artist.name)) === fa)
+    && (!dur || !r.length || Math.abs(r.length / 1000 - dur) <= 6) && !r.video);
+  if (!ok.length) { console.log('[monolith] no unambiguous MusicBrainz match for', title, '/', artist); return { none: true, match: { method: 'none', confidence: 0 } }; }
+  // the earliest release date among the matches is the song's year; details come from the best-scored match
+  const best = ok[0];
+  const rec = await mb(`recording/${best.id}?inc=artist-credits+isrcs+artist-rels+work-rels+work-level-rels+url-rels+releases+labels`);
+  const names = rels => [...new Set(rels.map(r => r.artist && r.artist.name).filter(Boolean))].slice(0, 4).join(', ');
+  const relsOf = (o, types) => (o.relations || []).filter(r => r['target-type'] === 'artist' && types.includes(r.type));
+  const works = (rec.relations || []).filter(r => r['target-type'] === 'work' && r.work).map(r => r.work);
+  const writers = names(works.flatMap(w => relsOf(w, ['composer', 'lyricist', 'writer'])));
+  const producers = names(relsOf(rec, ['producer']));
+  const dates = ok.map(r => r['first-release-date']).filter(Boolean).sort();
+  const year = (rec['first-release-date'] || dates[0] || '').slice(0, 4);
+  const rel = (rec.releases || []).slice().sort((a, b) => String(a.date || '9').localeCompare(String(b.date || '9')))[0];
+  const label = rel && rel['label-info'] && rel['label-info'][0] && rel['label-info'][0].label ? rel['label-info'][0].label.name : '';
+  const isrc = (rec.isrcs || [])[0] || '';
+  // Wikidata: only through MusicBrainz's own link from this recording or its work (no name search)
+  const wdUrl = [...(rec.relations || []), ...works.flatMap(w => w.relations || [])].map(r => r.url && r.url.resource).find(u => /wikidata\.org\/wiki\/Q\d+$/.test(u || ''));
+  let awards = [], description = '', usedWd = false;
+  if (wdUrl) {
+    const qid = wdUrl.split('/').pop();
+    try {
+      const ent = (await relay(`https://www.wikidata.org/wiki/Special:EntityData/${qid}.json`)).entities[qid];
+      usedWd = true;
+      const claims = ent.claims || {}, list = [];
+      for (const [prop, won] of [['P166', true], ['P1411', false]]) for (const c of claims[prop] || []) {
+        const id = c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value && c.mainsnak.datavalue.value.id; if (!id) continue;
+        const t = ((c.qualifiers || {}).P585 || [])[0], y = t && t.datavalue ? String(t.datavalue.value.time).slice(1, 5) : '';
+        list.push({ id, won, year: y });
+      }
+      if (list.length) {
+        const ids = [...new Set(list.map(a => a.id))].slice(0, 40).join('|');
+        const lab = (await relay(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${ids}&props=labels&languages=en&format=json&origin=*`)).entities || {};
+        awards = list.map(a => {
+          const name = ((lab[a.id] || {}).labels || {}).en ? lab[a.id].labels.en.value : '';
+          const m = /^(.*? Awards?)\s+for\s+(.+)$/i.exec(name);
+          return name ? { won: a.won, award: m ? m[1] : name, category: m ? m[2] : '', year: a.year } : null;
+        }).filter(Boolean).sort((a, b) => (b.won - a.won) || String(b.year).localeCompare(String(a.year))).slice(0, 3);
+      }
+      const wiki = ent.sitelinks && ent.sitelinks.enwiki && ent.sitelinks.enwiki.title;
+      if (wiki) {
+        try { const s = await relay('https://en.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(wiki.replace(/ /g, '_')));
+          { const m = /^.*?\.(?=\s|$)/.exec(String(s.extract || '')); description = (m ? m[0] : '').slice(0, 160); } } catch { /* optional */ }
+      }
+    } catch { awards = []; }
+  }
+  console.log('[monolith] matched', title, '/', artist, '→', best.id, 'score', best.score, 'wikidata', !!wdUrl);
+  return { writers, producers, label, year, isrc, awards, description, sources: ['MusicBrainz', ...(usedWd ? ['Wikidata'] : [])], match: { method: 'title+artist', confidence: best.score / 100 } };
+}
+
+// ------------------------------------------------------------------ the scene
+let renderer = null, scene, camera, slab, mats = {}, seamM, halo, pool, artMat, backMat, pilMat, pillars, pilTex, glowTex;
+let canvas = null, host = null, track = null, material = 'titanium', coverTex = null, backTex = null, cssW = 0, cssH = 0, card = 0;
+let raf = 0, last = 0, t = 0, pilAt = 0, fade = 1;
+let base = seamBase(null), baseFrom = base, baseTo = base, baseK = 1, seamSt = { hue: null }, flash = 0, lastBeatN = -1, seamHex = '#ff3b2a';
+const yaw = (() => { let x = 0, v = 0, tg = 0, rest = 0; const w = 3.2; return {
+  get: () => x, back: () => rest !== 0,
+  drag(dx) { tg = rest + Math.max(-0.45, Math.min(0.45, dx * 0.0035)); },
+  release() { tg = rest; },
+  flip() { rest = rest ? 0 : Math.PI; tg = rest; },
+  reset() { x = v = tg = rest = 0; },
+  snap() { x = tg; v = 0; },
+  step(dt) { const n = Math.max(1, Math.ceil(dt / 0.008)), h = dt / n; for (let i = 0; i < n; i++) { v += (w * w * (tg - x) - 2 * w * v) * h; x += v * h; } return x; },
+  settled: () => Math.abs(tg - x) < 1e-3 && Math.abs(v) < 1e-3,
+}; })();
+
+function build() {
+  canvas = document.createElement('canvas'); canvas.className = 'mono-gl'; canvas.setAttribute('aria-hidden', 'true');
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+  } catch (e) { renderer = null; return false; }
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 1.05;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.setClearColor(0x000000, 0);
+  scene = new THREE.Scene();
+  const pm = new THREE.PMREMGenerator(renderer);
+  scene.environment = pm.fromScene(new RoomEnvironment(), 0.03).texture; pm.dispose();
+  scene.environmentIntensity = 0.85;
+  camera = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
+  const key = new THREE.DirectionalLight(0xfff2e4, 1.5); key.position.set(-2, 3, 3); scene.add(key);
+  const rim = new THREE.DirectionalLight(0xdbe6ff, 1.1); rim.position.set(2.5, 2.5, -3); scene.add(rim);
+  const brushed = brushedMap();
+  mats.titanium = new THREE.MeshPhysicalMaterial({ color: 0xa9adb3, metalness: 1, roughness: 0.26, roughnessMap: brushed, anisotropy: 0.9 });
+  mats.anodised = new THREE.MeshPhysicalMaterial({ color: 0x1b1d21, metalness: 0.9, roughness: 0.40, clearcoat: 0.6, clearcoatRoughness: 0.18 });
+  mats.silver = new THREE.MeshPhysicalMaterial({ color: 0xd4d7db, metalness: 1, roughness: 0.10 });
+  glowTex = glowMap();
+  pillars = pillarCanvas(1024); pilTex = new THREE.CanvasTexture(pillars.canvas); pilTex.colorSpace = THREE.SRGBColorSpace;
+
+  const { W, H, D, GAP, R, A, AY, WINH, WINY } = DIM, half = D / 2 - GAP / 2;
+  slab = new THREE.Group(); scene.add(slab);
+  const body = new THREE.Group(); slab.add(body); slab.userData.body = body;
+  for (const sgn of [1, -1]) { const m = new THREE.Mesh(new RoundedBoxGeometry(W, H, half, 5, R), mats.titanium); m.position.set(0, H / 2, sgn * (half / 2 + GAP / 2)); body.add(m); }
+  seamM = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+  const seam = new THREE.Mesh(new THREE.BoxGeometry(W - GAP, H - GAP, GAP), seamM); seam.position.y = H / 2; slab.add(seam);
+  const glowM = new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  halo = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 2.1), glowM); halo.position.set(0, H / 2, -D / 2 - 0.03); scene.add(halo);
+  pool = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 0.8), glowM.clone()); pool.rotation.x = -Math.PI / 2; pool.position.y = 0.003; scene.add(pool);
+  const front = D / 2 + 0.0005;
+  const lip = new THREE.Mesh(new THREE.PlaneGeometry(A + 0.008, A + 0.008), new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.4 })); lip.position.set(0, AY, front + 0.0002); slab.add(lip);
+  artMat = new THREE.MeshPhysicalMaterial({ color: 0x1a1a1c, roughness: 0.5, clearcoat: 0.35, clearcoatRoughness: 0.25 });
+  const art = new THREE.Mesh(new THREE.PlaneGeometry(A, A), artMat); art.position.set(0, AY, front + 0.0006); slab.add(art);
+  const win = new THREE.Mesh(new THREE.PlaneGeometry(A, WINH), new THREE.MeshPhysicalMaterial({ color: 0x030304, roughness: 0.06, clearcoat: 1 })); win.position.set(0, WINY, front + 0.0002); slab.add(win);
+  pilMat = new THREE.MeshBasicMaterial({ map: pilTex, transparent: true, toneMapped: false, depthWrite: false, blending: THREE.AdditiveBlending });
+  const pil = new THREE.Mesh(new THREE.PlaneGeometry(A - 0.02, WINH - 0.012), pilMat); pil.position.set(0, WINY, front + 0.0008); slab.add(pil);
+  backMat = new THREE.MeshStandardMaterial({ color: 0x121214, roughness: 0.7 });
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(W - 0.08, H - 0.08), backMat); back.rotation.y = Math.PI; back.position.set(0, H / 2, -front - 0.0006); slab.add(back);
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); stop(); }, false);
+  canvas.addEventListener('webglcontextrestored', () => { kick(); }, false);
+  return true;
+}
+function setMaterialMesh(id) {
+  material = id;
+  slab.userData.body.children.forEach(m => { m.material = mats[id]; });
+}
+
+// ------------------------------------------------------------------ cover and back textures
+function coverBitmap(url) {
+  if (!/^https:\/\//.test(url || '')) return Promise.resolve(null);
+  // same-origin through the relay, so WebGL never sees a cross-origin (tainted) picture
+  return fetch(`net?r=${encodeURIComponent(JSON.stringify({ url: url.split('#')[0], method: 'GET', headers: {}, timeout: 20 }))}`)
+    .then(r => (r.ok ? r.blob() : null)).then(b => (b && b.size > 200 ? createImageBitmap(b) : null)).catch(() => null);
+}
+function squareTexture(bm) {
+  const S = 1024, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d');
+  const side = Math.min(bm.width, bm.height);   // cropped square, object-fit: cover
+  g.drawImage(bm, (bm.width - side) / 2, (bm.height - side) / 2, side, side, 0, 0, S, S);
+  const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 4; return tx;
+}
+const fmtLen = s => { s = Math.round(+s || 0); return s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : ''; };
+const fmtMs = ms => { const m = Math.round(ms / 60000); return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`; };
+async function backData(tr, withFacts) {
+  const S = window.OrbitSlabs;
+  let st = { plays: 0, ms: 0, rank: null, first: null };
+  try { st = await window.orbitLocal.call('songStats', [tr.id]); } catch { /* local only */ }
+  const tempo = S && S.tempo(tr);
+  const f = withFacts || {};
+  const artist = (tr.artists || []).map(a => a && a.name).filter(Boolean).join(', ');
+  const year = f.year || '';
+  const sources = ['your plays', ...(f.sources || []), 'YouTube'];
+  return {
+    title: cleanTitle(tr.title) || tr.title, artist,
+    description: f.description || (year ? `${year} ${tr.album ? 'single' : 'song'} by ${artist}${tr.album ? `, from the album ${tr.album}` : ''}.` : tr.album ? `From the album ${tr.album}.` : ''),
+    writers: f.writers, producers: f.producers, label: f.label, year, length: fmtLen(tr.duration), isrc: f.isrc,
+    awards: f.awards || [],
+    stats: { plays: st.plays || 0, listened: st.ms ? fmtMs(st.ms) : '', rank: st.rank, bpm: tempo ? Math.round(tempo.bpm) : null,
+      firstPlayed: st.first ? new Date(st.first).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '' },
+    sources,
+  };
+}
+let backSeq = 0;
+async function paintBack(tr, f) {
+  const my = ++backSeq;
+  try { await Promise.all(['italic 92px "Instrument Serif"', '600 36px "Space Grotesk"', '44px "Archivo Black"'].map(x => document.fonts.load(x))); } catch { /* fallbacks */ }
+  const d = await backData(tr, f);
+  if (my !== backSeq || tr !== track) return;
+  const tx = new THREE.CanvasTexture(drawBack(d, backPaletteFor(material))); tx.colorSpace = THREE.SRGBColorSpace; tx.anisotropy = 4;
+  if (backTex) backTex.dispose(); backTex = tx;
+  backMat.map = tx; backMat.color.set(0xffffff); backMat.needsUpdate = true; kick();
+}
+let backFacts = null;
+function loadFacts(tr) {
+  backFacts = null;
+  facts(tr).then(f => { if (tr !== track) return; backFacts = f && !f.none ? f : null; paintBack(tr, backFacts); });
+}
+
+// ------------------------------------------------------------------ layout and loop
+function layout() {
+  if (!host || !renderer) return;
+  const r = host.getBoundingClientRect(); if (!r.width || !r.height) return;
+  const cs = getComputedStyle(document.getElementById('player') || document.documentElement);
+  card = parseFloat(cs.getPropertyValue('--np-card-size')) || Math.min(r.width, 330);
+  if (r.width === cssW && r.height === cssH && camera.userData.card === card) return;
+  cssW = r.width; cssH = r.height; camera.userData.card = card;
+  renderer.setSize(cssW, cssH, false); canvas.style.width = cssW + 'px'; canvas.style.height = cssH + 'px';
+  camera.aspect = cssW / cssH;
+  // the slab's width on screen is the card size; its centre sits slightly above the middle (room for the floor glow)
+  const vis = cssH / card, d = vis / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const cy = DIM.H / 2 - (cssH * 0.04) / card;
+  camera.position.set(0, cy + d * 0.12, d); camera.lookAt(0, cy, 0); camera.updateProjectionMatrix();
+  kick();
+}
+const visible = () => { const p = document.getElementById('player'); return !!(host && host.isConnected && p && p.classList.contains('open') && !document.hidden && !(window.coverIsHidden && window.coverIsHidden())); };
+function kick() { if (!raf && renderer && visible()) { last = performance.now(); raf = requestAnimationFrame(frame); } }
+function stop() { if (raf) cancelAnimationFrame(raf); raf = 0; }
+function frame(now) {
+  raf = 0;
+  if (!visible()) return;
+  const dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now; t += dt;
+  const pulse = window.stagePulse || { playing: false, energy: 0, beatN: 0 };
+  const S = window.OrbitSlabs, beatLight = !S || (S.tune.glow == null ? 1 : S.tune.glow) > 0, playing = !!pulse.playing;
+  // the seam's base colour cross-fades over 400 ms when the song (cover) changes
+  if (baseK < 1) {
+    baseK = Math.min(1, baseK + dt / 0.4);
+    const k = baseK * baseK * (3 - 2 * baseK), dh = ((baseTo.h - baseFrom.h + 540) % 360) - 180;
+    base = { h: baseFrom.h + dh * k, s: baseFrom.s + (baseTo.s - baseFrom.s) * k, l: baseFrom.l + (baseTo.l - baseFrom.l) * k };
+  }
+  if (pulse.beatN !== lastBeatN) { lastBeatN = pulse.beatN; if (playing) flash = 1; }
+  flash *= Math.exp(-dt * 6);
+  const energy = Math.max(0, Math.min(1, pulse.energy || 0)), bar = Math.floor((pulse.beatN || 0) / 4);
+  const hueT = playing && beatLight ? base.h + [0, 12, -10, 18, -18, 6][((bar % 6) + 6) % 6] : base.h;
+  seamSt.hue = seamSt.hue == null ? hueT : seamSt.hue + ((((hueT - seamSt.hue + 540) % 360) - 180)) * Math.min(1, dt / 0.3);
+  const lvl = !beatLight ? 0.8 : !playing ? 0.5 : 0.55 + 0.45 * energy + 0.35 * flash;
+  const sat = Math.min(1, base.s + (playing && beatLight ? 0.1 * energy : 0));
+  const col = new THREE.Color().setHSL(((seamSt.hue % 360) + 360) % 360 / 360, sat, base.l);
+  seamM.color.copy(col).multiplyScalar(2.2 * lvl);
+  const spill = lvl * 0.6;
+  halo.material.color.copy(col); halo.material.opacity = 0.26 * spill / 0.6 * fade;
+  pool.material.color.copy(col); pool.material.opacity = 0.30 * spill / 0.6 * fade;
+  seamHex = '#' + col.getHexString();
+  // pillars: ≤ 30 fps
+  let pillarsMoving = playing || !pillars.settled();
+  if (now - pilAt > 33) { pilAt = now; pillars.draw(t, { playing, beat: flash, colour: seamHex }); pilTex.needsUpdate = true; }
+  // yaw (drag, flip): critically damped, no pitch, no roll, no coasting
+  const y = yaw.step(dt); slab.rotation.y = y;
+  renderer.render(scene, camera);
+  const moving = !yaw.settled() || baseK < 1 || flash > 0.01 || pillarsMoving || Math.abs(seamSt.hue - hueT) > 0.2;
+  if (moving) raf = requestAnimationFrame(frame);
+}
+
+// ------------------------------------------------------------------ public API (app.js, gestures.js)
+const API = {
+  ok: () => !!renderer,
+  // put the slab into the player's stage element (the same canvas and WebGL context every time)
+  attach(el, tr) {
+    if (!renderer && !build()) return false;
+    host = el; el.appendChild(canvas); cssW = cssH = 0;
+    if (tr && (!track || track.id !== tr.id)) this.setTrack(tr);
+    requestAnimationFrame(layout); kick();
+    return true;
+  },
+  setTrack(tr) {
+    if (!renderer) return;
+    track = tr; yaw.reset(); flash = 0;
+    const pick = pickMaterial(tr);
+    if (lastId !== tr.id) { lastId = tr.id; recent.push(pick.id); recent.splice(0, Math.max(0, recent.length - 6)); }
+    setMaterialMesh(pick.id);
+    // the cover: dark until it arrives, then the real art (old textures disposed)
+    if (coverTex) { coverTex.dispose(); coverTex = null; }
+    artMat.map = null; artMat.color.set(0x1a1a1c); artMat.needsUpdate = true;
+    const want = tr;
+    coverBitmap(tr.art).then(bm => {
+      if (!bm || want !== track) return;
+      coverTex = squareTexture(bm); bm.close && bm.close();
+      artMat.map = coverTex; artMat.color.set(0xffffff); artMat.needsUpdate = true; kick();
+    });
+    if (backTex) { backTex.dispose(); backTex = null; backMat.map = null; backMat.color.set(0x121214); backMat.needsUpdate = true; }
+    paintBack(tr, null);
+    loadFacts(tr);
+    kick();
+  },
+  // the cover's colour (rgb()/hex or null): the seam cross-fades to it
+  setColour(c) { const b = seamBase(c); baseFrom = base; baseTo = b; baseK = 0; kick(); },
+  material: () => material,
+  materialName: id => NAMES[id || material],
+  // "Next metal": the three in turn; your choice for this song is saved and always wins
+  nextMaterial() {
+    if (!track || !renderer) return null;
+    const id = MATERIALS[(MATERIALS.indexOf(material) + 1) % 3];
+    setManual(window.OrbitSlabs ? window.OrbitSlabs.key(track) : track.id, id);
+    setMaterialMesh(id); paintBack(track, backFacts); kick();
+    return NAMES[id];
+  },
+  autoMaterial() {
+    if (!track) return null;
+    const key = window.OrbitSlabs ? window.OrbitSlabs.key(track) : track.id;
+    setManual(key, null); sessionPick.delete(key);
+    const pick = pickMaterial(track); setMaterialMesh(pick.id); paintBack(track, backFacts); kick();
+    return NAMES[pick.id];
+  },
+  isManual: tr => !!manualOf(window.OrbitSlabs ? window.OrbitSlabs.key(tr) : tr.id),
+  drag(dx) { if (reduce.matches) return; yaw.drag(dx); kick(); },
+  release() { yaw.release(); kick(); },
+  flip() {
+    if (reduce.matches) {   // Reduce Motion: a 150 ms fade instead of the turn
+      canvas.style.transition = 'opacity 75ms'; canvas.style.opacity = '0';
+      setTimeout(() => { yaw.flip(); yaw.snap(); kick(); canvas.style.opacity = '1'; }, 80);
+      return;
+    }
+    yaw.flip(); kick();
+  },
+  showingBack: () => yaw.back(),
+  seam: () => seamHex,
+  layout, kick, stop,
+  // exposed for tests
+  _pick: pickMaterial, _seamBase: seamBase, _cleanTitle: cleanTitle,
+};
+window.OrbitMonolith = API;
+addEventListener('resize', () => { cssW = 0; layout(); });
+document.addEventListener('visibilitychange', () => (document.hidden ? stop() : kick()));

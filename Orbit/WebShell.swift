@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import AVKit
 import Combine
 import Network
 
@@ -40,7 +41,7 @@ struct WebShell: UIViewRepresentable {
         // Make the actual WebKit backing surface opaque ink. A transparent
         // WKWebView can expose white native compositor tiles during animated
         // canvas/FLIP transitions despite the HTML background being black.
-        let ink = UIColor(red: 7.0 / 255.0, green: 7.0 / 255.0, blue: 7.0 / 255.0, alpha: 1)
+        let ink = UIColor(red: 13.0 / 255.0, green: 12.0 / 255.0, blue: 17.0 / 255.0, alpha: 1)   // Riot --bg #0d0c11
         web.isOpaque = true
         web.backgroundColor = ink
         web.scrollView.backgroundColor = ink
@@ -363,6 +364,12 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 DispatchQueue.main.async { self?.web?.evaluateJavaScript("window.signalIconSet && window.signalIconSet('\(name)', \(ok))", completionHandler: nil) }
             }
         #endif
+        // Orbit 3.0: Now playing's AirPlay button: the system's own route picker (speakers, AirPlay, Bluetooth)
+        case "airplay":
+            let picker = AVRoutePickerView(frame: CGRect(x: -40, y: -40, width: 1, height: 1))
+            web?.addSubview(picker)
+            (picker.subviews.first { $0 is UIButton } as? UIButton)?.sendActions(for: .touchUpInside)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { picker.removeFromSuperview() }
         case "open":
             if let s = body["url"] as? String, let u = URL(string: s), u.scheme == "https" { UIApplication.shared.open(u) }
         case "share":
@@ -516,7 +523,7 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
     private var live = Set<ObjectIdentifier>()   // tasks still waiting: answering one WebKit cancelled would crash
     private var inFlight = [ObjectIdentifier: URLSessionDataTask]()   // their network requests, cancelled when WebKit gives up
     private let session = URLSession(configuration: .default)
-    private static let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "json": "application/json", "svg": "image/svg+xml", "png": "image/png"]
+    private static let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "json": "application/json", "svg": "image/svg+xml", "png": "image/png", "woff2": "font/woff2"]
     // https anywhere; plain http only to the home network or Tailscale (a linked PC).
     private static let privateHttp = try! NSRegularExpression(pattern: #"^http://(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.|[\w-]+\.ts\.net)"#, options: [.caseInsensitive])
 
@@ -531,7 +538,7 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         if url.path == "/spotify" { return spotify(task, url) }
         #endif
         let name = url.path == "/" || url.path.isEmpty ? "index.html" : String(url.path.dropFirst())
-        guard name.range(of: #"^[A-Za-z0-9_-]+\.[a-z]+$"#, options: .regularExpression) != nil,
+        guard name.range(of: #"^[A-Za-z0-9_-]+\.[a-z0-9]+$"#, options: .regularExpression) != nil,
               let file = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "Web"),
               let data = try? Data(contentsOf: file) else { return reply(task, 404, "text/plain", Data("Not found".utf8)) }
         reply(task, 200, Self.types[file.pathExtension] ?? "application/octet-stream", data)

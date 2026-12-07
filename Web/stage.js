@@ -9,7 +9,7 @@
   const player = document.getElementById('player');
   let raf = 0, last = 0, t = 0, energy = 0, hist = [], wasPlaying = false, cw = 0, ch = 0, dpr = 1, cv = null, g = null;
   let fadeEl = null, fadeKey = '', fadeOp = -1;
-  let lastBeatN = -1, flash = 0, line = 0.45, lineKick = 0, sparks = [], phase = 0, slabFlash = 0, glowOut = -1;
+  let lastBeatN = -1, flash = 0, line = 0.45, lineKick = 0, sparks = [], phase = 0;
   let popLine = -2, popTimer = 0, coverHidden = false, glowHue = 0, qk = 0;
   try { coverHidden = localStorage.getItem('coverHidden') === '1'; } catch { /* private mode */ }
 
@@ -167,19 +167,11 @@
     const target = P.playing ? 1 : 0;
     energy += (target - energy) * (1 - Math.exp(-dt * (target ? 5 : 16)));
     const n = Math.floor(beatPhase() + 0.5);
-    if (n !== lastBeatN) { lastBeatN = n; if (P.playing) { flash = 1; slabFlash = 1; lineKick = 0.35 + (n % 4 === 0 ? 0.2 : 0); if (n % 4 === 0) glowHue = (glowHue + 17) % 360; } }
-    // the slab's sides glow on the beat, in a colour that moves on every bar (from the cover's own hue)
-    const card = player.querySelector('.np-art > .np-card');
-    if (card) {
-
-      // Each slab's own light (slabs.js: base, beat peak, decay), louder songs brighter when loudness was measured.
-      const S = window.OrbitSlabs, st = S && S.byId.get(card.dataset.slab), L = (st && st.light) || { base: .25, peak: .75, decay: 6 };
-      const loud = S && current() ? S.energy(current()) : null, level = loud == null ? .75 : .55 + .45 * loud;
-      slabFlash *= Math.exp(-dt * L.decay);
-      const glow = Math.min(1, (L.base + L.peak * slabFlash * energy * level) * (S ? S.tune.glow : 1));
-      if (Math.abs(glow - glowOut) > .01) { glowOut = glow; card.style.setProperty('--glow', glow.toFixed(3)); }   // only real changes restyle the card
-      card.style.setProperty('--glowc', card.style.getPropertyValue('--slab-highlight') || colour());
-    }
+    if (n !== lastBeatN) { lastBeatN = n; if (P.playing) { flash = 1; lineKick = 0.35 + (n % 4 === 0 ? 0.2 : 0); if (n % 4 === 0) glowHue = (glowHue + 17) % 360; } }
+    // Orbit 3.0: the Monolith (monolith.js) reads the same pulse for its seam and pillars. measured: the tempo came from
+    // VibeAnalyzer; otherwise this is the decorative pulse (never shown as measured).
+    window.stagePulse = { playing: !!P.playing, energy, beatN: n, measured: !!(current() && window.OrbitSlabs && window.OrbitSlabs.tempo(current())) };
+    if (window.OrbitMonolith && P.playing) window.OrbitMonolith.kick();
     flash *= Math.exp(-dt * 6);
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.fillStyle = '#070707'; g.fillRect(0, 0, cw, ch);
@@ -219,6 +211,7 @@
     coverHidden = !show;
     try { localStorage.setItem('coverHidden', coverHidden ? '1' : '0'); } catch { /* ignore */ }
     player.classList.toggle('cover-off', coverHidden);
+    if (window.OrbitMonolith) setTimeout(() => window.OrbitMonolith.kick(), 0);
   };
   window.coverIsHidden = () => coverHidden;
 
@@ -244,7 +237,7 @@
   // Idle in the cover view and in Lyrics (not in Queue: that's a list you're using).
   // Orbit 2.1: idle comes on after 4 s untouched whether the song plays or is paused, and a tap in the idle zone
   // switches it on and off by hand (Nozza's marked screenshots):
-  //  - controls showing: the band from under the top bar to the NEXT SLAB line: the cover itself and the space around it
+  //  - controls showing: the slab area, from under the top bar to the title: the slab itself and the space around it
   //  - idle: everything above the seek bar (cover, background, title)
   // Buttons, the seek bar, lyric lines and the queue keep their own taps. On the cover a single tap waits 280 ms so a
   // double tap still flips it, and a drag still turns it (a drag makes no tap).
@@ -260,8 +253,8 @@
     if (!t || !t.closest || !t.closest('#player') || t.closest('button, input, a, .np-list, .ly, .np-seek, .np-top')) return false;
     const top = rect('.np-top'), info = rect('.np-info'), seek = rect('.np-seek');
     if (player.classList.contains('quiet')) return !seek || y < seek.top - 6;
-    const slab = rect('.slab-switch');
-    const lo = top ? top.bottom : 0, hi = slab ? slab.bottom : info ? info.top : innerHeight;
+    // Orbit 3.0: the slab area, from under the top bar down to the title (the controls are pinned below it)
+    const lo = top ? top.bottom : 0, hi = info ? info.top : innerHeight;
     return y > lo && y < hi;
   }
   // Touching the cover itself (turning it, pinching it away or back, changing its design) is playing with the cover,

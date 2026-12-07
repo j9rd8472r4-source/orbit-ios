@@ -473,6 +473,14 @@
       D.offlinePl = (D.offlinePl || []).filter(x => x !== p.id).concat(on ? [p.id] : []);
       keptSig = null; save(); return !!on;
     },
+    // Orbit 3.0 (Home › Offline): the songs kept on this phone, newest plays first.
+    offlineTracks() {
+      const seen = new Set(), out = [];
+      for (const t of [...D.history.slice().reverse().map(h => h.t), ...D.likes.map(l => l.t), ...D.playlists.flatMap(p => p.tracks)]) if (t && offline.ids.has(t.id) && !seen.has(t.id)) { seen.add(t.id); out.push(t); }
+      return out.slice(0, 300);
+    },
+    // plays of an artist's songs (any credited artist with this id), for the artist page's sticker
+    artistPlays(id) { let n = 0; for (const h of D.history) if (h.t && (h.listened == null || h.listened >= 30e3) && (h.t.artists || []).some(a => a && a.id === id)) n++; return n; },
     offlineState: () => ({ ids: [...offline.ids], playlists: D.offlinePl || [], bytes: offline.bytes, native: NATIVE }),
     addToPlaylist(id, t) { const p = playlistById(id); if (p) { p.tracks.push(slim(t)); save(); } },
     // Drag-to-reorder (gestures.js) and Move up/down. Order stays on the phone: the PC sync matches songs, not their order.
@@ -503,6 +511,25 @@
     setListened(id, ms) { const h = D.history.find(x => x.id === +id); if (h) { h.listened = Math.max(0, Math.round(+ms) || 0); save(); } },
     recent: n => recent(+n || 20),
     stats: days => computeStats(D.history.map(h => ({ at: h.at, listened: h.listened, startup: h.startup, device: h.device === 'pc' ? null : 'iphone', t: h.t })), D.likes.map(l => l.at), days ? +days : null),
+    // Orbit 3.0: plays per song from your own history (counted plays: heard 30 s or more, or not measured), for the
+    // slab's back, album rows ("You: N plays"), the artist page's Popular order and stickers.
+    playCounts() {
+      const out = {};
+      for (const h of D.history) if (h.t && h.t.id && (h.listened == null || h.listened >= 30e3)) out[h.t.id] = (out[h.t.id] || 0) + 1;
+      return out;
+    },
+    songStats(id) {
+      id = String(id); const per = new Map(); let mine = null;
+      for (const h of D.history) {
+        if (!h.t || !h.t.id || !(h.listened == null || h.listened >= 30e3)) continue;
+        const e = per.get(h.t.id) || { plays: 0, ms: 0, first: h.at };
+        e.plays++; e.ms += h.listened != null ? h.listened : (+h.t.duration || 0) * 1000; e.first = Math.min(e.first, h.at); per.set(h.t.id, e);
+      }
+      mine = per.get(id);
+      if (!mine) return { plays: 0, ms: 0, rank: null, first: null };
+      const rank = 1 + [...per.values()].filter(e => e.plays > mine.plays).length;
+      return { plays: mine.plays, ms: mine.ms, rank, first: mine.first };
+    },
     searches: () => D.searches.slice(0, 10),
     addSearch(q) { q = String(q).trim().slice(0, 200); if (!q) return; D.searches = [q, ...D.searches.filter(x => x !== q)].slice(0, 30); save(); },
     removeSearch(q) { D.searches = D.searches.filter(x => x !== q); save(); },
