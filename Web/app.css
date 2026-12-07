@@ -596,8 +596,6 @@ button.np-a:not(:disabled):active { color: var(--text); }
 .np-spec small { font: 700 10px var(--mono); letter-spacing: .22em; text-transform: uppercase; }
 .np-grill { width: 46%; aspect-ratio: 3; margin-bottom: 14px; border-radius: 4px; background: radial-gradient(circle, rgba(20,19,17,.75) 1.6px, transparent 2px) 0 0 / 9px 9px;
   box-shadow: inset 0 1px 2px rgba(0,0,0,.35), 0 1px 0 rgba(255,255,255,.4); }
-.np-strip { width: 62%; height: 5px; margin-top: 16px; border-radius: 3px; background: var(--glowc, var(--accent));
-  box-shadow: 0 0 12px var(--glowc, var(--accent)), inset 0 1px 1px rgba(0,0,0,.3); opacity: calc(.55 + var(--glow, 0) * .45); }
 /* the sides glow on the beat; the colour moves on every bar (stage.js sets --glow and --glowc on the card).
    Only opacity follows the beat: a shadow whose size changes every frame makes WebKit reallocate every face's
    layer ~45 times a second, and blend modes inside the 3D card add more layers; under that memory pressure the

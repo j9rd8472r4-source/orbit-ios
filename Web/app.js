@@ -1578,12 +1578,12 @@ function drawPlayer(force) {
         <div class="np-times"><span class="np-pos"></span><span class="np-msg"></span><span class="np-dur"></span></div>
         <div class="np-ctl"><button data-cmd="shuffle" class="np-shuffle" aria-label="Shuffle">${icon('shuffle')}</button><button data-cmd="previous" aria-label="Previous">${icon('prev')}</button>
           <button data-cmd="toggle" class="np-play" aria-label="Play or pause"></button><button data-cmd="next" aria-label="Next">${icon('next')}</button><button data-cmd="repeat" class="np-repeat" aria-label="Repeat"></button></div>
-        <div class="np-views"><button data-view="lyrics" hidden aria-label="Lyrics">${icon('mic')}</button><button data-cmd="airplay" aria-label="AirPlay">${icon('airplay')}</button>
-          <button class="slab-switch" data-cmd="slab-switch" aria-label="Next metal">NEXT METAL</button><button data-view="queue" aria-label="Queue">${icon('queue')}</button></div>
       </div>
       <div class="np-strip"><span class="nps-m"><b class="nps-t"></b><small class="nps-a"></small></span>
         <span class="nps-c"><button data-cmd="previous" aria-label="Previous">${icon('prev')}</button><button data-cmd="toggle" class="nps-play" aria-label="Play or pause"></button><button data-cmd="next" aria-label="Next">${icon('next')}</button></span>
-        <i class="nps-line"><b></b></i></div>`;
+        <i class="nps-line"><b></b></i></div>
+      <div class="np-views"><button data-view="lyrics" hidden aria-label="Lyrics">${icon('mic')}</button><button data-cmd="airplay" aria-label="AirPlay">${icon('airplay')}</button>
+          <button class="slab-switch" data-cmd="slab-switch" aria-label="Next metal">NEXT METAL</button><button data-view="queue" aria-label="Queue">${icon('queue')}</button></div>`;
     const seek = $('.np-seek', el);
     // the slab takes the card size that fits the free space (small phones shrink the slab, never the controls)
     const fit = () => {
@@ -1692,7 +1692,7 @@ async function loadLyrics(t) {
     ? ly.synced.slice().filter(l => Number.isFinite(Number(l.t))).sort((x, y) => Number(x.t) - Number(y.t)) : [];
   if (failed) box.innerHTML = '<p class="hint">Couldn\'t reach the lyrics service.</p>';
   else if (!ly) box.innerHTML = '<p class="hint">No lyrics found for this song.</p>';
-  else if (lyricsLines.length) box.innerHTML = lyricsLines.map((l, k) => '<p class="ly" data-k="' + k + '">' + (l.text ? esc(l.text) : '♪') + '</p>').join('');
+  else if (lyricsLines.length) box.innerHTML = lyricsLines.map((l, k) => '<p class="ly" data-k="' + k + '">' + (l.text ? l.text.split(/(\s+)/).map(w => (/^\s*$/.test(w) ? w : '<span class="lw">' + esc(w) + '</span>')).join('') : '♪') + '</p>').join('');
   else box.innerHTML = (ly.plain || []).map(l => '<p class="ly plain">' + (esc(l) || '&nbsp;') + '</p>').join('') + '<p class="hint">Not synced to the song.</p>';
   box.onclick = e => {
     const p = e.target.closest('.ly[data-k]');
@@ -1736,6 +1736,17 @@ function lightLyric(position, immediate = false) {
   }
   const line = box.querySelector('.ly[data-k="' + Math.max(0, i) + '"]');
   if (!line) return;
+  // the sung words fill in the seam colour: the line's time split across its words by length
+  if (i >= 0) {
+    const ws = line.querySelectorAll('.lw');
+    if (ws.length) {
+      const t0 = Number(lyricsLines[i].t), t1 = i + 1 < lyricsLines.length ? Number(lyricsLines[i + 1].t) : t0 + 4;
+      const f = Math.max(0, Math.min(1, (seconds - t0) / Math.max(.5, Math.min(t1 - t0, 8))));
+      const total = [...ws].reduce((a, w) => a + w.textContent.length + 1, 0);
+      let acc = 0;
+      ws.forEach(w => { acc += w.textContent.length + 1; w.classList.toggle('on', acc / total <= f + .02 || f >= 1); });
+    }
+  }
   const now = performance.now();
   // The native audio clock may correct itself on entry/seek. Force the first
   // alignment and large jumps, animate only ordinary sequential lyric moves.

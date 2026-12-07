@@ -317,7 +317,10 @@ function setMaterialMesh(id) {
 
 // ------------------------------------------------------------------ cover and back textures
 function coverBitmap(url) {
-  if (!/^https:\/\//.test(url || '')) return Promise.resolve(null);
+  if (!url) return Promise.resolve(null);
+  if (!/^https:\/\//.test(url)) {   // data: or same-origin (downloaded covers): never tainted, load directly
+    return new Promise(res => { const im = new Image(); im.onload = () => createImageBitmap(im).then(res, () => res(null)); im.onerror = () => res(null); im.src = url; });
+  }
   // same-origin through the relay, so WebGL never sees a cross-origin (tainted) picture
   return fetch(`net?r=${encodeURIComponent(JSON.stringify({ url: url.split('#')[0], method: 'GET', headers: {}, timeout: 20 }))}`)
     .then(r => (r.ok ? r.blob() : null)).then(b => (b && b.size > 200 ? createImageBitmap(b) : null)).catch(() => null);

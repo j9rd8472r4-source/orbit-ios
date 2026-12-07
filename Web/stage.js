@@ -105,7 +105,7 @@
         if (pos === 0 && (!crest || y < crest[1])) crest = [x, y];
       }
       g.lineTo(cw, ch); g.lineTo(0, ch); g.closePath();
-      g.fillStyle = 'rgba(7,7,7,.94)'; g.fill();                       // each ridge hides the ones behind it
+      g.fillStyle = 'rgba(13,12,17,.94)'; g.fill();                       // each ridge hides the ones behind it
       const lit = depth <= line, glow = Math.max(0, 1 - Math.abs(depth - line) * LINES / 2.5);
       const col = lit ? mix(c1, cb, Math.max(0, depth / Math.max(line, 0.01) - 0.55) * 0.6)
         : mix(cb, [Math.round(c1[0]*.40+33),Math.round(c1[1]*.40+33),Math.round(c1[2]*.40+33)], depth);
@@ -137,7 +137,7 @@
       const f0 = Math.round(Math.max(top + 90, ir.top + 10)), solid = Math.max(1, Math.round(frontNormal + 28 - f0));
       const k = f0 + ',' + solid;
       if (k !== fadeKey) { fadeKey = k; fadeEl.style.top = f0 + 'px';
-        fadeEl.style.background = `linear-gradient(rgba(7,7,7,0) 0px, rgba(7,7,7,.8) ${Math.round(solid * 0.6)}px, #070707 ${solid}px)`; }
+        fadeEl.style.background = `linear-gradient(rgba(13,12,17,0) 0px, rgba(13,12,17,.8) ${Math.round(solid * 0.6)}px, #0d0c11 ${solid}px)`; }
       const op = Math.round((1 - qk) * 50) / 50;
       if (op !== fadeOp) { fadeOp = op; fadeEl.style.opacity = String(op); }
     }
@@ -145,6 +145,7 @@
 
   // Audio labels come only from a measured or manually corrected vibe record.
   function readout() {
+    const pl=document.getElementById('player'); if(pl&&(pl.classList.contains('q-view')||pl.classList.contains('ly-view')))return;
     const song=current(), info=window.OrbitSlabs && song ? window.OrbitSlabs.readout(song) : {title:'NO AUDIO READ YET',sub:'VISUALS ARE DECORATIVE'};
     const y=(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat'))||47)+58;
     g.font='700 10px -apple-system,"Segoe UI",sans-serif';
@@ -174,7 +175,7 @@
     if (window.OrbitMonolith && P.playing) window.OrbitMonolith.kick();
     flash *= Math.exp(-dt * 6);
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.fillStyle = '#070707'; g.fillRect(0, 0, cw, ch);
+    g.fillStyle = '#0d0c11'; g.fillRect(0, 0, cw, ch);
     pulsar(dt);
     readout();
   }
