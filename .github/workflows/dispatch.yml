@@ -91,6 +91,7 @@ jobs:
       - name: Build (unsigned)
         working-directory: Dispatch/ios
         run: |
+          set -o pipefail
           xcodegen generate
           xcodebuild -project Dispatch.xcodeproj -scheme Dispatch -configuration Release -sdk iphoneos \
             -destination 'generic/platform=iOS' -derivedDataPath build \
@@ -99,8 +100,10 @@ jobs:
         working-directory: Dispatch/ios
         run: |
           V="${{ needs.web.outputs.version }}"
+          APP=build/Build/Products/Release-iphoneos/Dispatch.app
+          test -x "$APP/Dispatch" && test -f "$APP/Info.plist" && test -f "$APP/Web/index.html" || { echo "incomplete app bundle"; ls -la "$APP"; exit 1; }
           rm -rf Payload && mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/Dispatch.app Payload/
+          cp -R "$APP" Payload/
           mkdir -p ../../out && zip -qry "../../out/Dispatch-$V.ipa" Payload
           ls -la ../../out
       - uses: actions/upload-artifact@v4

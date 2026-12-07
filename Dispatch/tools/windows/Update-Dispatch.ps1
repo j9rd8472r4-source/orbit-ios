@@ -64,8 +64,9 @@ New-Item -ItemType Directory -Force $ipaDir, $winDir, $appDir | Out-Null
 $headers = @{ 'User-Agent' = 'Dispatch-Updater'; 'Accept' = 'application/vnd.github+json' }
 $releases = @()
 try {
-  $releases = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$Repo/releases?per_page=100" |
-    Where-Object { $_.tag_name -like 'dispatch-v*' -and -not $_.draft }
+  # Windows PowerShell 5.1 passes a JSON array down the pipeline as one object: unroll it first.
+  $all = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$Repo/releases?per_page=100"
+  $releases = @($all | ForEach-Object { $_ }) | Where-Object { $_.tag_name -like 'dispatch-v*' -and -not $_.draft }
 } catch { Say "Couldn't reach GitHub: $($_.Exception.Message)"; if (-not $Version) { return } }
 
 function VerOf($tag) { [version]($tag -replace '^dispatch-v', '') }
