@@ -30,7 +30,17 @@ final class Player: ObservableObject {
     // normal engine (iOS Settings › Orbit › Hidden YouTube Music off). Queue, history, lock screen stay here either way.
     private let ytm: HiddenYTM? = HiddenYTM.enabled ? HiddenYTM() : nil
     private var ytmWatch: DispatchWorkItem?
-    private var ytmTries = 0
+    // Orbit 3.0 (audit): the engine is chosen per song. A song kept on the phone plays from its file on `av` even when the
+    // hidden site is the engine; liveYTM is the site only while it is the one playing the current song.
+    private var ytmActive = false
+    private var liveYTM: HiddenYTM? { ytmActive ? ytm : nil }
+    // One recovery budget per attempt: at most one full page load, no sign of progress for 10 s = recover (once) or fail,
+    // and a hard ceiling of 25 s from the tap. A failure is final once (ytmTerminal), however many errors the page sends.
+    private var ytmRecovered = false
+    private var ytmTerminal = false
+    private var ytmProgressAt = Date()
+    private var ytmAttemptStart = Date()
+    private var ytmIds: [String: String] = [:]   // song id -> the verified recording id to hand the site (official audio / lyrics video)
     private var ytmQuietUntil = Date.distantPast   // just after a seek or a start: a stale "ended" from the page is ignored
     private var ytmId = ""   // the id the hidden site is playing for `current`: the song's lyrics video when there is one (Orbit 2.1)
     weak var video: VideoPlayer?   // while a video is open, the lock screen and headphones control it instead
@@ -106,7 +116,7 @@ final class Player: ObservableObject {
     // (Each time: after a call or another app took the sound, the session has to be taken back.)
     private func startAudio() {
         try? AVAudioSession.sharedInstance().setActive(true)
-        if let ytm { return ytm.play() }
+        if let ytm = liveYTM { return ytm.play() }
         av.play()
     }
 
@@ -126,7 +136,7 @@ final class Player: ObservableObject {
         // button shows what you asked for (play or pause), not the empty player.
         playingObserver = av.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
             DispatchQueue.main.async {
-                guard let self, self.ytm == nil else { return }
+                guard let self, !self.ytmActive else { return }
                 let status = player.timeControlStatus
                 self.isPlaying = self.isLoading ? self.wantPlay : status != .paused
                 if status == .playing { self.markPlaying(self.attempt) }
@@ -140,7 +150,7 @@ final class Player: ObservableObject {
                   AVAudioSession.InterruptionType(rawValue: raw) == .ended,
                   let opts = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt,
                   AVAudioSession.InterruptionOptions(rawValue: opts).contains(.shouldResume),
-                  self.wantPlay, self.video?.active != true, self.ytm != nil || self.av.currentItem != nil else { return }
+                  self.wantPlay, self.video?.active != true, self.ytmActive || self.av.currentItem != nil else { return }
             self.startAudio()
         }
         registerRemoteCommands()
@@ -266,14 +276,15 @@ final class Player: ObservableObject {
     func pause() {
         wantPlay = false
         if isLoading { isPlaying = false }
-        if let ytm { ytm.pause(); if !isLoading { isPlaying = false } } else { av.pause() }
+        if let ytm = liveYTM { ytm.pause(); if !isLoading { isPlaying = false } } else { av.pause() }
         updateNowPlaying()
     }
 
     func resume() {
         guard current != nil else { return }
         wantPlay = true
-        if ytm != nil {
+        if ytmActive, ytmTerminal, !isLoading { return load() }   // the song failed for good: Play tries it afresh
+        if ytmActive {
             isPlaying = true
             startAudio()
             return updateNowPlaying()
@@ -292,7 +303,7 @@ final class Player: ObservableObject {
     func toggle() {
         guard current != nil else { return }
         if isLoading { return wantPlay ? pause() : resume() }
-        if ytm != nil { return isPlaying ? pause() : resume() }
+        if ytmActive { return isPlaying ? pause() : resume() }
         if av.currentItem == nil { return load() }
         if av.timeControlStatus == .paused { resume() } else { pause() }
     }
@@ -307,7 +318,7 @@ final class Player: ObservableObject {
     }
 
     func seek(_ seconds: Double) {
-        if let ytm { ytm.seek(seconds); ytmQuietUntil = Date().addingTimeInterval(1.5) }
+        if let ytm = liveYTM { ytm.seek(seconds); ytmQuietUntil = Date().addingTimeInterval(1.5) }
         else { av.seek(to: CMTime(seconds: seconds, preferredTimescale: 600)) }
         position = seconds
         lastTick = nil
@@ -423,15 +434,19 @@ final class Player: ObservableObject {
         loadStarted = Date()
         loadArtwork(track)
         updateNowPlaying()
-        if ytm != nil { return ytmStart(track, my, retry: retry) }
-        // Kept on the phone (Downloads.swift): plays from the file, with or without internet.
+        // Kept on the phone (Downloads.swift): plays from the file, with or without internet, whatever the engine
+        // (Orbit 3.0 audit: the hidden site used to be asked first, so downloads still needed the internet).
         if let file = Downloads.shared.file(for: track.id) {
+            if ytmActive { ytmWatch?.cancel(); ytm?.stop() }
+            ytmActive = false
             beginTiming(my, track, via: "offline")
             if warm?.id == track.id { dropWarm() }
             start(AVPlayerItem(url: file), track, my)
             prefetchUpcoming()
             return
         }
+        if ytm != nil { ytmActive = true; return ytmStart(track, my, retry: retry) }
+        ytmActive = false
         // Already opened and buffered on the second player (the song after the last one): no network wait at all.
         if let w = warm, w.id == track.id {
             beginTiming(my, track, via: retry ? "retry" : "warm")
@@ -514,6 +529,7 @@ final class Player: ObservableObject {
     private func failed(_ message: String, _ my: Int) {
         guard my == attempt, let t = current else { return }
         let failedIndex = index
+        if ytmActive { return ytmFail(message, my) }
         // First failure of a song: try once more after a moment (the network may just have dropped for a moment).
         if retryAllowed {
             finishTiming(outcome: "retried")
@@ -569,8 +585,18 @@ final class Player: ObservableObject {
         guard current != nil, !isLoading else { return dropWarm() }
         if upNext.isEmpty, repeatMode == .off { prepareRadio() }
         if ytm != nil {
-            // the hidden site has no second player: only autoplay's songs are fetched ahead, and the next song's lyrics video is looked up
-            if let next = nextUp { backend.fire("lyricVideo", [Backend.json(next)]) }
+            // Orbit 3.0 (audit): the site has no second player, so no media is buffered ahead. The next song's verified
+            // recording id is found now instead (keyed by song id, so a reordered queue can't play the wrong one), and the
+            // next start hands it straight to the site. A song kept on the phone needs nothing.
+            if let next = nextUp, ytmIds[next.id] == nil, Downloads.shared.file(for: next.id) == nil {
+                let id = next.id
+                Task { @MainActor [weak self] in
+                    guard let self, let found = try? await self.backend.call("recordingFor", [Backend.json(next)]) as? String,
+                          found.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { return }
+                    if self.ytmIds.count > 300 { self.ytmIds.removeAll() }
+                    self.ytmIds[id] = found
+                }
+            }
             return
         }
         guard let next = nextUp else { return dropWarm() }
@@ -616,7 +642,7 @@ final class Player: ObservableObject {
     }
 
     private func tick(_ time: CMTime) {
-        if ytm != nil { return }   // the hidden site's own clock drives position (ytmState)
+        if ytmActive { return }   // the hidden site's own clock drives position (ytmState)
         let t = time.seconds.isFinite ? time.seconds : 0
         if isPlaying, let last = lastTick, t > last, t - last < 2 { listened += t - last }
         lastTick = t
@@ -644,30 +670,39 @@ final class Player: ObservableObject {
 
     private func ytmStart(_ track: Track, _ my: Int, retry: Bool) {
         guard let ytm else { return }
-        beginTiming(my, track, via: retry ? "ytm-retry" : "ytm")
-        ytmTries = 0
+        beginTiming(my, track, via: "ytm")
+        ytmRecovered = false
+        ytmTerminal = false
+        ytmAttemptStart = Date()
+        ytmProgressAt = Date()
         ytmQuietUntil = Date().addingTimeInterval(1.5)
         try? AVAudioSession.sharedInstance().setActive(true)
+        ytmWatchdog(my, track)
+        // The verified recording: already known (asked for while the song before played) = no wait at all. Otherwise
+        // local.js recordingFor (the official audio for a music video, then its lyrics upload) gets at most 2.5 s.
+        if let known = ytmIds[track.id] {
+            ytmId = known
+            return ytm.load(known)
+        }
         ytmId = track.id
-        // Orbit 2.1: the song's lyrics video when local.js finds a close match (usually the best audio); asked for at most
-        // 2.5 s, then the song's own id. A retry uses the song's own id.
-        if retry { ytm.reload(track.id); return ytmWatchdog(my, track) }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let found = await self.lyricVideo(for: track, wait: 2.5)
-            guard self.attempt == my else { return }
+            let found = await self.recording(for: track, wait: 2.5)
+            guard self.attempt == my, !self.ytmTerminal else { return }
+            if let found { self.ytmIds[track.id] = found }
             self.ytmId = found ?? track.id
+            self.ytmProgressAt = Date()
             ytm.load(self.ytmId)
-            self.ytmWatchdog(my, track)
         }
     }
 
-    // The lyrics video's id for this song (local.js lyricVideo), or nil: none, or no answer within `wait` seconds.
+    // The recording id to play for this song (local.js recordingFor), or nil: none, or no answer within `wait` seconds.
+    // A song's catalogue id is already the right recording; a deliberate version choice is the track itself, so kept.
     @MainActor
-    private func lyricVideo(for track: Track, wait: Double) async -> String? {
+    private func recording(for track: Track, wait: Double) async -> String? {
         await withTaskGroup(of: String?.self) { group in
             group.addTask { @MainActor [weak self] in
-                guard let self, let id = try? await self.backend.call("lyricVideo", [Backend.json(track)]) as? String,
+                guard let self, let id = try? await self.backend.call("recordingFor", [Backend.json(track)]) as? String,
                       id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { return nil }
                 return id
             }
@@ -678,35 +713,75 @@ final class Player: ObservableObject {
         }
     }
 
-    // No sound after 12 s: open the page again once, then give up on the song (failed() retries once, then skips).
+    // Checks every 2 s while the song is starting: 10 s without any sign of progress (ready, accepted, metadata,
+    // buffering) = the one recovery, or the end. 25 s after the tap = the end, whatever the page says. A pause while
+    // loading holds the clock (you asked it to wait).
     private func ytmWatchdog(_ my: Int, _ track: Track) {
         ytmWatch?.cancel()
         let w = DispatchWorkItem { [weak self] in
-            guard let self, self.attempt == my, self.isLoading else { return }
-            if !self.wantPlay { return self.ytmWatchdog(my, track) }
-            self.ytmTries += 1
-            if self.ytmTries == 1 {
-                // the lyrics video didn't start: the song's own id this time
-                self.ytmId = track.id
-                self.ytm?.reload(track.id)
-                self.ytmWatchdog(my, track)
-            } else {
-                self.failed("YouTube Music didn't start this song.", my)
-            }
+            guard let self, self.attempt == my, self.isLoading, self.ytmActive, !self.ytmTerminal else { return }
+            if !self.wantPlay { self.ytmProgressAt = Date(); self.ytmAttemptStart = self.ytmAttemptStart.addingTimeInterval(2); return self.ytmWatchdog(my, track) }
+            if Date().timeIntervalSince(self.ytmAttemptStart) > 25 { return self.ytmFail("YouTube Music didn't start this song.", my) }
+            if Date().timeIntervalSince(self.ytmProgressAt) > 10 { return self.ytmFail("YouTube Music didn't start this song.", my) }
+            self.ytmWatchdog(my, track)
         }
         ytmWatch = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: w)
     }
 
+    // A failure while the hidden site plays: the attempt's single recovery (a fresh page with the song's own id), then
+    // one final failure: the page stops, the error shows, and the queue moves on after 2 s.
+    private func ytmFail(_ message: String, _ my: Int) {
+        guard my == attempt, !ytmTerminal, let track = current else { return }
+        let failedIndex = index
+        if !ytmRecovered, Date().timeIntervalSince(ytmAttemptStart) < 20 {
+            ytmRecovered = true
+            finishTiming(outcome: "retried")
+            beginTiming(my, track, via: "ytm-retry")
+            ytmIds[track.id] = nil
+            ytmId = track.id
+            ytmProgressAt = Date()
+            ytmQuietUntil = Date().addingTimeInterval(1.5)
+            ytm?.reload(track.id)
+            return ytmWatchdog(my, track)
+        }
+        ytmTerminal = true
+        ytmWatch?.cancel()
+        ytm?.stop()
+        finishTiming(outcome: "failed")
+        isLoading = false
+        isPlaying = false
+        error = message
+        updateNowPlaying()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, self.attempt == my, self.index == failedIndex, let i = self.index, i + 1 < self.queue.count else { return }
+            self.index = i + 1
+            self.load()
+        }
+    }
+
+    // After the first screen (WebShell "shown"): the hidden site's player is made ready, without any sound.
+    func prepareEngine() { ytm?.prepare() }
+
     private func ytmState(_ s: HiddenYTM.State) {
-        guard let ytm, let track = current else { return }
+        guard let ytm else { return }
+        guard ytmActive, let track = current else {
+            // the song now plays from a file (or nothing plays): the site must stay silent
+            if !s.paused, !s.ad { ytm.pause() }
+            return
+        }
         let my = attempt
         if s.event == "error" {
             // A refused play() is only the page asking for a tap; a media or page error is a real failure.
             if s.message?.hasPrefix("play:") == true { return }
-            if s.id.isEmpty || s.id == ytmId { failed(s.message ?? "YouTube Music couldn't play this song.", my) }
+            if s.id.isEmpty || s.id == ytmId { ytmFail(s.message ?? "YouTube Music couldn't play this song.", my) }
             return
         }
+        // signs that the start is moving (the watchdog's progress clock)
+        if isLoading, s.event == "accepted" || s.event == "loadedmetadata" || s.event == "waiting" || (s.id == ytmId && s.length > 0) {
+            ytmProgressAt = Date()
+        }
+        if s.event == "accepted" { return }
         guard s.id == ytmId else {
             // The site moved on by itself (its own autoplay): hold it there; Orbit chooses the next song.
             if !s.paused, !s.ad, !isLoading { ytm.pause() }
@@ -894,7 +969,7 @@ final class Player: ObservableObject {
     // The Live Activity follows what the lock screen shows (called from updateNowPlaying, i.e. only on real changes).
     private func syncActivity() {
         guard let t = current else { return live.show(nil) }
-        let playing = (ytm != nil ? isPlaying : av.timeControlStatus == .playing) && !isLoading   // a stall pauses its clock instead of letting it run ahead
+        let playing = (ytmActive ? isPlaying : av.timeControlStatus == .playing) && !isLoading   // a stall pauses its clock instead of letting it run ahead
         let hasCover = coverId == t.id
         live.show(OrbitPlaybackState(title: t.title, artist: t.artistLine, trackId: t.id, playing: playing,
                                      start: playing ? Date(timeIntervalSince1970: (Date().timeIntervalSince1970 - position).rounded()) : .distantPast,

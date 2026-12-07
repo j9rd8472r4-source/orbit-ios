@@ -32,6 +32,9 @@ struct WebShell: UIViewRepresentable {
         // The installed version and build (You > Settings shows them, so you can tell whether the phone is up to date)
         let info = Bundle.main.infoDictionary ?? [:]
         let digits = { (key: String) in String((info[key] as? String ?? "").filter { $0.isNumber || $0 == "." }) }
+        // Orbit 3.0 (audit): the page learns the engine before anything runs, so it skips stream-address speculation
+        // the hidden YouTube Music player never uses (local.js prefetch / launch warm-up, app.js warm).
+        config.userContentController.addUserScript(WKUserScript(source: "window.orbitEngine = '\(HiddenYTM.enabled ? "ytm" : "native")';", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.userContentController.addUserScript(WKUserScript(source: "window.APP_INFO = { version: '\(digits("CFBundleShortVersionString"))', build: '\(digits("CFBundleVersion"))' };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.setURLSchemeHandler(context.coordinator.scheme, forURLScheme: "orbit")
         config.allowsInlineMediaPlayback = true
@@ -210,7 +213,11 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         switch cmd {
         case "ready": sentQueue = "\u{0}"; pushState(); sendNet(); sendOffline(); sendSyncLog()
         #if !SIGNAL && !VIDEOS
-        case "shown": LaunchSplash.shared.pageShown()   // the first screen is drawn: the launch screen can go
+        case "shown":
+            LaunchSplash.shared.pageShown()   // the first screen is drawn: the launch screen can go
+            // then the hidden player's shell gets ready, silently, once the launch hand-off is over (a Play tap before
+            // that does the same work itself; prepare is idempotent)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.player.prepareEngine() }
         #endif
         // Songs to keep on the phone (Downloads.swift; the page's local.js decides which).
         case "offline":

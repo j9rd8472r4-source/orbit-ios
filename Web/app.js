@@ -294,6 +294,7 @@ const trow = (t, list, i, opts = {}) => `<div class="trow${opts.grip || opts.qi 
 // Ask the PC to get the likeliest taps ready in the background (resolve + first chunk), once an hour per song.
 const warmed = new Map();
 function warm(tracks) {
+  if (window.orbitEngine === 'ytm') return;   // the hidden YouTube Music player never uses stream addresses (Orbit 3.0 audit)
   const now = Date.now(), fresh = (tracks || []).filter(t => t && t.id && !((warmed.get(t.id) || 0) > now - 3600e3));
   if (!fresh.length) return;
   fresh.forEach(t => warmed.set(t.id, now));

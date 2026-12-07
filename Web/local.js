@@ -173,10 +173,12 @@
   // first, at most 2 fetching at a time; nothing guessed starts while the song you chose is being fetched (it never
   // waits behind them). Was: every list sent up to 8 at once, so two lists made 16.
   const SPEC_MAX = 2, SPEC_QUEUE = 12;
+  const YTM_ENGINE = window.orbitEngine === 'ytm';   // set by WebShell before any script runs
   let specActive = 0, chosen = 0;
   const specQ = [];
   const fresh = id => { const h = streams.get(String(id)); return !!h && (!!h.pending || h.expire * 1000 > Date.now() + 10 * 60e3); };
   function speculate(tracks) {
+    if (YTM_ENGINE) return;   // the hidden site never plays a stream address: guessing them only costs data
     for (const t of [...(tracks || [])].reverse()) {
       if (!t || !t.id || fresh(t.id)) continue;
       const i = specQ.findIndex(x => x.id === t.id);
@@ -556,6 +558,15 @@
     prefetch(tracks) { speculate((tracks || []).slice(0, 8)); return null; },
     // The hidden YouTube Music engine (Player.swift ytmStart): the id to play for this song, its lyrics video when there is one.
     lyricVideo: t => lyricVideoOf(t),
+    // Orbit 3.0 (audit): the recording the hidden site should play, without fetching any stream address. A music video
+    // becomes its song's official audio (officialOf, the same rule the normal engine uses), then that song's close
+    // "lyrics" upload when there is one (Orbit 2.1). A catalogue song or a version you chose is itself the recording.
+    async recordingFor(t) {
+      if (!t || !t.id) return null;
+      const o = await officialOf(t).catch(() => null), base = o || t;
+      const lv = await lyricVideoOf(base).catch(() => null);
+      return lv || base.id;
+    },
     // The player couldn't play this address (expired, or tied to another network): the next try fetches a new one.
     forgetStream(id) { const o = officialFor.get(String(id)); streams.delete(String(id)); if (o) streams.delete(o.id); keepStreams(); return null; },
 
@@ -795,11 +806,14 @@
   window.orbitNet = e => { const k = String((e && e.kind) || ''); if (netKind && k && k !== netKind) syncSoon(2000); netKind = k; };
   // Cold start: the visitor id YouTube's player wants (otherwise fetched in front of the first song) and the last songs'
   // addresses, now instead of on the first tap.
+  // Orbit 3.0 (audit): with the hidden YouTube Music engine none of that is used (the site finds its own audio), so
+  // only the downloads run, and a little later, so they don't compete with the first song's start.
   setTimeout(() => {
+    if (YTM_ENGINE) return;
     if (typeof yt.warmup === 'function') yt.warmup().catch(() => {});   // (test stand-ins may not have it)
     speculate(D.history.slice(-4).reverse().map(h => h.t).filter(Boolean));
-    offlineKeep();   // downloaded playlists: anything still missing is fetched
   }, 0);
+  setTimeout(() => offlineKeep(), YTM_ENGINE ? 15000 : 0);   // downloaded playlists: anything still missing is fetched
   document.addEventListener('visibilitychange', () => { if (document.hidden) writeNow(); else sync(); });
 
   window.orbitLocal = {
