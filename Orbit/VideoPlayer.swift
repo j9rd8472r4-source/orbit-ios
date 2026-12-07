@@ -628,6 +628,22 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         view.baseRotation = 0; view.fullInsets = nil
         let apply = { self.view.transform = .identity; self.view.frame = frame; self.view.style = style; self.view.layoutIfNeeded() }
         let fling = settleFling; settleFling = .zero
+        #if SIGNAL
+        // Page and safe-area updates can report the same destination during a spring.
+        // UIKit's frame here is the animation's destination, so leave that spring in flight.
+        if style == view.style, frame == view.frame, view.transform == .identity {
+            view.layoutIfNeeded()
+            return
+        }
+        let changesPlayerMode = (view.style == .inline && style == .mini) || (view.style == .mini && style == .inline)
+        if animated, changesPlayerMode, !view.frame.isEmpty {
+            if UIAccessibility.isReduceMotionEnabled { apply() }
+            else {
+                UIView.animate(withDuration: 0.32, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut], animations: apply)
+            }
+            return
+        }
+        #endif
         if animated, !view.frame.isEmpty, style == .mini, view.style == .mini {
             // 2.43, like YouTube's: from where you let go it carries on at your finger's speed and eases into place,
             // without a bounce (spring velocity is in "whole distances per second")

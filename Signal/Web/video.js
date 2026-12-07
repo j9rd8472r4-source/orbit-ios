@@ -160,24 +160,47 @@ function signInPrompt(why) {
 // Drag a panel or sheet down to close it, like YouTube: from anywhere on its top part, or from its list once that is
 // scrolled to the top. Your finger doesn't have to be on a handle; a firm flick is enough.
 function dragToClose(el, close, cardSel, listSel) {
-  let y0 = null, dy = 0, t0 = 0, card = null, list = null;
+  let y0 = null, x0 = 0, dy = 0, lastY = 0, lastAt = 0, velocity = 0, card = null, list = null, dragging = false;
   const atTop = t => !list || !list.contains(t) || list.scrollTop <= 0;
   el.addEventListener('touchstart', e => {
     card = cardSel ? $(cardSel, el) : el; list = listSel ? $(listSel, el) : null;
-    y0 = card && atTop(e.target) && !e.target.closest('input, textarea') ? e.touches[0].clientY : null; dy = 0; t0 = Date.now();
+    const touch = e.touches[0];
+    y0 = card && atTop(e.target) && !e.target.closest('input, textarea') ? touch.clientY : null;
+    x0 = touch.clientX;
+    lastY = touch.clientY;
+    lastAt = performance.now();
+    dy = velocity = 0;
+    dragging = false;
   }, { passive: true });
   el.addEventListener('touchmove', e => {
     if (y0 == null) return;
-    dy = e.touches[0].clientY - y0;
-    if (dy > 0 && atTop(e.target)) { card.style.transition = 'none'; card.style.transform = `translateY(${dy}px)`; if (e.cancelable) e.preventDefault(); }
+    const touch = e.touches[0], now = performance.now();
+    const distance = touch.clientY - y0;
+    if (!dragging) {
+      if (Math.max(Math.abs(distance), Math.abs(touch.clientX - x0)) < 8) return;
+      if (distance <= 0 || Math.abs(touch.clientX - x0) >= distance || !atTop(e.target)) { y0 = null; return; }
+      dragging = true;
+      card.style.transition = 'none';
+    }
+    velocity = (touch.clientY - lastY) / Math.max(1, now - lastAt);
+    lastY = touch.clientY;
+    lastAt = now;
+    dy = Math.max(0, distance);
+    card.style.transform = `translateY(${dy}px)`;
+    if (e.cancelable) e.preventDefault();
   }, { passive: false });
   function settle(cancelled) {
     if (y0 == null) return;
-    const fast = dy / Math.max(1, Date.now() - t0) > 0.6;
-    card.style.transition = '';
-    card.style.transform = '';
-    if (!cancelled && (dy > 110 || (fast && dy > 40))) close();
     y0 = null;
+    if (!dragging) return;
+    dragging = false;
+    const fast = velocity > 0.6 && performance.now() - lastAt < 90;
+    const dismiss = !cancelled && (dy > 110 || (fast && dy > 40));
+    // Commit the position already under the finger before releasing the inline transform.
+    card.style.transition = '';
+    void card.offsetHeight;
+    if (dismiss) close();
+    card.style.transform = '';
   }
   el.addEventListener('touchend', () => settle(false), { passive: true });
   el.addEventListener('touchcancel', () => settle(true), { passive: true });
@@ -188,9 +211,13 @@ function openPanel(title, html, foot = '') {
   let el = $('#vpanel');
   if (!el) { el = document.createElement('section'); el.id = 'vpanel'; document.body.append(el); dragToClose(el, closePanel, null, '.vpanel-body'); }
   el.innerHTML = `<i class="vpanel-grab"></i><div class="vpanel-head"><b>${title}</b><button data-vpanel-close aria-label="Close">×</button></div><div class="vpanel-body">${html}</div>${foot ? `<div class="vpanel-foot">${foot}</div>` : ''}`;
-  el.hidden = false;
-  requestAnimationFrame(() => { if (el.panelOpening) el.classList.add('open'); });
+  const openingFromHidden = el.hidden || !el.panelInitialised;
+  el.panelInitialised = true;
   el.panelOpening = true;
+  el.inert = false;
+  el.hidden = false;
+  if (openingFromHidden && !stillMotion()) void el.offsetHeight;
+  el.classList.add('open');
   // on a Short, like YouTube: the video shrinks into the space above the panel instead of hiding behind it
   if (VS && VS.short) { document.documentElement.classList.add('shorts-panel'); videoLayout(); }
   el.onclick = e => {
@@ -206,9 +233,16 @@ function closePanel() {
   if (document.documentElement.classList.contains('shorts-panel')) { document.documentElement.classList.remove('shorts-panel'); videoLayout(); }
   const el = $('#vpanel');
   if (el) {
+    if (!el.panelOpening) return;
     el.panelOpening = false;
+    el.inert = true;
     el.classList.remove('open');
-    setTimeout(() => { if (!el.panelOpening) el.hidden = true; }, 300);
+    const hide = () => { if (!el.panelOpening) el.hidden = true; };
+    if (stillMotion()) hide();
+    else requestAnimationFrame(() => {
+      if (el.panelOpening) return;
+      Promise.allSettled((el.getAnimations?.() || []).map(animation => animation.finished)).then(hide);
+    });
   }
 }
 
@@ -824,6 +858,7 @@ window.orbitVideo = e => {
   if (e.event === 'drag') peekUnder(e.p || 0);
   if (e.event === 'started' && VS && VS.short && VS.v.id === e.id) VS.short.classList.add('started');
   if (e.event === 'expand' && VS) {
+    document.querySelectorAll('.watch-return-exit').forEach(el => el.remove());
     const top = stacks[tab][stacks[tab].length - 1];
     if (!(top && $(`.watch[data-vid="${VS.v.id}"]`, top.el))) {
       go('watch', VS.v);
@@ -943,23 +978,36 @@ function leaveWatch() {
   const top = stacks[tab][stacks[tab].length - 1];
   if (!top || !$('.watch', top.el) || top.el.classList.contains('leaving')) return;
   if (peek && peek.top === top) { endPeek(); back(); return; }   // dragged down: the page is already gone, Home already showing
-  const destination = tab, stack = stacks[destination], under = stack[stack.length - 2]?.el;
-  if (under) under.classList.add('vpeek-under', 'watch-return');
-  top.el.classList.add('leaving');
-  const finish = () => {
-    under?.classList.remove('vpeek-under', 'watch-return');
-    if (stack[stack.length - 1] !== top) return;
-    if (tab === destination) back();
-    else stack.pop().el.remove();
-  };
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) finish();
-  else setTimeout(finish, 230);
+  if (!window.VIDEO_ONLY || stillMotion() || !top.el.animate) { back(); return; }
+  const stack = stacks[tab];
+  if (stack.length <= 1) return;
+  // Reveal the real destination and commit its native layout before animating the old page chrome.
+  stack.pop();
+  top.el.inert = true;
+  top.el.setAttribute('aria-hidden', 'true');
+  top.el.classList.add('entered', 'watch-return-exit');
+  top.el.dataset.departing = '';
+  show();
+  top.el.animate([{ opacity: 1 }, { opacity: 0 }], {
+    duration: 180, easing: 'ease-out', fill: 'forwards',
+  }).finished.catch(() => {}).finally(() => top.el.remove());
 }
 
 // Dragging the video down (the app sends drag progress p, 0..1, as it follows your finger), like YouTube: the screen
 // underneath shows through at once, the watch page fades out within the first fifth of the drag, and a dim over the
 // screen underneath lifts as the video shrinks toward its card. p = 0 (let go short) puts everything back.
 let peek = null;
+let lastVideoLayout = '', layoutFrame = 0;
+function postVideoLayout(mode, rect) {
+  const box = rect ? { x: Math.round(rect.left), y: Math.round(rect.top), w: Math.round(rect.width), h: Math.round(rect.height) } : {};
+  const key = JSON.stringify([mode, box]);
+  if (key === lastVideoLayout) return;
+  lastVideoLayout = key;
+  send('videoLayout', { mode, ...box });
+}
+function scheduleVideoLayout() {
+  if (!layoutFrame) layoutFrame = requestAnimationFrame(() => { layoutFrame = 0; videoLayout(); });
+}
 function peekUnder(p) {
   const s = stacks[tab], top = s[s.length - 1], under = s[s.length - 2];
   if (p <= 0 || !top || !under || !$('.watch', top.el)) return endPeek();
@@ -1003,7 +1051,7 @@ function videoLayout() {
       html.classList.remove('vmini-on', 'watching');
       let r = VS.short.parentElement.getBoundingClientRect();
       if (html.classList.contains('shorts-panel')) r = { left: 0, top: 0, width: innerWidth, height: Math.round(innerHeight * 0.34) };   // above the comments (app.css)
-      if (NATIVE) send('videoLayout', { mode: 'short', x: r.left, y: r.top, w: r.width, h: r.height });
+      if (NATIVE) postVideoLayout('short', r);
       return;
     }
     VS = null;
@@ -1021,14 +1069,34 @@ function videoLayout() {
   const tabs = $('#tabs').getBoundingClientRect();
   ms.style.top = `${Math.round((tabs.height ? tabs.top : innerHeight) - (window.VIDEO_ONLY ? ms.offsetHeight + 4 : 72)   /* 2.22: low, just clear of the tab bar (VideoPlayer.swift miniLift) */)}px`;
   if (!NATIVE) return;
-  if (!VS) return send('videoLayout', { mode: 'hidden' });
+  if (!VS) return postVideoLayout('hidden');
   const r = (onWatch ? ws : ms).getBoundingClientRect();
-  send('videoLayout', { mode: onWatch ? 'watch' : 'mini', x: r.left, y: r.top, w: r.width, h: r.height });
+  postVideoLayout(onWatch ? 'watch' : 'mini', r);
 }
 // Every screen change (and turning the phone) re-places it.
 // at once (a frame callback alone can be skipped, leaving the page stuck as "watching": no tab bar, video over Home), and again next frame
-show = (shown => function () { shown(); videoLayout(); requestAnimationFrame(videoLayout); stopPreview(); schedulePreview(); })(show);
-window.addEventListener('resize', () => requestAnimationFrame(videoLayout));
+show = (shown => function () { shown(); videoLayout(); stopPreview(); schedulePreview(); })(show);
+window.addEventListener('resize', scheduleVideoLayout);
+if (window.visualViewport) {
+  let viewportFrame = 0;
+  const syncComposer = () => {
+    if (viewportFrame) return;
+    viewportFrame = requestAnimationFrame(() => {
+      viewportFrame = 0;
+      const panel = $('#vpanel');
+      if (!panel) return;
+      const viewport = window.visualViewport;
+      const composing = panel.contains(document.activeElement) && document.activeElement.matches('.vc-compose input');
+      const inset = composing && viewport.scale === 1 ? Math.max(0, innerHeight - viewport.height - viewport.offsetTop) : 0;
+      if (inset > 1) panel.style.setProperty('--composer-inset', `${Math.round(inset)}px`);
+      else panel.style.removeProperty('--composer-inset');
+    });
+  };
+  window.visualViewport.addEventListener('resize', syncComposer);
+  window.visualViewport.addEventListener('scroll', syncComposer);
+  document.addEventListener('focusin', syncComposer);
+  document.addEventListener('focusout', syncComposer);
+}
 // Progress bars on what's on screen, after watching.
 async function refreshBars() {
   const els = [...document.querySelectorAll('[data-vid]')], ids = [...new Set(els.map(el => el.dataset.vid))];

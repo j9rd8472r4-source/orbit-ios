@@ -315,9 +315,8 @@ function tintEl(el, url) { tintOf(url).then(c => { if (c && el.isConnected) el.s
 
 // Runs a screen's loader with a skeleton, and an error box with "Try again" if it fails.
 async function load(body, fn, kind) {
-  body.classList.remove('signal-loaded');
   body.innerHTML = skeleton(kind);
-  try { await fn(); if (window.VIDEO_ONLY) body.classList.add('signal-loaded'); markPlaying(); }
+  try { await fn(); markPlaying(); }
   catch (e) { body.innerHTML = errBox(e.message); $('[data-retry]', body).onclick = () => load(body, fn); }
 }
 
@@ -330,7 +329,11 @@ function markPlaying() {
 // ---------------------------------------------------------------- navigation: a stack of screens per tab
 const stacks = { home: [], search: [], video: [], library: [], vshorts: [], vsubs: [], vyou: [] };
 let tab = 'home';
-const stillMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
+const stillMotion = () => motionPreference.matches;
+motionPreference.addEventListener?.('change', () => {
+  if (stillMotion()) document.querySelectorAll('.screen.enter').forEach(el => el.classList.add('entered'));
+});
 const tabMotion = new WeakMap();
 function selectSignalTab(next, selector) {
   if (!next) return;
@@ -339,11 +342,12 @@ function selectSignalTab(next, selector) {
   const prior = buttons.find(el => el.classList.contains('on'));
   if (prior === next) return;
   const running = tabMotion.get(parent);
-  const from = (running?.button || prior)?.getBoundingClientRect();
+  const from = prior?.getBoundingClientRect();
   const visual = running?.indicator?.getBoundingClientRect();
   running?.animation.cancel();
   running?.indicator.remove();
   running?.button.classList.remove('moving-selection');
+  tabMotion.delete(parent);
   buttons.forEach(el => {
     const selected = el === next;
     el.classList.toggle('on', selected);
@@ -360,10 +364,15 @@ function selectSignalTab(next, selector) {
   const indicator = document.createElement('span');
   indicator.className = underline ? 'signal-selection signal-selection-line' : 'signal-selection';
   if (!underline) indicator.style.backgroundColor = style.backgroundColor;
-  indicator.style.borderRadius = style.borderRadius;
+  if (!underline) indicator.style.borderRadius = style.borderRadius;
   next.prepend(indicator);
   next.classList.add('moving-selection');
   const end = indicator.getBoundingClientRect();
+  if (!end.width || !end.height) {
+    indicator.remove();
+    next.classList.remove('moving-selection');
+    return;
+  }
   const start = visual || (underline ? { left: from.left + 10, top: from.bottom - 3, width: from.width - 20, height: 2 } : from);
   const animation = indicator.animate([
     { transform: `translate(${start.left - end.left}px, ${start.top - end.top}px) scale(${start.width / end.width}, ${start.height / end.height})` },
@@ -436,7 +445,10 @@ function push(screen, destination = tab) {
   const root = stacks[destination].length === 0;
   el.hidden = destination !== tab;
   el.innerHTML = `${root ? '' : `<div class="topbar"><button class="back" data-back aria-label="Back">${icon('back')}</button><span class="topbar-title"></span></div>`}<div class="body"></div>`;
-  if (!root) el.classList.add('enter');   // slides in from the right
+  if (!root) {
+    el.classList.add('enter');
+    if (window.VIDEO_ONLY && (stillMotion() || destination !== tab)) el.classList.add('entered');
+  }
   if (!root) hideHeaderOnScroll(el, $('.topbar', el));
   // the slide-in plays once: not again when the screen is shown after going back (or peeks during a back swipe)
   if (!root) el.addEventListener('animationend', e => { if (e.target === el) el.classList.add('entered'); });
@@ -452,11 +464,12 @@ function back(animated = false) {
   if (stack.length <= 1) return;
   const { el } = stack.pop();
   if (animated && window.VIDEO_ONLY && !stillMotion() && el.animate && !el.classList.contains('watch-screen')) {
+    const from = getComputedStyle(el), transform = from.transform, opacity = from.opacity;
     el.inert = true;
     el.setAttribute('aria-hidden', 'true');
     el.classList.add('entered');
     el.dataset.departing = '';
-    el.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateX(7%)', opacity: 0 }], {
+    el.animate([{ transform, opacity }, { transform: 'translateX(7%)', opacity: 0 }], {
       duration: 200, easing: 'cubic-bezier(.2,.75,.2,1)', fill: 'forwards',
     }).finished.catch(() => {}).finally(() => el.remove());
   } else { el.remove(); }
@@ -897,13 +910,23 @@ let sheetSeq = 0;
 function sheet(headHtml, items, onPick, cls = '') {
   const el = $('#sheet'), mine = ++sheetSeq;
   el.innerHTML = `<div class="sheet-card ${cls}">${headHtml}${items.map(([label, key, style]) => `<button class="sheet-item ${style || ''}" data-key="${esc(key)}">${esc(label)}</button>`).join('')}${cls === 'vmenu' ? '' : '<button class="sheet-item cancel" data-key="">Cancel</button>'}</div>`;
+  const fromHidden = el.hidden;
   el.hidden = false;
-  requestAnimationFrame(() => el.classList.add('open'));
+  if (fromHidden && !stillMotion()) void el.offsetHeight;
+  el.classList.add('open');
   el.onclick = e => {
+    if (sheetSeq !== mine || !el.classList.contains('open')) return;
     const b = e.target.closest('[data-key]');
     if (!b && e.target !== el) return;
     el.classList.remove('open');
-    setTimeout(() => { if (sheetSeq === mine) el.hidden = true; }, 200);   // a sheet opened from this one stays
+    const hide = () => { if (sheetSeq === mine) el.hidden = true; };
+    if (stillMotion()) hide();
+    else requestAnimationFrame(() => {
+      if (sheetSeq !== mine) return;
+      const card = $('.sheet-card', el);
+      const animations = [...(el.getAnimations?.() || []), ...(card?.getAnimations?.() || [])];
+      Promise.allSettled(animations.map(animation => animation.finished)).then(hide);
+    });
     onPick(b ? b.dataset.key : '');
   };
 }
