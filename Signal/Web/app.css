@@ -2406,6 +2406,8 @@ html.video-only .vsignal-card.vsignal-card { border-bottom-left-radius: 10px; bo
   width: 28px;
   height: 28px;
   flex: 0 0 28px;
+  background: var(--panel-2);
+  color: var(--accent);
   box-shadow: none;
 }
 .video-only[data-comments="accentRail"] .watch .wcomments.wcomments-card { border-inline-start: 3px solid var(--accent); }
@@ -2448,6 +2450,7 @@ html.video-only .vsignal-card.vsignal-card { border-bottom-left-radius: 10px; bo
 .video-only .screen.leaving { animation: none; transform: translateY(7%); transition: transform .23s var(--signal-motion-ease), opacity .2s; }
 .video-only .screen.watch-return-exit { pointer-events: none; background: transparent; }
 .watch-return-exit .wposter { visibility: hidden; }
+.video-only .screen.watch-return-exit::before { content: none; }
 .video-only #vpanel { bottom: var(--composer-inset, 0px); transition: transform .26s var(--signal-motion-ease); }
 .video-only #vpanel:not(.open), .video-only #sheet:not(.open) { pointer-events: none; }
 .video-only #sheet .sheet-card { transition: transform .26s var(--signal-motion-ease); }

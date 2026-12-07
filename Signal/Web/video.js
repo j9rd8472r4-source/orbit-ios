@@ -213,6 +213,7 @@ function openPanel(title, html, foot = '') {
   el.innerHTML = `<i class="vpanel-grab"></i><div class="vpanel-head"><b>${title}</b><button data-vpanel-close aria-label="Close">×</button></div><div class="vpanel-body">${html}</div>${foot ? `<div class="vpanel-foot">${foot}</div>` : ''}`;
   const openingFromHidden = el.hidden || !el.panelInitialised;
   el.panelInitialised = true;
+  el.panelMotion = (el.panelMotion || 0) + 1;
   el.panelOpening = true;
   el.inert = false;
   el.hidden = false;
@@ -235,12 +236,13 @@ function closePanel() {
   if (el) {
     if (!el.panelOpening) return;
     el.panelOpening = false;
+    const closing = ++el.panelMotion;
     el.inert = true;
     el.classList.remove('open');
-    const hide = () => { if (!el.panelOpening) el.hidden = true; };
+    const hide = () => { if (el.panelMotion === closing) el.hidden = true; };
     if (stillMotion()) hide();
     else requestAnimationFrame(() => {
-      if (el.panelOpening) return;
+      if (el.panelMotion !== closing) return;
       Promise.allSettled((el.getAnimations?.() || []).map(animation => animation.finished)).then(hide);
     });
   }
