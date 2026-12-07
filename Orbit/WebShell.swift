@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import AVKit
 import Combine
 import Network
 
@@ -31,6 +32,9 @@ struct WebShell: UIViewRepresentable {
         // The installed version and build (You > Settings shows them, so you can tell whether the phone is up to date)
         let info = Bundle.main.infoDictionary ?? [:]
         let digits = { (key: String) in String((info[key] as? String ?? "").filter { $0.isNumber || $0 == "." }) }
+        // Orbit 3.0 (audit): the page learns the engine before anything runs, so it skips stream-address speculation
+        // the hidden YouTube Music player never uses (local.js prefetch / launch warm-up, app.js warm).
+        config.userContentController.addUserScript(WKUserScript(source: "window.orbitEngine = '\(HiddenYTM.enabled ? "ytm" : "native")';", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.userContentController.addUserScript(WKUserScript(source: "window.APP_INFO = { version: '\(digits("CFBundleShortVersionString"))', build: '\(digits("CFBundleVersion"))' };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.setURLSchemeHandler(context.coordinator.scheme, forURLScheme: "orbit")
         config.allowsInlineMediaPlayback = true
@@ -40,7 +44,7 @@ struct WebShell: UIViewRepresentable {
         // Make the actual WebKit backing surface opaque ink. A transparent
         // WKWebView can expose white native compositor tiles during animated
         // canvas/FLIP transitions despite the HTML background being black.
-        let ink = UIColor(red: 7.0 / 255.0, green: 7.0 / 255.0, blue: 7.0 / 255.0, alpha: 1)
+        let ink = UIColor(red: 13.0 / 255.0, green: 12.0 / 255.0, blue: 17.0 / 255.0, alpha: 1)   // Riot --bg #0d0c11
         web.isOpaque = true
         web.backgroundColor = ink
         web.scrollView.backgroundColor = ink
@@ -209,7 +213,11 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         switch cmd {
         case "ready": sentQueue = "\u{0}"; pushState(); sendNet(); sendOffline(); sendSyncLog()
         #if !SIGNAL && !VIDEOS
-        case "shown": LaunchSplash.shared.pageShown()   // the first screen is drawn: the launch screen can go
+        case "shown":
+            LaunchSplash.shared.pageShown()   // the first screen is drawn: the launch screen can go
+            // then the hidden player's shell gets ready, silently, once the launch hand-off is over (a Play tap before
+            // that does the same work itself; prepare is idempotent)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.player.prepareEngine() }
         #endif
         // Songs to keep on the phone (Downloads.swift; the page's local.js decides which).
         case "offline":
@@ -325,7 +333,17 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "copyText": if let text = body["text"] as? String { UIPasteboard.general.string = String(text.prefix(200_000)) }
         // A playlist cover from the photo library, framed in iOS's own square crop (move and scale), like the system apps.
         case "pickCover": if let id = int("id") { pickCover(id) }
-        case "haptic": UIImpactFeedbackGenerator(style: body["style"] as? String == "medium" ? .medium : .light).impactOccurred()
+        // Orbit 2.1: the page's haptics (app.js buzz): taps, selection ticks and success/warning.
+        case "haptic":
+            switch body["style"] as? String {
+            case "medium": UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            case "soft": UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.7)
+            case "rigid": UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+            case "selection": UISelectionFeedbackGenerator().selectionChanged()
+            case "success": UINotificationFeedbackGenerator().notificationOccurred(.success)
+            case "warning": UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            default: UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
         // "More videos" in full screen (Web/video.js sendMoreVideos): checked here, then shown over the video.
         case "videoMore":
             let sections = (body["sections"] as? [[String: Any]] ?? []).prefix(6).map { s -> MoreVideosView.Section in
@@ -353,6 +371,12 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 DispatchQueue.main.async { self?.web?.evaluateJavaScript("window.signalIconSet && window.signalIconSet('\(name)', \(ok))", completionHandler: nil) }
             }
         #endif
+        // Orbit 3.0: Now playing's AirPlay button: the system's own route picker (speakers, AirPlay, Bluetooth)
+        case "airplay":
+            let picker = AVRoutePickerView(frame: CGRect(x: -40, y: -40, width: 1, height: 1))
+            web?.addSubview(picker)
+            (picker.subviews.first { $0 is UIButton } as? UIButton)?.sendActions(for: .touchUpInside)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { picker.removeFromSuperview() }
         case "open":
             if let s = body["url"] as? String, let u = URL(string: s), u.scheme == "https" { UIApplication.shared.open(u) }
         case "share":
@@ -506,7 +530,7 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
     private var live = Set<ObjectIdentifier>()   // tasks still waiting: answering one WebKit cancelled would crash
     private var inFlight = [ObjectIdentifier: URLSessionDataTask]()   // their network requests, cancelled when WebKit gives up
     private let session = URLSession(configuration: .default)
-    private static let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "json": "application/json", "svg": "image/svg+xml", "png": "image/png"]
+    private static let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "json": "application/json", "svg": "image/svg+xml", "png": "image/png", "woff2": "font/woff2"]
     // https anywhere; plain http only to the home network or Tailscale (a linked PC).
     private static let privateHttp = try! NSRegularExpression(pattern: #"^http://(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.|[\w-]+\.ts\.net)"#, options: [.caseInsensitive])
 
@@ -521,7 +545,7 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         if url.path == "/spotify" { return spotify(task, url) }
         #endif
         let name = url.path == "/" || url.path.isEmpty ? "index.html" : String(url.path.dropFirst())
-        guard name.range(of: #"^[A-Za-z0-9_-]+\.[a-z]+$"#, options: .regularExpression) != nil,
+        guard name.range(of: #"^[A-Za-z0-9_-]+\.[a-z0-9]+$"#, options: .regularExpression) != nil,
               let file = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "Web"),
               let data = try? Data(contentsOf: file) else { return reply(task, 404, "text/plain", Data("Not found".utf8)) }
         reply(task, 200, Self.types[file.pathExtension] ?? "application/octet-stream", data)

@@ -40,9 +40,18 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     var onRemote: ((String) -> Void)?   // "next" / "previous" from the site's media session (lock screen, headphones)
 
     private var web: WKWebView?
-    private var pageReady = false
     private var closeButton: UIButton?
     private var pendingId: String?
+    private var pendingStart: Double = 0
+    // Orbit 3.0 (audit): readiness is the page's own "ready" message (movie_player.loadVideoById exists in this document),
+    // never the document finishing. A song asked for before that waits as pendingId and is sent when the ack arrives.
+    private var apiReady = false
+    private var navigating = false
+    private var sentId: String?            // the id this document already holds or was told to load
+    private var fallbackFor: String?       // one full watch-page load per requested id when the in-page player refuses it
+    private var wantPlaying = false        // the last play/pause Orbit asked for (applied again when the page becomes ready)
+    private var readyWait: DispatchWorkItem?
+    private var prepared = false
     private var rules: WKContentRuleList?
 
     private static let desktopUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15"
@@ -61,36 +70,95 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
     // MARK: - Control (from Player)
 
-    // Plays this id: inside the already-open site when its player is there (no page load), otherwise by opening the page.
-    func load(_ id: String, at start: Double = 0) {
-        pendingId = id
+    // Orbit 3.0 (audit): one player shell made ready after Orbit's first screen, without any sound: the web view is created,
+    // put in the window and opens YouTube Music's home page (no song), so the first Play only hands an id to a player
+    // that's already there. Idempotent; a Play that arrives first simply does the work itself (no second navigation).
+    func prepare() {
+        guard !prepared else { return }
+        prepared = true
         let web = ensureWeb()
-        guard pageReady else { return open(id, in: web) }
-        let js = "window.__orbit ? window.__orbit.load(\(Self.quote(id)), \(start)) : 'none'"
-        web.evaluateJavaScript(js) { [weak self] result, _ in
-            guard let self, self.pendingId == id else { return }
-            if (result as? String) != "api" { self.open(id, in: web) }
-        }
+        guard web.url == nil, !navigating, pendingId == nil else { return }
+        apiReady = false
+        navigating = true
+        sentId = nil
+        web.load(URLRequest(url: URL(string: "https://music.youtube.com/")!))
     }
 
-    // A full page load: the slow path, and the fallback when the in-page player doesn't take the id.
+    // Plays this id: inside the already-open site when its player is ready (no page load). While the page is still
+    // starting, the id waits for its "ready" message; with no page at all, the song's watch page opens.
+    func load(_ id: String, at start: Double = 0) {
+        pendingId = id
+        pendingStart = start
+        wantPlaying = true
+        fallbackFor = nil
+        let web = ensureWeb()
+        if apiReady { return send(id, start, in: web) }
+        if navigating || web.isLoading { return waitForReady(id) }
+        open(id, in: web)
+    }
+
+    // A full page load: the recovery path (Player allows one per attempt).
     func reload(_ id: String) {
         pendingId = id
+        pendingStart = 0
+        wantPlaying = true
+        fallbackFor = id
         open(id, in: ensureWeb())
     }
 
-    func play() { run("window.__orbit && window.__orbit.play()") }
-    func pause() { run("window.__orbit && window.__orbit.pause()") }
+    func play() { wantPlaying = true; run("window.__orbit && window.__orbit.play()") }
+    func pause() { wantPlaying = false; run("window.__orbit && window.__orbit.pause()") }
     func seek(_ seconds: Double) { run("window.__orbit && window.__orbit.seek(\(seconds))") }
-    func stop() { pendingId = nil; run("window.__orbit && window.__orbit.pause()") }
+    // Terminal failure or Orbit stopped: the page is told to pause and nothing is waiting any more.
+    func stop() { pendingId = nil; wantPlaying = false; readyWait?.cancel(); run("window.__orbit && window.__orbit.pause()") }
 
     private func run(_ js: String) { web?.evaluateJavaScript(js, completionHandler: nil) }
 
+    private func send(_ id: String, _ start: Double, in web: WKWebView) {
+        sentId = id
+        let js = "window.__orbit ? window.__orbit.load(\(Self.quote(id)), \(start.isFinite ? start : 0)) : 'none'"
+        web.evaluateJavaScript(js) { [weak self] result, _ in
+            guard let self, self.pendingId == id else { return }
+            guard (result as? String) != "api" else { return }
+            // A real refusal by the page's player (not a page that's still starting): one full load for this id.
+            self.apiReady = false
+            if self.fallbackFor != id { self.fallbackFor = id; self.open(id, in: web) }
+        }
+    }
+
+    // The page is loading: the id goes in on its ready message. If none comes within 8 s, the song's own watch page
+    // opens once (the home page may not have built a player); Player's own budget ends the attempt after that.
+    private func waitForReady(_ id: String) {
+        readyWait?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, let web = self.web, self.pendingId == id, !self.apiReady, self.fallbackFor != id else { return }
+            self.fallbackFor = id
+            self.open(id, in: web)
+        }
+        readyWait = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: w)
+    }
+
     private func open(_ id: String, in web: WKWebView) {
-        pageReady = false
+        apiReady = false
+        navigating = true
+        sentId = id   // the watch page loads this id itself; the ready message mustn't send it a second time
+        readyWait?.cancel()
         var c = URLComponents(string: "https://music.youtube.com/watch")!
         c.queryItems = [URLQueryItem(name: "v", value: id)]
+        if pendingStart > 1 { c.queryItems?.append(URLQueryItem(name: "t", value: "\(Int(pendingStart))")) }
         web.load(URLRequest(url: c.url!))
+    }
+
+    // The page's script found movie_player.loadVideoById: the player is ready. A waiting song goes in now, and a pause
+    // asked for while the page was starting is applied.
+    private func pageReadyAck() {
+        apiReady = true
+        readyWait?.cancel()
+        guard let web else { return }
+        guard let id = pendingId else { return run("window.__orbit && window.__orbit.pause()") }   // warm shell: silent
+        if sentId != id { send(id, pendingStart, in: web) }
+        if !wantPlaying { run("window.__orbit && window.__orbit.pause()") }
     }
 
     // iOS may pause a web page's media when Orbit goes to the background. If it was playing, ask it to keep going.
@@ -172,22 +240,34 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if let id = pendingId { reload(id) } else { web.load(URLRequest(url: URL(string: "https://music.youtube.com/")!)) }
     }
 
+    // Document loaded is NOT player ready (that's the page's "ready" message): only the navigation is over.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        pageReady = true
+        navigating = false
+        // A song waiting on a page that loaded without a player (the home page may build it late or never): 2 s grace for
+        // its ready message, then the song's own watch page, instead of the full 8 s wait.
+        guard let id = pendingId, !apiReady, sentId != id else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, self.pendingId == id, !self.apiReady, !self.navigating, self.fallbackFor != id else { return }
+            self.fallbackFor = id
+            self.open(id, in: webView)
+        }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failedLoad(error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failedLoad(error) }
     private func failedLoad(_ error: Error) {
         if (error as NSError).code == NSURLErrorCancelled { return }
-        guard let id = pendingId else { return }
+        navigating = false
+        guard let id = pendingId else { prepared = false; return }   // the warm shell failed silently: Play opens the page
         onState?(State(id: id, time: 0, length: 0, paused: true, ended: false, ad: false, event: "error", message: error.localizedDescription))
     }
 
     // The page crashed or iOS reclaimed it: start again from the song Orbit wants.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        pageReady = false
-        if let id = pendingId { open(id, in: webView) }
+        apiReady = false
+        navigating = false
+        sentId = nil
+        if let id = pendingId { open(id, in: webView) } else { prepared = false }
     }
 
     // Only YouTube Music and Google's sign-in stay in the hidden page; any other link is refused.
@@ -203,6 +283,7 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let d = message.body as? [String: Any] else { return }
         if let remote = d["remote"] as? String { onRemote?(remote); return }
+        if d["event"] as? String == "ready" { return pageReadyAck() }
         let num: (String) -> Double = { k in
             let v = (d[k] as? NSNumber)?.doubleValue ?? 0
             return v.isFinite ? v : 0
@@ -289,7 +370,7 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
       };
       const adShowing = () => { const p = player(); return !!(p && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting'))); };
 
-      let wantPlay = true, adWas = false;
+      let wantPlay = /[?&]v=/.test(location.search), adWas = false, readySent = false;   // the home page (warm shell) stays silent
       const report = (event, extra) => {
         const v = video();
         post(Object.assign({
@@ -305,6 +386,7 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
           const p = player();
           if (!p || !p.loadVideoById) return 'none';
           try { p.loadVideoById({ videoId: id, startSeconds: start || 0 }); } catch (e) { return 'none'; }
+          report('accepted', { want: id });
           setTimeout(() => { const v = video(); if (v && v.paused && wantPlay) v.play().catch(() => {}); }, 400);
           return 'api';
         },
@@ -337,7 +419,8 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
           if (v.muted) v.muted = false;
           if (v.volume < 1) v.volume = 1;
         }
-        if (++n % 2 === 0) report('tick');
+        if (!readySent) { const p = player(); if (p && typeof p.loadVideoById === 'function') { readySent = true; post({ event: 'ready' }); } }
+        if (++n % 2 === 0 && v) report('tick');
         if (n % 20 === 0) {
           window._lact = Date.now();
           for (const b of document.querySelectorAll('ytmusic-you-there-renderer button, tp-yt-paper-dialog ytmusic-you-there-renderer #button')) { try { b.click(); } catch (e) {} }
