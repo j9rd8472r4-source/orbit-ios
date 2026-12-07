@@ -26,6 +26,12 @@ final class Player: ObservableObject {
 
     private let backend: Backend
     private let av = AVPlayer()
+    // EXPERIMENT (Orbit 2.0): the sound from a hidden YouTube Music website instead of `av` (HiddenYTM.swift). nil = the
+    // normal engine (iOS Settings › Orbit › Hidden YouTube Music off). Queue, history, lock screen stay here either way.
+    private let ytm: HiddenYTM? = HiddenYTM.enabled ? HiddenYTM() : nil
+    private var ytmWatch: DispatchWorkItem?
+    private var ytmTries = 0
+    private var ytmQuietUntil = Date.distantPast   // just after a seek or a start: a stale "ended" from the page is ignored
     weak var video: VideoPlayer?   // while a video is open, the lock screen and headphones control it instead
     private var endObserver: NSObjectProtocol?
     private var statusObserver: NSKeyValueObservation?
@@ -99,6 +105,7 @@ final class Player: ObservableObject {
     // (Each time: after a call or another app took the sound, the session has to be taken back.)
     private func startAudio() {
         try? AVAudioSession.sharedInstance().setActive(true)
+        if let ytm { return ytm.play() }
         av.play()
     }
 
@@ -118,7 +125,7 @@ final class Player: ObservableObject {
         // button shows what you asked for (play or pause), not the empty player.
         playingObserver = av.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.ytm == nil else { return }
                 let status = player.timeControlStatus
                 self.isPlaying = self.isLoading ? self.wantPlay : status != .paused
                 if status == .playing { self.markPlaying(self.attempt) }
@@ -132,10 +139,12 @@ final class Player: ObservableObject {
                   AVAudioSession.InterruptionType(rawValue: raw) == .ended,
                   let opts = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt,
                   AVAudioSession.InterruptionOptions(rawValue: opts).contains(.shouldResume),
-                  self.wantPlay, self.video?.active != true, self.av.currentItem != nil else { return }
+                  self.wantPlay, self.video?.active != true, self.ytm != nil || self.av.currentItem != nil else { return }
             self.startAudio()
         }
         registerRemoteCommands()
+        ytm?.onState = { [weak self] s in self?.ytmState(s) }
+        ytm?.onRemote = { [weak self] r in r == "next" ? self?.next() : self?.previous() }
         // The Live Activity's buttons (OrbitActivity.swift); like the page's play button, music starting ends a video.
         OrbitRemote.handler = { [weak self] command in
             guard let self else { return }
@@ -203,6 +212,8 @@ final class Player: ObservableObject {
         finishHistory()
         historyPending = nil
         wantPlay = false
+        ytmWatch?.cancel()
+        ytm?.stop()
         av.pause()
         av.replaceCurrentItem(with: nil)
         queue = []
@@ -254,13 +265,18 @@ final class Player: ObservableObject {
     func pause() {
         wantPlay = false
         if isLoading { isPlaying = false }
-        av.pause()
+        if let ytm { ytm.pause(); if !isLoading { isPlaying = false } } else { av.pause() }
         updateNowPlaying()
     }
 
     func resume() {
         guard current != nil else { return }
         wantPlay = true
+        if ytm != nil {
+            isPlaying = true
+            startAudio()
+            return updateNowPlaying()
+        }
         if isLoading {
             isPlaying = true
             if av.currentItem != nil { startAudio() }
@@ -275,6 +291,7 @@ final class Player: ObservableObject {
     func toggle() {
         guard current != nil else { return }
         if isLoading { return wantPlay ? pause() : resume() }
+        if ytm != nil { return isPlaying ? pause() : resume() }
         if av.currentItem == nil { return load() }
         if av.timeControlStatus == .paused { resume() } else { pause() }
     }
@@ -289,7 +306,8 @@ final class Player: ObservableObject {
     }
 
     func seek(_ seconds: Double) {
-        av.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+        if let ytm { ytm.seek(seconds); ytmQuietUntil = Date().addingTimeInterval(1.5) }
+        else { av.seek(to: CMTime(seconds: seconds, preferredTimescale: 600)) }
         position = seconds
         lastTick = nil
         updateNowPlaying()
@@ -404,6 +422,7 @@ final class Player: ObservableObject {
         loadStarted = Date()
         loadArtwork(track)
         updateNowPlaying()
+        if ytm != nil { return ytmStart(track, my, retry: retry) }
         // Kept on the phone (Downloads.swift): plays from the file, with or without internet.
         if let file = Downloads.shared.file(for: track.id) {
             beginTiming(my, track, via: "offline")
@@ -548,6 +567,7 @@ final class Player: ObservableObject {
     private func warmNext() {
         guard current != nil, !isLoading else { return dropWarm() }
         if upNext.isEmpty, repeatMode == .off { prepareRadio() }
+        if ytm != nil { return }   // the hidden site has no second player: only autoplay's songs are fetched ahead
         guard let next = nextUp else { return dropWarm() }
         if warm?.id == next.id { return }
         dropWarm()
@@ -585,11 +605,13 @@ final class Player: ObservableObject {
 
     // The next songs' addresses are found while this one plays, so they start at once.
     private func prefetchUpcoming() {
+        if ytm != nil { return }   // no stream addresses needed: the site finds its own
         let next = Array(upNext.prefix(3))
         if !next.isEmpty { backend.fire("prefetch", [next.map(Backend.json)]) }
     }
 
     private func tick(_ time: CMTime) {
+        if ytm != nil { return }   // the hidden site's own clock drives position (ytmState)
         let t = time.seconds.isFinite ? time.seconds : 0
         if isPlaying, let last = lastTick, t > last, t - last < 2 { listened += t - last }
         lastTick = t
@@ -610,6 +632,90 @@ final class Player: ObservableObject {
             if isPlaying, unreliable, t > known + 1 { av.pause(); trackEnded(attempt) }
         } else if let d = av.currentItem?.duration.seconds, d.isFinite, d > 0 {
             duration = d
+        }
+    }
+
+    // MARK: - Hidden YouTube Music (experiment): starting a song and following the site's player
+
+    private func ytmStart(_ track: Track, _ my: Int, retry: Bool) {
+        guard let ytm else { return }
+        beginTiming(my, track, via: retry ? "ytm-retry" : "ytm")
+        ytmTries = 0
+        ytmQuietUntil = Date().addingTimeInterval(1.5)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        if retry { ytm.reload(track.id) } else { ytm.load(track.id) }
+        ytmWatchdog(my, track)
+    }
+
+    // No sound after 12 s: open the page again once, then give up on the song (failed() retries once, then skips).
+    private func ytmWatchdog(_ my: Int, _ track: Track) {
+        ytmWatch?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, self.attempt == my, self.isLoading else { return }
+            if !self.wantPlay { return self.ytmWatchdog(my, track) }
+            self.ytmTries += 1
+            if self.ytmTries == 1 {
+                self.ytm?.reload(track.id)
+                self.ytmWatchdog(my, track)
+            } else {
+                self.failed("YouTube Music didn't start this song.", my)
+            }
+        }
+        ytmWatch = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: w)
+    }
+
+    private func ytmState(_ s: HiddenYTM.State) {
+        guard let ytm, let track = current else { return }
+        let my = attempt
+        if s.event == "error" {
+            // A refused play() is only the page asking for a tap; a media or page error is a real failure.
+            if s.message?.hasPrefix("play:") == true { return }
+            if s.id.isEmpty || s.id == track.id { failed(s.message ?? "YouTube Music couldn't play this song.", my) }
+            return
+        }
+        guard s.id == track.id else {
+            // The site moved on by itself (its own autoplay): hold it there; Orbit chooses the next song.
+            if !s.paused, !s.ad, !isLoading { ytm.pause() }
+            return
+        }
+        if s.ad { return }   // an ad that got through is being skipped (muted) by the page
+        if s.length > 0 { duration = s.length }
+        let quiet = Date() < ytmQuietUntil
+        if isLoading {
+            if !s.paused, s.time > 0 {
+                // The sound is moving: the song has started.
+                ytmWatch?.cancel()
+                isLoading = false
+                isPlaying = true
+                markTiming(my) { $0.readyMs = self.msSinceStart() }
+                markPlaying(my)
+                historyPending = track
+                position = s.time
+                if !wantPlay { ytm.pause(); isPlaying = false }
+                updateNowPlaying()
+                scheduleWarm(after: 3)
+            } else if s.paused, s.length > 0, !quiet {
+                if wantPlay { ytm.play() }   // ready but not started (the site waited): start it
+                else { ytmWatch?.cancel(); isLoading = false; isPlaying = false; historyPending = track; updateNowPlaying() }
+            }
+            return
+        }
+        if (s.ended || s.event == "ended"), !quiet { return trackEnded(my) }
+        // Play/pause from outside Orbit (the lock screen talking to the page, a call): follow it.
+        if s.event == "playing" { wantPlay = true } else if s.event == "pause", !s.ended { wantPlay = false }
+        let playing = !s.paused
+        let t = s.time
+        if isPlaying, let last = lastTick, t > last, t - last < 2 { listened += t - last }
+        lastTick = t
+        position = t
+        if let pending = historyPending, pending.id == track.id, playing, t > 0.3 {
+            historyPending = nil
+            startHistory(pending)
+        }
+        if isPlaying != playing || s.event != "tick" || Int(t * 2) % 10 == 0 {
+            isPlaying = playing
+            updateNowPlaying()   // also every ~5 s, so Orbit's lock screen info stays in front of the site's own
         }
     }
 
@@ -755,7 +861,7 @@ final class Player: ObservableObject {
     // The Live Activity follows what the lock screen shows (called from updateNowPlaying, i.e. only on real changes).
     private func syncActivity() {
         guard let t = current else { return live.show(nil) }
-        let playing = av.timeControlStatus == .playing && !isLoading   // a stall pauses its clock instead of letting it run ahead
+        let playing = (ytm != nil ? isPlaying : av.timeControlStatus == .playing) && !isLoading   // a stall pauses its clock instead of letting it run ahead
         let hasCover = coverId == t.id
         live.show(OrbitPlaybackState(title: t.title, artist: t.artistLine, trackId: t.id, playing: playing,
                                      start: playing ? Date(timeIntervalSince1970: (Date().timeIntervalSince1970 - position).rounded()) : .distantPast,
