@@ -3,3 +3,7 @@ dist/
 target/
 gen/
 *.log
+ios/Web/
+ios/Config/
+ios/*.xcodeproj/
+ios/build/

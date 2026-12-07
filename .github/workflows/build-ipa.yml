@@ -5,6 +5,7 @@ on:
   workflow_dispatch:      # the "Run workflow" button on the Actions tab
   push:
     branches: [main]
+    paths-ignore: ['Dispatch/**', '.github/workflows/dispatch.yml']   # Dispatch has its own workflow
 
 jobs:
   build:

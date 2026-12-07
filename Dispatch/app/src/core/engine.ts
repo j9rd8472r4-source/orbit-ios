@@ -26,7 +26,7 @@ export interface EngineOptions {
   log?: (msg: string) => void;
 }
 
-const uuid = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
+import { randomId as uuid } from './oauth';
 
 /**
  * The shared engine: one per app. It owns the provider adapters, the sync loop, and the durable outbox.

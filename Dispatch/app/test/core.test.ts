@@ -61,3 +61,15 @@ describe('sanitiser', () => {
     expect(r.html).toContain('data:image/png');
   });
 });
+
+import { sha256, randomId } from '../src/core/oauth';
+import { createHash } from 'node:crypto';
+describe('oauth helpers', () => {
+  it('fallback sha256 matches node', () => {
+    for (const s of ['', 'abc', 'x'.repeat(1000), 'pkce-verifier-éü']) {
+      const b = new TextEncoder().encode(s);
+      expect(Buffer.from(sha256(b)).toString('hex')).toBe(createHash('sha256').update(b).digest('hex'));
+    }
+    expect(randomId()).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});
