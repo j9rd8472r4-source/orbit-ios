@@ -71,6 +71,10 @@ const I = {
   pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
   camera: '<path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  fill: '<path d="M7 17 17 7M8 7h9v9"/>',
+  fillUp: '<path d="M17 17 7 7M7 16V7h9"/>',
+  clear: '<circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="m9 9 6 6M15 9l-6 6" stroke="var(--bg)" stroke-width="2"/>',
+  tick: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   wifi: '<path d="M3 9a13 13 0 0 1 18 0M6 12.5a8.5 8.5 0 0 1 12 0M9 16a4 4 0 0 1 6 0"/><circle cx="12" cy="19" r="1" fill="currentColor"/>',
 };
 const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
@@ -148,7 +152,15 @@ function slabData(t, bars) {
     dur: t.duration ? clock(t.duration) : '', bpm: S.tempoText(t), serial: S.serial(t), trace: S.trace(t) };
 }
 const send = NATIVE ? (cmd, data = {}) => window.webkit.messageHandlers.orbit.postMessage({ cmd, ...data }) : (cmd, data = {}) => webPlayer(cmd, data);
-const play = (tracks, index = 0) => { if (tracks && tracks.length) send('play', { tracks, index }); };
+const play = (tracks, index = 0) => { if (tracks && tracks.length) { buzz('light'); send('play', { tracks, index }); } };
+// Orbit 2.1 haptics: one short, quiet tap per deliberate action (WebShell.swift: light, medium, soft, rigid, selection,
+// success, warning). Never two within 45 ms, so a burst of events feels like one.
+let buzzAt = 0;
+function buzz(style = 'light') {
+  if (!NATIVE) return;
+  const now = performance.now(); if (now - buzzAt < 45) return; buzzAt = now;
+  send('haptic', { style });
+}
 
 // Preview only: the same commands, played in this page. Preview plays aren't logged to your history.
 const audio = NATIVE ? null : new Audio();
@@ -231,6 +243,7 @@ async function refreshLibrary() {
 }
 async function toggleLike(t) {
   const was = liked.has(t.id);
+  buzz(was ? 'light' : 'success');
   was ? liked.delete(t.id) : liked.add(t.id); drawPlayer();
   try { (await call('toggleLike', t)) ? liked.add(t.id) : liked.delete(t.id); toast(liked.has(t.id) ? 'Added to Liked songs' : 'Removed from Liked songs'); }
   catch (e) { was ? liked.add(t.id) : liked.delete(t.id); toast(e.message); }
@@ -352,16 +365,36 @@ function show() {
   });
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
 }
+// Orbit 2.1: the header follows the scroll 1:1 (no transition fighting each scroll event, which looked choppy): it slides
+// away as you scroll down and back in as soon as you scroll up, drawn once per frame. When the scroll stops halfway, it
+// settles to fully shown or fully hidden with a short ease.
 function hideHeaderOnScroll(screen, header) {
-  let lastY = 0;
+  let lastY = 0, shift = 0, raf = 0, settle = 0;
+  const el = () => (typeof header === 'string' ? $(header, screen) : header);
+  const paint = (h, anim) => {
+    h.classList.toggle('hdr-anim', !!anim);
+    if (shift) h.style.setProperty('--header-shift', `${shift}px`); else h.style.removeProperty('--header-shift');
+    screen.classList.toggle('hdr-away', shift < -1);
+  };
   screen.addEventListener('scroll', () => {
-    const h = typeof header === 'string' ? $(header, screen) : header;
-    if (!h) return;
-    const bottom = Math.max(0, screen.scrollHeight - screen.clientHeight);
-    const y = Math.max(0, Math.min(screen.scrollTop, bottom));
-    if (y === 0 || y < lastY) { h.style.removeProperty('--header-shift'); screen.classList.remove('hdr-away'); }
-    else if (y > lastY) { h.style.setProperty('--header-shift', `${-y}px`); screen.classList.add('hdr-away'); }
-    lastY = y;
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const h = el(); if (!h) return;
+      const H = h.offsetHeight || 1;
+      const bottom = Math.max(0, screen.scrollHeight - screen.clientHeight);
+      const y = Math.max(0, Math.min(screen.scrollTop, bottom));
+      const dy = y - lastY; lastY = y;
+      shift = y <= 0 ? 0 : Math.max(-H, Math.min(0, shift - dy));
+      if (y < H && dy > 0) shift = Math.max(shift, -y);   // near the top it can't leave faster than the page moves
+      paint(h, false);
+      clearTimeout(settle);
+      settle = setTimeout(() => {
+        const h2 = el(); if (!h2 || !shift || shift <= -H) return;
+        shift = shift < -H / 2 && screen.scrollTop > H ? -H : 0;
+        paint(h2, true);
+      }, 140);
+    });
   }, { passive: true });
 }
 // Pull down at the top of a screen: only its content moves (the title and buttons stay put), by at most MAX px,
@@ -421,7 +454,14 @@ function push(screen, destination = tab) {
 }
 function back() { const s = stacks[tab]; if (s.length > 1) { s.pop().el.remove(); show(); } }
 function switchTab(t) {
-  if (t !== 'library' && libPicked) { libPicked = null; if (libraryRedraw) libraryRedraw(); }   // leaving the Library ends Edit
+  if (t !== 'library' && libPicked) { libPicked = null; pickBar(null); if (libraryRedraw) libraryRedraw(); }   // leaving the Library ends Edit
+  buzz('selection');
+  // Search tapped again while its page is showing: the same as tapping the search box (keyboard up, ready to type).
+  if (t === 'search' && tab === 'search' && stacks.search.length === 1) {
+    const box = $('.searchbox input', stacks.search[0].el);
+    if (box) { stacks.search[0].el.scrollTo({ top: 0, behavior: 'smooth' }); box.focus(); }
+    return;
+  }
   if (t === tab) { while (stacks[t].length > 1) stacks[t].pop().el.remove(); const top = stacks[t][0]; if (top) top.el.scrollTo({ top: 0, behavior: 'smooth' }); }
   tab = t;
   if (!stacks[t].length) push(ROOTS[t]);
@@ -442,6 +482,19 @@ let homeFilter = 'all';   // all | music | mixes | news
 function HomeScreen(body) {
   const hour = new Date().getHours();
   const greeting = hour < 5 ? 'Still up' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  // Orbit 2.1: no refresh button (pull down instead). The title and the All/Music/Mixes/News chips stay put; only the
+  // feed under them moves with the pull. The header carries a colour wash for the time of day.
+  const daypart = hour < 5 ? 'night' : hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : hour < 22 ? 'evening' : 'night';
+  body.innerHTML = `<div class="mhead home-mhead" data-daypart="${daypart}"><div class="head home-head"><div><small class="kicker">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</small><h1 class="big">${greeting}</h1></div></div>
+      <div class="chips" id="home-chips">${[['all', 'All'], ['music', 'Music'], ['mixes', 'Mixes'], ['news', 'News']].map(([k, l]) => `<button class="chip ${homeFilter === k ? 'on' : ''}" data-filter="${k}">${l}</button>`).join('')}</div></div>
+    <div class="home-feed"></div>`;
+  const feedEl = $('.home-feed', body);
+  $('#home-chips', body).onclick = e => {
+    const c = e.target.closest('[data-filter]'); if (!c) return;
+    homeFilter = c.dataset.filter; buzz('selection');
+    body.querySelectorAll('#home-chips .chip').forEach(x => x.classList.toggle('on', x === c));
+    applyHomeFilter();
+  };
   const draw = (feed, recentAll) => {
     // songs you hid from Home (⋯ › Hide) stay off it: the quick grid, the shelves, everywhere on this screen
     const recent = recentAll.filter(t => !hiddenHome.has(t.id));
@@ -449,37 +502,29 @@ function HomeScreen(body) {
     const quick = recent.slice(0, 6), quickKey = reg(recent, { home: true });
     const spin = recent[0];
     lastRecent = recentAll;
-    body.innerHTML = `<div class="mhead"><div class="head home-head"><div><small class="kicker">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</small><h1 class="big">${greeting}</h1></div>
-        <button class="icon-btn" data-refresh aria-label="Refresh">${icon('refresh')}</button></div>
-      <div class="chips" id="home-chips">${[['all', 'All'], ['music', 'Music'], ['mixes', 'Mixes'], ['news', 'News']].map(([k, l]) => `<button class="chip ${homeFilter === k ? 'on' : ''}" data-filter="${k}">${l}</button>`).join('')}</div></div>
-      ${quick.length ? `<div class="quick">${quick.map((t, i) => `<button class="q" data-play="${quickKey}:${i}"><span class="q-art">${img(t.art)}<i class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></i></span><span class="q-t">${esc(t.title)}</span></button>`).join('')}</div>` : ''}
+    feedEl.innerHTML = `${quick.length ? `<div class="quick">${quick.map((t, i) => `<button class="q" data-play="${quickKey}:${i}" data-tint-art="${esc(safeImg(t.art))}"><span class="q-art">${img(t.art)}<i class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></i></span><span class="q-t">${esc(t.title)}</span></button>`).join('')}</div>` : ''}
       ${spin ? `<button class="spin-card ambient" ${ambient(spin.art)} data-play="${quickKey}:0"><span class="kicker">Pick up where you left off</span>
         <span class="sc-row">${img(spin.art, 'sc-art')}<span class="sc-meta"><b>${esc(spin.title)}</b><small>${esc(artistLine(spin))}</small></span><span class="sc-play">${icon('play')}</span></span></button>` : ''}
       ${recent.length > 6 ? shelf('Jump back in', trackCards(recent.slice(6), { home: true }), 'music') : ''}
       ${feed ? feed.shelves.map(homeShelf).join('') : skeleton()}`;
-    if (spin) tintEl($('.spin-card', body), spin.art);
+    if (spin) tintEl($('.spin-card', feedEl), spin.art);
+    // a touch of each song's own colour on its quick tile
+    feedEl.querySelectorAll('.q[data-tint-art]').forEach(q => tintEl(q, q.dataset.tintArt));
     applyHomeFilter();
     if (feed) markShown(); else setTimeout(markShown, 700);   // the launch screen waits briefly for the shelves
-    $('[data-refresh]', body).onclick = () => { toast('Refreshing…'); call('homeFeedRefresh', true).then(f => draw(f, recent)).catch(e => toast(e.message)); };
-    $('#home-chips', body).onclick = e => {
-      const c = e.target.closest('[data-filter]'); if (!c) return;
-      homeFilter = c.dataset.filter;
-      body.querySelectorAll('#home-chips .chip').forEach(x => x.classList.toggle('on', x === c));
-      applyHomeFilter();
-    };
   };
   // Music = songs, albums, charts; Mixes = made-for-you; News = headlines. The quick grid and hero show on All.
   const applyHomeFilter = () => {
-    body.querySelectorAll('.shelf, .news-block').forEach(s => { const k = s.dataset.kind; s.hidden = !(homeFilter === 'all' || (homeFilter === 'music' && (k === 'music')) || (homeFilter === 'mixes' && k === 'mixes') || (homeFilter === 'news' && k === 'news')); });
-    body.querySelectorAll('.quick, .spin-card').forEach(s => { s.hidden = homeFilter !== 'all'; });
+    feedEl.querySelectorAll('.shelf, .news-block').forEach(s => { const k = s.dataset.kind; s.hidden = !(homeFilter === 'all' || (homeFilter === 'music' && (k === 'music')) || (homeFilter === 'mixes' && k === 'mixes') || (homeFilter === 'news' && k === 'news')); });
+    feedEl.querySelectorAll('.quick, .spin-card').forEach(s => { s.hidden = homeFilter !== 'all'; });
   };
   let lastRecent = [];
   const screen = body.closest('.screen');
   hideHeaderOnScroll(screen, '.mhead');
-  pullToRefresh(screen, body, async () => {
-    try { const [recent, feed] = await Promise.all([call('recent', 18).catch(() => lastRecent), call('homeFeedRefresh', true)]); draw(feed, recent); } catch (e) { toast(e.message); }
+  pullToRefresh(screen, feedEl, async () => {
+    try { const [recent, feed] = await Promise.all([call('recent', 18).catch(() => lastRecent), call('homeFeedRefresh', true)]); draw(feed, recent); buzz('success'); } catch (e) { toast(e.message); }
   });
-  load(body, async () => {
+  load(feedEl, async () => {
     const recent = await call('recent', 18).catch(() => []);
     const cached = await call('homeFeedCached').catch(() => null);
     draw(cached, recent);
@@ -506,10 +551,18 @@ function homeShelf(s) {
 
 function SearchScreen(body) {
   body.innerHTML = `<div class="mhead"><h1 class="big">Search</h1>
-    <form class="searchbox" autocomplete="off">${icon('search')}<input type="search" placeholder="Songs, artists, albums" enterkeyhint="search" autocorrect="off" autocapitalize="off" spellcheck="false"></form>
+    <div class="search-row"><form class="searchbox" autocomplete="off"><span class="sb-lupe">${icon('search')}</span><input type="search" placeholder="Songs, artists, albums" enterkeyhint="search" autocorrect="off" autocapitalize="off" spellcheck="false"><button type="button" class="sb-clear" aria-label="Clear" hidden>${icon('clear')}</button></form><button type="button" class="sb-cancel">Cancel</button></div>
     <div class="chips" id="cat-chips">${[['all', 'All'], ['songs', 'Songs'], ['artists', 'Artists'], ['albums', 'Albums']].map(([k, l]) => `<button class="chip ${k === 'all' ? 'on' : ''}" data-cat="${k}">${l}</button>`).join('')}</div></div>
-    <div class="sugg chips wrap"></div><div class="results"></div>`;
+    <div class="sugg"></div><div class="results"></div>`;
   const form = $('form', body), input = $('input', body), out = $('.results', body), sugg = $('.sugg', body);
+  // Orbit 2.1, like Apple Music: Cancel beside the box while it's in use; × inside it once there's text; the magnifier
+  // leaves the box as you type. Cancel empties the box, puts the keyboard away and shows Recent and Browse again.
+  const row = $('.search-row', body), clearBtn = $('.sb-clear', body), cancelBtn = $('.sb-cancel', body);
+  const boxState = () => { const has = !!input.value; clearBtn.hidden = !has; row.classList.toggle('typing', has); row.classList.toggle('active', has || document.activeElement === input); };
+  input.addEventListener('focus', boxState); input.addEventListener('blur', () => setTimeout(boxState, 0));
+  clearBtn.addEventListener('pointerdown', e => e.preventDefault());   // keeps the keyboard up
+  clearBtn.onclick = () => { buzz('selection'); input.value = ''; input.focus(); input.oninput(); };
+  cancelBtn.onclick = () => { buzz('selection'); const had = !!input.value; input.value = ''; input.blur(); boxState(); if (had) input.oninput(); };
   let seq = 0, typing = 0;   // only the newest search may draw; typing: the as-you-type timer
   let local = { q: '', list: [] };   // instant matches from your own library for the text in the box
   const localBlock = q => (local.q === q && local.list.length ? `<div class="local-hits"><h2 class="sh">From your library</h2>${tlist(local.list, { query: q })}</div>` : '');
@@ -534,6 +587,7 @@ function SearchScreen(body) {
     const my = ++seq;
     if (!live || !out.querySelector('.trow, .top-artist')) out.innerHTML = localBlock(q) + spinner;
     if (!live) sugg.innerHTML = '';
+    boxState();
     try {
       const r = await call('searchSmart', q, cat, live, exact);
       if (my !== seq || input.value.trim() !== q) return;   // a newer search has started
@@ -555,14 +609,19 @@ function SearchScreen(body) {
     } catch (e) { if (my === seq) { out.innerHTML = errBox(e.message); $('[data-retry]', out).onclick = () => run(q); } }
   };
   // As you type: what people usually search for (YouTube Music's suggestions) and the results themselves, updating live.
+  // Orbit 2.1: suggestions as full-width rows (YouTube Music style): a magnifier, the text with what you typed in normal
+  // weight and the rest bold, and an ↖ on the right that puts the suggestion into the box to keep typing (no search).
   const suggest = async q => {
     const list = await call('suggest', q).catch(() => []);
     if (input.value.trim() !== q) return;
-    sugg.innerHTML = list.filter(x => x.toLowerCase() !== q.toLowerCase()).slice(0, 5).map(x => `<button class="chip sg" data-q="${esc(x)}">${icon('search')}${esc(x)}</button>`).join('');
+    const ql = q.toLowerCase();
+    const mark = x => (x.toLowerCase().startsWith(ql) ? `${esc(x.slice(0, q.length))}<b>${esc(x.slice(q.length))}</b>` : `<b>${esc(x)}</b>`);
+    sugg.innerHTML = list.filter(x => x.toLowerCase() !== ql).slice(0, 6).map(x => `<div class="sg-row"><button class="sg-go" data-q="${esc(x)}">${icon('search')}<span>${mark(x)}</span></button><button class="sg-fill" data-fill="${esc(x)}" aria-label="Fill in ${esc(x)}">${icon('fillUp')}</button></div>`).join('');
   };
   // Enter: the typing timer would otherwise run the same search again right after this one
-  form.onsubmit = e => { e.preventDefault(); clearTimeout(typing); input.blur(); run(input.value); };
+  form.onsubmit = e => { e.preventDefault(); clearTimeout(typing); input.blur(); buzz('light'); run(input.value); };
   input.oninput = () => {
+    boxState();
     clearTimeout(typing);
     const q = input.value.trim();
     if (!q) { seq++; sugg.innerHTML = ''; local = { q: '', list: [] }; return showRecent(); }
@@ -583,43 +642,65 @@ function SearchScreen(body) {
     if (x) { call('removeSearch', x.dataset.xq).catch(() => {}); x.closest('.rc').remove(); return; }   // the × removes just this one
     const b = e.target.closest('[data-q]'); if (b) { input.value = b.dataset.q; run(b.dataset.q); }
   });
-  sugg.addEventListener('click', e => { const b = e.target.closest('[data-q]'); if (b) { clearTimeout(typing); input.value = b.dataset.q; input.blur(); run(b.dataset.q); } });
+  sugg.addEventListener('pointerdown', e => { if (e.target.closest('[data-fill]')) e.preventDefault(); });   // ↖ keeps the keyboard up
+  sugg.addEventListener('click', e => {
+    const f = e.target.closest('[data-fill]');
+    if (f) { buzz('selection'); input.value = `${f.dataset.fill} `; input.focus(); input.oninput(); return; }
+    const b = e.target.closest('[data-q]'); if (b) { buzz('light'); clearTimeout(typing); input.value = b.dataset.q; input.blur(); run(b.dataset.q); }
+  });
   hideHeaderOnScroll(body.closest('.screen'), '.mhead');
   showRecent();
 }
 
-let libFilter = 'all', libSort = 'recent';   // all | playlists | artists | albums
+let libFilter = 'all', libSort = 'recent';   // filter: all | playlists | artists | albums; sort: recent | added | az | creator
+try { libSort = localStorage.getItem('libSort') || 'recent'; } catch { /* private mode */ }
+const LIB_SORTS = [['recent', 'Recents'], ['added', 'Recently added'], ['az', 'Alphabetical'], ['creator', 'Creator']];
 // Edit: select several things at once (null when not selecting). Keys: liked, recent, pl:<id>, ar:<id>, al:<id>.
 let libPicked = null;
 function LibraryScreen(body) {
+  let shown = [];
   const draw = async () => {
     await refreshLibrary();
     const [artists, albums] = await Promise.all([call('libraryArtists').catch(() => []), call('libraryAlbums').catch(() => [])]);
     // Every kind of thing in the library as one list: { kind, title, sub, art, attrs, round }
     const items = [
-      { key: 'liked', kind: 'playlists', title: 'Liked songs', sub: `Playlist · ${plural(liked.size, 'song')}`, icon: 'heartOn', attrs: 'data-go="liked"', pin: 1 },
-      { key: 'recent', kind: 'playlists', title: 'Recently played', sub: 'Playlist · automatic', icon: 'clock', attrs: 'data-go="recent"', pin: 1 },
-      ...playlists.map(p => { const html = plArt(p); return { key: `pl:${p.id}`, kind: 'playlists', title: p.name, sub: `Playlist · ${plural(p.count, 'song')}`, html, icon: html ? null : 'queue', attrs: `data-go="playlist" data-arg="${p.id}"` }; }),
-      ...artists.map(a => ({ key: `ar:${a.id}`, kind: 'artists', title: a.name, sub: 'Artist', art: a.art, round: true, attrs: `data-go="artist" data-arg="${esc(a.id)}"` })),
-      ...albums.map(a => ({ key: `al:${a.id}`, kind: 'albums', title: a.title, sub: `Album · ${a.artist || ''}`, art: a.art, attrs: `data-go="album" data-arg="${esc(a.id)}"` })),
+      { key: 'liked', kind: 'playlists', title: 'Liked songs', sub: `Playlist · ${plural(liked.size, 'song')}`, icon: 'heartOn', glyph: 'liked', attrs: 'data-go="liked"', pin: 1, creator: 'You' },
+      { key: 'recent', kind: 'playlists', title: 'Recently played', sub: 'Playlist · automatic', icon: 'clock', glyph: 'recent', attrs: 'data-go="recent"', pin: 1, creator: 'Orbit' },
+      ...playlists.map(p => { const html = plArt(p); return { key: `pl:${p.id}`, kind: 'playlists', title: p.name, sub: `Playlist · ${plural(p.count, 'song')}`, html, icon: html ? null : 'queue', attrs: `data-go="playlist" data-arg="${p.id}"`, added: p.at || 0, creator: p.spotify ? 'Spotify' : 'You' }; }),
+      ...artists.map(a => ({ key: `ar:${a.id}`, kind: 'artists', title: a.name, sub: 'Artist', art: a.art, round: true, attrs: `data-go="artist" data-arg="${esc(a.id)}"`, creator: a.name })),
+      ...albums.map(a => ({ key: `al:${a.id}`, kind: 'albums', title: a.title, sub: `Album · ${a.artist || ''}`, art: a.art, attrs: `data-go="album" data-arg="${esc(a.id)}"`, creator: a.artist || '' })),
     ];
-    let shown = items.filter(x => libFilter === 'all' || x.kind === libFilter);
-    if (libSort === 'az') shown = [...shown].sort((a, b) => (b.pin || 0) - (a.pin || 0) || a.title.localeCompare(b.title));
-    const tile = x => `<span class="lib-art ${x.round ? 'round' : ''} ${x.icon ? 'glyph' : ''} ${x.html ? 'pl' : ''}">${x.html || (x.icon ? icon(x.icon) : img(x.art))}</span>`;
+    // Orbit 2.1 sort menu (like Spotify's "Sort by"): Recents keeps the library's own order (playlists, then what you
+    // played lately); Recently added: newest playlists first; Alphabetical; Creator: by who made it, then by name.
+    shown = items.filter(x => libFilter === 'all' || x.kind === libFilter);
+    const pinFirst = (a, b) => (b.pin || 0) - (a.pin || 0);
+    if (libSort === 'az') shown = [...shown].sort((a, b) => pinFirst(a, b) || a.title.localeCompare(b.title));
+    if (libSort === 'added') shown = [...shown].sort((a, b) => pinFirst(a, b) || (b.added || 0) - (a.added || 0));
+    if (libSort === 'creator') shown = [...shown].sort((a, b) => pinFirst(a, b) || a.creator.localeCompare(b.creator) || a.title.localeCompare(b.title));
+    const tile = x => `<span class="lib-art ${x.round ? 'round' : ''} ${x.icon ? 'glyph' : ''} ${x.glyph ? `g-${x.glyph}` : ''} ${x.html ? 'pl' : ''}">${x.html || (x.icon ? icon(x.icon) : img(x.art))}</span>`;
+    const sortName = (LIB_SORTS.find(([k]) => k === libSort) || LIB_SORTS[0])[1];
     body.innerHTML = `<div class="mhead"><div class="head"><h1 class="big">Your library</h1>
         <span class="head-btns"><button class="icon-btn" data-settings aria-label="Settings">${icon('gear')}</button><button class="icon-btn" data-stats aria-label="Stats">${icon('stats')}</button><button class="icon-btn" data-new aria-label="Create">${icon('plus')}</button></span></div>
       <div class="chips" id="lib-chips">${[['all', 'All'], ['playlists', 'Playlists'], ['artists', 'Artists'], ['albums', 'Albums']].map(([k, l]) => `<button class="chip ${libFilter === k ? 'on' : ''}" data-lf="${k}">${l}</button>`).join('')}</div>
-      <div class="lib-bar"><button data-sort>${icon('sort')}<span>${libSort === 'az' ? 'A–Z' : 'Recent'}</span></button><button class="lib-edit" data-edit>${libPicked ? 'Done' : 'Edit'}</button></div></div>
+      <div class="lib-bar"><button data-sort aria-label="Sort by: ${sortName}">${icon('sort')}<span>${sortName}</span></button>
+        ${libPicked ? `<span class="lib-bar-r"><button class="lib-all" data-pick-all>${libPicked.size && libPicked.size === shown.length ? 'Select none' : 'Select all'}</button><button class="lib-edit on" data-edit>Done</button></span>`
+          : `<button class="icon-btn lib-edit" data-edit aria-label="Edit: select several">${icon('pencil')}</button>`}</div></div>
       <div class="lib-list ${libPicked ? 'picking' : ''}">${shown.map(x => (libPicked
         ? `<button class="lib ${libPicked.has(x.key) ? 'picked' : ''}" data-pick="${esc(x.key)}" aria-pressed="${libPicked.has(x.key)}"><i class="lib-check">${libPicked.has(x.key) ? icon('check') : ''}</i>${tile(x)}<span class="lib-t"><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></span></button>`
-        : `<button class="lib" ${x.attrs}>${tile(x)}<span class="lib-t"><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></span></button>`)).join('') || '<p class="hint">Nothing here yet.</p>'}</div>
-      ${libPicked ? pickBar(libPicked) : ''}`;
-    $('#lib-chips', body).onclick = e => { const c = e.target.closest('[data-lf]'); if (c) { libFilter = c.dataset.lf; draw(); } };
-    $('[data-sort]', body).onclick = () => { libSort = libSort === 'az' ? 'recent' : 'az'; draw(); };
-    $('[data-edit]', body).onclick = () => { libPicked = libPicked ? null : new Set(); draw(); };
+        : `<button class="lib" ${x.attrs}>${tile(x)}<span class="lib-t"><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></span></button>`)).join('') || '<p class="hint">Nothing here yet.</p>'}</div>`;
+    drawPickBar();
+    $('#lib-chips', body).onclick = e => { const c = e.target.closest('[data-lf]'); if (c) { buzz('selection'); libFilter = c.dataset.lf; draw(); } };
+    $('[data-sort]', body).onclick = () => sheet('<div class="sheet-title">Sort by</div>', LIB_SORTS.map(([k, l]) => [l, k, k === libSort ? 'checked' : '']), k => {
+      if (!k || k === libSort) return;
+      libSort = k; try { localStorage.setItem('libSort', k); } catch { /* private mode */ }
+      draw();
+    });
+    $('[data-edit]', body).onclick = () => { buzz('medium'); libPicked = libPicked ? null : new Set(); draw(); };
+    const all = $('[data-pick-all]', body);
+    if (all) all.onclick = () => { buzz('selection'); libPicked = libPicked.size === shown.length ? new Set() : new Set(shown.map(x => x.key)); paintPicks(); };
     if (libPicked) {
-      $('.lib-list', body).onclick = e => { const b = e.target.closest('[data-pick]'); if (!b) return; const k = b.dataset.pick; libPicked.has(k) ? libPicked.delete(k) : libPicked.add(k); draw(); };
-      body.querySelectorAll('[data-pick-act]').forEach(b => { b.onclick = () => pickAction(b.dataset.pickAct, draw); });
+      // a tap ticks it at once (no reload of the whole library)
+      $('.lib-list', body).onclick = e => { const b = e.target.closest('[data-pick]'); if (!b) return; buzz('selection'); const k = b.dataset.pick; libPicked.has(k) ? libPicked.delete(k) : libPicked.add(k); paintPicks(); };
     }
     $('[data-stats]', body).onclick = () => go('stats');
     $('[data-settings]', body).onclick = () => go('settings');
@@ -633,37 +714,64 @@ function LibraryScreen(body) {
       if (act === 'radio' && current()) send('radio', { track: current() });
     });
   };
+  const paintPicks = () => {
+    if (!libPicked) return;
+    body.querySelectorAll('.lib-list [data-pick]').forEach(b => {
+      const on = libPicked.has(b.dataset.pick);
+      b.classList.toggle('picked', on); b.setAttribute('aria-pressed', on);
+      $('.lib-check', b).innerHTML = on ? icon('check') : '';
+    });
+    const all = $('[data-pick-all]', body); if (all) all.textContent = libPicked.size && libPicked.size === shown.length ? 'Select none' : 'Select all';
+    drawPickBar();
+  };
+  const drawPickBar = () => pickBar(libPicked, act => pickAction(act, () => load(body, draw)));
   const screen = body.closest('.screen');
   hideHeaderOnScroll(screen, '.mhead');
   pullToRefresh(screen, body, () => draw().catch(e => toast(e.message)));
   load(body, draw);
   libraryRedraw = () => load(body, draw);
 }
-// Edit in Library: what the selection can do. Add to queue works for anything; Download and Delete for your own playlists
-// (Liked songs, Recently played, artists and albums aren't yours to delete or download as a list).
+// Orbit 2.1 Library Edit: the actions float above the tab bar (and above the mini player when it shows), outside the
+// scrolling page so nothing can cover them. Play, Queue and Add to playlist work for anything you pick (its songs);
+// Download and Delete for your own playlists (Liked songs, Recently played, artists and albums aren't yours to delete).
 const pickedLists = picked => [...picked].filter(k => k.startsWith('pl:')).map(k => +k.slice(3));
-function pickBar(picked) {
+function pickBar(picked, onAct) {
+  let el = $('#lib-act');
+  if (!picked) { if (el) { el.classList.remove('show'); setTimeout(() => { if (!libPicked && el.isConnected) el.remove(); }, 260); } return; }
+  if (!el) { el = document.createElement('div'); el.id = 'lib-act'; $('#app').append(el); requestAnimationFrame(() => el.classList.add('show')); }
+  el.classList.add('show');
   const n = picked.size, lists = pickedLists(picked).length, allDown = lists && pickedLists(picked).every(id => offlinePl.includes(id));
-  return `<div class="lib-act"><span>${n ? `${n} selected` : 'Select items'}</span>
+  el.innerHTML = `<span class="la-n">${n ? `${n} selected` : 'Select items'}</span><div class="la-btns">
+    <button data-pick-act="play" ${n ? '' : 'disabled'}>${icon('play')}<b>Play</b></button>
     <button data-pick-act="queue" ${n ? '' : 'disabled'}>${icon('queue')}<b>Queue</b></button>
+    <button data-pick-act="addto" ${n ? '' : 'disabled'}>${icon('plus')}<b>Playlist</b></button>
     <button data-pick-act="${allDown ? 'undownload' : 'download'}" ${lists ? '' : 'disabled'}>${icon(allDown ? 'downloaded' : 'download')}<b>${allDown ? 'Remove' : 'Download'}</b></button>
     <button class="danger" data-pick-act="delete" ${lists ? '' : 'disabled'}>${icon('close')}<b>Delete</b></button></div>`;
+  el.onclick = e => { const b = e.target.closest('[data-pick-act]'); if (b && !b.disabled) { buzz('light'); onAct(b.dataset.pickAct); } };
+}
+// Every song in what's picked, in order, at most 200.
+async function pickedSongs(picked) {
+  const fetchers = { liked: () => call('likes'), recent: () => call('recent', 60) };
+  let songs = [];
+  for (const k of picked) {
+    const [kind, ...rest] = k.split(':'), id = rest.join(':');
+    const got = fetchers[k] ? await fetchers[k]() : kind === 'pl' ? (await call('playlist', +id)).tracks : kind === 'ar' ? (await call('artist', id)).songs : kind === 'al' ? (await call('album', id)).tracks : [];
+    songs = songs.concat(got || []);
+    if (songs.length >= 200) break;
+  }
+  const seen = new Set();
+  return songs.filter(t => t && !seen.has(t.id) && seen.add(t.id)).slice(0, 200);
 }
 async function pickAction(act, redraw) {
   const picked = libPicked; if (!picked || !picked.size) return;
   const lists = pickedLists(picked);
   try {
-    if (act === 'queue') {
-      const fetchers = { liked: () => call('likes'), recent: () => call('recent', 60) };
-      let songs = [];
-      for (const k of picked) {
-        const [kind, ...rest] = k.split(':'), id = rest.join(':');
-        const got = fetchers[k] ? await fetchers[k]() : kind === 'pl' ? (await call('playlist', +id)).tracks : kind === 'ar' ? (await call('artist', id)).songs : kind === 'al' ? (await call('album', id)).tracks : [];
-        songs = songs.concat(got || []);
-        if (songs.length >= 200) break;
-      }
-      songs.slice(0, 200).forEach(t => send('addToQueue', { track: t }));
-      toast(`Added ${plural(Math.min(200, songs.length), 'song')} to the queue`);
+    if (act === 'play' || act === 'queue' || act === 'addto') {
+      const songs = await pickedSongs(picked);
+      if (!songs.length) { toast('Nothing to play here yet.'); return; }
+      if (act === 'play') play(songs, 0);
+      if (act === 'queue') { songs.forEach(t => send('addToQueue', { track: t })); toast(`Added ${plural(songs.length, 'song')} to the queue`); }
+      if (act === 'addto') { if (!(await addToPlaylistSheet(songs))) return; }
     }
     if (act === 'download' || act === 'undownload') {
       for (const id of lists) await call('setPlaylistOffline', id, act === 'download');
@@ -674,9 +782,11 @@ async function pickAction(act, redraw) {
       if (!await confirmBox(`Delete ${plural(lists.length, 'playlist')}?`, 'Their songs stay in your library.', 'Delete')) return;
       for (const id of lists) await call('deletePlaylist', id);
       await refreshLibrary();
+      buzz('warning');
       toast(`Deleted ${plural(lists.length, 'playlist')}`);
     }
     libPicked = null;
+    pickBar(null);
     redraw();
   } catch (e) { toast(e.message); }
 }
@@ -1155,20 +1265,23 @@ function StatsScreen(body, setTitle) {
 const ROOTS = { home: HomeScreen, search: SearchScreen, library: LibraryScreen };
 
 // ---------------------------------------------------------------- song menu, sheets, prompts
+// Orbit 2.1 order everywhere except the player's own ⋯ (unchanged): Like, Add to playlist, Add to queue, then where to go,
+// and "Not this version" last. Songs by several artists: Go to artist asks which one.
 function songMenu(ref) {
   const r = fromRef(ref); if (!r || !r.track) return;
-  const t = r.track, artist = (t.artists || []).find(a => a && a.id);
+  const t = r.track, withId = (t.artists || []).filter(a => a && a.id), artist = withId[0];
+  const goArtist = withId.length ? [[withId.length > 1 ? 'Go to artist…' : 'Go to artist', 'artist']] : [];
   // Reordering is the drag handle; radio is the Create (+) sheet in Library. Hide: only on Home.
-  const items = [['Add to queue', 'queue'], [liked.has(t.id) ? 'Remove from Liked songs' : 'Like', 'like'],
+  const items = r.ctx.player ? [['Add to queue', 'queue'], [liked.has(t.id) ? 'Remove from Liked songs' : 'Like', 'like'],
     ['Add to playlist…', 'addto'],
-    ...(artist ? [['Go to artist', 'artist']] : []), ...(t.albumId ? [['Go to album', 'album']] : []),
-    ...(r.ctx.query ? [['Not this version', 'wrong']] : []),
-    ...(r.ctx.home ? [['Hide from Home', 'hide']] : []),
-    ...(r.ctx.player ? [
-      [popLyricsOn() ? 'Turn off pop-up lyrics' : 'Turn on pop-up lyrics', 'pop'],
-      ['Next slab design', 'slabNext'], ['Use automatic slab', 'slabAuto']
-    ] : []),
-    ...(r.ctx.playlistId ? [['Remove from this playlist', 'remove', 'danger']] : [])];
+    ...goArtist, ...(t.albumId ? [['Go to album', 'album']] : []),
+    [popLyricsOn() ? 'Turn off pop-up lyrics' : 'Turn on pop-up lyrics', 'pop'],
+    ['Next slab design', 'slabNext'], ['Use automatic slab', 'slabAuto']]
+    : [[liked.has(t.id) ? 'Remove from Liked songs' : 'Like', 'like'], ['Add to playlist…', 'addto'], ['Add to queue', 'queue'],
+      ...goArtist, ...(t.albumId ? [['Go to album', 'album']] : []),
+      ...(r.ctx.home ? [['Hide from Home', 'hide']] : []),
+      ...(r.ctx.playlistId ? [['Remove from this playlist', 'remove', 'danger']] : []),
+      ['Not this version', 'wrong']];
   sheet(`<div class="sheet-head">${img(t.art)}<span><b>${esc(t.title)}</b><small>${esc(artistLine(t))}</small></span></div>`, items, async act => {
     if (act === 'queue') { send('addToQueue', { track: t }); toast('Added to queue'); }
     if (act === 'like') toggleLike(t);
@@ -1190,24 +1303,60 @@ function songMenu(ref) {
       toast('Automatic slab: '+selected.name);
     }
 
-    if (act === 'artist') go('artist', artist.id);
+    if (act === 'artist') pickArtist(t);
     if (act === 'album') go('album', t.albumId);
-    if (act === 'addto') sheet('<div class="sheet-title">Add to playlist</div>', [['New playlist…', 'new'], ...playlists.map(p => [p.name, String(p.id)])], async pid => {
-      if (!pid) return;
-      if (pid === 'new') { const id = await newPlaylist([t]); if (id != null) toast('Added to your new playlist'); return; }
-      try { await call('addToPlaylist', +pid, t); toast(`Added to ${playlists.find(p => String(p.id) === pid).name}`); refreshLibrary(); } catch (e) { toast(e.message); }
-    });
+    if (act === 'addto') addToPlaylistSheet([t]);
     if (act === 'hide') {
       hiddenHome.add(t.id); call('hideOnHome', t.id, true).catch(() => {});
       document.querySelectorAll('#screens .screen').forEach(sc => sc.querySelectorAll(`.quick [data-play], .shelf [data-play]`).forEach(b => { const x = fromRef(b.dataset.play); if (x && x.track && x.track.id === t.id) b.remove(); }));
       toast('Hidden from Home', 'Undo', () => { hiddenHome.delete(t.id); call('hideOnHome', t.id, false).catch(() => {}); });
     }
-    if (act === 'wrong') {
-      call('searchWrong', r.ctx.query, t.id, true).catch(() => {});
-      toast(`Shown lower for “${r.ctx.query}”`, 'Undo', () => call('searchWrong', r.ctx.query, t.id, false).catch(() => {}));
-    }
+    if (act === 'wrong') notThisVersion(t, r.ctx);
     if (act === 'remove') { try { await call('removeFromPlaylist', r.ctx.playlistId, t.id); r.ctx.refresh && r.ctx.refresh(); refreshLibrary(); } catch (e) { toast(e.message); } }
   });
+}
+// Go to artist: straight there for one artist; for several, a choice of each (with their names as the song lists them).
+function pickArtist(t) {
+  const withId = (t.artists || []).filter(a => a && a.id);
+  if (withId.length === 1) return go('artist', withId[0].id);
+  if (withId.length > 1) sheet('<div class="sheet-title">Go to artist</div>', withId.map(a => [a.name || 'Artist', a.id]), id => { if (id) go('artist', id); });
+}
+// Add to playlist, with each playlist's picture (its own cover or the automatic one). songs: one or many.
+// Resolves true once added.
+function addToPlaylistSheet(songs) {
+  const thumb = p => { const h = plArt(p); return `<span class="lib-art ${h ? 'pl' : 'glyph'}">${h || icon('queue')}</span>`; };
+  return new Promise(resolve => sheet(`<div class="sheet-title">Add to playlist${songs.length > 1 ? `<small>${plural(songs.length, 'song')}</small>` : ''}</div>`,
+    [['New playlist…', 'new', 'with-art', `<span class="lib-art glyph g-new">${icon('plus')}</span>`], ...playlists.map(p => [p.name, String(p.id), 'with-art', thumb(p)])], async pid => {
+      if (!pid) return resolve(false);
+      if (pid === 'new') { const id = await newPlaylist(songs); if (id != null) { buzz('success'); toast(songs.length > 1 ? `Added ${plural(songs.length, 'song')} to your new playlist` : 'Added to your new playlist'); } return resolve(id != null); }
+      try {
+        for (const t of songs) await call('addToPlaylist', +pid, t);
+        buzz('success');
+        toast(`Added ${songs.length > 1 ? `${plural(songs.length, 'song')} ` : ''}to ${playlists.find(p => String(p.id) === pid).name}`);
+        refreshLibrary(); resolve(true);
+      } catch (e) { toast(e.message); resolve(false); }
+    }, 'tall'));
+}
+// Not this version: other versions of the song (same title and artist) to pick from. The pick replaces it in a playlist,
+// counts as the right answer for a search, and otherwise just plays. A search also ranks this one lower from now on.
+async function notThisVersion(t, ctx) {
+  if (ctx.query) {
+    call('searchWrong', ctx.query, t.id, true).catch(() => {});
+    toast(`Shown lower for “${ctx.query}”`, 'Undo', () => call('searchWrong', ctx.query, t.id, false).catch(() => {}));
+  }
+  let list = [];
+  try { list = await call('versionsOf', t); } catch (e) { if (!ctx.query) toast(e.message); return; }
+  if (!list.length) { if (!ctx.query) toast('No other versions found'); return; }
+  const k = reg(list);
+  sheet(`<div class="sheet-title">Pick the right version<small>${esc(t.title)} · ${esc(artistLine(t))}</small></div>`,
+    list.map((v, i) => [`${v.title} · ${artistLine(v)}${v.duration ? ` · ${clock(v.duration)}` : ''}${v.kind === 'video' ? ' · video' : ''}`, String(i), 'with-art', img(v.art, 'si-img')]), async i => {
+      if (i === '') return;
+      const v = list[+i];
+      if (ctx.query) call('searchPicked', ctx.query, v.id).catch(() => {});
+      if (ctx.playlistId) {
+        try { await call('replaceInPlaylist', ctx.playlistId, t.id, v); buzz('success'); toast('Version replaced'); ctx.refresh && ctx.refresh(); refreshLibrary(); } catch (e) { toast(e.message); }
+      } else play(lists.get(k).tracks, +i);
+    }, 'tall');
 }
 
 // An action sheet: a list of [label, key, style]. No Cancel row: a tap outside closes it.
@@ -1215,12 +1364,15 @@ function songMenu(ref) {
 let sheetSeq = 0;
 function sheet(headHtml, items, onPick, cls = '') {
   const el = $('#sheet'), mine = ++sheetSeq;
-  el.innerHTML = `<div class="sheet-card ${cls}">${headHtml}${items.map(([label, key, style]) => `<button class="sheet-item ${style || ''}" data-key="${esc(key)}">${esc(label)}</button>`).join('')}</div>`;
+  // Orbit 2.1: an item can carry a picture (4th element, already-safe HTML) and a tick (style 'checked').
+  el.innerHTML = `<div class="sheet-card ${cls}"><i class="sheet-grab" aria-hidden="true"></i>${headHtml}${items.map(([label, key, style, art]) => `<button class="sheet-item ${style || ''}" data-key="${esc(key)}">${art ? `<span class="si-art">${art}</span>` : ''}<span class="si-l">${esc(label)}</span>${/checked/.test(style || '') ? `<span class="si-tick">${icon('tick')}</span>` : ''}</button>`).join('')}</div>`;
   el.hidden = false;
+  buzz('soft');
   requestAnimationFrame(() => el.classList.add('open'));
   el.onclick = e => {
     const b = e.target.closest('[data-key]');
     if (!b && e.target !== el) return;
+    if (b) buzz('selection');
     el.classList.remove('open');
     setTimeout(() => { if (sheetSeq === mine) el.hidden = true; }, 200);   // a sheet opened from this one stays
     onPick(b ? b.dataset.key : '');
@@ -1280,7 +1432,7 @@ function drawPlayer(force) {
     el.dataset.built = '1';
     el.innerHTML = `<div class="np-top"><button data-cmd="close" aria-label="Close">${icon('down')}</button><span class="np-label">Now playing</span><button data-cmd="np-more" aria-label="More">${icon('more')}</button></div>
       <div class="np-stage"></div>
-      <div class="np-info"><span><b class="np-t"></b><button class="np-a" data-cmd="np-artist"></button></span><button class="np-like" data-cmd="like" aria-label="Like"></button></div>
+      <div class="np-info"><span><b class="np-t"></b><span class="np-a"></span></span><button class="np-like" data-cmd="like" aria-label="Like"></button></div>
       <input class="np-seek" type="range" min="0" max="1000" value="0" aria-label="Position">
       <div class="np-times"><span class="np-pos"></span><span class="np-msg"></span><span class="np-dur"></span></div>
       <div class="np-ctl"><button data-cmd="shuffle" class="np-shuffle" aria-label="Shuffle">${icon('shuffle')}</button><button data-cmd="previous" aria-label="Previous">${icon('prev')}</button>
@@ -1299,8 +1451,8 @@ function drawPlayer(force) {
     el.style.setProperty('--art', safeImg(t.art) ? `url("${safeImg(t.art)}")` : 'none');
     $('.np-t', el).textContent = t.title;
     if (window.stageMeta) window.stageMeta();
-    $('.np-a', el).textContent = artistLine(t);
-    $('.np-a', el).disabled = !(t.artists || []).some(a => a && a.id);
+    // Orbit 2.1: each artist's name is its own button: a tap opens that artist, not always the first one.
+    $('.np-a', el).innerHTML = (t.artists || []).filter(a => a && a.name).map(a => (a.id ? `<button class="np-an" data-artist-id="${esc(a.id)}">${esc(a.name)}</button>` : `<span class="np-an">${esc(a.name)}</span>`)).join('<span class="np-sep">, </span>');
     lyricsButton(t);
     const stage = $('.np-stage', el);
     if (npView === 'queue') {
@@ -1436,9 +1588,10 @@ function lightLyric(position, immediate = false) {
 
 // ---------------------------------------------------------------- taps
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-back],[data-play],[data-menu],[data-go],[data-tab],[data-cmd],[data-link],[data-shuffle],[data-radio],[data-remove]');
+  const el = e.target.closest('[data-back],[data-play],[data-menu],[data-go],[data-tab],[data-cmd],[data-link],[data-shuffle],[data-radio],[data-remove],[data-artist-id]');
   if (!el) return;
   const d = el.dataset;
+  if (d.artistId) { buzz('light'); return go('artist', d.artistId); }
   if (d.back !== undefined) return back();
   if (d.tab) return switchTab(d.tab);
   if (d.remove !== undefined) return send('remove', { index: +d.remove });
@@ -1456,6 +1609,7 @@ document.addEventListener('click', e => {
   if (d.go) return go(d.go, d.go === 'playlist' ? +d.arg : d.arg, d.title);
   if (d.link) { if (/^https:\/\//.test(d.link)) send('open', { url: d.link }); return null; }
   if (d.cmd) {
+    if (/^(toggle|next|previous|shuffle|repeat)$/.test(d.cmd)) buzz(d.cmd === 'toggle' ? 'medium' : 'light');
     if (d.cmd === 'close') return closePlayer();
     if (d.cmd === 'like') return current() && toggleLike(current());
     if (d.cmd === 'np-more') { const k = reg([current()], { player: true }); return songMenu(`${k}:0`); }

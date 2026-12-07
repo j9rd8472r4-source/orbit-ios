@@ -325,7 +325,17 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "copyText": if let text = body["text"] as? String { UIPasteboard.general.string = String(text.prefix(200_000)) }
         // A playlist cover from the photo library, framed in iOS's own square crop (move and scale), like the system apps.
         case "pickCover": if let id = int("id") { pickCover(id) }
-        case "haptic": UIImpactFeedbackGenerator(style: body["style"] as? String == "medium" ? .medium : .light).impactOccurred()
+        // Orbit 2.1: the page's haptics (app.js buzz): taps, selection ticks and success/warning.
+        case "haptic":
+            switch body["style"] as? String {
+            case "medium": UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            case "soft": UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.7)
+            case "rigid": UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+            case "selection": UISelectionFeedbackGenerator().selectionChanged()
+            case "success": UINotificationFeedbackGenerator().notificationOccurred(.success)
+            case "warning": UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            default: UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
         // "More videos" in full screen (Web/video.js sendMoreVideos): checked here, then shown over the video.
         case "videoMore":
             let sections = (body["sections"] as? [[String: Any]] ?? []).prefix(6).map { s -> MoreVideosView.Section in

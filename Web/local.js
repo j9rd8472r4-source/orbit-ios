@@ -232,6 +232,47 @@
     officialFor.set(t.id, found);
     return found;
   }
+  // Orbit 2.1: the hidden YouTube Music engine prefers a song's "lyrics" upload: usually the cleanest full-length audio
+  // (no skits, intros or outros, no muted music-video edits). Only a close match counts: the same title, the artist
+  // named, "lyric" in its title, no live/cover/remix/sped-up/slowed/karaoke unless the song itself is one, and within
+  // 12 s of the song's length. None found: the song's own id plays. Kept on the phone (500 songs), looked up once each.
+  const LKEY = 'orbitLyricVideos';
+  let lyricVids = {};
+  try { lyricVids = JSON.parse(localStorage.getItem(LKEY) || '{}') || {}; } catch { lyricVids = {}; }
+  const lyricLookups = new Map();
+  const VARIANT = /\b(live|cover|remix|sped ?up|slowed|reverb|nightcore|8d|karaoke|instrumental|acoustic|bass ?boost(ed)?|1 ?hour|loop|mashup|edit|version|clean|extended|tiktok)\b/i;
+  async function lyricVideoOf(t) {
+    if (!t || !t.id) return null;
+    const id = String(t.id);
+    if (Object.prototype.hasOwnProperty.call(lyricVids, id)) return lyricVids[id].v || null;
+    if (lyricLookups.has(id)) return lyricLookups.get(id);
+    const p = (async () => {
+      const names = (t.artists || []).map(a => a && a.name).filter(Boolean);
+      const title = String(t.title || '').replace(/\s*[([](feat|ft|with)\.?[^)\]]*[)\]]/ig, '').trim();
+      if (!title) return null;
+      const list = await yt.videos(`${title} ${names[0] || ''} lyrics`.trim());
+      const ft = Search.fold(title), fa = names.map(n => Search.fold(n)).filter(Boolean), own = VARIANT.test(t.title || '');
+      const pick = list.find(v => {
+        const vt = Search.fold(v.title), va = Search.fold((v.artists || []).map(a => a && a.name).join(' '));
+        if (!/\blyric/i.test(v.title) || !vt.includes(ft)) return false;
+        if (fa.length && !fa.some(a => vt.includes(a) || va.includes(a))) return false;
+        if (!own && VARIANT.test(v.title.replace(/lyrics?( video)?/ig, ''))) return false;
+        if (t.duration > 0 && v.duration > 0 && Math.abs(v.duration - t.duration) > 12) return false;
+        return v.id !== id;
+      });
+      return pick ? pick.id : null;
+    })();
+    lyricLookups.set(id, p);
+    try {
+      const v = await p;
+      lyricVids[id] = { v, at: Date.now() };
+      const keys = Object.keys(lyricVids);
+      if (keys.length > 500) keys.sort((a, b) => lyricVids[a].at - lyricVids[b].at).slice(0, keys.length - 500).forEach(k => delete lyricVids[k]);
+      try { localStorage.setItem(LKEY, JSON.stringify(lyricVids)); } catch { /* full or private */ }
+      return v;
+    } catch { return null; }   // offline or a refused search: asked again next time, the song's own id plays now
+    finally { lyricLookups.delete(id); }
+  }
   const streamFor = async t => {
     const o = await officialOf(t), id = o ? o.id : t.id;
     const url = (await cachedStream(id, () => yt.resolve(id))).url;
@@ -380,7 +421,7 @@
       if (i >= 0) D.likes.splice(i, 1); else D.likes.unshift({ t: slim(t), at: Date.now() });
       save(); return i < 0;
     },
-    playlists: () => D.playlists.map(p => ({ id: p.id, name: p.name, count: p.tracks.length, cover: p.cover || null, arts: artsOf(p) })),
+    playlists: () => D.playlists.map(p => ({ id: p.id, name: p.name, count: p.tracks.length, cover: p.cover || null, arts: artsOf(p), at: p.at || 0, spotify: !!p.spotifyId })),
     playlist: id => { const p = playlistById(id); return p ? { id: p.id, name: p.name, tracks: p.tracks, cover: p.cover || null, arts: artsOf(p) } : { id: +id, name: '', tracks: [], arts: [] }; },
     // Your own picture for a playlist (a photo the page shrank to a JPEG, or one of its songs' covers); null: automatic again.
     setPlaylistCover(id, cover) {
@@ -440,6 +481,16 @@
       if (!p || !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < 0 || from >= n || to >= n || from === to) return;
       p.tracks.splice(to, 0, p.tracks.splice(from, 1)[0]); save();
     },
+    // Orbit 2.1 "Not this version": the chosen version takes the old one's place in the playlist.
+    replaceInPlaylist(id, trackId, t) { const p = playlistById(id), i = p ? p.tracks.findIndex(x => x.id === trackId) : -1; if (i >= 0 && t && t.id) { p.tracks[i] = slim(t); save(); } return i >= 0; },
+    // Other versions of a song (for "Not this version"): the same title and artist found on YouTube Music, this one left out.
+    async versionsOf(t) {
+      const names = (t.artists || []).map(a => a && a.name).filter(Boolean);
+      const q = `${t.title || ''} ${names[0] || ''}`.trim(), ft = Search.fold(String(t.title || '').replace(/\s*[([].*$/, ''));
+      const [songs, vids] = await Promise.all([provider.songs(q).catch(() => []), yt.videos(q).catch(() => [])]);
+      const seen = new Set([String(t.id)]);
+      return [...songs, ...vids].filter(v => v && !seen.has(v.id) && seen.add(v.id) && (!ft || Search.fold(v.title).includes(ft))).slice(0, 10);
+    },
     removeFromPlaylist(id, trackId) { const p = playlistById(id), i = p ? p.tracks.findIndex(t => t.id === trackId) : -1; if (i >= 0) { p.tracks.splice(i, 1); save(); } },
 
     // Plays: kept on the phone (the newest 10000, the PC's included) and copied to the PC by sync().
@@ -476,6 +527,8 @@
     },
     // The next songs' audio addresses, fetched ahead so a tap starts at once (a few at a time, the first at once).
     prefetch(tracks) { speculate((tracks || []).slice(0, 8)); return null; },
+    // The hidden YouTube Music engine (Player.swift ytmStart): the id to play for this song, its lyrics video when there is one.
+    lyricVideo: t => lyricVideoOf(t),
     // The player couldn't play this address (expired, or tied to another network): the next try fetches a new one.
     forgetStream(id) { const o = officialFor.get(String(id)); streams.delete(String(id)); if (o) streams.delete(o.id); keepStreams(); return null; },
 

@@ -13,7 +13,7 @@
     clientName: 'VISIONOS', clientVersion: '1.02', deviceMake: 'Apple', deviceModel: 'RealityDevice17,1', osName: 'visionOS', osVersion: '26.5.23O471', hl: 'en',
     userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
   };
-  const FILTER = { songs: 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D', artists: 'EgWKAQIgAWoKEAkQChAFEAMQBA%3D%3D', albums: 'EgWKAQIYAWoKEAkQChAFEAMQBA%3D%3D' };
+  const FILTER = { songs: 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D', artists: 'EgWKAQIgAWoKEAkQChAFEAMQBA%3D%3D', albums: 'EgWKAQIYAWoKEAkQChAFEAMQBA%3D%3D', videos: 'EgWKAQIQAWoKEAkQChAFEAMQBA%3D%3D' };
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/, BROWSE_ID = /^[A-Za-z0-9_-]{5,80}$/;
 
   // ---- reading the answers: they are deeply nested "renderers"; these pull out what Orbit needs, tolerating missing parts
@@ -133,6 +133,8 @@
         return all(j, 'searchSuggestionRenderer').map(s => text(s.suggestion)).filter(Boolean).slice(0, 5);
       },
       async songs(q) { return rows(await api('search', { query: q, params: FILTER.songs })).map(r => songOf(r)).filter(Boolean); },
+      // Videos only (user uploads included): used to find a song's lyrics video for the hidden YouTube Music engine.
+      async videos(q) { return rows(await api('search', { query: q, params: FILTER.videos })).map(r => songOf(r)).filter(Boolean); },
       // Unfiltered search: the service's own "Top result" plus artists and albums (the PC's search_all), or one kind only.
       async searchAll(q, kind) {
         if (kind === 'artists' || kind === 'albums') {

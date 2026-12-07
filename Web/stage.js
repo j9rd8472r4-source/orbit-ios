@@ -242,13 +242,18 @@
     });
   }
   // Idle in the cover view and in Lyrics (not in Queue: that's a list you're using).
+  // Orbit 2.1: idle comes on after 4 s untouched whether the song plays or is paused, and a tap on the player's open
+  // space (around the cover, between the parts, the strip above the controls: anything that isn't a button, the seek
+  // bar, the cover itself, a lyric line or the queue) switches idle on and off by hand.
   const idleView = () => npView === 'art' || npView === 'lyrics';
   function idle() {
     clearTimeout(quietTimer); clearTimeout(pillTimer);
-    if (!P.playing || !idleView() || !player.classList.contains('open')) { setQuiet(false); player.classList.remove('pill-off'); return; }
-    quietTimer = setTimeout(() => { if (P.playing && idleView() && player.classList.contains('open')) setQuiet(true); }, 4000);
+    if (!idleView() || !player.classList.contains('open')) { setQuiet(false); player.classList.remove('pill-off'); return; }
+    quietTimer = setTimeout(() => { if (idleView() && player.classList.contains('open')) setQuiet(true); }, 4000);
     pillTimer = setTimeout(() => player.classList.add('pill-off'), 2000);
   }
+  const openSpace = t => !!(t && t.closest && t.closest('#player') && !t.closest('button, input, a, .np-art, .np-list, .ly, .np-seek')
+    && !(coverHidden && t.closest('.np-stage')));
   // Touching the cover itself (turning it, pinching it away or back, changing its design) is playing with the cover,
   // not asking for the controls: idle stays as it is. So does every finger of a gesture that began on it.
   const down = new Set(); let onCoverGesture = false;
@@ -257,9 +262,18 @@
     if (!down.size) onCoverGesture = npView === 'art' && coverTouch(e);
     down.add(e.pointerId);
     if (onCoverGesture) return;
+    if (idleView() && openSpace(e.target)) return;   // the tap (click) below decides
     if (player.classList.contains('quiet')) { setQuiet(false); idle(); player.classList.add('pill-off'); return; }
     player.classList.remove('pill-off'); idle();
   }, { capture: true, passive: true });
+  player.addEventListener('click', e => {
+    if (!player.classList.contains('open') || !idleView() || !openSpace(e.target)) return;
+    const on = !player.classList.contains('quiet');
+    clearTimeout(quietTimer); clearTimeout(pillTimer);
+    setQuiet(on);
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.orbit) window.webkit.messageHandlers.orbit.postMessage({ cmd: 'haptic', style: 'soft' });
+    if (on) player.classList.add('pill-off'); else { player.classList.remove('pill-off'); idle(); }
+  });
   const lift = e => { down.delete(e.pointerId); if (!down.size && onCoverGesture) { onCoverGesture = false; if (!player.classList.contains('quiet')) idle(); } };
   player.addEventListener('pointerup', lift, { capture: true, passive: true });
   player.addEventListener('pointercancel', lift, { capture: true, passive: true });

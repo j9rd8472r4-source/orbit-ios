@@ -32,6 +32,7 @@ final class Player: ObservableObject {
     private var ytmWatch: DispatchWorkItem?
     private var ytmTries = 0
     private var ytmQuietUntil = Date.distantPast   // just after a seek or a start: a stale "ended" from the page is ignored
+    private var ytmId = ""   // the id the hidden site is playing for `current`: the song's lyrics video when there is one (Orbit 2.1)
     weak var video: VideoPlayer?   // while a video is open, the lock screen and headphones control it instead
     private var endObserver: NSObjectProtocol?
     private var statusObserver: NSKeyValueObservation?
@@ -567,7 +568,11 @@ final class Player: ObservableObject {
     private func warmNext() {
         guard current != nil, !isLoading else { return dropWarm() }
         if upNext.isEmpty, repeatMode == .off { prepareRadio() }
-        if ytm != nil { return }   // the hidden site has no second player: only autoplay's songs are fetched ahead
+        if ytm != nil {
+            // the hidden site has no second player: only autoplay's songs are fetched ahead, and the next song's lyrics video is looked up
+            if let next = nextUp { backend.fire("lyricVideo", [Backend.json(next)]) }
+            return
+        }
         guard let next = nextUp else { return dropWarm() }
         if warm?.id == next.id { return }
         dropWarm()
@@ -643,8 +648,34 @@ final class Player: ObservableObject {
         ytmTries = 0
         ytmQuietUntil = Date().addingTimeInterval(1.5)
         try? AVAudioSession.sharedInstance().setActive(true)
-        if retry { ytm.reload(track.id) } else { ytm.load(track.id) }
-        ytmWatchdog(my, track)
+        ytmId = track.id
+        // Orbit 2.1: the song's lyrics video when local.js finds a close match (usually the best audio); asked for at most
+        // 2.5 s, then the song's own id. A retry uses the song's own id.
+        if retry { ytm.reload(track.id); return ytmWatchdog(my, track) }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let found = await self.lyricVideo(for: track, wait: 2.5)
+            guard self.attempt == my else { return }
+            self.ytmId = found ?? track.id
+            ytm.load(self.ytmId)
+            self.ytmWatchdog(my, track)
+        }
+    }
+
+    // The lyrics video's id for this song (local.js lyricVideo), or nil: none, or no answer within `wait` seconds.
+    @MainActor
+    private func lyricVideo(for track: Track, wait: Double) async -> String? {
+        await withTaskGroup(of: String?.self) { group in
+            group.addTask { @MainActor [weak self] in
+                guard let self, let id = try? await self.backend.call("lyricVideo", [Backend.json(track)]) as? String,
+                      id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { return nil }
+                return id
+            }
+            group.addTask { try? await Task.sleep(nanoseconds: UInt64(wait * 1e9)); return nil }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
     }
 
     // No sound after 12 s: open the page again once, then give up on the song (failed() retries once, then skips).
@@ -655,6 +686,8 @@ final class Player: ObservableObject {
             if !self.wantPlay { return self.ytmWatchdog(my, track) }
             self.ytmTries += 1
             if self.ytmTries == 1 {
+                // the lyrics video didn't start: the song's own id this time
+                self.ytmId = track.id
                 self.ytm?.reload(track.id)
                 self.ytmWatchdog(my, track)
             } else {
@@ -671,10 +704,10 @@ final class Player: ObservableObject {
         if s.event == "error" {
             // A refused play() is only the page asking for a tap; a media or page error is a real failure.
             if s.message?.hasPrefix("play:") == true { return }
-            if s.id.isEmpty || s.id == track.id { failed(s.message ?? "YouTube Music couldn't play this song.", my) }
+            if s.id.isEmpty || s.id == ytmId { failed(s.message ?? "YouTube Music couldn't play this song.", my) }
             return
         }
-        guard s.id == track.id else {
+        guard s.id == ytmId else {
             // The site moved on by itself (its own autoplay): hold it there; Orbit chooses the next song.
             if !s.paused, !s.ad, !isLoading { ytm.pause() }
             return
