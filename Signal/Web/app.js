@@ -330,7 +330,7 @@ function markPlaying() {
 const stacks = { home: [], search: [], video: [], library: [], vshorts: [], vsubs: [], vyou: [] };
 let tab = 'home';
 const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
-const stillMotion = () => motionPreference.matches;
+const stillMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 motionPreference.addEventListener?.('change', () => {
   if (stillMotion()) document.querySelectorAll('.screen.enter').forEach(el => el.classList.add('entered'));
 });

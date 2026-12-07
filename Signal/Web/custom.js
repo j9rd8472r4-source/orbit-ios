@@ -61,6 +61,11 @@
       else delete root.dataset[key];
     }
   };
+  const appearanceLabels = { toolbar: 'Bottom toolbar', comments: 'Comments preview' };
+  const appearanceIcons = {
+    toolbar: '<rect x="2" y="7" width="20" height="10" rx="4"/><path d="M7 12h1m3 0h2m3 0h1"/>',
+    comments: '<path d="M21 5H3v12h4v3l4-3h10zM7 9h10M7 13h7"/>',
+  };
   let appearanceConfig;
   if (window.VIDEO_ONLY) appearanceConfig = Promise.all([window.orbitLocal.signalConfig(), call('vAppearance')]).then(([config, saved]) => {
     Object.assign(appearance, saved);
@@ -93,10 +98,10 @@
       let h = '<h1 class="big">Customisation</h1>', last = '';
       if (variants) {
         h += '<section class="signal-settings-page vset-group"><h2>Appearance</h2>';
-        for (const [key, label] of [['toolbar', 'Bottom toolbar'], ['comments', 'Comments preview']]) {
+        for (const [key, label] of Object.entries(appearanceLabels)) {
           const choices = variants[key];
-          const selected = appearance[key] || choices[0][0];
-          h += `<div class="appearance-setting"><label for="appearance-${key}">${label}</label><select id="appearance-${key}" data-appearance="${key}">${choices.map(([id, name]) => `<option value="${id}"${id === selected ? ' selected' : ''}>${esc(name)}</option>`).join('')}</select></div>`;
+          const selected = choices.find(([id]) => id === appearance[key]) || choices[0];
+          h += `<button class="vlink appearance-link" data-go="vcpick" data-arg="${key}">${ic(appearanceIcons[key])}<span>${label}</span><small class="vcount">${esc(selected[1])}</small>${icon('back')}</button>`;
         }
         h += '</section>';
       }
@@ -119,17 +124,60 @@
     };
     draw();
     appearanceConfig?.then(config => { if (body.isConnected && config) { variants = config; draw(); } });
-    body.onchange = e => {
-      const key = e.target.dataset.appearance;
-      if (!variants?.[key]?.some(([id]) => id === e.target.value)) return;
-      appearance[key] = e.target.value;
-      applyAppearance();
-      call('setVAppearance', appearance.toolbar, appearance.comments).catch(e => toast(e.message));
-    };
     body.closest('.screen').addEventListener('vcust-changed', draw);
   };
 
+  function AppearancePickScreen(key, body, setTitle) {
+    const name = appearanceLabels[key];
+    setTitle(name);
+    aeroTitleBar(body, 'vset-screen vcust-screen vcust-pick appearance-picker');
+    body.innerHTML = '<div class="vcust-pvw"><div class="appearance-stage"></div><div class="pvbar"><span class="cap"></span></div></div><div class="vcust-lst"></div>';
+    const stage = $('.appearance-stage', body);
+    appearanceConfig?.then(config => {
+      if (!body.isConnected || !config?.[key]) return;
+      const choices = config[key];
+      const toolbar = key === 'toolbar';
+      const chosen = () => choices.find(([id]) => id === appearance[key]) || choices[0];
+      if (toolbar) {
+        const preview = $('#tabs').cloneNode(true);
+        preview.removeAttribute('id');
+        preview.className = 'appearance-toolbar-preview';
+        preview.inert = true;
+        preview.setAttribute('aria-hidden', 'true');
+        preview.querySelectorAll('button').forEach(b => {
+          b.classList.remove('moving-selection');
+          b.querySelector('.signal-selection')?.remove();
+          b.classList.toggle('on', b.dataset.tab === 'video');
+        });
+        stage.append(preview);
+      } else {
+        stage.innerHTML = '<div class="watch appearance-watch-preview" aria-hidden="true"><div class="wcomments wcomments-card"><span><b>Comments</b><small>24</small></span><span class="wcomment-field wcomment-top"><span class="vav">S</span><span class="wtop-comment">Love the detail in this one.</span></span></div></div>';
+      }
+      $('.vcust-lst', body).innerHTML = `<div class="vcust-ss">STYLES</div><div class="vcust-chips">${choices.map(([id, label]) => `<button class="vcust-chip" data-appearance-choice="${id}">${esc(label)}</button>`).join('')}</div>`;
+      const pick = () => {
+        const [selected, label] = chosen();
+        $('.cap', body).textContent = label;
+        body.querySelectorAll('[data-appearance-choice]').forEach(b => {
+          const on = b.dataset.appearanceChoice === selected;
+          b.classList.toggle('on', on);
+          b.setAttribute('aria-pressed', String(on));
+        });
+      };
+      pick();
+      body.onclick = e => {
+        const option = e.target.closest('[data-appearance-choice]');
+        if (!option || !choices.some(([id]) => id === option.dataset.appearanceChoice)) return;
+        appearance[key] = option.dataset.appearanceChoice;
+        applyAppearance();
+        pick();
+        call('setVAppearance', appearance.toolbar, appearance.comments).catch(err => toast(err.message));
+        document.querySelectorAll('.vcust-screen').forEach(el => el.dispatchEvent(new Event('vcust-changed')));
+      };
+    });
+  }
+
   window.VCustomPickScreen = k => function (body, setTitle) {
+    if (Object.hasOwn(appearanceLabels, k)) return AppearancePickScreen(k, body, setTitle);
     const c = CTL.find(x => x.k === k) || CTL[0];
     setTitle(c.name);
     aeroTitleBar(body, 'vset-screen vcust-screen vcust-pick');
