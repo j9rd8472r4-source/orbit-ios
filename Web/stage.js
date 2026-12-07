@@ -81,7 +81,11 @@
     const st = player.querySelector('.np-stage'), sr = st && st.getBoundingClientRect();
     const r = sr ? { top: sr.top - py, bottom: sr.bottom - py } : { top: ch * 0.1, bottom: ch * 0.62 };
     // runs on under the song's name (the text has a shadow), fading out only just above the play controls
-    const ctl = player.querySelector('.np-seek'), cr = ctl ? { top: ctl.getBoundingClientRect().top - py } : { top: r.bottom + 120 };
+    // Orbit 3.0.1: the seek bar's place, or the compact strip's in Lyrics and Queue (a hidden seek bar measured 0 and
+    // pulled every ridge up into the top band: the 3.0 "bugged waves")
+    const sk = player.querySelector('.np-seek'), skr = sk && sk.getBoundingClientRect();
+    const strip = player.querySelector('.np-strip'), str = strip && strip.getBoundingClientRect();
+    const cr = skr && skr.height > 0 ? { top: skr.top - py } : str && str.height > 0 ? { top: str.top - py } : { top: r.bottom + 120 };
     const ir = { top: cr.top - 60 };
     // Extend the visual field into the large empty area above the cover.
     // Keep the top readout legible and let the ridges travel BEHIND artwork.

@@ -243,24 +243,30 @@
   try { lyricVids = JSON.parse(localStorage.getItem(LKEY) || '{}') || {}; } catch { lyricVids = {}; }
   const lyricLookups = new Map();
   const VARIANT = /\b(live|cover|remix|sped ?up|slowed|reverb|nightcore|8d|karaoke|instrumental|acoustic|bass ?boost(ed)?|1 ?hour|loop|mashup|edit|version|clean|extended|tiktok)\b/i;
-  async function lyricVideoOf(t) {
+  // Orbit 3.0.1: uncensored first. needExplicit (the song has an explicit version): only a lyrics upload that says it's
+  // explicit/uncensored/dirty counts (most lyrics uploads are the radio edit without saying so); none = the explicit
+  // audio itself plays. Cached under its own key.
+  const UNCENSORED = /\b(explicit|uncensored|dirty)\b/i, CENSORED = /\b(clean|censored|radio edit|radio version|kidz? bop)\b/i;
+  async function lyricVideoOf(t, needExplicit = false) {
     if (!t || !t.id) return null;
-    const id = String(t.id);
+    const id = String(t.id) + (needExplicit ? ':x' : '');
     if (Object.prototype.hasOwnProperty.call(lyricVids, id)) return lyricVids[id].v || null;
     if (lyricLookups.has(id)) return lyricLookups.get(id);
     const p = (async () => {
       const names = (t.artists || []).map(a => a && a.name).filter(Boolean);
       const title = String(t.title || '').replace(/\s*[([](feat|ft|with)\.?[^)\]]*[)\]]/ig, '').trim();
       if (!title) return null;
-      const list = await yt.videos(`${title} ${names[0] || ''} lyrics`.trim());
+      const list = await yt.videos(`${title} ${names[0] || ''} ${needExplicit ? 'explicit ' : ''}lyrics`.trim());
       const ft = Search.fold(title), fa = names.map(n => Search.fold(n)).filter(Boolean), own = VARIANT.test(t.title || '');
       const pick = list.find(v => {
         const vt = Search.fold(v.title), va = Search.fold((v.artists || []).map(a => a && a.name).join(' '));
         if (!/\blyric/i.test(v.title) || !vt.includes(ft)) return false;
         if (fa.length && !fa.some(a => vt.includes(a) || va.includes(a))) return false;
-        if (!own && VARIANT.test(v.title.replace(/lyrics?( video)?/ig, ''))) return false;
+        if (!own && VARIANT.test(v.title.replace(/lyrics?( video)?/ig, '').replace(/\b(explicit|uncensored|dirty)( version)?\b/ig, ''))) return false;
+        if (CENSORED.test(v.title)) return false;
+        if (needExplicit && !(v.explicit || UNCENSORED.test(v.title))) return false;
         if (t.duration > 0 && v.duration > 0 && Math.abs(v.duration - t.duration) > 12) return false;
-        return v.id !== id;
+        return v.id !== String(t.id);
       });
       return pick ? pick.id : null;
     })();
@@ -275,8 +281,43 @@
     } catch { return null; }   // offline or a refused search: asked again next time, the song's own id plays now
     finally { lyricLookups.delete(id); }
   }
+  // Orbit 3.0.1: the explicit (uncensored) release of a song when YouTube Music has one: the same title and artist,
+  // within 8 s, marked explicit. The song itself when it already is, null when there's none (a clean-only song).
+  // Kept on the phone (600 songs), looked up once each.
+  const XKEY = 'orbitUncensored';
+  let uncens = {};
+  try { uncens = JSON.parse(localStorage.getItem(XKEY) || '{}') || {}; } catch { uncens = {}; }
+  const uncensLookups = new Map();
+  async function uncensoredOf(t) {
+    if (!t || !t.id) return null;
+    if (t.explicit) return t;
+    const id = String(t.id);
+    if (Object.prototype.hasOwnProperty.call(uncens, id)) return uncens[id].x || null;
+    if (uncensLookups.has(id)) return uncensLookups.get(id);
+    const p = (async () => {
+      const names = (t.artists || []).map(a => a && a.name).filter(Boolean);
+      const bare = x => Search.fold(String(x || '').replace(/\s*[([](feat|ft|with)\.?[^)\]]*[)\]]/ig, '').replace(/\s*[([](explicit|clean|uncensored)[^)\]]*[)\]]/ig, ''));
+      const ft = bare(t.title), fa = names.map(n => Search.fold(n)).filter(Boolean);
+      if (!ft) return null;
+      const list = await provider.songs(`${String(t.title || '')} ${names[0] || ''}`.trim());
+      const hit = list.find(v => v && v.explicit && v.id && bare(v.title) === ft
+        && (!fa.length || fa.some(a => (v.artists || []).some(x => Search.fold(x && x.name) === a)))
+        && !(t.duration > 0 && v.duration > 0 && Math.abs(v.duration - t.duration) > 8));
+      return hit ? slim(hit) : null;
+    })();
+    uncensLookups.set(id, p);
+    try {
+      const x = await p;
+      uncens[id] = { x, at: Date.now() };
+      const keys = Object.keys(uncens);
+      if (keys.length > 600) keys.sort((a, b) => uncens[a].at - uncens[b].at).slice(0, keys.length - 600).forEach(k => delete uncens[k]);
+      try { localStorage.setItem(XKEY, JSON.stringify(uncens)); } catch { /* full or private */ }
+      return x;
+    } catch { return null; }   // offline: asked again next time
+    finally { uncensLookups.delete(id); }
+  }
   const streamFor = async t => {
-    const o = await officialOf(t), id = o ? o.id : t.id;
+    const o = await officialOf(t), x = o ? null : await uncensoredOf(t).catch(() => null), id = o ? o.id : x ? x.id : t.id;
     const url = (await cachedStream(id, () => yt.resolve(id))).url;
     return o && o.duration > 0 ? `${url}#orbit-duration=${o.duration}` : url;
   };
@@ -563,8 +604,10 @@
     // "lyrics" upload when there is one (Orbit 2.1). A catalogue song or a version you chose is itself the recording.
     async recordingFor(t) {
       if (!t || !t.id) return null;
-      const o = await officialOf(t).catch(() => null), base = o || t;
-      const lv = await lyricVideoOf(base).catch(() => null);
+      // Orbit 3.0.1: uncensored first, then the lyrics upload (of the uncensored version when there is one)
+      const o = await officialOf(t).catch(() => null), song = o || t;
+      const x = await uncensoredOf(song).catch(() => null), base = x || song;
+      const lv = await lyricVideoOf(base, !!x).catch(() => null);
       return lv || base.id;
     },
     // The player couldn't play this address (expired, or tied to another network): the next try fetches a new one.

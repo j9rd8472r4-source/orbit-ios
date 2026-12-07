@@ -160,7 +160,7 @@ function drawBack(data, palKey, width = 1024) {
 // Every request goes through the app's relay (orbit://app/net), at most one MusicBrainz request a second, cached per
 // song for 30 days. Strict matching: a cleaned title plus the primary artist, and the length when both sides know it;
 // anything unclear shows no credits and no awards. Never another song's awards.
-const UA = 'OrbitMusicPlayer/3.0 (personal iPhone music player)';
+const UA = 'OrbitMusicPlayer/3.0.1 (personal iPhone music player)';
 async function relay(url, headers = {}) {
   const r = await fetch(`net?r=${encodeURIComponent(JSON.stringify({ url, method: 'GET', headers: { 'User-Agent': UA, Accept: 'application/json', ...headers }, timeout: 15 }))}`);
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -181,7 +181,7 @@ function cleanTitle(t) {
     .replace(/\s*-\s*(official|lyric|lyrics|audio).*$/i, '')
     .trim();
 }
-const CACHE = 'orbit.mono.back.v1.', TTL = 30 * 86400e3;
+const CACHE = 'orbit.mono.back.v2.'   // v2 (3.0.1): v1 cached the songs whose awards were never found, TTL = 30 * 86400e3;
 const cacheGet = key => { try { const v = JSON.parse(localStorage.getItem(CACHE + encodeURIComponent(key)) || 'null'); return v && Date.now() - v.at < TTL ? v.data : null; } catch { return null; } };
 const cachePut = (key, data) => { try { localStorage.setItem(CACHE + encodeURIComponent(key), JSON.stringify({ at: Date.now(), data })); } catch { /* full */ } };
 const pending = new Map();
@@ -202,9 +202,17 @@ async function lookFacts(track) {
     && (r['artist-credit'] || []).some(c => fold(c.name || (c.artist && c.artist.name)) === fa)
     && (!dur || !r.length || Math.abs(r.length / 1000 - dur) <= 6) && !r.video);
   if (!ok.length) { console.log('[monolith] no unambiguous MusicBrainz match for', title, '/', artist); return { none: true, match: { method: 'none', confidence: 0 } }; }
-  // the earliest release date among the matches is the song's year; details come from the best-scored match
-  const best = ok[0];
-  const rec = await mb(`recording/${best.id}?inc=artist-credits+isrcs+artist-rels+work-rels+work-level-rels+url-rels+releases+labels`);
+  // the earliest release date among the matches is the song's year; details come from the best-scored match that is
+  // tied to a work (the song itself), trying up to three (compilation copies often have no work)
+  let best = ok[0], rec = null;
+  for (const cand of ok.slice(0, 3)) {
+    // (3.0.1: no "labels" here: it isn't an include MusicBrainz takes for a recording, and a refused include fails the
+    // whole lookup; a smaller set is the fallback if MusicBrainz refuses this one)
+    const r = await mb(`recording/${cand.id}?inc=artist-credits+isrcs+artist-rels+work-rels+work-level-rels+url-rels+releases+release-groups`)
+      .catch(() => mb(`recording/${cand.id}?inc=artist-credits+work-rels+url-rels+releases`));
+    if (!rec) { rec = r; best = cand; }
+    if ((r.relations || []).some(x => x['target-type'] === 'work' && x.work)) { rec = r; best = cand; break; }
+  }
   const names = rels => [...new Set(rels.map(r => r.artist && r.artist.name).filter(Boolean))].slice(0, 4).join(', ');
   const relsOf = (o, types) => (o.relations || []).filter(r => r['target-type'] === 'artist' && types.includes(r.type));
   const works = (rec.relations || []).filter(r => r['target-type'] === 'work' && r.work).map(r => r.work);
@@ -215,11 +223,31 @@ async function lookFacts(track) {
   const rel = (rec.releases || []).slice().sort((a, b) => String(a.date || '9').localeCompare(String(b.date || '9')))[0];
   const label = rel && rel['label-info'] && rel['label-info'][0] && rel['label-info'][0].label ? rel['label-info'][0].label.name : '';
   const isrc = (rec.isrcs || [])[0] || '';
-  // Wikidata: only through MusicBrainz's own link from this recording or its work (no name search)
-  const wdUrl = [...(rec.relations || []), ...works.flatMap(w => w.relations || [])].map(r => r.url && r.url.resource).find(u => /wikidata\.org\/wiki\/Q\d+$/.test(u || ''));
+  // Wikidata: only through MusicBrainz's own identifiers, never a name search (Orbit 3.0.1: 3.0 looked only for a URL
+  // link on the recording, which almost no recording has, so no song ever showed awards). In order: a Wikidata link on
+  // the recording or its work, then the Wikidata item that records this work's / recording's / single's MusicBrainz id
+  // (P435 work, P4404 recording, P436 release group).
+  const wdOf = rels => (rels || []).map(r => r.url && r.url.resource).find(u => /wikidata\.org\/wiki\/Q\d+$/.test(u || ''));
+  let wdUrl = wdOf(rec.relations) || works.map(w => wdOf(w.relations)).find(Boolean);
+  for (const w of works.slice(0, 2)) {
+    if (wdUrl) break;
+    try { wdUrl = wdOf((await mb(`work/${w.id}?inc=url-rels`)).relations); } catch { /* next */ }
+  }
+  let qid = wdUrl ? wdUrl.split('/').pop() : '';
+  if (!qid) {
+    const groups = [...new Map((rec.releases || []).map(r => r['release-group']).filter(Boolean).map(g => [g.id, g])).values()]
+      .sort((a, b) => (a['primary-type'] === 'Single' ? 0 : 1) - (b['primary-type'] === 'Single' ? 0 : 1)).slice(0, 2);
+    const keys = [...works.slice(0, 2).map(w => `P435=${w.id}`), `P4404=${best.id}`, ...groups.map(g => `P436=${g.id}`)];
+    for (const k of keys) {
+      try {
+        const r = await relay(`https://www.wikidata.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent('haswbstatement:' + k)}&srlimit=1&format=json`);
+        const hit = r.query && r.query.search && r.query.search[0];
+        if (hit && /^Q\d+$/.test(hit.title)) { qid = hit.title; break; }
+      } catch { /* next */ }
+    }
+  }
   let awards = [], description = '', usedWd = false;
-  if (wdUrl) {
-    const qid = wdUrl.split('/').pop();
+  if (qid) {
     try {
       const ent = (await relay(`https://www.wikidata.org/wiki/Special:EntityData/${qid}.json`)).entities[qid];
       usedWd = true;
@@ -245,11 +273,12 @@ async function lookFacts(track) {
       }
     } catch { awards = []; }
   }
-  console.log('[monolith] matched', title, '/', artist, '→', best.id, 'score', best.score, 'wikidata', !!wdUrl);
+  console.log('[monolith] matched', title, '/', artist, '→', best.id, 'score', best.score, 'wikidata', qid || 'none', 'awards', awards.length);
   return { writers, producers, label, year, isrc, awards, description, sources: ['MusicBrainz', ...(usedWd ? ['Wikidata'] : [])], match: { method: 'title+artist', confidence: best.score / 100 } };
 }
 
 // ------------------------------------------------------------------ the scene
+let pivot, turnX = 0, turnY = 0, turnMoving = false;
 let renderer = null, scene, camera, slab, mats = {}, seamM, halo, pool, artMat, backMat, pilMat, pillars, pilTex, glowTex;
 let canvas = null, host = null, track = null, material = 'titanium', coverTex = null, backTex = null, cssW = 0, cssH = 0, card = 0;
 let raf = 0, last = 0, t = 0, pilAt = 0, fade = 1;
@@ -289,7 +318,9 @@ function build() {
   pillars = pillarCanvas(1024); pilTex = new THREE.CanvasTexture(pillars.canvas); pilTex.colorSpace = THREE.SRGBColorSpace;
 
   const { W, H, D, GAP, R, A, AY, WINH, WINY } = DIM, half = D / 2 - GAP / 2;
-  slab = new THREE.Group(); scene.add(slab);
+  // Orbit 3.0.1: the slab turns about its own centre (pivot), so a finger can tilt it as well as spin it, like the 2.x card
+  pivot = new THREE.Group(); pivot.position.y = H / 2; scene.add(pivot);
+  slab = new THREE.Group(); slab.position.y = -H / 2; pivot.add(slab);
   const body = new THREE.Group(); slab.add(body); slab.userData.body = body;
   for (const sgn of [1, -1]) { const m = new THREE.Mesh(new RoundedBoxGeometry(W, H, half, 5, R), mats.titanium); m.position.set(0, H / 2, sgn * (half / 2 + GAP / 2)); body.add(m); }
   seamM = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
@@ -416,9 +447,10 @@ function frame(now) {
   let pillarsMoving = playing || !pillars.settled();
   if (now - pilAt > 33) { pilAt = now; pillars.draw(t, { playing, beat: flash, colour: seamHex }); pilTex.needsUpdate = true; }
   // yaw (drag, flip): critically damped, no pitch, no roll, no coasting
-  const y = yaw.step(dt); slab.rotation.y = y;
+  // the finger's turn (gestures.js: drag any way, flick to spin, settles face front) on top of the flip spring
+  const y = yaw.step(dt); pivot.rotation.set(turnX, y + turnY, 0, 'YXZ');
   renderer.render(scene, camera);
-  const moving = !yaw.settled() || baseK < 1 || flash > 0.01 || pillarsMoving || Math.abs(seamSt.hue - hueT) > 0.2;
+  const moving = turnMoving || !yaw.settled() || baseK < 1 || flash > 0.01 || pillarsMoving || Math.abs(seamSt.hue - hueT) > 0.2;
   if (moving) raf = requestAnimationFrame(frame);
 }
 
@@ -435,7 +467,7 @@ const API = {
   },
   setTrack(tr) {
     if (!renderer) return;
-    track = tr; yaw.reset(); flash = 0;
+    track = tr; yaw.reset(); flash = 0; turnX = turnY = 0; if (window.orbitSpinReset) window.orbitSpinReset();
     const pick = pickMaterial(tr);
     if (lastId !== tr.id) { lastId = tr.id; recent.push(pick.id); recent.splice(0, Math.max(0, recent.length - 6)); }
     setMaterialMesh(pick.id);
@@ -484,6 +516,14 @@ const API = {
     yaw.flip(); kick();
   },
   showingBack: () => yaw.back(),
+  // the slab's rectangle on screen (client px): its width is the card size, centred, a little above the middle
+  box() {
+    if (!host || !card) return null;
+    const r = host.getBoundingClientRect(), w = card, h = card * DIM.H, cx = r.left + r.width / 2, cy = r.top + r.height / 2 - r.height * 0.04;
+    return { left: cx - w / 2, right: cx + w / 2, top: cy - h / 2, bottom: cy + h / 2, width: w, height: h };
+  },
+  // Orbit 3.0.1: the 2.x finger feel. gestures.js owns the physics (degrees) and sets the angle every frame.
+  turn(rxDeg, ryDeg, moving) { if (reduce.matches) return; turnX = rxDeg * Math.PI / 180; turnY = ryDeg * Math.PI / 180; turnMoving = !!moving; kick(); },
   seam: () => seamHex,
   layout, kick, stop,
   // exposed for tests

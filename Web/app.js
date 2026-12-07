@@ -1129,7 +1129,7 @@ async function importSpotifyPlaylist(p, step = '') {
 // Settings (the gear in Library): Spotify, Now playing, your PC, about.
 // Orbit 3.0 Settings (Riot A, grouped): PLAYER, LIBRARY, DOWNLOADS, YOUR PC, ABOUT. Lime group labels over rounded
 // cards; lime switches. (No app icon picker: alternate icons don't ship in this release.)
-const APP_VERSION = '3.0.0';
+const APP_VERSION = '3.0.1';
 function SettingsScreen(body, setTitle) {
   setTitle('Settings');
   const row = (attr, label, sub = '', cls = '') => `<button class="set-row ${cls}" ${attr}><span><b>${esc(label)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span><i class="chev">${icon('back')}</i></button>`;
@@ -1590,7 +1590,7 @@ function drawPlayer(force) {
     const fit = () => {
       const st = $('.np-stage', el); if (!st) return;
       const h = st.clientHeight, w = st.clientWidth;
-      if (h && w) el.style.setProperty('--np-card-size', `${Math.round(Math.max(120, Math.min(w - 44, 330, h / 1.5, el.classList.contains('quiet') ? 400 : 330)))}px`);
+      if (h && w) el.style.setProperty('--np-card-size', `${Math.round(Math.max(120, Math.min(w - 44, 330, h / 1.5)))}px`);
       if (window.OrbitMonolith) window.OrbitMonolith.layout();
     };
     if (window.ResizeObserver) new ResizeObserver(fit).observe($('.np-stage', el));
