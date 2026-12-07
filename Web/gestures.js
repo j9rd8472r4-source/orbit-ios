@@ -363,7 +363,7 @@
   let lastTap = 0;
   player.addEventListener('click', e => {
     if (!openNow() || npView !== 'art' || !e.target.closest('.np-stage') || e.target.closest('button')) return;
-    const now = Date.now(), second = now - lastTap < 320;
+    const now = Date.now(), second = now - lastTap < 240;
     lastTap = second ? 0 : now;
     if (!second) return;
     if (window.coverIsHidden && window.coverIsHidden()) { window.coverShown(true); haptic(); }

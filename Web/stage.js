@@ -37,7 +37,7 @@
   }
   function size() {
     if (!cv) return;
-    dpr = Math.min(devicePixelRatio || 1, 2); cw = innerWidth; ch = innerHeight;
+    dpr = Math.min(devicePixelRatio || 1, 1.5); cw = innerWidth; ch = innerHeight;   // 3.0.2: 1.5x (thin lines on a dark ground; a third less to fill)
     cv.width = cw * dpr; cv.height = ch * dpr;
   }
 
@@ -225,19 +225,11 @@
   // "Show cover" back. Paused: everything stays.
   let quietTimer = 0, pillTimer = 0;
   const moving = '.np-stage, .np-info, .np-seek, .np-times, .np-ctl';
+  // 3.0.2: idle is a class switch only. The CSS transitions (opacity and transform, .25 s) do the movement on the
+  // compositor; the old FLIP pass measured every part twice and animated on top of the CSS, which made taps feel late.
   function setQuiet(on) {
     if (player.classList.contains('quiet') === on) return;
-    const parts = [...player.querySelectorAll(moving)];
-    const before = parts.map(el => el.getBoundingClientRect());
-    parts.forEach(el => el.getAnimations().forEach(a => a.cancel()));
     player.classList.toggle('quiet', on);
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    parts.forEach((el, i) => {
-      const after = el.getBoundingClientRect(), dx = before[i].left - after.left, dy = before[i].top - after.top;
-      if (Math.abs(dx) + Math.abs(dy) < 1) return;
-      el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
-        { duration: 580, easing: 'cubic-bezier(.22, .8, .2, 1)' });
-    });
   }
   // Idle in the cover view and in Lyrics (not in Queue: that's a list you're using).
   // Orbit 2.1: idle comes on after 4 s untouched whether the song plays or is paused, and a tap in the idle zone
@@ -271,6 +263,8 @@
     down.add(e.pointerId);
     if (onCoverGesture) return;
     if (idleView() && inZone(e.target, e.clientY)) return;   // the tap (click) below decides
+    // 3.0.2: in idle, the compact controls (previous, play/pause, next, the seek bar) work without leaving idle
+    if (player.classList.contains('quiet') && e.target.closest && e.target.closest('.np-ctl, .np-seekwrap, .np-seek, .np-times, .np-strip')) return;
     if (player.classList.contains('quiet')) { setQuiet(false); idle(); player.classList.add('pill-off'); return; }
     player.classList.remove('pill-off'); idle();
   }, { capture: true, passive: true });
@@ -287,7 +281,7 @@
     const onCover = npView === 'art' && coverTouch(e);
     if (!onCover) { clearTimeout(tapTimer); tapTimer = 0; return toggleIdle(); }
     if (tapTimer) { clearTimeout(tapTimer); tapTimer = 0; return; }   // second tap: gestures.js flips the cover
-    tapTimer = setTimeout(() => { tapTimer = 0; toggleIdle(); }, 280);
+    tapTimer = setTimeout(() => { tapTimer = 0; toggleIdle(); }, 230);   // 3.0.2: was 280 ms (the double tap window is 240)
   });
   const lift = e => { down.delete(e.pointerId); if (!down.size && onCoverGesture) { onCoverGesture = false; if (!player.classList.contains('quiet')) idle(); } };
   player.addEventListener('pointerup', lift, { capture: true, passive: true });

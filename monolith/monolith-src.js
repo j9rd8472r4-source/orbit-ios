@@ -105,9 +105,9 @@ function pillarCanvas(width = 1024) {
     for (let i = 0; i < N; i++) {
       const bh = 8 + lv[i] * (h - 34), x = i * w + w * 0.22, bw = w * 0.56, gr = g.createLinearGradient(0, base - bh, 0, base);
       gr.addColorStop(0, colour); gr.addColorStop(1, colour + '70');
-      g.shadowColor = colour; g.shadowBlur = 16; g.fillStyle = gr; g.beginPath();
+      g.fillStyle = gr; g.beginPath();   // 3.0.2: no canvas shadowBlur (it cost several ms a frame on iPhone)
       if (g.roundRect) g.roundRect(x, base - bh, bw, bh, bw / 2); else g.rect(x, base - bh, bw, bh);
-      g.fill(); g.shadowBlur = 0;
+      g.fill();
       g.globalAlpha = 0.18; g.fillRect(x, base + 3, bw, Math.min(10, bh * 0.2)); g.globalAlpha = 1;
     }
   } };
@@ -144,7 +144,9 @@ function drawBack(data, palKey, width = 1024) {
     T(`${a.won ? 'Winner' : 'Nominee'}, ${a.award}`, P, y, sans(29, 600), a.won ? pal.acc : pal.mute);
     if (a.category || a.year) T([a.category, a.year].filter(Boolean).join(', '), P, y + 36, sans(24), pal.mute);
     y += 84;
-  } else { T('No awards on record for this song.', P, y, sans(27), pal.mute); y += 56; }
+  } else if (data.awardsState === 'loading') { T('Looking up awards…', P, y, sans(27), pal.mute); y += 56; }
+  else if (data.awardsState === 'known') { T('No awards on record for this song.', P, y, sans(27), pal.mute); y += 56; }
+  else { T('Awards: not found in MusicBrainz', P, y, sans(27), pal.mute); y += 56; }
   rule(y - 18); y += 70;
   const s = data.stats || {}, cells = [[String(s.plays || 0), 'your plays']];
   if (s.listened) cells.push([s.listened, 'listened']);
@@ -308,7 +310,7 @@ function build() {
   try {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
   } catch (e) { renderer = null; return false; }
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));   // the cover stays sharp
   renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 1.05;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setClearColor(0x000000, 0);
@@ -335,7 +337,7 @@ function build() {
   seamM = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
   const seam = new THREE.Mesh(new THREE.BoxGeometry(W - GAP, H - GAP, GAP), seamM); seam.position.y = H / 2; slab.add(seam);
   const glowM = new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
-  halo = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 2.1), glowM); halo.position.set(0, H / 2, -D / 2 - 0.03); scene.add(halo);
+  halo = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 2.1), glowM); halo.position.set(0, H / 2, -D / 2 - 0.03); halo.visible = false;   // 3.0.2: no glow behind the slab (it read as a light patch above it)
   pool = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 0.8), glowM.clone()); pool.rotation.x = -Math.PI / 2; pool.position.y = 0.003; scene.add(pool);
   const front = D / 2 + 0.0005;
   const lip = new THREE.Mesh(new THREE.PlaneGeometry(A + 0.008, A + 0.008), new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.4 })); lip.position.set(0, AY, front + 0.0002); slab.add(lip);
@@ -378,7 +380,7 @@ async function backData(tr, withFacts) {
   let st = { plays: 0, ms: 0, rank: null, first: null };
   try { st = await window.orbitLocal.call('songStats', [tr.id]); } catch { /* local only */ }
   const tempo = S && S.tempo(tr);
-  const f = withFacts || {};
+  const f = withFacts && typeof withFacts === 'object' ? withFacts : {};
   const artist = (tr.artists || []).map(a => a && a.name).filter(Boolean).join(', ');
   const year = f.year || '';
   const sources = ['your plays', ...(f.sources || []), 'YouTube'];
@@ -386,7 +388,8 @@ async function backData(tr, withFacts) {
     title: cleanTitle(tr.title) || tr.title, artist,
     description: f.description || (year ? `${year} ${tr.album ? 'single' : 'song'} by ${artist}${tr.album ? `, from the album ${tr.album}` : ''}.` : tr.album ? `From the album ${tr.album}.` : ''),
     writers: f.writers, producers: f.producers, label: f.label, year, length: fmtLen(tr.duration), isrc: f.isrc,
-    awards: f.awards || [],
+    // 3.0.2: 'loading' while the lookup runs (never a premature "No awards"), 'unknown' when no sure match was found
+    awards: f.awards || [], awardsState: withFacts === 'loading' ? 'loading' : withFacts && !withFacts.none ? 'known' : 'unknown',
     stats: { plays: st.plays || 0, listened: st.ms ? fmtMs(st.ms) : '', rank: st.rank, bpm: tempo ? Math.round(tempo.bpm) : null,
       firstPlayed: st.first ? new Date(st.first).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '' },
     sources,
@@ -405,7 +408,9 @@ async function paintBack(tr, f) {
 let backFacts = null;
 function loadFacts(tr) {
   backFacts = null;
-  facts(tr).then(f => { if (tr !== track) return; backFacts = f && !f.none ? f : null; paintBack(tr, backFacts); });
+  let done = false;
+  facts(tr).then(f => { done = true; if (tr !== track) return; backFacts = f || null; paintBack(tr, backFacts); });
+  return () => done;
 }
 
 // ------------------------------------------------------------------ layout and loop
@@ -457,7 +462,7 @@ function frame(now) {
   if (now - pilAt > 33) { pilAt = now; pillars.draw(t, { playing, beat: flash, colour: seamHex }); pilTex.needsUpdate = true; }
   // yaw (drag, flip): critically damped, no pitch, no roll, no coasting
   // the finger's turn (gestures.js: drag any way, flick to spin, settles face front) on top of the flip spring
-  const y = yaw.step(dt); pivot.rotation.set(turnX, y + turnY, 0, 'YXZ');
+  const y = yaw.step(dt); pivot.rotation.set(turnX, y + turnY, 0, 'XYZ');
   renderer.render(scene, camera);
   const moving = turnMoving || !yaw.settled() || baseK < 1 || flash > 0.01 || pillarsMoving || Math.abs(seamSt.hue - hueT) > 0.2;
   if (moving) raf = requestAnimationFrame(frame);
@@ -490,7 +495,8 @@ const API = {
       artMat.map = coverTex; artMat.color.set(0xffffff); artMat.needsUpdate = true; kick();
     });
     if (backTex) { backTex.dispose(); backTex = null; backMat.map = null; backMat.color.set(0x121214); backMat.needsUpdate = true; }
-    paintBack(tr, null);
+    const cached = cacheGet(window.OrbitSlabs ? window.OrbitSlabs.key(tr) : String(tr.id));
+    paintBack(tr, cached || 'loading');
     loadFacts(tr);
     kick();
   },
@@ -503,14 +509,14 @@ const API = {
     if (!track || !renderer) return null;
     const id = MATERIALS[(MATERIALS.indexOf(material) + 1) % 3];
     setManual(window.OrbitSlabs ? window.OrbitSlabs.key(track) : track.id, id);
-    setMaterialMesh(id); paintBack(track, backFacts); kick();
+    setMaterialMesh(id); paintBack(track, backFacts || 'loading'); kick();
     return NAMES[id];
   },
   autoMaterial() {
     if (!track) return null;
     const key = window.OrbitSlabs ? window.OrbitSlabs.key(track) : track.id;
     setManual(key, null); sessionPick.delete(key);
-    const pick = pickMaterial(track); setMaterialMesh(pick.id); paintBack(track, backFacts); kick();
+    const pick = pickMaterial(track); setMaterialMesh(pick.id); paintBack(track, backFacts || 'loading'); kick();
     return NAMES[pick.id];
   },
   isManual: tr => !!manualOf(window.OrbitSlabs ? window.OrbitSlabs.key(tr) : tr.id),
@@ -525,6 +531,8 @@ const API = {
     yaw.flip(); kick();
   },
   showingBack: () => yaw.back(),
+  // 3.0.2: the next songs' liner notes are looked up while this one plays, so their backs are ready when they start
+  prefetch(list) { (list || []).slice(0, 2).forEach((tr, i) => tr && tr.title && setTimeout(() => facts(tr).catch(() => {}), 4000 + i * 6000)); },
   // the slab's rectangle on screen (client px): its width is the card size, centred, a little above the middle
   box() {
     if (!host || !card) return null;
@@ -532,7 +540,8 @@ const API = {
     return { left: cx - w / 2, right: cx + w / 2, top: cy - h / 2, bottom: cy + h / 2, width: w, height: h };
   },
   // Orbit 3.0.1: the 2.x finger feel. gestures.js owns the physics (degrees) and sets the angle every frame.
-  turn(rxDeg, ryDeg, moving) { if (reduce.matches) return; turnX = rxDeg * Math.PI / 180; turnY = ryDeg * Math.PI / 180; turnMoving = !!moving; kick(); },
+  turn(rxDeg, ryDeg, moving) { if (reduce.matches) return; turnX = -rxDeg * Math.PI / 180;   // CSS rotateX and three.js x turn opposite ways
+    turnY = ryDeg * Math.PI / 180; turnMoving = !!moving; kick(); },
   seam: () => seamHex,
   layout, kick, stop,
   // exposed for tests

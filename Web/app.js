@@ -131,7 +131,21 @@ function toast(msg, action, onAction) {
 // ---------------------------------------------------------------- player
 // State (the same shape the iPhone app pushes): queue, index, playing, loading, position, duration, shuffle, repeat, error.
 let P = { queue: [], index: -1, playing: false, loading: false, position: 0, duration: 0, shuffle: false, repeat: 'off', error: null };
-function setPlayer(patch) { P = { ...P, ...patch }; syncSeam(); drawMini(); drawPlayer(); markPlaying(); if (window.stageSync) window.stageSync(); }
+// 3.0.2: a new song's player (and its slab, cover and back) is built while the player is closed, a moment after the
+// song changes, so tapping the mini player only slides it up.
+let prebuiltFor = null, prefetchedFor = null;
+function setPlayer(patch) {
+  P = { ...P, ...patch }; syncSeam(); drawMini(); drawPlayer(); markPlaying(); if (window.stageSync) window.stageSync();
+  const t = current();
+  if (t && t.id !== prebuiltFor && !$('#player').classList.contains('open')) {
+    prebuiltFor = t.id;
+    setTimeout(() => { if (current() && current().id === t.id && !$('#player').classList.contains('open')) drawPlayer(true); }, 300);
+  }
+  if (t && t.id !== prefetchedFor) {   // the next songs' liner notes (awards) are looked up while this one plays
+    prefetchedFor = t.id;
+    if (window.OrbitMonolith && window.OrbitMonolith.prefetch) window.OrbitMonolith.prefetch(P.queue.slice(P.index + 1, P.index + 3));
+  }
+}
 // Orbit 3.0: --seam on the whole page is the playing song's cover colour, clamped like the slab's seam (saturation at
 // least 55%, lightness 50 to 70%; Orbit red #ff3b2a without one). It cross-fades (app.css @property --seam). Only the
 // slab reacts to the beat; the page's --seam is steady (seek bar, play ring, the pill's progress line).
@@ -377,10 +391,17 @@ async function load(body, fn, kind) {
   catch (e) { body.innerHTML = errBox(e.message); $('[data-retry]', body).onclick = () => load(body, fn); }
 }
 
-function markPlaying() {
-  const id = current() && current().id;
-  document.querySelectorAll('.trow').forEach(r => r.classList.toggle('now', !!id && r.dataset.id === id));
-  document.documentElement.dataset.audio = P.playing ? 'playing' : 'paused';   // the equalizers move only while playing
+// 3.0.2: only when something changed (it ran on every player tick: a document-wide row search and a root attribute
+// write that restyled the whole page twice a second). Screens drawn later call it with force.
+let markedId, markedAudio, markedRows = 0;
+function markPlaying(force) {
+  const id = current() && current().id, audio = P.playing ? 'playing' : 'paused';
+  const rows = document.getElementsByClassName('trow').length;
+  if (force === true || id !== markedId || rows !== markedRows) {
+    markedId = id; markedRows = rows;
+    document.querySelectorAll('.trow').forEach(r => r.classList.toggle('now', !!id && r.dataset.id === id));
+  }
+  if (audio !== markedAudio) { markedAudio = audio; document.documentElement.dataset.audio = audio; }   // the equalizers move only while playing
 }
 
 // ---------------------------------------------------------------- navigation: a stack of screens per tab
@@ -1129,7 +1150,7 @@ async function importSpotifyPlaylist(p, step = '') {
 // Settings (the gear in Library): Spotify, Now playing, your PC, about.
 // Orbit 3.0 Settings (Riot A, grouped): PLAYER, LIBRARY, DOWNLOADS, YOUR PC, ABOUT. Lime group labels over rounded
 // cards; lime switches. (No app icon picker: alternate icons don't ship in this release.)
-const APP_VERSION = '3.0.1';
+const APP_VERSION = '3.0.2';
 function SettingsScreen(body, setTitle) {
   setTitle('Settings');
   const row = (attr, label, sub = '', cls = '') => `<button class="set-row ${cls}" ${attr}><span><b>${esc(label)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span><i class="chev">${icon('back')}</i></button>`;
@@ -1560,7 +1581,7 @@ const setPopLyrics = on => { try { localStorage.setItem('popLyrics', on ? 'on' :
 let npView = 'art', seeking = false, lyricsLines = [], lyricsLine = -2;
 let lyricsRequest = 0, lyricsScrollPending = 0, lyricsLastScrollAt = -Infinity;
 const lyricsCache = new Map();   // track id -> lyrics (or null when there are none)
-function openPlayer() { if (!current()) return; $('#player').classList.add('open'); drawPlayer(true); if (window.stageIdle) window.stageIdle(); if (window.OrbitMonolith) requestAnimationFrame(() => { window.OrbitMonolith.layout(); window.OrbitMonolith.kick(); }); }
+function openPlayer() { if (!current()) return; buzz('light'); $('#player').classList.add('open'); drawPlayer(true); if (window.stageIdle) window.stageIdle(); if (window.OrbitMonolith) requestAnimationFrame(() => { window.OrbitMonolith.layout(); window.OrbitMonolith.kick(); }); }
 function closePlayer() { $('#player').classList.remove('open'); if (window.stageIdle) window.stageIdle(); }
 function drawPlayer(force) {
   const el = $('#player'), t = current();

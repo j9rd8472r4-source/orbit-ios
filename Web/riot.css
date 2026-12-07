@@ -23,8 +23,8 @@
   --panel: var(--sf); --panel-2: var(--sf2); --text: var(--ink); --dim: var(--sub); --accent: var(--a1); --on-accent: #fff;
   --sys: var(--tf); --disp: var(--df);
   /* the dock: a 46 pt pill 10 pt above the safe area; screens leave room for it */
-  --tabh: 46px; --tabbar: calc(46px + 10px + var(--sab)); --dockpad: calc(46px + 10px + var(--sab) + 12px);
-  transition: --seam .4s ease;
+  --tabh: 46px; --tabbar: calc(50px + max(8px, calc(var(--sab) - 16px))); --dockpad: calc(50px + max(8px, calc(var(--sab) - 16px)) + 14px);
+
 }
 html, body { font-family: var(--tf); background: var(--bg); color: var(--ink); }
 svg { stroke-width: 2.2; }
@@ -288,7 +288,8 @@ img, .noimg { background: var(--sf2); }
 .hero { padding-top: calc(var(--sat) + 56px); }
 
 /* ---------- the dock (Riot B: one pill for the song and the tabs) ---------- */
-#dock { position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; padding: 22px 10px calc(var(--sab) + 10px); pointer-events: none;
+/* 3.0.2: the pill sits at the bottom of the screen, just above the home indicator (was 10 px above the safe area) */
+#dock { position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; padding: 18px 10px max(8px, calc(var(--sab) - 16px)); pointer-events: none;
   background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 92%, transparent) 55%); }
 #pill { --prog: 0%; position: relative; display: flex; align-items: center; gap: 6px; height: 50px; padding: 0 6px; border-radius: var(--pill); background: var(--sf2);
   box-shadow: 0 8px 20px -8px #000, 0 0 0 1px #ffffff0d; pointer-events: auto; overflow: hidden; }
@@ -421,8 +422,12 @@ img, .noimg { background: var(--sf2); }
    the layout, so the slab and Pulsar stay put: the top bar and the utility row fade, shuffle, repeat and the heart fade,
    and the title, seek bar and controls glide down into the row that faded. Only opacity and transform animate. */
 #player .np-top, #player .np-views, #player .np-bottom, #player .np-like, #player .np-times, #player .np-ctl .np-shuffle, #player .np-ctl .np-repeat {
-  transition: opacity .5s ease, transform .5s cubic-bezier(.2, .8, .25, 1); }
+  transition: opacity .22s ease-out, transform .26s cubic-bezier(.2, .8, .25, 1); }   /* 3.0.2: was .5 s */
 #player.quiet:not(.ly-view):not(.q-view) .np-bottom { transform: translateY(44px); }
+/* 3.0.2: in idle the slab and the pop-up lyrics glide down to the middle of the space the top bar and the utility row
+   leave (the top bar's 46 px above, the row's 44 px below) */
+#player .np-stage { transition: transform .26s cubic-bezier(.2, .8, .25, 1); }
+#player.quiet:not(.ly-view):not(.q-view) .np-stage { transform: translateY(34px); }
 #player.quiet .np-top, #player.quiet .np-views { opacity: 0; transform: translateY(8px); pointer-events: none; }
 #player.quiet .np-like, #player.quiet .np-ctl .np-shuffle, #player.quiet .np-ctl .np-repeat { opacity: 0; pointer-events: none; }
 #player.quiet .np-times { opacity: .7; }
@@ -463,3 +468,10 @@ img, .noimg { background: var(--sf2); }
 
 /* the launch screen hands off natively (LaunchSplash.swift tears away); the page needs no poster of its own */
 @media (prefers-reduced-motion: reduce) { :root { transition: none; } }
+
+/* ---------- 3.0.2: snappier taps app-wide ---------- */
+/* no double-tap zoom wait, no grey flash; a pressed control answers at once (no easing in on press) */
+html { -webkit-tap-highlight-color: transparent; }
+button, a, [data-play], [data-go], [data-tab], .trow, .card, .q, .hero-card, .tophit, #mini { touch-action: manipulation; }
+button:active, [data-play]:active, [data-go]:active, .trow:active, .q:active, .card:active { transition-duration: 0s !important; }
+#player { transition: transform .28s cubic-bezier(.2, .8, .2, 1); }
