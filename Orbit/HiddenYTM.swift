@@ -243,6 +243,14 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     // Document loaded is NOT player ready (that's the page's "ready" message): only the navigation is over.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         navigating = false
+        // A song waiting on a page that loaded without a player (the home page may build it late or never): 2 s grace for
+        // its ready message, then the song's own watch page, instead of the full 8 s wait.
+        guard let id = pendingId, !apiReady, sentId != id else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, self.pendingId == id, !self.apiReady, !self.navigating, self.fallbackFor != id else { return }
+            self.fallbackFor = id
+            self.open(id, in: webView)
+        }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failedLoad(error) }
