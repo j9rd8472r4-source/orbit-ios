@@ -62,7 +62,7 @@
     }
   };
   let appearanceConfig;
-  if (window.VIDEO_ONLY) appearanceConfig = Promise.all([call('signalConfig'), call('vAppearance')]).then(([config, saved]) => {
+  if (window.VIDEO_ONLY) appearanceConfig = Promise.all([window.orbitLocal.signalConfig(), call('vAppearance')]).then(([config, saved]) => {
     Object.assign(appearance, saved);
     applyAppearance();
     return config?.appearance;

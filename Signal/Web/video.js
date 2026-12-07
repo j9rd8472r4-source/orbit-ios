@@ -171,13 +171,16 @@ function dragToClose(el, close, cardSel, listSel) {
     dy = e.touches[0].clientY - y0;
     if (dy > 0 && atTop(e.target)) { card.style.transition = 'none'; card.style.transform = `translateY(${dy}px)`; if (e.cancelable) e.preventDefault(); }
   }, { passive: false });
-  el.addEventListener('touchend', () => {
+  function settle(cancelled) {
     if (y0 == null) return;
     const fast = dy / Math.max(1, Date.now() - t0) > 0.6;
-    card.style.transition = ''; card.style.transform = '';
-    if (dy > 110 || (fast && dy > 40)) close();
+    card.style.transition = '';
+    card.style.transform = '';
+    if (!cancelled && (dy > 110 || (fast && dy > 40))) close();
     y0 = null;
-  }, { passive: true });
+  }
+  el.addEventListener('touchend', () => settle(false), { passive: true });
+  el.addEventListener('touchcancel', () => settle(true), { passive: true });
 }
 dragToClose($('#sheet'), () => $('#sheet').dispatchEvent(new MouseEvent('click', { bubbles: true })), '.sheet-card, .dialog');
 

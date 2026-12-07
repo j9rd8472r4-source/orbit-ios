@@ -447,10 +447,25 @@ function push(screen, destination = tab) {
   screen(el.querySelector('.body'), title => { const t = $('.topbar-title', el); if (t) t.textContent = title; });
   if (destination === tab) show();
 }
-function back() { const s = stacks[tab]; if (s.length > 1) { s.pop().el.remove(); show(); } }
+function back(animated = false) {
+  const stack = stacks[tab];
+  if (stack.length <= 1) return;
+  const { el } = stack.pop();
+  if (animated && window.VIDEO_ONLY && !stillMotion() && el.animate && !el.classList.contains('watch-screen')) {
+    el.inert = true;
+    el.setAttribute('aria-hidden', 'true');
+    el.classList.add('entered');
+    el.dataset.departing = '';
+    el.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateX(7%)', opacity: 0 }], {
+      duration: 200, easing: 'cubic-bezier(.2,.75,.2,1)', fill: 'forwards',
+    }).finished.catch(() => {}).finally(() => el.remove());
+  } else { el.remove(); }
+  show();
+}
 function switchTab(t) {
   if (t === 'create') { window.signalCreate && window.signalCreate(); return; }
   if (t === tab) { while (stacks[t].length > 1) stacks[t].pop().el.remove(); const top = stacks[t][0]; if (top) top.el.scrollTo({ top: 0, behavior: 'smooth' }); }
+  document.querySelectorAll('[data-departing]').forEach(el => el.remove());
   tab = t;
   if (!stacks[t].length) push(ROOTS[t]);
   else if (t === 'vyou' && stacks[t].length === 1) refreshVideoProfile();
@@ -1029,7 +1044,7 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-back],[data-play],[data-menu],[data-go],[data-tab],[data-cmd],[data-link],[data-shuffle],[data-radio],[data-remove]');
   if (!el) return;
   const d = el.dataset;
-  if (d.back !== undefined) return back();
+  if (d.back !== undefined) return back(true);
   if (d.tab) return switchTab(d.tab);
   if (d.remove !== undefined) return send('remove', { index: +d.remove });
   if (d.play) {
