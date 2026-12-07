@@ -558,7 +558,7 @@ function SearchScreen(body) {
   // Orbit 2.1, like Apple Music: Cancel beside the box while it's in use; × inside it once there's text; the magnifier
   // leaves the box as you type. Cancel empties the box, puts the keyboard away and shows Recent and Browse again.
   const row = $('.search-row', body), clearBtn = $('.sb-clear', body), cancelBtn = $('.sb-cancel', body);
-  const boxState = () => { const has = !!input.value; clearBtn.hidden = !has; row.classList.toggle('typing', has); row.classList.toggle('active', has || document.activeElement === input); };
+  const boxState = () => { const has = !!input.value; clearBtn.hidden = !has; row.classList.toggle('typing', has); row.classList.toggle('active', has || document.activeElement === input); row.closest('.mhead').classList.toggle('searching', row.classList.contains('active')); };
   input.addEventListener('focus', boxState); input.addEventListener('blur', () => setTimeout(boxState, 0));
   clearBtn.addEventListener('pointerdown', e => e.preventDefault());   // keeps the keyboard up
   clearBtn.onclick = () => { buzz('selection'); input.value = ''; input.focus(); input.oninput(); };
@@ -615,7 +615,7 @@ function SearchScreen(body) {
     const list = await call('suggest', q).catch(() => []);
     if (input.value.trim() !== q) return;
     const ql = q.toLowerCase();
-    const mark = x => (x.toLowerCase().startsWith(ql) ? `${esc(x.slice(0, q.length))}<b>${esc(x.slice(q.length))}</b>` : `<b>${esc(x)}</b>`);
+    const mark = x => (x.toLowerCase().startsWith(ql) ? `<i>${esc(x.slice(0, q.length))}</i>${esc(x.slice(q.length))}` : esc(x));
     sugg.innerHTML = list.filter(x => x.toLowerCase() !== ql).slice(0, 6).map(x => `<div class="sg-row"><button class="sg-go" data-q="${esc(x)}">${icon('search')}<span>${mark(x)}</span></button><button class="sg-fill" data-fill="${esc(x)}" aria-label="Fill in ${esc(x)}">${icon('fillUp')}</button></div>`).join('');
   };
   // Enter: the typing timer would otherwise run the same search again right after this one
@@ -690,11 +690,11 @@ function LibraryScreen(body) {
         : `<button class="lib" ${x.attrs}>${tile(x)}<span class="lib-t"><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></span></button>`)).join('') || '<p class="hint">Nothing here yet.</p>'}</div>`;
     drawPickBar();
     $('#lib-chips', body).onclick = e => { const c = e.target.closest('[data-lf]'); if (c) { buzz('selection'); libFilter = c.dataset.lf; draw(); } };
-    $('[data-sort]', body).onclick = () => sheet('<div class="sheet-title">Sort by</div>', LIB_SORTS.map(([k, l]) => [l, k, k === libSort ? 'checked' : '']), k => {
+    $('[data-sort]', body).onclick = () => sheet('<div class="sheet-label">Sort by</div>', LIB_SORTS.map(([k, l]) => [l, k, k === libSort ? 'checked' : '']), k => {
       if (!k || k === libSort) return;
       libSort = k; try { localStorage.setItem('libSort', k); } catch { /* private mode */ }
       draw();
-    });
+    }, 'float');
     $('[data-edit]', body).onclick = () => { buzz('medium'); libPicked = libPicked ? null : new Set(); draw(); };
     const all = $('[data-pick-all]', body);
     if (all) all.onclick = () => { buzz('selection'); libPicked = libPicked.size === shown.length ? new Set() : new Set(shown.map(x => x.key)); paintPicks(); };
@@ -1365,7 +1365,7 @@ let sheetSeq = 0;
 function sheet(headHtml, items, onPick, cls = '') {
   const el = $('#sheet'), mine = ++sheetSeq;
   // Orbit 2.1: an item can carry a picture (4th element, already-safe HTML) and a tick (style 'checked').
-  el.innerHTML = `<div class="sheet-card ${cls}"><i class="sheet-grab" aria-hidden="true"></i>${headHtml}${items.map(([label, key, style, art]) => `<button class="sheet-item ${style || ''}" data-key="${esc(key)}">${art ? `<span class="si-art">${art}</span>` : ''}<span class="si-l">${esc(label)}</span>${/checked/.test(style || '') ? `<span class="si-tick">${icon('tick')}</span>` : ''}</button>`).join('')}</div>`;
+  el.innerHTML = `<div class="sheet-card ${cls}"><i class="sheet-grab" aria-hidden="true"></i>${headHtml}${items.map(([label, key, style, art]) => `<button class="sheet-item ${style || ''}" data-key="${esc(key)}">${art ? `<span class="si-art">${art}</span>` : ''}<span class="si-l">${esc(label)}</span>${/checked/.test(style || '') ? `<span class="si-tick">${icon('tick')}</span>` : ''}</button>`).join('')}${/float/.test(cls) ? '<button class="sheet-cancel" data-key="">Cancel</button>' : ''}</div>`;
   el.hidden = false;
   buzz('soft');
   requestAnimationFrame(() => el.classList.add('open'));

@@ -769,3 +769,30 @@ h2.sh::before { background: linear-gradient(180deg, var(--accent), color-mix(in 
   .card:active, .q:active, .lib:active, .trow-main:active, .chip:active, .btn:active, .icon-btn:active, #player .np-ctl button:active { transform: none; }
   .sheet-card, #lib-act { transition: none; }
 }
+
+/* ---------- Orbit 2.1, from Nozza's reference pictures ---------- */
+/* search (like Spotify's): a pill box and a pill Cancel; the page title steps aside while searching */
+.search-row .searchbox { clip-path: none; border-radius: 999px; padding: 11px 16px; background: color-mix(in srgb, var(--text) 13%, var(--bg)); }
+.sb-cancel { border-radius: 999px; border: 0 solid color-mix(in srgb, var(--text) 18%, transparent); background: color-mix(in srgb, var(--text) 9%, var(--bg)); color: var(--text); }
+.search-row.active .sb-cancel { margin-left: 10px; padding: 11px 16px; max-width: 110px; border-width: 1px; }
+.mhead h1.big { transition: max-height .25s cubic-bezier(.2, .8, .2, 1), opacity .2s, margin .25s; max-height: 80px; }
+.mhead.searching h1.big { max-height: 0; opacity: 0; margin: 0; overflow: hidden; }
+.mhead.searching { padding-bottom: 2px; }
+.sg-row { border-bottom: 0; }
+.sg-go { gap: 20px; padding: 14px 0 14px 20px; font-size: 17px; }
+.sg-go svg { width: 22px; height: 22px; color: var(--text); }
+.sg-go b { font-weight: 400; }
+.sg-go i { font-style: normal; color: var(--sub); }
+.sg-fill svg { width: 21px; height: 21px; color: var(--text); }
+/* Sort by: a floating rounded card with a small label, the chosen option in the accent with a tick, and Cancel */
+.sheet-card.float { width: calc(100% - 20px); margin: 0 10px calc(var(--sab) + 4px); padding: 12px 0 6px; border-top: 0; border-radius: 30px;
+  background: color-mix(in srgb, var(--panel-2) 90%, transparent); -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px);
+  border: 1px solid color-mix(in srgb, var(--text) 10%, transparent); }
+#sheet .sheet-card.float { padding-bottom: 6px; }
+.sheet-card.float .sheet-grab { margin-bottom: 14px; }
+.sheet-label { padding: 2px 26px 12px; font: 700 15px var(--sys); color: var(--sub); }
+.sheet-card.float .sheet-item { padding: 14px 26px; font-size: 19px; }
+.sheet-card.float .sheet-item.checked { font-weight: 400; }
+.sheet-cancel { display: block; width: 100%; margin-top: 18px; padding: 18px; text-align: center; font: 700 18px var(--sys); color: var(--text); }
+.searchbox .sb-clear svg { color: color-mix(in srgb, var(--text) 75%, transparent); }
+.searchbox .sb-lupe svg { color: var(--text); }

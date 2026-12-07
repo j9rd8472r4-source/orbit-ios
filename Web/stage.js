@@ -242,9 +242,12 @@
     });
   }
   // Idle in the cover view and in Lyrics (not in Queue: that's a list you're using).
-  // Orbit 2.1: idle comes on after 4 s untouched whether the song plays or is paused, and a tap on the player's open
-  // space (around the cover, between the parts, the strip above the controls: anything that isn't a button, the seek
-  // bar, the cover itself, a lyric line or the queue) switches idle on and off by hand.
+  // Orbit 2.1: idle comes on after 4 s untouched whether the song plays or is paused, and a tap in the idle zone
+  // switches it on and off by hand (Nozza's marked screenshots):
+  //  - controls showing: the band from under the top bar to the NEXT SLAB line: the cover itself and the space around it
+  //  - idle: everything above the seek bar (cover, background, title)
+  // Buttons, the seek bar, lyric lines and the queue keep their own taps. On the cover a single tap waits 280 ms so a
+  // double tap still flips it, and a drag still turns it (a drag makes no tap).
   const idleView = () => npView === 'art' || npView === 'lyrics';
   function idle() {
     clearTimeout(quietTimer); clearTimeout(pillTimer);
@@ -252,8 +255,15 @@
     quietTimer = setTimeout(() => { if (idleView() && player.classList.contains('open')) setQuiet(true); }, 4000);
     pillTimer = setTimeout(() => player.classList.add('pill-off'), 2000);
   }
-  const openSpace = t => !!(t && t.closest && t.closest('#player') && !t.closest('button, input, a, .np-art, .np-list, .ly, .np-seek')
-    && !(coverHidden && t.closest('.np-stage')));
+  const rect = sel => { const el = player.querySelector(sel); return el && el.offsetParent !== null ? el.getBoundingClientRect() : null; };
+  function inZone(t, y) {
+    if (!t || !t.closest || !t.closest('#player') || t.closest('button, input, a, .np-list, .ly, .np-seek, .np-top')) return false;
+    const top = rect('.np-top'), info = rect('.np-info'), seek = rect('.np-seek');
+    if (player.classList.contains('quiet')) return !seek || y < seek.top - 6;
+    const slab = rect('.slab-switch');
+    const lo = top ? top.bottom : 0, hi = slab ? slab.bottom : info ? info.top : innerHeight;
+    return y > lo && y < hi;
+  }
   // Touching the cover itself (turning it, pinching it away or back, changing its design) is playing with the cover,
   // not asking for the controls: idle stays as it is. So does every finger of a gesture that began on it.
   const down = new Set(); let onCoverGesture = false;
@@ -262,17 +272,24 @@
     if (!down.size) onCoverGesture = npView === 'art' && coverTouch(e);
     down.add(e.pointerId);
     if (onCoverGesture) return;
-    if (idleView() && openSpace(e.target)) return;   // the tap (click) below decides
+    if (idleView() && inZone(e.target, e.clientY)) return;   // the tap (click) below decides
     if (player.classList.contains('quiet')) { setQuiet(false); idle(); player.classList.add('pill-off'); return; }
     player.classList.remove('pill-off'); idle();
   }, { capture: true, passive: true });
-  player.addEventListener('click', e => {
-    if (!player.classList.contains('open') || !idleView() || !openSpace(e.target)) return;
+  let tapTimer = 0;
+  const toggleIdle = () => {
     const on = !player.classList.contains('quiet');
     clearTimeout(quietTimer); clearTimeout(pillTimer);
     setQuiet(on);
     if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.orbit) window.webkit.messageHandlers.orbit.postMessage({ cmd: 'haptic', style: 'soft' });
     if (on) player.classList.add('pill-off'); else { player.classList.remove('pill-off'); idle(); }
+  };
+  player.addEventListener('click', e => {
+    if (!player.classList.contains('open') || !idleView() || !inZone(e.target, e.clientY)) return;
+    const onCover = npView === 'art' && coverTouch(e);
+    if (!onCover) { clearTimeout(tapTimer); tapTimer = 0; return toggleIdle(); }
+    if (tapTimer) { clearTimeout(tapTimer); tapTimer = 0; return; }   // second tap: gestures.js flips the cover
+    tapTimer = setTimeout(() => { tapTimer = 0; toggleIdle(); }, 280);
   });
   const lift = e => { down.delete(e.pointerId); if (!down.size && onCoverGesture) { onCoverGesture = false; if (!player.classList.contains('quiet')) idle(); } };
   player.addEventListener('pointerup', lift, { capture: true, passive: true });
