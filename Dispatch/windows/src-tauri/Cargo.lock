@@ -738,6 +738,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "keyring",
+ "native-tls",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -746,6 +747,8 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
+ "tokio",
+ "tokio-native-tls",
 ]
 
 [[package]]

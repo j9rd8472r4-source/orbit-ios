@@ -17,7 +17,7 @@ final class HostController: UIViewController, WKScriptMessageHandler, WKNavigati
     }()
 
     static var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0" }
-    private static let allowedHosts: Set<String> = ["graph.microsoft.com", "login.microsoftonline.com", "gmail.googleapis.com", "oauth2.googleapis.com", "www.googleapis.com", "people.googleapis.com"]
+    private static let allowedHosts: Set<String> = ["graph.microsoft.com", "login.microsoftonline.com", "gmail.googleapis.com", "oauth2.googleapis.com", "www.googleapis.com", "people.googleapis.com", "autoconfig.thunderbird.net"]
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -109,6 +109,17 @@ final class HostController: UIViewController, WKScriptMessageHandler, WKNavigati
             reply(true, nil)
         case "notify": Notifier.post(title: args["title"] as? String ?? "", body: args["body"] as? String ?? ""); reply(true, nil)
         case "shareFile": shareFile(name: args["name"] as? String ?? "attachment", base64: args["base64"] as? String ?? "", reply)
+        case "socketOpen":
+            SocketPool.shared.open(host: args["host"] as? String ?? "", port: args["port"] as? Int ?? 0, tls: args["tls"] as? Bool ?? true) { r in
+                switch r { case .success(let id): reply(true, id); case .failure(let e): reply(false, e.localizedDescription) }
+            }
+        case "socketWrite": SocketPool.shared.write(id: args["id"] as? Int ?? 0, base64: args["data"] as? String ?? "") { e in reply(e == nil, e?.localizedDescription) }
+        case "socketRead":
+            SocketPool.shared.read(id: args["id"] as? Int ?? 0, timeoutMs: args["timeoutMs"] as? Int ?? 30000) { r in
+                switch r { case .success(let s): reply(true, s); case .failure(let e): reply(false, e.localizedDescription) }
+            }
+        case "socketStartTls": SocketPool.shared.startTLS(id: args["id"] as? Int ?? 0) { e in reply(e == nil, e?.localizedDescription) }
+        case "socketClose": SocketPool.shared.close(id: args["id"] as? Int ?? 0); reply(true, nil)
         default: reply(false, "unknown command \(cmd)")
         }
     }

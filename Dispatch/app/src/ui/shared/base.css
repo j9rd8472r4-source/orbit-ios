@@ -47,7 +47,20 @@ input, select { font: inherit; color: inherit; }
 .big-btn { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 14px; background: var(--header); font-weight: 600; min-height: 48px; text-align: left; }
 .big-btn.ghost { background: transparent; border: 1px solid var(--divider); justify-content: center; }
 .prov { width: 28px; height: 28px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-weight: 800; }
-.prov.ms { background: #2F6FD6; } .prov.g { background: #D85140; }
+.prov.ms { background: #2F6FD6; } .prov.g { background: #D85140; } .prov.ic { background: #5A6B80; }
+.acct-form { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 460px; text-align: left; }
+.acct-form h3 { margin: 0; }
+.acct-form .field { border: 1px solid var(--divider); border-radius: 10px; }
+.acct-form .field span { width: 72px; }
+.acct-form .link { align-self: flex-start; }
+.server-grid { display: grid; grid-template-columns: 1fr 72px 110px; gap: 8px; }
+.server-grid label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--fg2); }
+.server-grid label.wide { grid-column: 1 / -1; }
+.server-grid input, .server-grid select { border: 1px solid var(--divider); border-radius: 8px; padding: 7px 8px; background: var(--surface); color: var(--fg); font-size: 14px; min-width: 0; }
+.form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.form-actions button { padding: 9px 16px; border-radius: 10px; border: 1px solid var(--divider); }
+.form-actions .primary { background: var(--accent); color: #fff; border-color: transparent; font-weight: 600; }
+.form-actions button:disabled { opacity: .5; }
 .icon-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; min-height: 40px; border-radius: 10px; }
 .icon-btn:hover { background: var(--row-hover); } .icon-btn.accent { color: var(--accent); } .icon-btn.tiny { min-width: 22px; min-height: 22px; }
 .seg { display: inline-flex; background: var(--header); border-radius: 999px; padding: 3px; }
@@ -97,3 +110,6 @@ input, select { font: inherit; color: inherit; }
 .setting-row input:not([type]) { flex: 1; min-width: 240px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--divider); background: var(--surface); }
 .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
 .dot.ok { background: var(--ok); } .dot.busy { background: var(--accent); animation: pulse 1s infinite; } .dot.warn { background: var(--flag); }
+
+.setting-card { padding: 16px; border: 1px solid var(--divider); border-radius: 12px; margin: 8px 0; max-width: 520px; }
+.sheet-pad { padding: 8px 16px 16px; }

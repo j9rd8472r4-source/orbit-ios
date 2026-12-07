@@ -1,7 +1,7 @@
 // Dispatch core domain model. Provider objects are normalised into these shapes, but the provider's own
 // identity (accountId + providerId) is always the key, and provider-specific metadata is kept in `meta`.
 
-export type ProviderKind = 'microsoft' | 'google' | 'mock';
+export type ProviderKind = 'microsoft' | 'google' | 'imap' | 'mock';
 
 export interface Account {
   id: string;                 // stable local id, e.g. "google:3f2a…" (never the email address alone)
@@ -12,6 +12,15 @@ export interface Account {
   status: 'ok' | 'syncing' | 'auth-required' | 'error';
   lastSyncAt?: string;
   error?: string;
+  /** IMAP/SMTP accounts only: server settings (the password lives in the OS credential store). */
+  imap?: ImapAccountSettings;
+}
+
+export interface ImapAccountSettings {
+  provider: string;
+  user: string;
+  imap: { host: string; port: number; tls: boolean };
+  smtp: { host: string; port: number; security: 'tls' | 'starttls' };
 }
 
 /** Well-known roles. Gmail system labels and Graph well-known folders both map here. */

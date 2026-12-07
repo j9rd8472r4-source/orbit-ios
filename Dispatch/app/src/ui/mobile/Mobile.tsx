@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/compat';
 import type { Filter, View } from '../../core/engine';
 import type { Draft, Folder, Message } from '../../core/model';
 import { signIn, useAutoSync, useDebounced, useStoreRev, type AppContext } from '../shared/app';
-import { Avatar, Composer, Icon, MessageHeader, OutboxStatus, ReaderBody, Welcome, draftFor } from '../shared/components';
+import { Avatar, Composer, EmailAccountForm, Icon, MessageHeader, OutboxStatus, ReaderBody, Welcome, draftFor } from '../shared/components';
 import { avatarColor, displayName, grouped, initials, shortTime } from '../shared/format';
 
 const FILTERS: [Filter, string][] = [['unread', 'Unread'], ['flagged', 'Flagged'], ['pinned', 'Pinned'], ['categorised', 'Categorised'], ['toMe', 'To Me'], ['hasFiles', 'Has Files'], ['mentionsMe', 'Mentions Me'], ['events', 'Events']];
@@ -15,7 +15,8 @@ export function Mobile({ ctx, onDemoToggle }: { ctx: AppContext; onDemoToggle: (
   const [view, setView] = useState<View>({ role: 'inbox' });
   const [focus, setFocus] = useState<'focused' | 'other'>('focused');
   const [filter, setFilter] = useState<Filter>('all');
-  const [sheet, setSheet] = useState<'filter' | 'apps' | 'add' | undefined>();
+  const [sheet, setSheet] = useState<'filter' | 'apps' | 'add' | 'email' | undefined>();
+  const [emailFor, setEmailFor] = useState<string>();
   const [drawer, setDrawer] = useState(false);
   const [reading, setReading] = useState<string>();
   const [searching, setSearching] = useState(false);
@@ -119,9 +120,15 @@ export function Mobile({ ctx, onDemoToggle }: { ctx: AppContext; onDemoToggle: (
         <div class="action-list">
           <button disabled={ctx.demo || !ctx.oauth.microsoft?.clientId} onClick={() => { setSheet(undefined); void signIn(ctx, 'microsoft').catch(e => setToast({ text: String(e.message) })); }}>Add Outlook / Microsoft account</button>
           <button disabled={ctx.demo || !ctx.oauth.google?.clientId} onClick={() => { setSheet(undefined); void signIn(ctx, 'google').catch(e => setToast({ text: String(e.message) })); }}>Add Gmail / Google account</button>
+          <button disabled={ctx.demo} onClick={() => { setEmailFor(undefined); setSheet('email'); }}>Add iCloud / other email</button>
+          {accounts.filter(a => a.provider === 'imap' && a.status === 'auth-required').map(a => <button key={a.id} onClick={() => { setEmailFor(a.email); setSheet('email'); }}>Update password for {a.email}</button>)}
           {ctx.demo && <button onClick={() => onDemoToggle(false)}>Leave the demo mailbox</button>}
         </div>
         <div class="action-list"><button onClick={() => setSheet(undefined)}>Cancel</button></div>
+      </Sheet>}
+
+      {sheet === 'email' && <Sheet onClose={() => setSheet(undefined)} title={emailFor ? 'Update password' : 'Add email account'}>
+        <div class="sheet-pad"><EmailAccountForm ctx={ctx} initialEmail={emailFor} onDone={() => { setSheet(undefined); setToast({ text: 'Account added. Syncing…' }); }} onCancel={() => setSheet(undefined)} /></div>
       </Sheet>}
 
       {current && (

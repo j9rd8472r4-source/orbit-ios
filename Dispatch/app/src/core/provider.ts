@@ -9,6 +9,8 @@ export interface SyncPage {
   patches?: { id: string; addFolders?: string[]; removeFolders?: string[]; isRead?: boolean; isFlagged?: boolean }[];
   state: SyncCursor;
   more: boolean;
+  /** Drop every cached message in this folder (IMAP UIDVALIDITY changed: the old ids mean nothing now). */
+  purgeFolder?: string;
   /** Provider told us our cursor is too old; the engine must restart a full sync (never deletes remote mail). */
   reset?: boolean;
 }

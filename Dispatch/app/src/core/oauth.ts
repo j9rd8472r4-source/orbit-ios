@@ -13,7 +13,7 @@ export interface OAuthClientConfig {
   google?: { clientId: string; clientSecret?: string };         // Windows: Desktop client (Google's documented non-secret); iPhone: iOS client
 }
 
-export const SCOPES: Record<Exclude<ProviderKind, 'mock'>, string[]> = {
+export const SCOPES: Record<'microsoft' | 'google', string[]> = {
   microsoft: ['offline_access', 'openid', 'profile', 'email', 'User.Read', 'Mail.ReadWrite', 'Mail.Send', 'Calendars.ReadWrite', 'Contacts.Read'],
   google: ['openid', 'email', 'profile', 'https://www.googleapis.com/auth/gmail.modify', 'https://www.googleapis.com/auth/calendar', 'https://www.googleapis.com/auth/contacts.readonly'],
 };

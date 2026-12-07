@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/compat';
 import type { Draft, Message, MessageBody } from '../../core/model';
 import { readerDocument, sanitizeEmailHtml, textToHtml } from '../../core/sanitize';
-import { signIn, type AppContext } from './app';
+import { addImapAccount, detectSettings, isOAuthOnly, signIn, type AppContext } from './app';
+import type { ServerSettings } from '../../core/autoconfig';
 import { addrList, avatarColor, displayName, fmtSize, initials, longDate, parseRecipients, validEmail } from './format';
 
 // ---------------- icons (original, simple line icons) ----------------
@@ -222,11 +223,84 @@ export function Composer({ ctx, initial, onClose, compact }: { ctx: AppContext; 
   );
 }
 
+
+// ---------------- iCloud / other email (IMAP + SMTP) ----------------
+
+/** Email address + app password; servers are filled in automatically (preset, Thunderbird ISPDB, or a guess) and editable. */
+export function EmailAccountForm({ ctx, initialEmail, onDone, onCancel }: { ctx: AppContext; initialEmail?: string; onDone: () => void; onCancel: () => void }) {
+  const [email, setEmail] = useState(initialEmail ?? '');
+  const [password, setPassword] = useState('');
+  const [name, setName] = useState('');
+  const [settings, setSettings] = useState<ServerSettings & { source?: string }>();
+  const [user, setUser] = useState('');
+  const [advanced, setAdvanced] = useState(false);
+  const [busy, setBusy] = useState<string>();
+  const [err, setErr] = useState<string>();
+  const detectedFor = useRef('');
+
+  const detect = async (addr = email) => {
+    const e = addr.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) || detectedFor.current === e) return settings;
+    detectedFor.current = e;
+    if (isOAuthOnly(e)) { setSettings(undefined); setErr('Outlook.com and Hotmail use the Microsoft sign-in button instead of a password.'); return undefined; }
+    setErr(undefined); setBusy('Looking up mail servers…');
+    try { const s = await detectSettings(ctx, e); setSettings(s); if (s.source === 'guess') setAdvanced(true); return s; }
+    finally { setBusy(undefined); }
+  };
+  useEffect(() => { if (initialEmail) void detect(initialEmail); }, []);
+
+  const submit = async (ev: Event) => {
+    ev.preventDefault();
+    setErr(undefined);
+    const s = await detect();
+    if (!s) return;
+    setBusy('Checking incoming and outgoing mail…');
+    try { await addImapAccount(ctx, { email, password, displayName: name, user, settings: s }); onDone(); }
+    catch (e) { setErr(String((e as Error).message ?? e)); }
+    finally { setBusy(undefined); }
+  };
+  const upd = (fn: (s: ServerSettings) => ServerSettings) => setSettings(s => s && fn(s));
+  const val = (e: Event) => (e.target as HTMLInputElement).value;
+
+  return (
+    <form class="acct-form" onSubmit={submit}>
+      <h3>Add iCloud or other email</h3>
+      <p class="small muted">Works with iCloud, Yahoo, AOL, Fastmail, Zoho, GMX, Yandex, work and school mail, and most other providers.</p>
+      <label class="field"><span>Email</span><input type="email" autoComplete="username" required value={email} onInput={e => setEmail(val(e))} onBlur={() => void detect()} placeholder="you@icloud.com" disabled={!!initialEmail} /></label>
+      <label class="field"><span>Password</span><input type="password" autoComplete="current-password" required value={password} onInput={e => setPassword(val(e))} placeholder={settings?.appPasswordUrl ? 'App-specific password' : 'Password'} /></label>
+      {!initialEmail && <label class="field"><span>Name</span><input value={name} onInput={e => setName(val(e))} placeholder="Shown to people you email (optional)" /></label>}
+      {settings && <div class="notice">
+        <b>{settings.provider}</b>{settings.source === 'guess' && <span class="muted"> (servers guessed; check below)</span>}
+        {settings.note && <span class="small">{settings.note}</span>}
+        {settings.appPasswordUrl && <button type="button" class="link" onClick={() => ctx.host.openExternal(settings.appPasswordUrl!)}>Make an app-specific password</button>}
+      </div>}
+      {settings && <button type="button" class="link small" onClick={() => setAdvanced(a => !a)}>{advanced ? 'Hide server settings' : 'Server settings'}</button>}
+      {settings && advanced && <div class="server-grid">
+        <label>Incoming (IMAP)<input value={settings.imap.host} onInput={e => upd(s => ({ ...s, imap: { ...s.imap, host: val(e).trim() } }))} /></label>
+        <label>Port<input inputMode="numeric" value={settings.imap.port} onInput={e => upd(s => ({ ...s, imap: { ...s.imap, port: Number(val(e)) || 993 } }))} /></label>
+        <label>Security<select value={settings.imap.tls ? 'tls' : 'starttls'} onChange={e => upd(s => ({ ...s, imap: { ...s.imap, tls: val(e) === 'tls' } }))}><option value="tls">SSL/TLS</option><option value="starttls">STARTTLS</option></select></label>
+        <label>Outgoing (SMTP)<input value={settings.smtp.host} onInput={e => upd(s => ({ ...s, smtp: { ...s.smtp, host: val(e).trim() } }))} /></label>
+        <label>Port<input inputMode="numeric" value={settings.smtp.port} onInput={e => upd(s => ({ ...s, smtp: { ...s.smtp, port: Number(val(e)) || 587 } }))} /></label>
+        <label>Security<select value={settings.smtp.security} onChange={e => upd(s => ({ ...s, smtp: { ...s.smtp, security: val(e) as 'tls' | 'starttls' } }))}><option value="tls">SSL/TLS</option><option value="starttls">STARTTLS</option></select></label>
+        <label class="wide">User name<input value={user} onInput={e => setUser(val(e))} placeholder={settings.username === 'local' ? email.split('@')[0] : email || 'Same as email address'} /></label>
+      </div>}
+      {busy && <p class="small muted">{busy}</p>}
+      {err && <div class="notice error">{err}</div>}
+      <p class="tiny muted">Your password is kept in {ctx.host.kind === 'ios' ? 'the iPhone Keychain' : 'Windows Credential Manager'} and only sent to your mail provider over an encrypted connection.</p>
+      <div class="form-actions">
+        <button type="button" onClick={onCancel} disabled={!!busy}>Cancel</button>
+        <button type="submit" class="primary" disabled={!!busy || !email || !password}>{initialEmail ? 'Update password' : 'Add account'}</button>
+      </div>
+    </form>
+  );
+}
+
 // ---------------- first run ----------------
 
 export function Welcome({ ctx, onDemo, onAdded }: { ctx?: AppContext; onDemo: () => void; onAdded: () => void }) {
   const [busy, setBusy] = useState<string>();
   const [err, setErr] = useState<string>();
+  const [other, setOther] = useState(false);
   const add = async (p: 'microsoft' | 'google') => {
     if (!ctx) return;
     setErr(undefined); setBusy(p);
@@ -235,13 +309,15 @@ export function Welcome({ ctx, onDemo, onAdded }: { ctx?: AppContext; onDemo: ()
     finally { setBusy(undefined); }
   };
   const configured = (p: 'microsoft' | 'google') => !!ctx?.oauth[p]?.clientId;
+  if (other && ctx) return <div class="welcome"><EmailAccountForm ctx={ctx} onDone={onAdded} onCancel={() => setOther(false)} /></div>;
   return (
     <div class="welcome">
       <div class="brand"><span class="brand-mark">D</span> Dispatch</div>
-      <p class="muted">Your Outlook and Gmail accounts in one place. Mail stays with your provider; nothing is copied to another server.</p>
+      <p class="muted">Your Outlook, Gmail, iCloud and other accounts in one place. Mail stays with your provider; nothing is copied to another server.</p>
       <button class="big-btn" disabled={!!busy || !configured('microsoft') || ctx?.host.kind === 'web'} onClick={() => add('microsoft')}><span class="prov ms">M</span> {busy === 'microsoft' ? 'Waiting for sign-in…' : 'Add Outlook.com / Microsoft account'}</button>
       <button class="big-btn" disabled={!!busy || !configured('google') || ctx?.host.kind === 'web'} onClick={() => add('google')}><span class="prov g">G</span> {busy === 'google' ? 'Waiting for sign-in…' : 'Add Gmail / Google account'}</button>
-      {(!configured('microsoft') || !configured('google')) && <p class="small muted">Account sign-in needs Dispatch's app registrations with Microsoft and Google. Until they're added, explore the demo mailbox.</p>}
+      <button class="big-btn" disabled={!!busy || ctx?.host.kind === 'web'} onClick={() => setOther(true)}><span class="prov ic">@</span> Add iCloud / other email</button>
+      {(!configured('microsoft') || !configured('google')) && <p class="small muted">Microsoft and Google sign-in turn on once Dispatch's app registrations are added. iCloud and other email work now.</p>}
       {ctx?.host.kind === 'web' && <p class="small muted">This is the browser preview: sign-in works in the Windows and iPhone apps.</p>}
       {err && <div class="notice error">{err}</div>}
       <button class="big-btn ghost" onClick={onDemo}>Explore the demo mailbox</button>

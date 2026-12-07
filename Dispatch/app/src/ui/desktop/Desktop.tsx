@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/compat';
 import type { Filter, View } from '../../core/engine';
 import type { Draft, Folder, Message } from '../../core/model';
 import { signIn, signOut, useAutoSync, useDebounced, useStoreRev, type AppContext } from '../shared/app';
-import { Avatar, Composer, Icon, MessageHeader, OutboxStatus, ReaderBody, Welcome, draftFor } from '../shared/components';
+import { Avatar, Composer, EmailAccountForm, Icon, MessageHeader, OutboxStatus, ReaderBody, Welcome, draftFor } from '../shared/components';
 import { displayName, grouped, shortTime } from '../shared/format';
 
 const FILTERS: [Filter, string][] = [['all', 'All'], ['unread', 'Unread'], ['flagged', 'Flagged'], ['pinned', 'Pinned'], ['categorised', 'Categorised'], ['toMe', 'To Me'], ['hasFiles', 'Has Files'], ['mentionsMe', 'Mentions Me'], ['events', 'Events']];
@@ -214,7 +214,7 @@ export function Desktop({ ctx, onDemoToggle }: { ctx: AppContext; onDemoToggle: 
 
       <footer class="status" aria-live="polite">
         <span class={`dot ${authIssues.length ? 'warn' : syncing ? 'busy' : 'ok'}`} />
-        {authIssues.length ? <>Sign-in needed for {authIssues.map(a => a.email).join(', ')} <button class="link" onClick={() => authIssues.forEach(a => signIn(ctx, a.provider as 'google'))}>Sign in</button></>
+        {authIssues.length ? <>Sign-in needed for {authIssues.map(a => a.email).join(', ')} <button class="link" onClick={() => authIssues.forEach(a => { if (a.provider === 'imap') setSection('settings'); else void signIn(ctx, a.provider as 'google'); })}>Sign in</button></>
           : syncing ? 'Syncing…' : `Connected${lastSync ? ` · last sync ${shortTime(lastSync)}` : ''}`}
         {queued > 0 && <span> · {queued} change{queued > 1 ? 's' : ''} waiting to sync</span>}
         <span class="grow" /><span class="muted">v{ctx.host.version}</span>
@@ -280,18 +280,21 @@ function Settings({ ctx, onDemoToggle }: { ctx: AppContext; onDemoToggle: (d: bo
   const [err, setErr] = useState<string>();
   const [ids, setIds] = useState(() => JSON.parse(localStorage.getItem('dispatch.oauth') ?? '{}'));
   const accounts = [...ctx.store.accounts.values()];
+  const [emailForm, setEmailForm] = useState<{ email?: string }>();
   return (
     <section class="settings">
       <h2>Settings</h2>
       <h3>Accounts</h3>
       {accounts.map(a => (
         <div class="setting-row" key={a.id}><span class="dot" style={{ background: a.color }} /> <b>{a.email}</b> <span class="muted">{a.provider} · {a.status}{a.error ? ` · ${a.error}` : ''}</span>
-          <span class="grow" />{!ctx.demo && <button onClick={() => signOut(ctx, a.id)}>Remove from Dispatch</button>}</div>
+          <span class="grow" />{!ctx.demo && a.provider === 'imap' && <button onClick={() => setEmailForm({ email: a.email })}>Update password</button>}{!ctx.demo && <button onClick={() => signOut(ctx, a.id)}>Remove from Dispatch</button>}</div>
       ))}
       {!ctx.demo && <div class="setting-row">
         <button disabled={!ctx.oauth.microsoft?.clientId} onClick={() => signIn(ctx, 'microsoft').catch(e => setErr(String(e.message)))}>Add Microsoft account</button>
         <button disabled={!ctx.oauth.google?.clientId} onClick={() => signIn(ctx, 'google').catch(e => setErr(String(e.message)))}>Add Google account</button>
+        <button onClick={() => setEmailForm({})}>Add iCloud / other email</button>
       </div>}
+      {emailForm && <div class="setting-card"><EmailAccountForm key={emailForm.email ?? 'new'} ctx={ctx} initialEmail={emailForm.email} onDone={() => setEmailForm(undefined)} onCancel={() => setEmailForm(undefined)} /></div>}
       {err && <div class="notice error">{err}</div>}
       <p class="small muted">Removing an account here deletes Dispatch's local copy and sign-in only. Your mail stays with the provider.</p>
       <h3>Reading</h3>

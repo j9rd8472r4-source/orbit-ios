@@ -36,3 +36,11 @@ Known limits (from Google's documentation, to confirm in testing):
   a personal app but shows an "unverified app" warning at sign-in.
 - University Google Workspace accounts can be blocked by the administrator for unverified apps. Dispatch can't bypass
   that; the fallback is the official app for that account.
+
+## iCloud and other email (no registration needed)
+Use **Add iCloud / other email** in Dispatch. Most providers need an *app-specific password* rather than your normal one:
+- iCloud: account.apple.com › Sign-In and Security › App-Specific Passwords (needs two-factor authentication on).
+- Yahoo / AOL: Account Security › Generate app password. Fastmail: Settings › Privacy & Security › App passwords.
+- Gmail without the Google registration: myaccount.google.com/apppasswords (labels then appear as folders).
+The password is stored in Windows Credential Manager or the iPhone Keychain (`dispatch.tokens.imap:<address>`), never in files.
+Removing the account in Settings deletes it. Revoke the app password at the provider to cut access completely.

@@ -164,6 +164,7 @@ export class Engine {
         if (old.pending) continue;   // a local change is in flight; let it resolve first
         tx.del('messages', key);
       }
+      if (page.purgeFolder) for (const [k, m] of this.store.messages) if (m.accountId === accountId && m.folderIds.includes(page.purgeFolder) && !m.pending && !page.upserts.some(u => u.key === k)) tx.del('messages', k);
       if (saveCursor) tx.put('sync', accountId, page.state);
       if (page.reset) tx.put('sync', accountId, page.state);
     });

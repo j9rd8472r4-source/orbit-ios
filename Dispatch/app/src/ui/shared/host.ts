@@ -2,6 +2,7 @@ import { IdbPersistence } from '../../core/idb';
 import type { SecureStore } from '../../core/oauth';
 import type { HttpClient, HttpRequest, HttpResponse } from '../../core/provider';
 import { MemoryPersistence, type Persistence, type Table, type WriteOp } from '../../core/store';
+import type { Connector, RawSocket } from '../../core/net';
 
 /**
  * The platform bridge. The same UI bundle runs in three hosts:
@@ -20,6 +21,18 @@ export interface Host {
   openExternal(url: string): void;
   notify(title: string, body: string): void;
   saveFile(name: string, base64: string, mimeType: string): Promise<void>;
+  /** Raw TCP/TLS for IMAP/SMTP accounts (iCloud, Yahoo, any standard server). */
+  connect: Connector;
+}
+
+/** Wraps a native socket id behind RawSocket; bytes cross the bridge as base64. */
+function bridgeSocket(id: number, call: <T>(cmd: string, args: Record<string, unknown>) => Promise<T>, names: Record<'write' | 'read' | 'tls' | 'close', string>): RawSocket {
+  return {
+    write: data => call<void>(names.write, { id, data: btoa(data) }),
+    read: async timeoutMs => { const r = await call<string | null>(names.read, { id, timeoutMs }); return r == null ? null : r ? atob(r) : ''; },
+    startTls: () => call<void>(names.tls, { id }),
+    close: () => call<void>(names.close, { id }),
+  };
 }
 
 declare global {
@@ -56,6 +69,8 @@ function tauriHost(): Host {
     openExternal: url => { void invoke('open_external', { url }); },
     notify: (title, body) => { void invoke('notify', { title, body }); },
     saveFile: (name, base64) => invoke('save_file', { name, base64 }),
+    connect: async (host, port, tls) => bridgeSocket(await invoke<number>('socket_open', { host, port, tls }), invoke,
+      { write: 'socket_write', read: 'socket_read', tls: 'socket_starttls', close: 'socket_close' }),
   };
 }
 
@@ -87,6 +102,8 @@ function iosHost(): Host {
     openExternal: url => { void call('openExternal', { url }); },
     notify: (title, body) => { void call('notify', { title, body }); },
     saveFile: (name, base64, mimeType) => call('shareFile', { name, base64, mimeType }),
+    connect: async (host, port, tls) => bridgeSocket(await call<number>('socketOpen', { host, port, tls }), call,
+      { write: 'socketWrite', read: 'socketRead', tls: 'socketStartTls', close: 'socketClose' }),
   };
 }
 
@@ -119,6 +136,7 @@ function webHost(): Host {
     saveFile: async (name, base64, mimeType) => {
       const a = document.createElement('a'); a.href = `data:${mimeType};base64,${base64}`; a.download = name; a.click();
     },
+    connect: async () => { throw new Error('Email accounts need the Windows or iPhone app; the browser preview runs the demo mailbox only.'); },
   };
 }
 

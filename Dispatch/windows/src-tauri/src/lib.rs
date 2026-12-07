@@ -7,7 +7,9 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::mpsc::{channel, Receiver};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -27,7 +29,11 @@ const ALLOWED_HOSTS: &[&str] = &[
     "www.googleapis.com",
     "people.googleapis.com",
     "api.github.com",
+    "autoconfig.thunderbird.net",
 ];
+
+/// Mail ports the socket bridge may open (IMAP, IMAPS, SMTP submission, SMTPS).
+const ALLOWED_PORTS: &[u16] = &[143, 993, 465, 587, 25, 2525];
 
 #[derive(Deserialize)]
 struct HttpReq { method: String, url: String, headers: Option<HashMap<String, String>>, body: Option<String> }
@@ -38,6 +44,82 @@ struct HttpRes { status: u16, headers: HashMap<String, String>, body: String }
 struct AppState {
     client: reqwest::Client,
     oauth: Mutex<HashMap<u16, Receiver<String>>>,
+    sockets: tokio::sync::Mutex<HashMap<u32, Arc<Sock>>>,
+    next_socket: std::sync::atomic::AtomicU32,
+}
+
+// ---------------- socket bridge (IMAP / SMTP) ----------------
+// The shared engine speaks IMAP and SMTP itself; Rust only provides the TCP/TLS pipe. Data crosses as base64.
+
+enum Stream { Plain(TcpStream), Tls(Box<tokio_native_tls::TlsStream<TcpStream>>), Gone }
+
+struct Sock { host: String, stream: tokio::sync::Mutex<Stream> }
+
+async fn tls_wrap(host: &str, tcp: TcpStream) -> Result<tokio_native_tls::TlsStream<TcpStream>, String> {
+    let cx = native_tls::TlsConnector::builder().min_protocol_version(Some(native_tls::Protocol::Tlsv12)).build().map_err(|e| e.to_string())?;
+    tokio_native_tls::TlsConnector::from(cx).connect(host, tcp).await.map_err(|e| format!("TLS: {e}"))
+}
+
+#[tauri::command]
+async fn socket_open(state: State<'_, AppState>, host: String, port: u16, tls: bool) -> Result<u32, String> {
+    if !ALLOWED_PORTS.contains(&port) { return Err(format!("port {port} not allowed")); }
+    if host.is_empty() || host.contains(|c: char| c.is_whitespace() || c == '/') { return Err("bad host".into()); }
+    let tcp = tokio::time::timeout(Duration::from_secs(20), TcpStream::connect((host.as_str(), port))).await
+        .map_err(|_| format!("Couldn't reach {host}:{port} (timed out)"))?
+        .map_err(|e| format!("Couldn't reach {host}:{port}: {e}"))?;
+    let _ = tcp.set_nodelay(true);
+    let stream = if tls { Stream::Tls(Box::new(tls_wrap(&host, tcp).await?)) } else { Stream::Plain(tcp) };
+    let id = state.next_socket.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    state.sockets.lock().await.insert(id, Arc::new(Sock { host, stream: tokio::sync::Mutex::new(stream) }));
+    Ok(id)
+}
+
+async fn sock(state: &State<'_, AppState>, id: u32) -> Result<Arc<Sock>, String> {
+    state.sockets.lock().await.get(&id).cloned().ok_or_else(|| "socket closed".to_string())
+}
+
+#[tauri::command]
+async fn socket_write(state: State<'_, AppState>, id: u32, data: String) -> Result<(), String> {
+    let s = sock(&state, id).await?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
+    let mut g = s.stream.lock().await;
+    let r = match &mut *g { Stream::Plain(t) => t.write_all(&bytes).await, Stream::Tls(t) => t.write_all(&bytes).await, Stream::Gone => return Err("socket closed".into()) };
+    r.map_err(|e| e.to_string())
+}
+
+/// Reads whatever arrives within `timeout_ms` (up to 256 KB). Returns "" on timeout, null on end of stream.
+#[tauri::command]
+async fn socket_read(state: State<'_, AppState>, id: u32, timeout_ms: u64) -> Result<Option<String>, String> {
+    let s = sock(&state, id).await?;
+    let mut buf = vec![0u8; 262_144];
+    let mut g = s.stream.lock().await;
+    let fut = async { match &mut *g { Stream::Plain(t) => t.read(&mut buf).await, Stream::Tls(t) => t.read(&mut buf).await, Stream::Gone => Ok(0) } };
+    match tokio::time::timeout(Duration::from_millis(timeout_ms.min(300_000)), fut).await {
+        Err(_) => Ok(Some(String::new())),
+        Ok(Err(e)) => Err(e.to_string()),
+        Ok(Ok(0)) => Ok(None),
+        Ok(Ok(n)) => Ok(Some(base64::engine::general_purpose::STANDARD.encode(&buf[..n]))),
+    }
+}
+
+#[tauri::command]
+async fn socket_starttls(state: State<'_, AppState>, id: u32) -> Result<(), String> {
+    let s = sock(&state, id).await?;
+    let mut g = s.stream.lock().await;
+    match std::mem::replace(&mut *g, Stream::Gone) {
+        Stream::Plain(t) => { *g = Stream::Tls(Box::new(tls_wrap(&s.host, t).await?)); Ok(()) }
+        other => { *g = other; Err("already secure".into()) }
+    }
+}
+
+#[tauri::command]
+async fn socket_close(state: State<'_, AppState>, id: u32) -> Result<(), String> {
+    if let Some(s) = state.sockets.lock().await.remove(&id) {
+        let mut g = s.stream.lock().await;
+        match &mut *g { Stream::Plain(t) => { let _ = t.shutdown().await; } Stream::Tls(t) => { let _ = t.shutdown().await; } Stream::Gone => {} }
+        *g = Stream::Gone;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -161,8 +243,8 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
-        .manage(AppState { client, oauth: Mutex::new(HashMap::new()) })
-        .invoke_handler(tauri::generate_handler![http_request, secure_get, secure_set, secure_delete, oauth_listen, oauth_wait, open_external, notify, save_file])
+        .manage(AppState { client, oauth: Mutex::new(HashMap::new()), sockets: tokio::sync::Mutex::new(HashMap::new()), next_socket: std::sync::atomic::AtomicU32::new(1) })
+        .invoke_handler(tauri::generate_handler![http_request, secure_get, secure_set, secure_delete, oauth_listen, oauth_wait, open_external, notify, save_file, socket_open, socket_write, socket_read, socket_starttls, socket_close])
         .run(tauri::generate_context!())
         .expect("error while running Dispatch");
 }

@@ -7,6 +7,10 @@ import type { MailProvider } from '../../core/provider';
 import { GmailProvider } from '../../core/providers/gmail';
 import { GraphProvider } from '../../core/providers/graph';
 import { MockProvider, type MockServer } from '../../core/providers/mock';
+import { ImapProvider } from '../../core/providers/imap';
+import { ImapClient } from '../../core/imap';
+import { smtpVerify } from '../../core/smtp';
+import { OAUTH_ONLY, guess, lookupIspdb, presetFor, type ServerSettings } from '../../core/autoconfig';
 import { MemoryPersistence, Store } from '../../core/store';
 import bundledOAuth from '../../../../config/oauth.json';
 import { detectHost, type Host } from './host';
@@ -46,6 +50,11 @@ export async function boot(demo: boolean): Promise<AppContext> {
   await store.load();
   const engine = new Engine(store, (a: Account): MailProvider => {
     if (a.provider === 'mock') throw new Error('demo accounts are not persisted');
+    if (a.provider === 'imap') return new ImapProvider(a, host.connect, async () => {
+      const raw = await host.secure.get(`dispatch.tokens.${a.id}`);
+      if (!raw) throw new Error('Password missing. Remove and re-add this account.');
+      return JSON.parse(raw) as { password: string };
+    });
     const tokens = new StoredTokens(host.http, host.secure, a.provider, oauth, a.id);
     return a.provider === 'google' ? new GmailProvider(a.id, host.http, tokens) : new GraphProvider(a.id, host.http, tokens);
   }, { log: m => console.warn(m) });
@@ -88,6 +97,50 @@ export async function signIn(ctx: AppContext, provider: 'microsoft' | 'google', 
 export async function signOut(ctx: AppContext, accountId: string) {
   await ctx.host.secure.delete(`dispatch.tokens.${accountId}`);
   await ctx.engine.removeAccount(accountId);
+}
+
+/** Server settings for an address: built-in presets (iCloud, Yahoo…), then Thunderbird's ISP database, then common host names. */
+export async function detectSettings(ctx: AppContext, email: string): Promise<ServerSettings & { source: 'preset' | 'ispdb' | 'guess' }> {
+  const domain = email.split('@')[1]?.toLowerCase() ?? '';
+  const preset = presetFor(email);
+  if (preset) return { ...preset, source: 'preset' };
+  const found = await lookupIspdb(ctx.host.http, domain);
+  if (found) return { ...found, source: 'ispdb' };
+  return { ...guess(domain), source: 'guess' };
+}
+
+export function isOAuthOnly(email: string) { return OAUTH_ONLY.has(email.split('@')[1]?.toLowerCase() ?? ''); }
+
+export interface ImapSignIn { email: string; password: string; displayName?: string; user?: string; settings: ServerSettings }
+
+/** Adds (or updates the password of) an IMAP/SMTP account. Both servers are checked before anything is saved. */
+export async function addImapAccount(ctx: AppContext, a: ImapSignIn): Promise<Account> {
+  const email = a.email.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('Enter a full email address.');
+  if (isOAuthOnly(email)) throw new Error('Outlook.com and Hotmail accounts use the Microsoft sign-in button instead of a password.');
+  // App passwords are shown in groups ("abcd efgh …"); the spaces aren't part of them.
+  const password = /^(iCloud|Gmail|Yahoo|AOL|Fastmail)/.test(a.settings.provider) ? a.password.replace(/\s+/g, '') : a.password.trim();
+  if (!password) throw new Error('Enter the password.');
+  const user = a.user?.trim() || (a.settings.username === 'local' ? email.split('@')[0] : a.settings.username === 'email' ? email : a.settings.username);
+  const s = a.settings;
+  try { await (await new ImapClient(ctx.host.connect, { host: s.imap.host, port: s.imap.port, tls: s.imap.tls, user, password }).open()).close(); }
+  catch (e) { throw new Error(`Incoming mail (${s.imap.host}): ${(e as Error).message}`); }
+  try { await smtpVerify(ctx.host.connect, { host: s.smtp.host, port: s.smtp.port, security: s.smtp.security, user, password }); }
+  catch (e) { throw new Error(`Outgoing mail (${s.smtp.host}): ${(e as Error).message}`); }
+
+  const id = `imap:${email}`;
+  await ctx.host.secure.set(`dispatch.tokens.${id}`, JSON.stringify({ password }));
+  const existing = ctx.store.accounts.get(id);
+  const used = new Set([...ctx.store.accounts.values()].map(x => x.color));
+  const account: Account = {
+    ...existing, id, provider: 'imap', email, displayName: a.displayName?.trim() || existing?.displayName || email,
+    color: existing?.color ?? ACCOUNT_COLORS.find(c => !used.has(c)) ?? ACCOUNT_COLORS[0], status: 'syncing', error: undefined,
+    imap: { provider: s.provider, user, imap: s.imap, smtp: s.smtp },
+  };
+  ctx.engine.providers.delete(id);   // pick up the new password/settings
+  await ctx.store.transact(tx => tx.put('accounts', id, account));
+  void ctx.engine.syncAccount(id).catch(() => undefined);
+  return account;
 }
 
 /** Re-render on any store change. */
