@@ -9,12 +9,15 @@
 // before that (WebKit killed it for memory, or a crash in a renderer), the next launch starts with the GPU effects off
 // (scene, extra lights, tilt) and says so, with a button to turn them back on. Nothing else is touched.
 (function () {
-  const KEY = 'orbit.lab.v1', BOOT = 'orbit.lab.boot';
+  const KEY = 'orbit.lab.v2', BOOT = 'orbit.lab.boot';
   const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private */ } } };
 
   // [id, label, sub]
+  // Lab round 2 (Nozza's notes): fewer, better choices. Removed: Still/Black/Riot press/Pulsar rings backgrounds,
+  // Cassette and Flat objects, the Metals and Light pickers (one set of seven finishes; light follows the cover),
+  // Motion (always full), lyric typeface, and the Foil/Ransom/old split-flap/Classic lyric styles. Glass dock only.
   const OPTIONS = {
-    look: { group: 'Look', label: 'Look', sub: 'Sets the scene, slab, light and lyrics together. Change any part after.', choices: [] },   // filled from LOOKS
+    look: { group: 'Look', label: 'Look', sub: 'Sets the background, object and lyrics together. Change any part after.', choices: [] },   // filled from LOOKS
     scene: { group: 'Now playing', label: 'Background', def: 'pulsar', choices: [
       ['pulsar', 'Pulsar waves', 'The ridges you kept from 3.0, on the beat'],
       ['pigment', 'Pigment field', 'The cover, blurred and slowly stirred'],
@@ -22,78 +25,65 @@
       ['caustics', 'Pool caustics', 'Light through water on the floor, in the seam colour'],
       ['haze', 'Beam in haze', 'One light through smoke; the beat breathes it'],
       ['nebula', 'Palette nebula', 'Gas clouds in the cover colours over stars'],
-      ['halftone', 'Riot press', 'A screen-printed poster pumped by the kick'],
       ['mercury', 'Liquid metal', 'Chrome blobs reflecting a studio (heaviest)'],
-      ['rings', 'Pulsar rings', 'Rings of light leave the slab, bent by the bands'],
-      ['still', 'Still art', 'The cover, blurred. No animation at all'],
-      ['black', 'Black', 'Pure black. Least power'],
       ['shuffle', 'Shuffle per song', 'Each song keeps its own background'],
     ] },
     object: { group: 'Now playing', label: 'Object', def: 'monolith', choices: [
       ['monolith', 'Monolith', 'The lit slab with liner notes on the back'],
-      ['cassette', 'Cassette', 'Tape winds from spool to spool as the song plays'],
       ['jewel', 'Jewel case', 'Clear hinged case with the booklet inside'],
-      ['flat', 'Flat cover', 'No 3D. Lightest'],
-    ] },
-    finishes: { group: 'Now playing', label: 'Metals', def: 'extended', choices: [
-      ['classic', 'Classic three', 'Titanium, black anodised, polished silver'],
-      ['extended', 'Workshop seven', 'Adds milled aluminium, glazed ceramic, bronze patina, forged carbon'],
-    ] },
-    rig: { group: 'Now playing', label: 'Light', def: 'studio', choices: [
-      ['studio', 'Softbox studio', 'Big soft key from above, warm and cool strips'],
-      ['gallery', 'Gallery spots', 'A row of small spots: crisp highlights'],
-      ['window', 'North window', 'Daylight from the side'],
-      ['dusk', 'Dusk', 'Orange and violet sky behind'],
-      ['neon', 'Neon from cover', 'Coloured tubes in the cover\'s own colours'],
-      ['room', 'Plain room (3.0)', 'The 3.0 lighting'],
     ] },
     tilt: { group: 'Now playing', label: 'Tilt light', def: 'off', choices: [['off', 'Off', ''], ['on', 'On', 'Tilting the phone moves the light across the slab (never the slab)']] },
+    coverMotion: { group: 'Now playing', label: 'Moving covers', def: 'on', choices: [['on', 'On', 'Album and artist headers drift slowly with light passing over them'], ['off', 'Off', 'Still pictures']] },
     lyrics: { group: 'Lyrics', label: 'Lyrics style', def: 'reading', choices: [
-      ['reading', 'Reading', 'Calm: word fill, distance fade, backing vocals, gap countdown'],
-      ['foil', 'Foil plate', 'One line, huge italic serif, a sheen sweeps each word'],
+      ['reading', 'Word by word', 'The cover blurred behind; each word fills as it is sung'],
+      ['neon', 'Neon sign', 'Glass tubes that flicker on as each word lights'],
+      ['inferno', 'Inferno', 'Lines catch fire as they are sung'],
+      ['hologram', 'Hologram', 'Cyan scanlines, a little glitch on each word'],
+      ['chrome', 'Chrome', 'Polished metal type with a moving reflection'],
+      ['blueprint', 'Blueprint', 'Drafting-ink outlines on a grid'],
+      ['flap', 'Split-flap', 'Each line clacks in on a dark board'],
+      ['frost', 'Frost', 'Frosted glass letters that clear as they are sung'],
+      ['gold', 'Liquid gold', 'Molten gold serif, flowing'],
       ['projection', 'Projection', 'Words thrown as light onto haze'],
       ['depth', 'Depth corridor', 'Lines hang in depth; you move through them'],
-      ['riot', 'Ransom collage', 'Cut-out words stamped in on time'],
-      ['flap', 'Split-flap board', 'A departures board; the sung word lights amber'],
       ['giant', 'One giant word', 'Only the word being sung, as big as it fits'],
       ['tele', 'Teletype log', 'Typed as sung, with timestamps and timing details'],
-      ['classic', 'Classic (3.0)', 'The 3.0 lyrics list'],
     ] },
-    lyricFont: { group: 'Lyrics', label: 'Lyrics typeface', def: 'auto', choices: [
-      ['auto', 'Style default', ''], ['grotesk', 'Space Grotesk', ''], ['serif', 'Instrument Serif', ''], ['archivo', 'Archivo Black', ''], ['mono', 'JetBrains Mono', ''], ['marker', 'Permanent Marker', ''],
+    lockStyle: { group: 'Lock Screen', label: 'Lock Screen style', def: 'vinyl', choices: [
+      ['vinyl', 'Vinyl', 'The cover on a record, the line in serif italics'],
+      ['poster', 'Poster', 'The line as a huge condensed poster in the cover colour'],
+      ['messages', 'Messages', 'Lines arrive as chat bubbles'],
+      ['polaroid', 'Polaroid', 'The cover as a pinned instant photo, the line handwritten'],
+      ['stickers', 'Stickers', 'Cut-out word stickers over the cover'],
+      ['bold', 'Bold', 'The cover blurred, the line big and bold'],
+      ['plain', 'Plain', 'The cover blurred, the line plain'],
+      ['cover', 'Cover only', 'Just the album cover; the line under the title'],
+      ['off', 'No lyrics', 'Cover and artist, as before'],
     ] },
-    lockLyrics: { group: 'Lyrics', label: 'Lyrics on the Lock Screen', def: 'on', choices: [['on', 'On', 'The line being sung shows under the title on the Lock Screen'], ['off', 'Off', '']] },
-    motion: { group: 'Feel', label: 'Motion', def: 'full', choices: [
-      ['full', 'Full', 'Everything as designed'],
-      ['gentle', 'Gentle', 'Slower, smaller movement; backgrounds at half speed'],
-      ['still', 'Still', 'Nothing moves by itself (also follows Reduce Motion)'],
-    ] },
-    beatHaptics: { group: 'Feel', label: 'Beat haptics', def: 'off', choices: [['off', 'Off', ''], ['on', 'On', 'A soft tap on each bar while Now playing is open. Only when the tempo was measured']] },
-    dock: { group: 'Interface', label: 'Dock', def: 'pill', choices: [['pill', 'Riot pill', 'The 3.0 dock'], ['glass', 'Glass lens', 'Frosted glass; a lens of light sits under the tab you are on']] },
-    dockHide: { group: 'Interface', label: 'Dock on scroll', def: 'stay', choices: [['stay', 'Always shown', ''], ['shrink', 'Shrinks while you scroll down', '']] },
+    beatHaptics: { group: 'Feel', label: 'Beat haptics', def: 'on', choices: [['on', 'On', 'A soft tap on each bar while Now playing is open. Only when the tempo was measured'], ['off', 'Off', '']] },
+    dockHide: { group: 'Interface', label: 'Dock on scroll', def: 'hide', choices: [['hide', 'Hides while you scroll down', 'Comes back when you scroll up or stop near the top'], ['stay', 'Always shown', '']] },
     homeTint: { group: 'Interface', label: 'Home colour', def: 'song', choices: [['song', 'Follows the song', 'Home\'s top glows in the playing song\'s colour'], ['off', 'Plain', '']] },
     nightstand: { group: 'Interface', label: 'Nightstand', def: 'off', choices: [['off', 'Only when I open it', ''], ['auto', 'After 5 minutes untouched', 'Now playing turns into a dim clock while a song plays']] },
     hud: { group: 'Diagnostics', label: 'Performance meter', def: 'off', choices: [['off', 'Off', ''], ['on', 'On', 'Frame rate and frame time in the corner']] },
   };
   // Looks: one tap for a whole direction. Each is only a set of the options above.
   const LOOKS = [
-    ['riot', 'Riot (Lab default)', 'Pulsar, the Monolith in a softbox studio, Reading lyrics', { scene: 'pulsar', object: 'monolith', finishes: 'extended', rig: 'studio', lyrics: 'reading', lyricFont: 'auto', motion: 'full', dock: 'pill' }],
-    ['studio', 'Studio', 'Pigment field, gallery spots, Foil plate lyrics', { scene: 'pigment', object: 'monolith', finishes: 'extended', rig: 'gallery', lyrics: 'foil', lyricFont: 'auto', motion: 'full', dock: 'glass' }],
-    ['theatre', 'Theatre', 'Beam in haze, dusk light, Projection lyrics', { scene: 'haze', object: 'monolith', rig: 'dusk', lyrics: 'projection', lyricFont: 'auto', motion: 'full' }],
-    ['press', 'Press', 'Riot press, a cassette, Ransom collage lyrics', { scene: 'halftone', object: 'cassette', rig: 'studio', lyrics: 'riot', lyricFont: 'auto', motion: 'full', dock: 'pill' }],
-    ['deep', 'Deep space', 'Palette nebula, neon light, Depth corridor lyrics', { scene: 'nebula', object: 'monolith', rig: 'neon', lyrics: 'depth', motion: 'full', dock: 'glass' }],
-    ['quiet', 'Quiet', 'Still art, plain room, Reading lyrics, gentle motion', { scene: 'still', object: 'monolith', finishes: 'classic', rig: 'room', lyrics: 'reading', motion: 'gentle', beatHaptics: 'off' }],
-    ['night', 'Night', 'Black, Reading lyrics, nightstand after 5 minutes', { scene: 'black', object: 'monolith', rig: 'room', lyrics: 'reading', motion: 'gentle', nightstand: 'auto' }],
-    ['classic', 'Orbit 3.0', 'Everything as in the stable app', { scene: 'pulsar', object: 'monolith', finishes: 'classic', rig: 'room', lyrics: 'classic', lyricFont: 'auto', motion: 'full', dock: 'pill', dockHide: 'stay', homeTint: 'off', tilt: 'off' }],
+    ['riot', 'Orbit Lab (default)', 'Pulsar, the Monolith, word-by-word lyrics', { scene: 'pulsar', object: 'monolith', lyrics: 'reading' }],
+    ['studio', 'Studio', 'Pigment field, Chrome lyrics', { scene: 'pigment', object: 'monolith', lyrics: 'chrome' }],
+    ['theatre', 'Theatre', 'Beam in haze, Projection lyrics', { scene: 'haze', object: 'monolith', lyrics: 'projection' }],
+    ['neon', 'Neon', 'Liquid dye, Neon sign lyrics', { scene: 'dye', object: 'monolith', lyrics: 'neon' }],
+    ['deep', 'Deep space', 'Palette nebula, Hologram lyrics', { scene: 'nebula', object: 'monolith', lyrics: 'hologram' }],
+    ['gold', 'Gold', 'Liquid metal, the jewel case, Liquid gold lyrics', { scene: 'mercury', object: 'jewel', lyrics: 'gold' }],
+    ['fire', 'Fire', 'Pool caustics, Inferno lyrics', { scene: 'caustics', object: 'monolith', lyrics: 'inferno' }],
   ];
   OPTIONS.look.choices = LOOKS.map(([id, label, sub]) => [id, label, sub]);
-  const GPU = ['scene', 'rig', 'tilt'];
+  const GPU = ['scene', 'tilt'];
 
   const defaults = () => Object.fromEntries(Object.entries(OPTIONS).filter(([k]) => k !== 'look').map(([k, o]) => [k, o.def]));
   let prefs = defaults();
-  try { const saved = JSON.parse(ls.get(KEY) || 'null'); if (saved && saved.v === 1) for (const k in prefs) if (OPTIONS[k].choices.some(c => c[0] === saved.p[k])) prefs[k] = saved.p[k]; if (saved && saved.look) prefs.look = saved.look; } catch { /* defaults */ }
+  try { const saved = JSON.parse(ls.get(KEY) || 'null'); if (saved && saved.v === 2) for (const k in prefs) if (OPTIONS[k].choices.some(c => c[0] === saved.p[k])) prefs[k] = saved.p[k]; if (saved && saved.look) prefs.look = saved.look; } catch { /* defaults */ }
   if (!prefs.look) prefs.look = 'riot';
-  const save = () => { const { look, ...p } = prefs; ls.set(KEY, JSON.stringify({ v: 1, p, look })); };
+  const save = () => { const { look, ...p } = prefs; ls.set(KEY, JSON.stringify({ v: 2, p, look })); };
 
   // safe mode
   const boots = +(ls.get(BOOT) || 0);
@@ -106,15 +96,14 @@
   function apply() {
     const h = document.documentElement;
     h.dataset.motion = api.motion();
-    h.dataset.dock = prefs.dock;
+    h.dataset.dock = 'glass';
     h.dataset.dockhide = prefs.dockHide;
     h.dataset.hometint = prefs.homeTint;
-    h.dataset.lyfont = prefs.lyricFont;
     h.classList.add('lab');
   }
   const api = {
     OPTIONS, LOOKS,
-    get: k => (safe && GPU.includes(k) ? (k === 'scene' ? 'still' : k === 'rig' ? 'room' : 'off') : prefs[k]),
+    get: k => (safe && GPU.includes(k) ? (k === 'scene' ? 'pulsar' : 'off') : prefs[k]),
     raw: k => prefs[k],
     set(k, v) {
       if (k === 'look') return api.look(v);
@@ -130,7 +119,7 @@
     },
     lookName: () => (LOOKS.find(x => x[0] === prefs.look) || [0, 'Custom'])[1],
     on: f => listeners.add(f),
-    motion: () => (rm.matches ? 'still' : prefs.motion),
+    motion: () => 'full',   // Lab round 2: motion is always full (Nozza)
     // the speed factor for anything that moves by itself
     pace: () => ({ full: 1, gentle: 0.5, still: 0 })[api.motion()],
     get safe() { return safe; },
@@ -148,7 +137,7 @@
         }, 'float tall');
     },
     customise() {
-      const keys = ['look', 'scene', 'object', 'finishes', 'rig', 'lyrics', 'lyricFont', 'motion'];
+      const keys = ['look', 'scene', 'object', 'lyrics', 'lockStyle', 'coverMotion'];
       sheet(`<div class="sheet-title">Customise<small>Orbit Lab: every choice applies at once and is kept. ${safe ? 'Safe mode is on: GPU effects paused.' : ''}</small></div>`,
         [...keys.map(k => [`${OPTIONS[k].label}: ${api.labelOf(k)}`, k]), ['', '', 'sep'], ['More in Settings › Lab', '*']], k => {
           if (k === '*') { closePlayer(); switchTab('library'); go('settings'); return; }
@@ -160,8 +149,8 @@
       const groups = {};
       for (const [k, o] of Object.entries(OPTIONS)) (groups[o.group] = groups[o.group] || []).push(k);
       const row = k => `<button class="set-row" data-lab="${k}"><span><b>${esc(OPTIONS[k].label)}</b><small>${esc(api.labelOf(k))}</small></span><i class="chev">${icon('back')}</i></button>`;
-      return `${safe ? `<div class="lab-safe"><b>Safe mode</b><span>Orbit Lab restarted twice quickly, so the GPU effects are paused.</span><button data-lab-safe>Turn effects back on</button></div>` : ''}`
-        + Object.entries(groups).map(([g, ks]) => `<section class="set-sec"><h2 class="grp">${g === 'Look' ? 'Lab' : esc(g)}</h2><div class="set-card">${ks.map(row).join('')}${g === 'Diagnostics' ? '<button class="set-row" data-lab-reset><span><b>Reset Lab settings</b><small>Back to the Riot look. Your library is not touched</small></span></button>' : ''}</div></section>`).join('');
+      return `${safe ? `<div class="lab-safe"><b>Safe mode</b><span>Orbit Lab restarted twice quickly, so the shader background and tilt are paused.</span><button data-lab-safe>Turn effects back on</button></div>` : ''}`
+        + Object.entries(groups).map(([g, ks]) => `<section class="set-sec"><h2 class="grp">${g === 'Look' ? 'Lab' : esc(g)}</h2><div class="set-card">${ks.map(row).join('')}${g === 'Diagnostics' ? '<button class="set-row" data-lab-reset><span><b>Reset Lab settings</b><small>Back to the defaults. Your library is not touched</small></span></button>' : ''}</div></section>`).join('');
     },
     bindSettings(body, redraw) {
       body.querySelectorAll('[data-lab]').forEach(b => { b.onclick = () => api.pick(b.dataset.lab, v => { if (v) redraw(); }); });
@@ -169,7 +158,6 @@
       const r = body.querySelector('[data-lab-reset]'); if (r) r.onclick = async () => { if (await confirmBox('Reset Lab settings?', 'Every Lab option goes back to its default.', 'Reset')) { api.reset(); toast('Lab settings reset'); redraw(); } };
     },
   };
-  rm.addEventListener && rm.addEventListener('change', () => { apply(); listeners.forEach(f => f('motion', prefs.motion)); });
   window.OrbitLab = api;
   apply();
   if (safe) setTimeout(() => { if (typeof toast === 'function') toast('Lab effects paused after a restart', 'Turn on', () => api.leaveSafe()); }, 2500);

@@ -1,0 +1,871 @@
+'use strict';
+// The phone's own Orbit: catalogue (phone/yt.js), library, history, Home and stats all live on the phone, so the app works
+// anywhere: no PC needed. The PC is a nice extra: when one is linked and reachable, likes, playlists and plays sync both
+// ways (see sync()), and a song YouTube won't give the phone directly is streamed through the PC instead.
+//
+// Same answers as the PC's API (main/api.js), so app.js calls orbitLocal.call(name, args) exactly as it called the PC.
+// Storage: one JSON document. In the iPhone app the app keeps it in a file (saved through the `orbit` bridge, handed back
+// as window.orbitSaved on launch); in the laptop preview, localStorage.
+// HTTP goes through `net` (same-origin /net): the iPhone app does it natively, the preview through the PC.
+(function () {
+  const NATIVE = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.orbit);
+  const CODE = decodeURIComponent((location.hash.match(/code=([^&]+)/) || [])[1] || '');
+  const KEY = 'orbitLibrary';
+  const { computeStats } = window.OrbitCore.stats, Search = window.OrbitCore.search, Discover = window.OrbitCore.discover;
+  const { parseFeed, matchArtists, newest, originalOf, pagePictures } = window.OrbitCore.news, { createLyrics } = window.OrbitCore.lyrics;
+
+  // ---- HTTP (see the header). r: { url, method, headers, body, timeout }
+  async function net(url, o = {}) {
+    const r = await fetch(`net?r=${encodeURIComponent(JSON.stringify({ url, method: o.method || 'GET', headers: o.headers || {}, body: o.body, timeout: o.timeout || 20 }))}`,
+      { headers: CODE ? { Authorization: `Bearer ${CODE}` } : {} });
+    if (r.status === 599) throw new Error((await r.text()) || 'No connection.');   // the request itself failed (offline, timeout)
+    return { status: r.status, ok: r.ok, json: () => r.json(), text: () => r.text() };
+  }
+  const yt = window.OrbitYT.createYT({ net });
+  window.orbitFetch = net;   // Orbit Lab: meta.js (album covers, artist pictures and logos, discography)
+
+  // ---- storage
+  const blank = { v: 1, likes: [], playlists: [], history: [], searches: [], searchFx: { picks: {}, wrong: {} }, cache: {}, nextId: 1, pc: null, base: null };
+  let D;
+  try { D = NATIVE ? window.orbitSaved : JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { D = null; }
+  D = { ...blank, ...(D && D.v === 1 ? D : {}) };
+  let saveTimer = 0;
+  function save() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      const s = JSON.stringify(D);
+      if (NATIVE) window.webkit.messageHandlers.orbit.postMessage({ cmd: 'save', data: s });
+      else try { localStorage.setItem(KEY, s); } catch { /* full or private: the session still works */ }
+      offlineKeep();
+    }, 300);
+    syncSoon();
+  }
+
+  // ---- offline: songs kept on the phone (the app's Downloads.swift keeps the files, one per song id). Every song you
+  // play is kept automatically (the oldest-played make room once app.config.js offline.autoMB is used), and every song
+  // of a playlist you downloaded is kept for as long as it's downloaded. One file per song serves every list, so a song
+  // from downloaded playlist A plays offline in playlist C too.
+  let offline = { ids: new Set(), bytes: 0 }, keptSig = null;
+  window.orbitOffline = st => {
+    offline = { ids: new Set(Array.isArray(st && st.ids) ? st.ids : []), bytes: +(st && st.bytes) || 0 };
+    window.dispatchEvent(new Event('orbit-offline'));
+  };
+  const offlinePlaylists = () => D.playlists.filter(p => (D.offlinePl || []).includes(p.id));
+  function offlinePost(want) {
+    if (!NATIVE) return;
+    const kept = [...new Set(offlinePlaylists().flatMap(p => p.tracks.map(t => t.id)))];
+    keptSig = kept.join(',');
+    configP.then(cfg => {
+      const o = cfg.offline || {};
+      window.webkit.messageHandlers.orbit.postMessage({ cmd: 'offline', want: want.map(slim), kept, autoMB: o.autoMB ?? 2000, parallel: o.parallel ?? 2 });
+    });
+  }
+  // after any change: a downloaded playlist that gained songs fetches them (and lost ones stop being kept)
+  function offlineKeep() {
+    const tracks = offlinePlaylists().flatMap(p => p.tracks);
+    if (tracks.map(t => t.id).filter((id, i, a) => a.indexOf(id) === i).join(',') === keptSig) return;
+    offlinePost(tracks.filter(t => !offline.ids.has(t.id)));
+  }
+  const cacheGet = k => D.cache[k] || null;
+  const cacheSet = (k, data) => {
+    D.cache[k] = { data, at: Date.now() };
+    const keys = Object.keys(D.cache);
+    if (keys.length > 250) keys.sort((a, b) => D.cache[a].at - D.cache[b].at).slice(0, keys.length - 250).forEach(x => delete D.cache[x]);   // bounded
+    save();
+  };
+  // Answers from the catalogue are reused for a while in memory (going back to a screen is instant).
+  const memo = new Map();
+  const remember = (key, ms, fn) => {
+    const hit = memo.get(key);
+    if (hit && Date.now() - hit.at < ms) return hit.p;
+    const p = fn(); memo.set(key, { p, at: Date.now() }); p.catch(() => { if (memo.get(key)?.p === p) memo.delete(key); });
+    if (memo.size > 400) memo.delete(memo.keys().next().value);   // going back to a screen reuses its answers
+    return p;
+  };
+
+  // ---- library (shapes as main/db.js)
+  // Playlist covers, like Spotify's: the first four different album covers in the playlist's order (by album, else by
+  // picture). Remembered per playlist until its songs change (any change: adds, removes, moves, a PC sync), so drawing
+  // the Library or a playlist never re-scans. The page lays them out as a 2x2 (or one cover when there are fewer).
+  const artsMemo = new Map();
+  function artsOf(p) {
+    const sig = p.tracks.map(t => t.id).join(','), hit = artsMemo.get(p.id);
+    if (hit && hit.sig === sig) return hit.arts;
+    const seen = new Set(), arts = [];
+    for (const t of p.tracks) {
+      if (arts.length === 4) break;
+      if (typeof t.art !== 'string' || !/^https:\/\//.test(t.art)) continue;
+      const key = t.albumId || t.art.split('#')[0];
+      if (seen.has(key)) continue;
+      seen.add(key); arts.push(t.art);
+    }
+    artsMemo.set(p.id, { sig, arts });
+    return arts;
+  }
+  const okCover = c => typeof c === 'string' && ((c.length < 2000 && /^https:\/\/[^\s"'<>]+$/.test(c)) || (c.length < 400000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(c)));
+  const slim = t => ({ id: String(t.id), title: String(t.title || ''), artists: (t.artists || []).map(a => ({ name: a.name, id: a.id || null })), album: t.album || null, albumId: t.albumId || null, duration: t.duration ?? null, explicit: !!t.explicit, art: t.art || null, kind: t.kind || 'official', source: t.source || 'ytmusic' });
+  const playlistById = id => D.playlists.find(p => p.id === +id);
+  // Your music taste (core/discover.js): plays you listened to (30 s, or half a short song), likes and playlists, fading
+  // with time (60-day half-life; this sitting's plays 45 min); quick skips count against an artist, loops count once a day.
+  // Rebuilt when the library changes, at most once a minute otherwise.
+  let tasteMemo = null;
+  function musicTaste() {
+    const k = `${D.history.length}|${D.likes.length}|${D.playlists.reduce((n, p) => n + p.tracks.length, 0)}|${Math.floor(Date.now() / 60e3)}`;
+    if (!tasteMemo || tasteMemo.k !== k) {
+      const p = Discover.profile({ history: D.history, likes: D.likes, playlists: D.playlists });
+      const names = [...p.names.values()], titles = [...D.likes.map(l => l.t.title), ...D.history.slice(-600).map(h => h.t.title), ...D.playlists.flatMap(x => x.tracks.map(t => t.title))];
+      const artistTaste = new Map([...p.long].map(([key, v]) => [Search.fold(p.names.get(key) || ''), v]));
+      tasteMemo = { k, p, artistTaste, vocabulary: Search.vocabularyOf([...names, ...titles]) };
+    }
+    return tasteMemo;
+  }
+  function tasteArtists(n = 8) {
+    const rep = new Map();   // each artist's most recent song of yours (its cover and radio seed)
+    for (const t of [...D.history.slice(-3000).reverse().map(h => h.t), ...D.likes.map(l => l.t)]) { const k = Discover.artistKey(t); if (k && !rep.has(k)) rep.set(k, t); }
+    return Discover.topArtists(musicTaste().p, n * 2).filter(a => rep.has(a.key)).slice(0, n)
+      .map(a => { const t = rep.get(a.key), ar = t.artists[0]; return { id: ar.id || null, name: ar.name, weight: a.weight, track: t }; });
+  }
+  // What search ranking knows about you: likes, plays, playlists, artists you like, and your picks/"not this version"s.
+  function searchCtx() {
+    const m = musicTaste();
+    return { liked: new Set(D.likes.map(l => l.t.id)), plays: m.p.plays, inPlaylists: new Set(D.playlists.flatMap(x => x.tracks.map(t => t.id))),
+      artistTaste: m.artistTaste, picks: D.searchFx.picks, wrong: D.searchFx.wrong };
+  }
+  // Search answers are reused for 5 minutes (typing back and forth, going back to results); your ranking is applied fresh.
+  const provider = {
+    songs: q => remember(`ss:${Search.fold(q)}`, 5 * 60e3, () => yt.songs(q)),
+    all: q => remember(`sa:${Search.fold(q)}`, 5 * 60e3, () => yt.searchAll(q)),
+    suggest: q => remember(`sug:${String(q).toLowerCase()}`, 10 * 60e3, () => yt.suggest(String(q).slice(0, 100))),
+  };
+  // A pick or a "not this version" for a query (bounded to the last 300 queries).
+  function searchFeedback(kind, q, id, on = true) {
+    const key = Search.plan(q).key, box = D.searchFx[kind];
+    if (!key || !id) return;
+    const entry = { ...(box[key] || {}) };
+    if (on) entry[String(id)] = Date.now(); else delete entry[String(id)];
+    if (Object.keys(entry).length) box[key] = entry; else delete box[key];
+    const keys = Object.keys(box);
+    if (keys.length > 300) keys.sort((a, b) => Math.max(...Object.values(box[a])) - Math.max(...Object.values(box[b]))).slice(0, keys.length - 300).forEach(k => delete box[k]);
+    save();
+  }
+  function recent(n = 20) {
+    const seen = new Set(), out = [];
+    for (let i = D.history.length - 1; i >= 0 && out.length < n; i--) { const t = D.history[i].t; if (!seen.has(t.id)) { seen.add(t.id); out.push(t); } }
+    return out;
+  }
+  const lyrics = createLyrics({ cache: { get: k => cacheGet(k), set: cacheSet }, fetcher: (u, o) => net(u, { headers: o.headers, timeout: 8 }) });
+
+  // ---- audio: the song's own AAC link from YouTube, reused until shortly before it expires
+  const streams = new Map();
+  async function cachedStream(key, get) {
+    const hit = streams.get(key);
+    if (hit && hit.pending) return hit.pending;   // already being fetched (a prefetch): wait for that one
+    if (hit && hit.expire * 1000 > Date.now() + 10 * 60e3) return hit;
+    // Each fetch owns its entry: a late answer (or failure) from an older fetch never touches a newer one that replaced it.
+    const entry = { pending: get() };
+    streams.set(key, entry);
+    try {
+      const s = await entry.pending;
+      if (streams.get(key) === entry) { streams.set(key, s); keepStreams(); }
+      return s;
+    } catch (e) { if (streams.get(key) === entry) streams.delete(key); throw e; }
+  }
+  // Guessed songs (lists on screen, a finger on a row, what's next, the last songs at launch) wait in ONE line, newest
+  // first, at most 2 fetching at a time; nothing guessed starts while the song you chose is being fetched (it never
+  // waits behind them). Was: every list sent up to 8 at once, so two lists made 16.
+  const SPEC_MAX = 2, SPEC_QUEUE = 12;
+  const YTM_ENGINE = window.orbitEngine === 'ytm';   // set by WebShell before any script runs
+  let specActive = 0, chosen = 0;
+  const specQ = [];
+  const fresh = id => { const h = streams.get(String(id)); return !!h && (!!h.pending || h.expire * 1000 > Date.now() + 10 * 60e3); };
+  function speculate(tracks) {
+    if (YTM_ENGINE) return;   // the hidden site never plays a stream address: guessing them only costs data
+    for (const t of [...(tracks || [])].reverse()) {
+      if (!t || !t.id || fresh(t.id)) continue;
+      const i = specQ.findIndex(x => x.id === t.id);
+      if (i >= 0) specQ.splice(i, 1);
+      specQ.unshift(t);
+    }
+    specQ.length = Math.min(specQ.length, SPEC_QUEUE);
+    pumpSpec();
+  }
+  function pumpSpec() {
+    while (!chosen && specActive < SPEC_MAX && specQ.length) {
+      const t = specQ.shift();
+      if (fresh(t.id)) continue;
+      specActive++;
+      streamFor(t).catch(() => {}).finally(() => { specActive--; pumpSpec(); });
+    }
+  }
+  // The song you chose: straight to the front, past the guesses.
+  async function chosenStream(t) {
+    const i = specQ.findIndex(x => x.id === t.id); if (i >= 0) specQ.splice(i, 1);
+    chosen++;
+    try { return await streamFor(t); } finally { chosen--; pumpSpec(); }
+  }
+  // Song addresses outlive a relaunch (bounded, dropped 10 min before YouTube expires them), so the songs you played or
+  // that were warmed last time start at once after reopening the app. An address that fails (it is tied to the network
+  // you were on) is forgotten by the player (forgetStream) and fetched fresh.
+  const SKEY = 'orbit-streams';
+  try {
+    for (const [k, v] of Object.entries(JSON.parse(localStorage.getItem(SKEY) || '{}'))) {
+      if (v && typeof v.url === 'string' && /^https:\/\//.test(v.url) && v.expire * 1000 > Date.now() + 10 * 60e3) streams.set(k, v);
+    }
+  } catch { /* storage unavailable: memory only */ }
+  let keepTimer = 0;
+  function keepStreams() {
+    clearTimeout(keepTimer);
+    keepTimer = setTimeout(() => {
+      const keep = [...streams].filter(([, v]) => v && v.url && v.expire * 1000 > Date.now() + 10 * 60e3).slice(-80);
+      try { localStorage.setItem(SKEY, JSON.stringify(Object.fromEntries(keep))); } catch { /* full or private */ }
+    }, 1500);
+  }
+  // A music video can run past its song (skits, an outro, silence: a 2:30 song showing 4:59). Like the desktop
+  // (core/resolver.js), the official audio of the same song plays instead when there is one, and its real length goes
+  // with the address for the player ("#orbit-duration=", Player.swift split). Looked up once per video.
+  const officialFor = new Map();
+  async function officialOf(t) {
+    if (!t || t.kind !== 'video') return null;
+    if (officialFor.has(t.id)) return officialFor.get(t.id);
+    let found = null;
+    try {
+      const names = (t.artists || []).map(a => a && a.name).filter(Boolean).join(' ');
+      found = window.OrbitCore.matcher.pickOfficial(t, await provider.songs(`${t.title} ${names}`.trim()));
+    } catch { /* no lookup: the video itself plays */ }
+    officialFor.set(t.id, found);
+    return found;
+  }
+  // Orbit 2.1: the hidden YouTube Music engine prefers a song's "lyrics" upload: usually the cleanest full-length audio
+  // (no skits, intros or outros, no muted music-video edits). Only a close match counts: the same title, the artist
+  // named, "lyric" in its title, no live/cover/remix/sped-up/slowed/karaoke unless the song itself is one, and within
+  // 12 s of the song's length. None found: the song's own id plays. Kept on the phone (500 songs), looked up once each.
+  const LKEY = 'orbitLyricVideos';
+  let lyricVids = {};
+  try { lyricVids = JSON.parse(localStorage.getItem(LKEY) || '{}') || {}; } catch { lyricVids = {}; }
+  const lyricLookups = new Map();
+  const VARIANT = /\b(live|cover|remix|sped ?up|slowed|reverb|nightcore|8d|karaoke|instrumental|acoustic|bass ?boost(ed)?|1 ?hour|loop|mashup|edit|version|clean|extended|tiktok)\b/i;
+  // Orbit 3.0.1: uncensored first. needExplicit (the song has an explicit version): only a lyrics upload that says it's
+  // explicit/uncensored/dirty counts (most lyrics uploads are the radio edit without saying so); none = the explicit
+  // audio itself plays. Cached under its own key.
+  const UNCENSORED = /\b(explicit|uncensored|dirty)\b/i, CENSORED = /\b(clean|censored|radio edit|radio version|kidz? bop)\b/i;
+  async function lyricVideoOf(t, needExplicit = false) {
+    if (!t || !t.id) return null;
+    const id = String(t.id) + (needExplicit ? ':x' : '');
+    if (Object.prototype.hasOwnProperty.call(lyricVids, id)) return lyricVids[id].v || null;
+    if (lyricLookups.has(id)) return lyricLookups.get(id);
+    const p = (async () => {
+      const names = (t.artists || []).map(a => a && a.name).filter(Boolean);
+      const title = String(t.title || '').replace(/\s*[([](feat|ft|with)\.?[^)\]]*[)\]]/ig, '').trim();
+      if (!title) return null;
+      const list = await yt.videos(`${title} ${names[0] || ''} ${needExplicit ? 'explicit ' : ''}lyrics`.trim());
+      const ft = Search.fold(title), fa = names.map(n => Search.fold(n)).filter(Boolean), own = VARIANT.test(t.title || '');
+      const pick = list.find(v => {
+        const vt = Search.fold(v.title), va = Search.fold((v.artists || []).map(a => a && a.name).join(' '));
+        if (!/\blyric/i.test(v.title) || !vt.includes(ft)) return false;
+        if (fa.length && !fa.some(a => vt.includes(a) || va.includes(a))) return false;
+        if (!own && VARIANT.test(v.title.replace(/lyrics?( video)?/ig, '').replace(/\b(explicit|uncensored|dirty)( version)?\b/ig, ''))) return false;
+        if (CENSORED.test(v.title)) return false;
+        if (needExplicit && !(v.explicit || UNCENSORED.test(v.title))) return false;
+        if (t.duration > 0 && v.duration > 0 && Math.abs(v.duration - t.duration) > 12) return false;
+        return v.id !== String(t.id);
+      });
+      return pick ? pick.id : null;
+    })();
+    lyricLookups.set(id, p);
+    try {
+      const v = await p;
+      lyricVids[id] = { v, at: Date.now() };
+      const keys = Object.keys(lyricVids);
+      if (keys.length > 500) keys.sort((a, b) => lyricVids[a].at - lyricVids[b].at).slice(0, keys.length - 500).forEach(k => delete lyricVids[k]);
+      try { localStorage.setItem(LKEY, JSON.stringify(lyricVids)); } catch { /* full or private */ }
+      return v;
+    } catch { return null; }   // offline or a refused search: asked again next time, the song's own id plays now
+    finally { lyricLookups.delete(id); }
+  }
+  // Orbit 3.0.1: the explicit (uncensored) release of a song when YouTube Music has one: the same title and artist,
+  // within 8 s, marked explicit. The song itself when it already is, null when there's none (a clean-only song).
+  // Kept on the phone (600 songs), looked up once each.
+  const XKEY = 'orbitUncensored';
+  let uncens = {};
+  try { uncens = JSON.parse(localStorage.getItem(XKEY) || '{}') || {}; } catch { uncens = {}; }
+  const uncensLookups = new Map();
+  async function uncensoredOf(t) {
+    if (!t || !t.id) return null;
+    if (t.explicit) return t;
+    const id = String(t.id);
+    if (Object.prototype.hasOwnProperty.call(uncens, id)) return uncens[id].x || null;
+    if (uncensLookups.has(id)) return uncensLookups.get(id);
+    const p = (async () => {
+      const names = (t.artists || []).map(a => a && a.name).filter(Boolean);
+      const bare = x => Search.fold(String(x || '').replace(/\s*[([](feat|ft|with)\.?[^)\]]*[)\]]/ig, '').replace(/\s*[([](explicit|clean|uncensored)[^)\]]*[)\]]/ig, ''));
+      const ft = bare(t.title), fa = names.map(n => Search.fold(n)).filter(Boolean);
+      if (!ft) return null;
+      const list = await provider.songs(`${String(t.title || '')} ${names[0] || ''}`.trim());
+      const hit = list.find(v => v && v.explicit && v.id && bare(v.title) === ft
+        && (!fa.length || fa.some(a => (v.artists || []).some(x => Search.fold(x && x.name) === a)))
+        && !(t.duration > 0 && v.duration > 0 && Math.abs(v.duration - t.duration) > 8));
+      return hit ? slim(hit) : null;
+    })();
+    uncensLookups.set(id, p);
+    try {
+      const x = await p;
+      uncens[id] = { x, at: Date.now() };
+      const keys = Object.keys(uncens);
+      if (keys.length > 600) keys.sort((a, b) => uncens[a].at - uncens[b].at).slice(0, keys.length - 600).forEach(k => delete uncens[k]);
+      try { localStorage.setItem(XKEY, JSON.stringify(uncens)); } catch { /* full or private */ }
+      return x;
+    } catch { return null; }   // offline: asked again next time
+    finally { uncensLookups.delete(id); }
+  }
+  const streamFor = async t => {
+    const o = await officialOf(t), x = o ? null : await uncensoredOf(t).catch(() => null), id = o ? o.id : x ? x.id : t.id;
+    const url = (await cachedStream(id, () => yt.resolve(id))).url;
+    return o && o.duration > 0 ? `${url}#orbit-duration=${o.duration}` : url;
+  };
+  // ---- News pictures: only really high-resolution ones (like the PC: at least minImageWidth wide). Tries the feed's
+  // picture at full size, then the article's own preview picture; none big enough = a text row, never a blurry photo.
+  const probe = (url, minW) => new Promise(res => {
+    const im = new Image(), t = setTimeout(() => res(null), 6000);
+    im.onload = () => { clearTimeout(t); res(im.naturalWidth >= minW && im.naturalHeight >= minW * 0.5 ? url : null); };
+    im.onerror = () => { clearTimeout(t); res(null); };
+    im.src = url;
+  });
+  async function hdImage(item, minW) {
+    const key = `newsImg:${item.link}`, hit = cacheGet(key);
+    if (hit) return hit.data;
+    let found = null;
+    for (const u of [...new Set([item.image && originalOf(item.image), item.image].filter(Boolean))]) if ((found = await probe(u, minW))) break;
+    if (!found) {
+      try {
+        const html = (await (await net(item.link, { timeout: 8 })).text()).slice(0, 400000);
+        for (const u of pagePictures(html, item.link).slice(0, 3)) if ((found = await probe(u, minW))) break;
+      } catch { return ''; }   // offline: try again next time
+    }
+    cacheSet(key, found || '');
+    return found || '';
+  }
+  async function withHdImages(items, minW) {
+    const out = items.map(i => ({ ...i, image: '' }));
+    let next = 0;
+    await Promise.all(Array.from({ length: 4 }, async () => { while (next < items.length) { const k = next++; out[k].image = await hdImage(items[k], minW); } }));
+    return out;
+  }
+
+  // ---- Home: the PC's main/home.js, phone-sized
+  let homeInflight = null;
+  // The iPhone app's Spotify requests (orbit://app/spotify, WebShell.swift); the preview has no Spotify.
+  async function spotify(kind, extra = {}) {
+    if (!NATIVE) throw new Error('Spotify import works in the iPhone app.');
+    const r = await fetch(`orbit://app/spotify?${new URLSearchParams({ kind, ...extra })}`);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || "Spotify didn't answer.");
+    return j;
+  }
+  const configP = fetch('phone-config.json').then(r => r.json()).catch(() => ({ home: { chartCountry: 'ZZ', refreshMinutes: 20, tasteArtists: 8, mixes: 3, newFromArtistsMax: 12, trendingMax: 14, trendingChart: 'Daily Top', news: { feeds: [], perFeed: 8, max: 14 } }, shelfTitles: {} }));
+  const uniqueBy = (list, key) => { const seen = new Set(); return list.filter(x => { const k = key(x); if (seen.has(k)) return false; seen.add(k); return true; }); };
+  async function buildHome() {
+    const { home: cfg, shelfTitles: titles = {} } = await configP;
+    const taste = tasteArtists(cfg.tasteArtists), names = taste.map(t => t.name), now = new Date();
+    const minYear = now.getMonth() < 2 ? now.getFullYear() - 1 : now.getFullYear();
+    // "Because you played": the last song you actually listened to (not one you skipped past)
+    const lastHeard = [...D.history].reverse().find(h => h.listened == null || h.listened >= 30e3);
+    const seed = lastHeard ? lastHeard.t : recent(1)[0];
+    const quiet = p => p.catch(() => null);
+    const [world, news, newFrom, mixes, because] = await Promise.all([
+      quiet(yt.world(cfg.chartCountry, cfg.trendingChart)),
+      quiet(Promise.all((cfg.news.feeds || []).map(f => net(f.url, { timeout: 8 }).then(r => r.text()).then(x => parseFeed(x, { source: f.name, max: cfg.news.perFeed })).catch(() => [])))
+        .then(async lists => {
+          const items = await withHdImages(uniqueBy(newest(lists.flat()), i => i.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').slice(0, 40)).slice(0, cfg.news.max), cfg.news.minImageWidth || 1200);
+          return { all: items, mine: matchArtists(items, names).slice(0, 8), ok: lists.some(l => l.length) };
+        })),
+      Promise.all(taste.filter(a => a.id && /^UC/.test(a.id)).slice(0, 6).map(a => quiet(yt.artist(a.id).then(r => ({ a, r }))))),
+      Promise.all(taste.slice(0, cfg.mixes).map(a => quiet(yt.radio(a.track.id).then(r => ({ a, r }))))),
+      seed ? quiet(yt.radio(seed.id).then(r => ({ seed, r }))) : null,
+    ]);
+    if (!world && !(news && news.ok) && !mixes.some(Boolean) && !newFrom.some(Boolean) && !because) throw new Error("You're offline, so there's nothing new to show yet.");
+    const shelves = [], add = (id, kind, items, extra = {}) => { if (items && items.length) shelves.push({ id, kind, title: titles[id] || id, items, ...extra }); };
+    const prof = musicTaste().p, justHeard = new Set(D.history.filter(h => Date.now() - h.at < 3 * 3600e3).map(h => h.t.id));
+    add('mixes', 'mixes', mixes.filter(Boolean).map(({ a, r }) => ({ id: `mix:${a.id || a.name}`, title: `${a.name} mix`, subtitle: 'Made for you', art: a.track.art,
+      tracks: [a.track, ...Discover.rank(r, prof, { seed: a.track, perArtist: 6, n: 24 })] })).filter(m => m.tracks.length > 1));
+    // New to you: artists you've never played, from the mixes' and "because" candidates, one song each
+    const pool = [...mixes.filter(Boolean).flatMap(({ r }) => r), ...(because ? because.r : [])];
+    add('discover', 'tracks', Discover.rank(pool, prof, { discovery: true, perArtist: 1, n: 14, exclude: justHeard }), { title: titles.discover || 'New to you' });
+    const fresh = newFrom.filter(Boolean).flatMap(({ a, r }) => r.albums.filter(x => x.id && +x.year >= minYear).map(x => ({ id: x.id, title: x.title, subtitle: `${a.name} · ${x.year}`, art: x.art, weight: a.weight, year: +x.year })));
+    add('newFromArtists', 'albums', uniqueBy(fresh.sort((x, y) => y.year - x.year || y.weight - x.weight), x => x.id).slice(0, cfg.newFromArtistsMax));
+    if (news) add('newsMine', 'news', news.mine.map(i => ({ ...i, subtitle: `About ${i.matched.slice(0, 2).join(', ')}` })));
+    if (world) {
+      add('trending', 'tracks', world.trending.slice(0, cfg.trendingMax), { title: (titles.trending || 'Trending in {country}').replace('{country}', cfg.chartCountryName || cfg.chartCountry) });
+      add('charts', 'playlists', world.charts);
+    }
+    if (because) add('because', 'tracks', Discover.rank(because.r, prof, { seed: because.seed, exclude: justHeard, perArtist: 2, n: 14 }), { title: `Because you played ${because.seed.title}` });
+    if (news) add('news', 'news', news.all);
+    // A source that failed this time keeps its shelf from the last good feed instead of vanishing.
+    const prev = (cacheGet('homeFeed') || {}).data;
+    if (prev) for (const old of prev.shelves) if (!shelves.some(s => s.id === old.id)) shelves.push({ ...old, stale: true });
+    const order = ['mixes', 'discover', 'newFromArtists', 'newsMine', 'trending', 'charts', 'because', 'news'];
+    shelves.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    const feed = { generatedAt: Date.now(), taste: names, shelves };
+    cacheSet('homeFeed', feed);
+    return feed;
+  }
+
+  // ---- the calls (main/api.js names)
+  const calls = {
+    // Search (core/search.js): the typed query, a short word's top completion, or ONE correction when the results are
+    // weak (your own artist/song words first, then YouTube's suggestion), ranked with exact matches protected and your
+    // likes, plays and picks breaking ties. typing: the last word is still being written (no correction lane).
+    async searchSmart(s, kind, typing, exact) {
+      s = String(s).slice(0, 200);
+      const ctx = searchCtx();
+      if (kind === 'songs') return { top: null, artists: [], albums: [], artist: null, songs: Search.arrange(s, await provider.songs(s), null, { ...ctx, typing: !!typing }).songs };
+      if (kind === 'artists' || kind === 'albums') return { songs: [], artist: null, ...(await remember(`sk:${kind}:${Search.fold(s)}`, 5 * 60e3, () => yt.searchAll(s, kind))) };
+      const r = await Search.smartSearch(s, provider, { ctx, vocabulary: musicTaste().vocabulary, typing: !!typing, exact: !!exact });
+      return { songs: r.songs, artist: r.artist, artists: r.artists, albums: r.albums, showing: r.showing };
+    },
+    // Instant results from your own library (likes, playlists, plays) while the network answer is on its way.
+    searchLocal(q) {
+      const pl = Search.plan(String(q).slice(0, 200), true);
+      if (!pl.words.length) return [];
+      const heads = pl.words.map(w => w.slice(0, 3));
+      const pool = uniqueBy([...D.likes.map(l => l.t), ...D.playlists.flatMap(x => x.tracks), ...D.history.slice(-2000).reverse().map(h => h.t)], t => t.id)
+        .filter(t => { const f = Search.fold(`${t.title} ${(t.artists || []).map(a => a.name).join(' ')}`); return heads.some(h => f.includes(h)); });
+      return Search.rankSongs(pl, pool, { ...searchCtx(), typing: true }).filter(t => t._rank.grade >= 2).slice(0, 4);
+    },
+    // You played this from the results for that query: it ranks first among equals next time (fades over 30 days).
+    searchPicked(q, id) { searchFeedback('picks', q, id); searchFeedback('wrong', q, id, false); return null; },
+    // "Not this version" (Undo: on = false): ranks lower for this query only.
+    searchWrong(q, id, on = true) { searchFeedback('wrong', q, id, on !== false); if (on !== false) searchFeedback('picks', q, id, false); return null; },
+    suggest: q => provider.suggest(q),   // as-you-type
+    artist: id => remember(`artist:${id}`, 30 * 60e3, () => yt.artist(String(id))),
+    album: id => remember(`album:${id}`, 60 * 60e3, () => yt.album(String(id))),
+    radio: id => remember(`radio:${id}`, 10 * 60e3, () => yt.radio(String(id))).then(list => {
+      const seed = list.find(t => t.id === id) || null, now = Date.now();
+      const exclude = new Set(D.history.filter(h => now - h.at < 3 * 3600e3).map(h => h.t.id));
+      exclude.delete(id);
+      const opts = { seed, exclude, recentWorks: new Set(D.history.slice(-25).map(h => Discover.workKey(h.t))), perArtist: 3 };
+      let ranked = Discover.rank(list, musicTaste().p, opts);
+      if (ranked.length < 8) ranked = Discover.rank(list, musicTaste().p, { ...opts, perArtist: 50 });   // too few: relax variety, never eligibility
+      return seed ? [seed, ...ranked] : ranked;
+    }),
+    playlistTracks: id => remember(`pl:${id}`, 30 * 60e3, () => yt.playlist(String(id))),
+    lyrics: t => lyrics.forTrack(slim(t)),
+
+    homeFeedCached: () => (cacheGet('homeFeed') || {}).data || null,
+    async homeFeedRefresh(force) {
+      const c = cacheGet('homeFeed'), { home } = await configP;
+      if (!force && c && Date.now() - c.at < home.refreshMinutes * 60e3) return c.data;
+      if (!homeInflight) homeInflight = buildHome().finally(() => { homeInflight = null; });
+      return homeInflight;
+    },
+
+    likes: () => D.likes.map(l => l.t),
+    likedIds: () => D.likes.map(l => l.t.id),
+    toggleLike(t) {
+      const i = D.likes.findIndex(l => l.t.id === t.id);
+      if (i >= 0) D.likes.splice(i, 1); else D.likes.unshift({ t: slim(t), at: Date.now() });
+      save(); return i < 0;
+    },
+    playlists: () => D.playlists.map(p => ({ id: p.id, name: p.name, count: p.tracks.length, cover: p.cover || null, arts: artsOf(p), at: p.at || 0, spotify: !!p.spotifyId })),
+    playlist: id => { const p = playlistById(id); return p ? { id: p.id, name: p.name, tracks: p.tracks, cover: p.cover || null, arts: artsOf(p) } : { id: +id, name: '', tracks: [], arts: [] }; },
+    // Your own picture for a playlist (a photo the page shrank to a JPEG, or one of its songs' covers); null: automatic again.
+    setPlaylistCover(id, cover) {
+      const p = playlistById(id);
+      if (!p) return;
+      if (cover == null || cover === '') delete p.cover;
+      else if (okCover(cover)) p.cover = cover;
+      else throw new Error("That picture can't be used.");
+      save();
+    },
+    // Import from Spotify (app.js spotifyImport; the iPhone app signs in and reads, Spotify.swift).
+    spotifyClient: async () => D.spotifyClient || ((await configP).spotify || {}).clientId || '',
+    setSpotifyClient(id) { id = String(id || '').trim(); if (/^[0-9a-f]{32}$/i.test(id)) { D.spotifyClient = id; save(); return true; } return false; },
+    spotifyStatus: () => spotify('status'),
+    spotifySignIn: client => spotify('signin', { client: String(client || '') }),
+    spotifySignOut: () => spotify('signout'),
+    spotifyPlaylists: () => spotify('playlists').then(j => j.playlists || []),
+    spotifyTracks: id => spotify('tracks', { id: String(id) }).then(j => j.tracks || []),
+    // Spotify's Liked Songs go into Liked songs (newest first, as on Spotify); songs already liked stay where they are.
+    addLikes(tracks) {
+      const have = new Set(D.likes.map(l => l.t.id)), now = Date.now();
+      const add = (tracks || []).filter(t => t && t.id && !have.has(t.id) && have.add(t.id));
+      D.likes.unshift(...add.map((t, i) => ({ t: slim(t), at: now - i })));
+      if (add.length) save();
+      return add.length;
+    },
+    // A Spotify playlist as an Orbit playlist, with its cover. Importing it again updates the same playlist (by
+    // Spotify ID) instead of making a second one.
+    importPlaylist(spotifyId, name, cover, tracks) {
+      let p = D.playlists.find(x => x.spotifyId && x.spotifyId === String(spotifyId));
+      if (!p) { p = { id: D.nextId++, name: '', at: Date.now(), tracks: [], spotifyId: String(spotifyId) }; D.playlists.push(p); }
+      p.name = String(name || 'Playlist').slice(0, 100);
+      p.tracks = (tracks || []).filter(t => t && t.id).map(slim);
+      if (okCover(cover)) p.cover = cover;
+      save();
+      return p.id;
+    },
+    // One imported song -> the same song on YouTube Music (core matcher), or null. Searches are cached like any other.
+    async matchTrack(t) {
+      const artists = (t.artists || []).map(String), q = `${t.title} ${artists[0] || ''}`.trim();
+      return window.OrbitCore.matcher.pickSongMatch({ title: String(t.title || ''), artists, duration: +t.duration || 0 }, await provider.songs(q));
+    },
+    createPlaylist(name) { const p = { id: D.nextId++, name: String(name).slice(0, 100) || 'New playlist', at: Date.now(), tracks: [] }; D.playlists.push(p); save(); return p.id; },
+    renamePlaylist(id, name) { const p = playlistById(id); if (p) { p.name = String(name).slice(0, 100); save(); } },
+    deletePlaylist(id) { D.playlists = D.playlists.filter(p => p.id !== +id); D.offlinePl = (D.offlinePl || []).filter(x => x !== +id); save(); },
+    // Download a playlist (on: true) or stop keeping it. Its songs play without internet from any list.
+    setPlaylistOffline(id, on) {
+      const p = playlistById(id); if (!p) return false;
+      D.offlinePl = (D.offlinePl || []).filter(x => x !== p.id).concat(on ? [p.id] : []);
+      keptSig = null; save(); return !!on;
+    },
+    // Orbit 3.0 (Home › Offline): the songs kept on this phone, newest plays first.
+    offlineTracks() {
+      const seen = new Set(), out = [];
+      for (const t of [...D.history.slice().reverse().map(h => h.t), ...D.likes.map(l => l.t), ...D.playlists.flatMap(p => p.tracks)]) if (t && offline.ids.has(t.id) && !seen.has(t.id)) { seen.add(t.id); out.push(t); }
+      return out.slice(0, 300);
+    },
+    // plays of an artist's songs (any credited artist with this id), for the artist page's sticker
+    artistPlays(id) { let n = 0; for (const h of D.history) if (h.t && (h.listened == null || h.listened >= 30e3) && (h.t.artists || []).some(a => a && a.id === id)) n++; return n; },
+    offlineState: () => ({ ids: [...offline.ids], playlists: D.offlinePl || [], bytes: offline.bytes, native: NATIVE }),
+    addToPlaylist(id, t) { const p = playlistById(id); if (p) { p.tracks.push(slim(t)); save(); } },
+    // Drag-to-reorder (gestures.js) and Move up/down. Order stays on the phone: the PC sync matches songs, not their order.
+    movePlaylistTrack(id, from, to) {
+      const p = playlistById(id), n = p ? p.tracks.length : 0;
+      if (!p || !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < 0 || from >= n || to >= n || from === to) return;
+      p.tracks.splice(to, 0, p.tracks.splice(from, 1)[0]); save();
+    },
+    // Orbit 2.1 "Not this version": the chosen version takes the old one's place in the playlist.
+    replaceInPlaylist(id, trackId, t) { const p = playlistById(id), i = p ? p.tracks.findIndex(x => x.id === trackId) : -1; if (i >= 0 && t && t.id) { p.tracks[i] = slim(t); save(); } return i >= 0; },
+    // Other versions of a song (for "Not this version"): the same title and artist found on YouTube Music, this one left out.
+    async versionsOf(t) {
+      const names = (t.artists || []).map(a => a && a.name).filter(Boolean);
+      const q = `${t.title || ''} ${names[0] || ''}`.trim(), ft = Search.fold(String(t.title || '').replace(/\s*[([].*$/, ''));
+      const [songs, vids] = await Promise.all([provider.songs(q).catch(() => []), yt.videos(q).catch(() => [])]);
+      const seen = new Set([String(t.id)]);
+      return [...songs, ...vids].filter(v => v && !seen.has(v.id) && seen.add(v.id) && (!ft || Search.fold(v.title).includes(ft))).slice(0, 10);
+    },
+    removeFromPlaylist(id, trackId) { const p = playlistById(id), i = p ? p.tracks.findIndex(t => t.id === trackId) : -1; if (i >= 0) { p.tracks.splice(i, 1); save(); } },
+
+    // Plays: kept on the phone (the newest 10000, the PC's included) and copied to the PC by sync().
+    addHistory(t, ms) {
+      const h = { id: D.nextId++, t: slim(t), at: Date.now(), startup: ms ?? null, listened: null };
+      D.history.push(h); if (D.history.length > 10000) D.history.splice(0, D.history.length - 10000);
+      if (!offline.ids.has(h.t.id)) offlinePost([h.t]);   // every song you play is kept for offline
+      save(); return h.id;
+    },
+    setListened(id, ms) { const h = D.history.find(x => x.id === +id); if (h) { h.listened = Math.max(0, Math.round(+ms) || 0); save(); } },
+    recent: n => recent(+n || 20),
+    stats: days => computeStats(D.history.map(h => ({ at: h.at, listened: h.listened, startup: h.startup, device: h.device === 'pc' ? null : 'iphone', t: h.t })), D.likes.map(l => l.at), days ? +days : null),
+    // Orbit 3.0: plays per song from your own history (counted plays: heard 30 s or more, or not measured), for the
+    // slab's back, album rows ("You: N plays"), the artist page's Popular order and stickers.
+    playCounts() {
+      const out = {};
+      for (const h of D.history) if (h.t && h.t.id && (h.listened == null || h.listened >= 30e3)) out[h.t.id] = (out[h.t.id] || 0) + 1;
+      return out;
+    },
+    songStats(id) {
+      id = String(id); const per = new Map(); let mine = null;
+      for (const h of D.history) {
+        if (!h.t || !h.t.id || !(h.listened == null || h.listened >= 30e3)) continue;
+        const e = per.get(h.t.id) || { plays: 0, ms: 0, first: h.at };
+        e.plays++; e.ms += h.listened != null ? h.listened : (+h.t.duration || 0) * 1000; e.first = Math.min(e.first, h.at); per.set(h.t.id, e);
+      }
+      mine = per.get(id);
+      if (!mine) return { plays: 0, ms: 0, rank: null, first: null };
+      const rank = 1 + [...per.values()].filter(e => e.plays > mine.plays).length;
+      return { plays: mine.plays, ms: mine.ms, rank, first: mine.first };
+    },
+    searches: () => D.searches.slice(0, 10),
+    addSearch(q) { q = String(q).trim().slice(0, 200); if (!q) return; D.searches = [q, ...D.searches.filter(x => x !== q)].slice(0, 30); save(); },
+    removeSearch(q) { D.searches = D.searches.filter(x => x !== q); save(); },
+    clearSearches() { D.searches = []; save(); },
+    // Songs you hid from Home (its ⋯ menu): left off Home's grid and shelves. Undo shows it again.
+    hiddenHome: () => D.hiddenHome || [],
+    hideOnHome(id, on = true) { id = String(id).slice(0, 64); D.hiddenHome = (D.hiddenHome || []).filter(x => x !== id).concat(on ? [id] : []).slice(-500); save(); return null; },
+    libraryArtists: () => tasteArtists(40).filter(a => a.id).map(a => ({ id: a.id, name: a.name, art: a.track.art })),
+    libraryAlbums() {
+      const by = new Map();
+      for (const t of [...D.history.slice(-800).reverse().map(h => h.t), ...D.likes.map(l => l.t)]) if (t.albumId && !by.has(t.albumId)) by.set(t.albumId, { id: t.albumId, title: t.album || 'Album', artist: ((t.artists || [])[0] || {}).name || '', art: t.art });
+      return [...by.values()].slice(0, 40);
+    },
+
+    // The song's audio address: straight from YouTube; if that fails and a PC is linked, through the PC.
+    async prepare(t) {
+      try { return await chosenStream(t); } catch (e) {
+        if (!D.pc) throw e;
+        const path = await pc('prepare', [slim(t)]).catch(() => { throw e; });
+        return `http://${D.pc.host}${path}?code=${encodeURIComponent(D.pc.code)}`;
+      }
+    },
+    // The next songs' audio addresses, fetched ahead so a tap starts at once (a few at a time, the first at once).
+    prefetch(tracks) { speculate((tracks || []).slice(0, 8)); return null; },
+    // The hidden YouTube Music engine (Player.swift ytmStart): the id to play for this song, its lyrics video when there is one.
+    lyricVideo: t => lyricVideoOf(t),
+    // Orbit 3.0 (audit): the recording the hidden site should play, without fetching any stream address. A music video
+    // becomes its song's official audio (officialOf, the same rule the normal engine uses), then that song's close
+    // "lyrics" upload when there is one (Orbit 2.1). A catalogue song or a version you chose is itself the recording.
+    async recordingFor(t) {
+      if (!t || !t.id) return null;
+      // Orbit 3.0.1: uncensored first, then the lyrics upload (of the uncensored version when there is one)
+      const o = await officialOf(t).catch(() => null), song = o || t;
+      const x = await uncensoredOf(song).catch(() => null), base = x || song;
+      const lv = await lyricVideoOf(base, !!x).catch(() => null);
+      return lv || base.id;
+    },
+    // The player couldn't play this address (expired, or tied to another network): the next try fetches a new one.
+    forgetStream(id) { const o = officialFor.get(String(id)); streams.delete(String(id)); if (o) streams.delete(o.id); keepStreams(); return null; },
+
+    // ---- the optional PC link
+    // error: only when it needs you (a changed code) or nothing has synced for a day; a PC that's off is normal.
+    pcStatus: () => ({ linked: !!D.pc, host: D.pc ? D.pc.host : '', lastSync: D.lastSync || 0, pending: D.pc ? pending() : 0, version: D.pc ? D.pc.version || 0 : 0,
+      error: lastError && (lastError.auth || Date.now() - (D.lastSync || 0) > 86400e3) ? lastError.message : '' }),
+    async linkPc(host, code) {
+      host = String(host).trim().replace(/^https?:\/\//, '').replace(/\/+$/, ''); if (!/:\d+$/.test(host)) host += ':47800';
+      code = String(code).toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const r = await net(`http://${host}/api/ping`, { headers: { Authorization: `Bearer ${code}` }, timeout: 8 });
+      if (r.status === 401) throw new Error("That code isn't right. It's in Orbit on the PC: Settings › iPhone.");
+      if (!r.ok) throw new Error(`The PC answered ${r.status}.`);
+      const info = await r.json().catch(() => ({}));
+      D.pc = { host, code, hosts: [...new Set([host, ...(info.addresses || [])])], instance: info.instance || null, version: +info.version || 2 };
+      D.base = null; D.pcCursor = 0; D.pcCursor2 = null; D.outbox = null; save();
+      return sync();
+    },
+    unlinkPc() { D.pc = null; D.base = null; D.outbox = null; D.pcCursor2 = null; save(); },
+    // You pressed Sync now: the real outcome, even a miss the status line would keep quiet about.
+    syncNow: () => sync().then(st => ({ ...st, ok: !lastError, problem: lastError ? lastError.message : '' })),
+    // The app is going to the background (Orbit/WebShell.swift, inside iOS's extra seconds): write the library now, then sync.
+    flush: () => { writeNow(); return calls.syncNow(); },
+  };
+
+  // ---- sync with the PC (when linked and reachable). The phone works without it: this only shares likes, playlists and
+  // plays, quietly, whenever both can see each other. ORBIT_Phone_PC_Link_Research (2026-11-23), "middle" tier:
+  //  - a PC with protocol 3 (ping.version) gets everything compared in one syncSnapshot and every change in syncApply
+  //    batches. Each change has an op id the PC remembers, and the batch is saved on the phone (D.outbox) before it is
+  //    sent: a lost answer, a crash or the app being closed mid-sync resends it, and nothing is applied twice.
+  //  - likes are set (not toggled), plays carry their own id (<device>:<n>), the PC's plays are read with a (time, row)
+  //    cursor, so two plays in one millisecond are both copied.
+  //  - an older PC keeps the old call-by-call sync (legacySync), unchanged.
+  async function pc(name, args = []) {
+    const r = await net(`http://${D.pc.host}/api/call`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${D.pc.code}` }, body: JSON.stringify({ name, args }), timeout: 20 });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(body.error || `The PC answered ${r.status}.`), { status: r.status });
+    return body.data;
+  }
+  // 3-way merge of two sets against their common past: [onlyHere -> add there | remove here, onlyThere -> add here | remove there]
+  function merge(base, here, there) {
+    const out = { addThere: [], delHere: [], addHere: [], delThere: [] };
+    for (const k of here) if (!there.has(k)) (base.has(k) ? out.delHere : out.addThere).push(k);
+    for (const k of there) if (!here.has(k)) (base.has(k) ? out.delThere : out.addHere).push(k);
+    return out;
+  }
+  // This phone's id (for play ids and op ids): made once, kept in the library.
+  const deviceId = () => D.deviceId || (D.deviceId = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(36).padStart(2, '0')).join(''));
+  const nextOp = () => `${deviceId()}.${D.opSeq = (D.opSeq || 0) + 1}`;
+
+  // Which of the PC's addresses answers right now (home Wi-Fi, Tailscale...). The last good one first, alone and quick;
+  // then all the others at once, the first real answer wins (it used to try them one by one, 3 s each). An answer only
+  // counts if it is Orbit, and the same PC as before (its instance id): a different service on an old address is ignored.
+  async function ping(host, timeout) {
+    const r = await net(`http://${host}/api/ping`, { headers: { Authorization: `Bearer ${D.pc.code}` }, timeout });
+    const body = await r.json().catch(() => ({}));
+    if (r.status === 401 && /pairing code/i.test(body.error || '')) throw Object.assign(new Error("The PC's code has changed: unlink and link again."), { auth: true });
+    if (!r.ok || body.app !== 'orbit') throw new Error('not Orbit');
+    if (D.pc.instance && body.instance && body.instance !== D.pc.instance) throw new Error('a different PC');
+    return { host, info: body };
+  }
+  async function reach() {
+    const all = [...new Set([D.pc.host, ...(D.pc.hosts || [])])].slice(0, 8);
+    let got = await ping(all[0], 2.5).catch(e => { if (e.auth) throw e; return null; });
+    if (!got && all.length > 1) {
+      got = await new Promise((resolve, reject) => {
+        let left = all.length - 1, auth = null;
+        for (const host of all.slice(1)) ping(host, 4).then(resolve, e => { if (e.auth) auth = e; if (--left === 0) (auth ? reject(auth) : resolve(null)); });
+      });
+    }
+    if (!got) throw Object.assign(new Error("Can't reach the PC right now. It syncs by itself next time it can."), { offline: true });
+    const { host, info } = got;
+    D.pc.host = host;
+    if (info.instance) D.pc.instance = info.instance;
+    if (info.addresses) D.pc.hosts = [...new Set([host, ...info.addresses, ...(D.pc.hosts || [])])].slice(0, 8);
+    D.pc.version = +info.version || 2;
+    return info;
+  }
+
+  // The library file, written now (not on the usual delay) and without scheduling another sync.
+  function writeNow() {
+    clearTimeout(saveTimer);
+    const s = JSON.stringify(D);
+    if (NATIVE) window.webkit.messageHandlers.orbit.postMessage({ cmd: 'save', data: s }); else try { localStorage.setItem(KEY, s); } catch { /* ignore */ }
+  }
+  // When it last worked, and why not since. A miss (PC off, other network) is normal and not shown as a problem until
+  // nothing has synced for a day; a changed code is shown at once.
+  let syncing = null, syncTimer = 0, lastError = null;
+  const pending = () => D.history.filter(x => !x.synced && x.device !== 'pc').length + ((D.outbox && D.outbox.ops.length) || 0);
+  const syncSoon = (ms = 8000) => { clearTimeout(syncTimer); if (D.pc) syncTimer = setTimeout(sync, ms); };
+  function sync() {
+    if (!D.pc) return Promise.resolve(calls.pcStatus());
+    if (!syncing) {
+      syncing = (async () => {
+        const info = await reach();
+        await (info.version >= 3 ? syncV3() : legacySync());
+        D.lastSync = Date.now(); lastError = null; writeNow();
+      })().catch(e => { lastError = { message: e.message, auth: !!e.auth, offline: !!e.offline, at: Date.now() }; })
+        .then(() => { syncing = null; return calls.pcStatus(); });
+    }
+    return syncing;
+  }
+
+  // The PC's plays since the cursor, for the phone's stats (its copies of the phone's own plays are skipped). A play still
+  // going on the PC (no length yet, under 3 h old) waits for the next sync. Returns whether anything was added.
+  function takePcPlays(rows) {
+    let added = false;
+    for (const r of rows) {
+      if (r.listened == null && Date.now() - r.at < 3 * 3600e3) return { added, stop: true };
+      D.pcCursor2 = { at: r.at, id: r.id };
+      if (r.device === 'iphone') continue;
+      D.history.push({ id: D.nextId++, t: slim(r.t), at: r.at, startup: r.startup, listened: r.listened, device: 'pc', synced: true });
+      added = true;
+    }
+    return { added, stop: false };
+  }
+
+  async function syncV3() {
+    let changed = false;
+    // 1. a batch left from last time (sent, but no answer kept): send it again first; the PC skips what it already has
+    await flushOutbox();
+    // 2. one snapshot (more pages only while there are more of the PC's plays)
+    if (!D.pcCursor2) D.pcCursor2 = { at: +D.pcCursor || 0, id: D.pcCursor ? Number.MAX_SAFE_INTEGER : 0 };   // from the old cursor: nothing re-copied
+    let snap = await pc('syncSnapshot', [D.pcCursor2]);
+    for (let page = 0; ; page++) {
+      const { added, stop } = takePcPlays(snap.history || []);
+      changed = changed || added;
+      if (stop || !snap.more || page >= 20) break;
+      snap = await pc('syncSnapshot', [D.pcCursor2]);
+    }
+    if (changed) { D.history.sort((a, b) => a.at - b.at); if (D.history.length > 10000) D.history.splice(0, D.history.length - 10000); }
+    // 3. compare with what both had last time; change the phone now, and collect what the PC needs
+    const base = D.base || { likes: [], playlists: {} }, done = { likes: [], playlists: {} }, ops = [];
+    const pcLikes = snap.likes || [], pcIds = new Set(pcLikes.map(t => t.id)), myIds = new Set(D.likes.map(l => l.t.id));
+    const m = merge(new Set(base.likes), myIds, pcIds);
+    for (const id of m.addThere) ops.push({ opId: nextOp(), op: 'like', t: slim(D.likes.find(l => l.t.id === id).t), on: true });
+    for (const id of m.delThere) ops.push({ opId: nextOp(), op: 'like', t: slim(pcLikes.find(t => t.id === id)), on: false });
+    if (m.delHere.length || m.addHere.length) changed = true;
+    D.likes = D.likes.filter(l => !m.delHere.includes(l.t.id));
+    for (const id of m.addHere) D.likes.push({ t: slim(pcLikes.find(t => t.id === id)), at: Date.now() });
+    done.likes = D.likes.map(l => l.t.id);
+    // playlists, matched by name; then the songs in each (a new one on the PC side is named by its create op)
+    const byName = new Map((snap.playlists || []).map(p => [p.name, p]));
+    const pm = merge(new Set(Object.keys(base.playlists)), new Set(D.playlists.map(p => p.name)), new Set(byName.keys()));
+    for (const name of pm.addThere) { const opId = nextOp(); ops.push({ opId, op: 'plCreate', name }); byName.set(name, { id: `new:${opId}`, name, tracks: [] }); }
+    for (const name of pm.delThere) { ops.push({ opId: nextOp(), op: 'plDelete', id: byName.get(name).id }); byName.delete(name); }
+    if (pm.delHere.length || pm.addHere.length) changed = true;
+    D.playlists = D.playlists.filter(p => !pm.delHere.includes(p.name));
+    for (const name of pm.addHere) D.playlists.push({ id: D.nextId++, name, at: Date.now(), tracks: [] });
+    for (const p of D.playlists) {
+      const there = byName.get(p.name); if (!there) continue;
+      const pcTracks = there.tracks || [];
+      const tm = merge(new Set(base.playlists[p.name] || []), new Set(p.tracks.map(t => t.id)), new Set(pcTracks.map(t => t.id)));
+      for (const id of tm.addThere) ops.push({ opId: nextOp(), op: 'plAdd', id: there.id, t: slim(p.tracks.find(t => t.id === id)) });
+      for (const id of tm.delThere) ops.push({ opId: nextOp(), op: 'plRemove', id: there.id, trackId: id });
+      if (tm.delHere.length || tm.addHere.length) changed = true;
+      p.tracks = p.tracks.filter(t => !tm.delHere.includes(t.id)).concat(tm.addHere.map(id => slim(pcTracks.find(t => t.id === id))));
+      done.playlists[p.name] = p.tracks.map(t => t.id);
+    }
+    // 4. the phone's finished plays (the one playing now goes once it has ended)
+    const plays = D.history.filter(x => !x.synced && x.device !== 'pc' && (x.listened != null || Date.now() - x.at > 3 * 3600e3));
+    for (const h of plays) ops.push({ opId: `${deviceId()}.play.${h.id}`, op: 'play', playId: `${deviceId()}:${h.id}`, t: slim(h.t), at: h.at, startup: h.startup ?? null, listened: h.listened ?? null });
+    // 5. saved with the phone's own changes in one write, then sent; the common past moves only once all of it is in
+    D.outbox = { ops, base: done, plays: plays.map(h => h.id) };
+    writeNow();
+    if (changed) window.dispatchEvent(new Event('orbit-synced'));   // app.js redraws the library
+    await flushOutbox();
+  }
+  // Sends what's waiting in D.outbox, 100 changes per request, saving progress after each.
+  async function flushOutbox() {
+    const box = D.outbox;
+    if (!box) return;
+    while (box.ops.length) {
+      const chunk = box.ops.slice(0, 100);
+      const results = await pc('syncApply', [chunk]);
+      if (!Array.isArray(results) || results.length !== chunk.length) throw new Error('The PC gave an unexpected answer.');
+      box.ops = box.ops.slice(chunk.length);
+      writeNow();
+    }
+    const sent = new Set(box.plays || []);
+    for (const h of D.history) if (sent.has(h.id)) h.synced = true;
+    D.base = box.base;
+    D.outbox = null;
+    writeNow();
+  }
+
+  // The sync for a PC that hasn't been updated (protocol 2): call by call, as before.
+  async function legacySync() {
+    const base = D.base || { likes: [], playlists: {} }, done = { likes: [], playlists: {} };
+    let changed = false;
+    for (const r of await pc('historySince', [D.pcCursor || 0])) {
+      if (r.listened == null && Date.now() - r.at < 3 * 3600e3) break;
+      D.pcCursor = r.at;
+      if (r.device === 'iphone') continue;
+      D.history.push({ id: D.nextId++, t: slim(r.t), at: r.at, startup: r.startup, listened: r.listened, device: 'pc', synced: true }); changed = true;
+    }
+    if (changed) { D.history.sort((a, b) => a.at - b.at); if (D.history.length > 10000) D.history.splice(0, D.history.length - 10000); }
+    for (const h of D.history.filter(x => !x.synced && (x.listened != null || Date.now() - x.at > 3 * 3600e3)).slice(0, 200)) {
+      const id = await pc('addHistory', [h.t, h.startup, h.at]);
+      if (h.listened != null) await pc('setListened', [id, h.listened]);
+      h.synced = true;
+    }
+    const pcLikes = await pc('likes'), pcIds = new Set(pcLikes.map(t => t.id)), myIds = new Set(D.likes.map(l => l.t.id));
+    const m = merge(new Set(base.likes), myIds, pcIds);
+    for (const id of [...m.addThere, ...m.delThere]) await pc('toggleLike', [m.addThere.includes(id) ? D.likes.find(l => l.t.id === id).t : pcLikes.find(t => t.id === id)]);
+    if (m.delHere.length || m.addHere.length) changed = true;
+    D.likes = D.likes.filter(l => !m.delHere.includes(l.t.id));
+    for (const id of m.addHere) D.likes.push({ t: slim(pcLikes.find(t => t.id === id)), at: Date.now() });
+    done.likes = D.likes.map(l => l.t.id);
+    const pcLists = await pc('playlists'), byName = new Map(pcLists.map(p => [p.name, p]));
+    const pm = merge(new Set(Object.keys(base.playlists)), new Set(D.playlists.map(p => p.name)), new Set(byName.keys()));
+    for (const name of pm.addThere) byName.set(name, { id: await pc('createPlaylist', [name]), name });
+    for (const name of pm.delThere) { await pc('deletePlaylist', [byName.get(name).id]); byName.delete(name); }
+    if (pm.delHere.length || pm.addHere.length) changed = true;
+    D.playlists = D.playlists.filter(p => !pm.delHere.includes(p.name));
+    for (const name of pm.addHere) D.playlists.push({ id: D.nextId++, name, at: Date.now(), tracks: [] });
+    for (const p of D.playlists) {
+      const there = byName.get(p.name); if (!there) continue;
+      const pcTracks = (await pc('playlist', [there.id])).tracks || [];
+      const tm = merge(new Set(base.playlists[p.name] || []), new Set(p.tracks.map(t => t.id)), new Set(pcTracks.map(t => t.id)));
+      for (const id of tm.addThere) await pc('addToPlaylist', [there.id, p.tracks.find(t => t.id === id)]);
+      for (const id of tm.delThere) await pc('removeFromPlaylist', [there.id, id]);
+      if (tm.delHere.length || tm.addHere.length) changed = true;
+      p.tracks = p.tracks.filter(t => !tm.delHere.includes(t.id)).concat(tm.addHere.map(id => slim(pcTracks.find(t => t.id === id))));
+      done.playlists[p.name] = p.tracks.map(t => t.id);
+    }
+    D.base = done;
+    if (changed) window.dispatchEvent(new Event('orbit-synced'));
+  }
+
+  // When it syncs: at launch, when the app comes back to the front, 8 s after a change, when the network changes, and
+  // when the app asks (a song ending while music plays in the background, the app going to the background, iOS's
+  // background refresh: Orbit/WebShell.swift). While open, also every 5 minutes; never on a timer in the background.
+  setTimeout(sync, 1500);
+  setInterval(() => { if (!document.hidden) sync(); }, 5 * 60e3);
+  let netKind = '';
+  window.orbitNet = e => { const k = String((e && e.kind) || ''); if (netKind && k && k !== netKind) syncSoon(2000); netKind = k; };
+  // Cold start: the visitor id YouTube's player wants (otherwise fetched in front of the first song) and the last songs'
+  // addresses, now instead of on the first tap.
+  // Orbit 3.0 (audit): with the hidden YouTube Music engine none of that is used (the site finds its own audio), so
+  // only the downloads run, and a little later, so they don't compete with the first song's start.
+  setTimeout(() => {
+    if (YTM_ENGINE) return;
+    if (typeof yt.warmup === 'function') yt.warmup().catch(() => {});   // (test stand-ins may not have it)
+    speculate(D.history.slice(-4).reverse().map(h => h.t).filter(Boolean));
+  }, 0);
+  setTimeout(() => offlineKeep(), YTM_ENGINE ? 15000 : 0);   // downloaded playlists: anything still missing is fetched
+  document.addEventListener('visibilitychange', () => { if (document.hidden) writeNow(); else sync(); });
+
+  window.orbitLocal = {
+    async call(name, args) {
+      const fn = calls[name];
+      if (!fn) throw new Error(`unknown call ${name}`);
+      return fn(...(args || []));
+    },
+    _merge: merge,
+  };
+})();

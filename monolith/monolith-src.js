@@ -21,16 +21,17 @@ DIM.A = DIM.W - 2 * DIM.M;                       // cover square side: 0.84
 DIM.AY = DIM.H - DIM.M - DIM.A / 2;              // cover centre height
 DIM.WINH = 0.17; DIM.WINY = 0.157;               // pillar window: centre 0.157 above the bottom edge
 
-// Orbit Lab: the Workshop set adds four finishes from the D1 lab; Lab › Metals chooses the set (Classic three or all seven)
-const CLASSIC = ['titanium', 'anodised', 'silver'], ALL = [...CLASSIC, 'milled', 'ceramic', 'bronze', 'carbon'];
-const setOf = () => (window.OrbitLab && window.OrbitLab.get('finishes') === 'extended' ? ALL : CLASSIC);
+// Orbit Lab round 2: one set of seven finishes (Nozza dropped brushed titanium, ceramic, bronze and carbon):
+// black anodised, polished silver, milled aluminium, champagne satin, cobalt anodised, rose copper, piano black.
+const CLASSIC = ['anodised', 'silver', 'milled'], ALL = [...CLASSIC, 'champagne', 'cobalt', 'rose', 'piano'];
+const setOf = () => ALL;
 let MATERIALS = setOf();
-const NAMES = { titanium: 'Brushed titanium', anodised: 'Black anodised', silver: 'Polished silver', milled: 'Milled aluminium', ceramic: 'Glazed ceramic', bronze: 'Bronze patina', carbon: 'Forged carbon' };
+const NAMES = { titanium: 'Brushed titanium', anodised: 'Black anodised', silver: 'Polished silver', milled: 'Milled aluminium', champagne: 'Champagne satin', cobalt: 'Cobalt anodised', rose: 'Rose copper', piano: 'Piano black' };
 const BACK_PALETTE = {
   dark: { bg: '#121214', ink: '#ece8e1', mute: '#8d8981', acc: '#7aa8ff' },
   cream: { bg: '#e4dccb', ink: '#15120e', mute: '#5a5145', acc: '#b13a0a' },
 };
-const backPaletteFor = mat => (['silver', 'milled', 'ceramic'].includes(mat) ? 'cream' : 'dark');
+const backPaletteFor = mat => (['silver', 'milled', 'champagne'].includes(mat) ? 'cream' : 'dark');
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
 
 // ------------------------------------------------------------------ material pick
@@ -47,8 +48,8 @@ function weights(key, reading, auto) {
     const v = reading.measured || {}, n = x => (typeof x === 'number' ? x : 0.5);
     w.silver += 0.8 * (n(v.brightness) + n(v.spaciousness) - 1);
     w.anodised += 0.8 * (n(v.tension) + n(v.energy) + n(v.bass) - 1.5);
-    w.titanium += 0.8 * (n(v.warmth) + n(v.acoustic) - 1);
-    if ('milled' in w) { w.milled += 0.6 * (n(v.brightness) - 0.5); w.ceramic += 0.6 * (n(v.acoustic) - 0.5); w.bronze += 0.6 * (n(v.warmth) - 0.5); w.carbon += 0.6 * (n(v.tension) + n(v.energy) - 1); }
+    w.milled += 0.6 * (n(v.brightness) - 0.5); w.champagne += 0.7 * (n(v.warmth) + n(v.acoustic) - 1); w.rose += 0.6 * (n(v.warmth) - 0.5);
+    w.cobalt += 0.6 * (n(v.spaciousness) + n(v.tension) - 1); w.piano += 0.6 * (n(v.bass) - n(v.brightness));
   }
   return w;
 }
@@ -133,9 +134,10 @@ function labMaterial(id) {
   if (mats[id]) return mats[id];
   const M = o => new THREE.MeshPhysicalMaterial(o);
   if (id === 'milled') mats[id] = M({ color: 0xc6c9ce, metalness: 1, roughness: 0.34, roughnessMap: circRough(), anisotropy: 1, anisotropyMap: circAniso() });
-  else if (id === 'ceramic') mats[id] = M({ map: speckle(), roughness: 0.5, clearcoat: 1, clearcoatRoughness: 0.08, sheen: 0.2, sheenRoughness: 0.6 });
-  else if (id === 'bronze') { const p = patina(); mats[id] = M({ map: p.map, metalness: 1, roughness: 1, metalnessMap: p.rm, roughnessMap: p.rm, clearcoat: 0.15 }); }
-  else if (id === 'carbon') mats[id] = M({ map: carbon(), metalness: 0.35, roughness: 0.45, clearcoat: 1, clearcoatRoughness: 0.04 });
+  else if (id === 'champagne') mats[id] = M({ color: 0xd9c59e, metalness: 1, roughness: 0.3, clearcoat: 0.5, clearcoatRoughness: 0.2 });
+  else if (id === 'cobalt') mats[id] = M({ color: 0x1d3c86, metalness: 0.85, roughness: 0.36, clearcoat: 0.7, clearcoatRoughness: 0.15 });
+  else if (id === 'rose') mats[id] = M({ color: 0xe3a68e, metalness: 1, roughness: 0.13 });
+  else if (id === 'piano') mats[id] = M({ color: 0x060607, metalness: 0, roughness: 0.22, clearcoat: 1, clearcoatRoughness: 0.03 });
   return mats[id] || mats.titanium;
 }
 // ---- Orbit Lab: light rigs (Lab › Light). Each is a small scene of emissive panels baked once into the reflections
@@ -154,14 +156,21 @@ function rigScene(id, colour) {
 let rigNow = '', rigColour = '', envTex = null, keyLight = null, rimLight = null, tiltX = 0, tiltY = 0;
 function setRig(force) {
   if (!renderer) return;
-  const id = window.OrbitLab ? window.OrbitLab.get('rig') : 'room';
-  if (!force && id === rigNow && (id !== 'neon' || rigColour === seamHex)) return;
-  rigNow = id; rigColour = seamHex;
-  const pm = new THREE.PMREMGenerator(renderer), old = envTex;
-  envTex = id === 'room' || !id ? pm.fromScene(new RoomEnvironment(), 0.03).texture : pm.fromScene(rigScene(id, seamHex), 0.025).texture;
-  pm.dispose(); scene.environment = envTex; scene.environmentIntensity = id === 'room' ? 0.85 : 1.0;
-  if (old) old.dispose();
-  kick();
+  // Lab round 2: always the 3.0 room reflections (baked once); the key and rim lights take the cover's colour so the
+  // light suits each album's art (a warm cover gets warm light, a blue one cool), never more than a tint.
+  if (force || !envTex) {
+    const pm = new THREE.PMREMGenerator(renderer), old = envTex;
+    envTex = pm.fromScene(new RoomEnvironment(), 0.03).texture;
+    pm.dispose(); scene.environment = envTex; scene.environmentIntensity = 0.85;
+    if (old) old.dispose();
+  }
+  const tk = baseTo ? `${Math.round(baseTo.h)}:${Math.round(baseTo.s * 100)}:${Math.round(baseTo.l * 100)}` : '';
+  if (rigColour !== tk && keyLight && rimLight && baseTo) {
+    rigColour = tk;
+    const c = new THREE.Color().setHSL((((baseTo.h % 360) + 360) % 360) / 360, baseTo.s, baseTo.l);
+    keyLight.color.set(0xfff2e4).lerp(c, 0.22); rimLight.color.set(0xdbe6ff).lerp(c, 0.5);
+  }
+  if (force) kick();   // never from inside frame(): a second rAF chain there multiplied every frame
 }
 
 function pillarCanvas(width = 1024) {
@@ -436,7 +445,7 @@ function setMaterialMesh(id) {
 // The cassette and the jewel case share the slab's pivot, finger turn, flip, cover texture and liner-notes back.
 // Cassette: the tape winds from the left spool to the right as the song plays (the spools are the progress bar); they
 // turn only while playing. Jewel case: the booklet (the cover) under a clear hinged lid on a black tray.
-let objKind = 'monolith', cassette = null, jewel = null;
+let objKind = 'monolith', cassette = null, jewel = null, trackArt = null;
 const SIZE = { monolith: { w: 1, h: DIM.H }, cassette: { w: 1, h: 0.64 }, jewel: { w: 1, h: 0.88 } };
 function labelCanvas(tr, img) {
   const W = 1024, H = 420, c = cvs(W, H), g = c.getContext('2d');
@@ -601,7 +610,7 @@ function frame(now) {
   // yaw (drag, flip): critically damped, no pitch, no roll, no coasting
   // the finger's turn (gestures.js: drag any way, flick to spin, settles face front) on top of the flip spring
   const y = yaw.step(dt); pivot.rotation.set(turnX, y + turnY, 0, 'XYZ');
-  if (rigNow === 'neon' && rigColour !== seamHex && baseK >= 1) setRig();
+  if (baseK >= 1 && keyLight) setRig();   // the light's cover tint (cheap; no-op when unchanged)
   // Lab › Tilt light: the key light slides with the phone's tilt (the object itself never moves)
   keyLight.position.set(-2 + tiltX * 2.6, 3 - tiltY * 1.6, 3); rimLight.position.set(2.5 - tiltX * 1.5, 2.5 + tiltY, -3);
   let spinning = false;
@@ -629,11 +638,12 @@ const API = {
     if (want !== objKind) setObject(want);
     setRig();
     host = el; el.appendChild(canvas); cssW = cssH = 0;
-    if (tr && (!track || track.id !== tr.id)) this.setTrack(tr);
+    if (tr && (!track || track.id !== tr.id || (tr.art && trackArt !== tr.art))) this.setTrack(tr);   // Lab: a found album cover replaces a thumbnail
     requestAnimationFrame(layout); kick();
     return true;
   },
   setTrack(tr) {
+    trackArt = tr && tr.art;
     if (!renderer) return;
     track = tr; yaw.reset();
     if (cassette) { const old = cassette.labelM.map; cassette.labelM.map = labelCanvas(tr, null); cassette.labelM.needsUpdate = true; if (old) old.dispose(); } flash = 0; turnX = turnY = 0; if (window.orbitSpinReset) window.orbitSpinReset();
@@ -713,4 +723,4 @@ window.OrbitMonolith = API;
 addEventListener('resize', () => { cssW = 0; layout(); });
 document.addEventListener('visibilitychange', () => (document.hidden ? stop() : kick()));
 // Orbit Lab: a change of finish set or light applies to the slab showing now
-if (window.OrbitLab) window.OrbitLab.on(k => { if (k === 'finishes' || k === 'rig') API.labRefresh(); });
+

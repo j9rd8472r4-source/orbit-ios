@@ -367,7 +367,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 guard let t = (d["t"] as? NSNumber)?.doubleValue, t.isFinite, t >= 0 else { return nil }
                 return (t: t, text: String((d["text"] as? String ?? "").prefix(140)))
             }
-            player.setLockLyrics(lines, for: body["id"] as? String ?? "")
+            player.setLockLyrics(lines, for: body["id"] as? String ?? "", style: String((body["style"] as? String ?? "vinyl").prefix(20)))
         // Orbit Lab: Stats › Make a poster: the page draws a PNG; the share sheet saves or sends it
         case "sharePoster":
             if let s = body["png"] as? String, s.count < 12_000_000, let comma = s.firstIndex(of: ","),

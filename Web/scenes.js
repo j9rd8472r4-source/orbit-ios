@@ -10,7 +10,7 @@
 // when VibeAnalyzer has one, otherwise the decorative pulse), 8 smooth simulated bands (decorative: the phone cannot hear
 // the hidden player), three colours and a 128 px blurred copy of the cover, and the seam colour.
 (function () {
-  const IDS = ['pigment', 'dye', 'caustics', 'haze', 'nebula', 'halftone', 'mercury', 'rings'];
+  const IDS = ['pigment', 'dye', 'caustics', 'haze', 'nebula', 'mercury'];   // Lab round 2: Riot press and Pulsar rings removed (their shaders stay below, unused)
   const PRE = `#version 300 es
 precision highp float;
 uniform vec2 uRes; uniform float uT, uBeat, uEnergy, uSpeed, uInt, uReact, uCap;

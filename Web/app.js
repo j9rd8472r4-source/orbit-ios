@@ -143,7 +143,7 @@ function songClock() {
 }
 function setPlayer(patch) {
   if (patch && 'position' in patch) posAt = performance.now();
-  P = { ...P, ...patch }; syncSeam(); drawMini(); drawPlayer(); markPlaying(); if (window.stageSync) window.stageSync();
+  P = { ...P, ...patch }; if (patch && patch.queue && window.OrbitMeta) window.OrbitMeta.fix(P.queue); syncSeam(); drawMini(); drawPlayer(); markPlaying(); if (window.stageSync) window.stageSync();
   const t = current();
   if (t && t.id !== prebuiltFor && !$('#player').classList.contains('open')) {
     prebuiltFor = t.id;
@@ -299,7 +299,7 @@ async function toggleLike(t) {
 // Lists of songs on screen, so a tap can play the whole list from that song.
 const lists = new Map();
 let listSeq = 0;
-const reg = (tracks, ctx = {}) => { const k = `l${++listSeq}`; lists.set(k, { tracks, ctx }); return k; };
+const reg = (tracks, ctx = {}) => { if (window.OrbitMeta && Array.isArray(tracks)) window.OrbitMeta.fix(tracks); const k = `l${++listSeq}`; lists.set(k, { tracks, ctx }); return k; };
 const fromRef = ref => { const [k, i] = String(ref).split(':'); const l = lists.get(k); return l ? { ...l, i: +i, track: l.tracks[+i] } : null; };
 
 // ---------------------------------------------------------------- building blocks
@@ -946,24 +946,71 @@ const playRow = (k, extra = '') => `<div class="act-row">${extra}<button class="
 // huge and overhanging its bottom edge (shrunk to fit two lines), a "you: N plays" sticker, Shuffle, Radio and Play;
 // Popular ranked by your plays first, then YouTube Music's own order (its views).
 function ArtistScreen(id) {
+  // Orbit Lab round 2 (Chroma-style): a full-bleed photo that fades into the page (it drifts slowly with Moving covers
+  // on), the artist's logo for the name when TheAudioDB has one (else the name), info / Play / shuffle, "You liked",
+  // Popular with every song's album cover and your plays, then Discography (every release, newest first) and the
+  // albums YouTube Music lists.
   return (body, setTitle) => load(body, async () => {
-    const [a, counts, mine] = await Promise.all([call('artist', id), call('playCounts').catch(() => ({})), call('artistPlays', id).catch(() => 0)]);
+    const [a, counts, mine, likes] = await Promise.all([call('artist', id), call('playCounts').catch(() => ({})), call('artistPlays', id).catch(() => 0), call('likes').catch(() => [])]);
     setTitle(a.name || '');
     const songs = (a.songs || []).map((t, i) => [t, i]).sort((x, y) => (counts[y[0].id] || 0) - (counts[x[0].id] || 0) || x[1] - y[1]).map(x => x[0]);
-    const top = songs.find(t => counts[t.id]) || songs[0];
+    const liked = likes.filter(t => (t.artists || []).some(x => (x.id && x.id === id) || (x.name && a.name && x.name.toLowerCase() === a.name.toLowerCase())));
     const k = reg(songs, { from: ['artist', a.name] });
-    body.innerHTML = `<div class="art-head halftone"><div class="duo">${img(a.art, '', true)}</div>
-        ${mine >= 1 ? `<span class="stk" style="right:18px;top:calc(var(--sat) + 70px)">you: ${plural(mine, 'play')}</span>` : ''}
-        <h1 class="art-name">${esc(a.name)}</h1></div>
-      ${playRow(k, `<button class="rbtn" data-radio="${reg(songs.slice(0, 1))}:0" aria-label="Radio">${icon('live')}</button>`)}
-      <h2 class="sh">Popular</h2>${tlist(songs, { from: ['artist', a.name] }, { rank: true, plays: counts, mine: true })}
+    const moving = !window.OrbitLab || window.OrbitLab.get('coverMotion') !== 'off';
+    body.innerHTML = `<div class="ax-hero${moving ? ' moving' : ''}"><div class="ax-photo">${img(a.art, '', true)}</div><div class="ax-fade"></div>
+        <div class="ax-id"><h1 class="ax-name">${esc(a.name)}</h1><p class="ax-sub">${mine >= 1 ? `You: ${plural(mine, 'play')}` : ''}</p>
+        <div class="ax-acts"><button class="ax-round" data-ax-info aria-label="About">i</button><button class="ax-play" data-play="${k}:0" aria-label="Play">${icon('play')}</button><button class="ax-round" data-shuffle="${k}" aria-label="Shuffle">${icon('shuffle')}</button><button class="ax-round" data-radio="${reg(songs.slice(0, 1))}:0" aria-label="Radio">${icon('live')}</button></div></div></div>
+      ${liked.length ? `<button class="ax-liked" data-ax-liked><span class="ax-heart">${icon('heartOn')}</span><span><b>You liked</b><small>${plural(liked.length, 'song')} · ${esc(a.name)}</small></span><i class="chev">${icon('back')}</i></button>` : ''}
+      <h2 class="sh">Popular</h2><div class="ax-pop">${tlist(songs.slice(0, 10), { from: ['artist', a.name] }, { plays: counts, mine: true })}</div>
+      <button class="ax-disco" data-ax-disco><span><b>Discography</b><small>Every album, EP and single, newest first</small></span><i class="chev">${icon('back')}</i></button>
       ${shelf('Albums and singles', (a.albums || []).map(x => card(x.title, x.year || '', x.art, `data-go="album" data-arg="${esc(x.id)}"`)).join(''))}`;
-    const head = $('.art-head', body);
-    colourOf(head, (top && top.art) || a.art);
-    // the name: as big as fits in two lines (58 px down to 34 px)
-    const name = $('.art-name', body);
-    requestAnimationFrame(() => { let z = 58; name.style.fontSize = `${z}px`; while (z > 34 && name.scrollHeight > z * 0.86 * 2 + 4) { z -= 2; name.style.fontSize = `${z}px`; } });
+    const hero = $('.ax-hero', body);
+    colourOf(hero, (songs[0] && songs[0].art) || a.art);
+    $('[data-ax-disco]', body).onclick = () => push(DiscographyScreen(a));
+    const lk = $('[data-ax-liked]', body); if (lk) lk.onclick = () => push(ListScreen(`Liked · ${a.name}`, async () => liked, 'liked'));
+    let info = {};
+    $('[data-ax-info]', body).onclick = () => sheet(`<div class="sheet-title">${esc(a.name)}<small>${esc([info.genre, info.country, info.formed].filter(Boolean).join(' · '))}</small></div><p class="ax-bio">${esc(info.bio || 'No biography found.')}</p>`, [['Close', '']], () => {}, 'float tall');
+    // the photo and logo arrive after the page is drawn (cached for a day)
+    if (window.OrbitMeta && a.name) window.OrbitMeta.artistInfo(a.name).then(v => {
+      info = v || {}; if (!hero.isConnected) return;
+      const pic = info.wide || info.fan;
+      if (pic) { const im = new Image(); im.onload = () => { const ph = $('.ax-photo', hero); if (ph && hero.isConnected) { ph.innerHTML = ''; ph.append(im); } }; im.src = pic; }
+      if (info.logo) { const lg = new Image(); lg.className = 'ax-logo'; lg.alt = a.name; lg.onload = () => { const n = $('.ax-name', hero); if (n && hero.isConnected) { n.textContent = ''; n.append(lg); n.classList.add('has-logo'); } }; lg.src = info.logo; }
+      const sub = $('.ax-sub', hero); if (sub && info.genre) sub.textContent = [mine >= 1 ? `You: ${plural(mine, 'play')}` : '', info.genre].filter(Boolean).join(' · ');
+    }).catch(() => {});
   }, 'hero');
+}
+
+// Orbit Lab: Discography (from the artist page): every release from iTunes, newest first, with All / Albums / Singles
+// and EPs chips. A tap opens the release in Orbit (found on YouTube Music by title; a toast when it isn't there).
+function DiscographyScreen(a) {
+  return (body, setTitle) => {
+    setTitle('Discography');
+    let filter = 'all', list = [];
+    const draw = () => {
+      const rows = list.filter(r => filter === 'all' || (filter === 'albums' ? r.kind === 'Album' : r.kind !== 'Album'));
+      body.innerHTML = `<div class="head"><h1 class="big">Discography</h1></div><p class="hint dx-who">${esc(a.name)} · ${plural(list.length, 'release')}</p>
+        <div class="chips dx-chips">${[['all', 'All'], ['albums', 'Albums'], ['singles', 'Singles and EPs']].map(([k, l]) => `<button class="chip${k === filter ? ' on' : ''}" data-dx="${k}">${l}</button>`).join('')}</div>
+        <div class="dx-list">${rows.map((r, i) => `<button class="dx-row" data-dxi="${list.indexOf(r)}">${img(r.art, 'dx-art')}<span class="meta"><span class="t">${esc(r.title)}</span><span class="s">${esc([r.year, r.kind, r.tracks ? plural(r.tracks, 'song') : ''].filter(Boolean).join(' · '))}</span></span></button>`).join('') || '<p class="hint">Nothing found.</p>'}</div>`;
+      body.querySelectorAll('[data-dx]').forEach(b => { b.onclick = () => { filter = b.dataset.dx; draw(); }; });
+      body.querySelectorAll('[data-dxi]').forEach(b => { b.onclick = () => openRelease(list[+b.dataset.dxi]); });
+    };
+    async function openRelease(r) {
+      const n = window.OrbitMeta.norm, mineYT = (a.albums || []).find(x => n(x.title) === n(r.title));
+      if (mineYT) return go('album', mineYT.id);
+      toast('Finding it…');
+      try {
+        const res = await call('searchSmart', `${r.title} ${a.name}`, 'albums');
+        const hit = ((res && res.albums) || []).find(x => n(x.title) === n(r.title)) || ((res && res.albums) || []).find(x => n(x.title).startsWith(n(r.title)));
+        if (hit) go('album', hit.id); else toast('Not on YouTube Music');
+      } catch (e) { toast(e.message); }
+    }
+    load(body, async () => {
+      list = window.OrbitMeta ? await window.OrbitMeta.discography(a.name) : [];
+      if (!list.length) list = (a.albums || []).map(x => ({ title: x.title, year: x.year || '', date: String(x.year || ''), kind: 'Album', art: x.art, tracks: 0 })).sort((x, y) => String(y.date).localeCompare(String(x.date)));
+      draw();
+    });
+  };
 }
 
 // Album (Liner notes): the cover with a mono column beside it (year, songs, length), the title in italic serif, the
@@ -974,11 +1021,20 @@ function AlbumScreen(id) {
     setTitle(a.title || '');
     const total = (a.tracks || []).reduce((n, t) => n + (t.duration || 0), 0);
     const k = reg(a.tracks, { from: ['album', a.title] });
-    body.innerHTML = `<div class="alb-head"><div class="alb-top">${img(a.art, 'alb-art', true)}<div class="alb-info">${[a.year, plural(a.tracks.length, 'song'), total ? duration(total * 1000) : ''].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join('')}</div></div>
+    const moving = !window.OrbitLab || window.OrbitLab.get('coverMotion') !== 'off';
+    body.innerHTML = `<div class="mx-hero${moving ? ' moving' : ''}"><div class="mx-art">${img(a.art, '', true)}${img(a.art, 'mx-glint', true)}</div><div class="mx-fade"></div><div class="mx-logo"></div></div>
+      <div class="alb-head"><div class="alb-top">${img(a.art, 'alb-art', true)}<div class="alb-info">${[a.year, plural(a.tracks.length, 'song'), total ? duration(total * 1000) : ''].filter(Boolean).map(x => `<span>${esc(x)}</span>`).join('')}</div></div>
         <h1 class="alb-title">${esc(a.title)}</h1><p class="alb-by">${esc((a.artists || []).join(', '))}</p></div>
       ${playRow(k, `<button class="rbtn" data-radio="${reg(a.tracks.slice(0, 1))}:0" aria-label="Radio">${icon('live')}</button>`)}
       <div class="alb-tracks">${tlist(a.tracks, { from: ['album', a.title] }, { number: true, plays: counts, len: true })}</div>`;
     colourOf($('.alb-tracks', body), a.art);
+    colourOf($('.mx-hero', body), a.art);
+    // the artist's logo over the moving cover, when TheAudioDB has one
+    const who = (a.artists || [])[0];
+    if (window.OrbitMeta && who) window.OrbitMeta.artistInfo(typeof who === 'string' ? who : who.name).then(v => {
+      const box = $('.mx-logo', body); if (!box || !v || !v.logo) return;
+      const lg = new Image(); lg.alt = ''; lg.onload = () => { if (box.isConnected) box.append(lg); }; lg.src = v.logo;
+    }).catch(() => {});
   }, 'hero');
 }
 
@@ -1158,7 +1214,7 @@ async function importSpotifyPlaylist(p, step = '') {
 // Settings (the gear in Library): Spotify, Now playing, your PC, about.
 // Orbit 3.0 Settings (Riot A, grouped): PLAYER, LIBRARY, DOWNLOADS, YOUR PC, ABOUT. Lime group labels over rounded
 // cards; lime switches. (No app icon picker: alternate icons don't ship in this release.)
-const APP_VERSION = '4.0.0 Lab';
+const APP_VERSION = '4.1.0 Lab';
 function SettingsScreen(body, setTitle) {
   setTitle('Settings');
   const row = (attr, label, sub = '', cls = '') => `<button class="set-row ${cls}" ${attr}><span><b>${esc(label)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span><i class="chev">${icon('back')}</i></button>`;
@@ -1654,6 +1710,7 @@ function drawPlayer(force) {
     $('.np-a', el).innerHTML = (t.artists || []).filter(a => a && a.name).map(a => (a.id ? `<button class="np-an" data-artist-id="${esc(a.id)}">${esc(a.name)}</button>` : `<span class="np-an">${esc(a.name)}</span>`)).join('<span class="np-sep">, </span>');
     lyricsButton(t);
     const stage = $('.np-stage', el);
+    if (npView !== 'lyrics' && window.OrbitLyrics) window.OrbitLyrics.coverBg(null);
     if (npView === 'queue') {
       // Orbit 3.0 Queue A: lime group labels, the song now as a mini slab, then what's next (hold to drag, swipe to
       // remove), then what autoplay adds (Player.swift marks them "autoplay"; picked by YouTube Music's radio for it).
@@ -1670,6 +1727,7 @@ function drawPlayer(force) {
       tintMonos(stage);
       $('.np-list', stage).scrollTop = kept;
     } else if (npView === 'lyrics') {
+      if (window.OrbitLyrics) window.OrbitLyrics.coverBg(null);
       stage.innerHTML = `<div class="np-lyrics">${spinner}</div>`;
       loadLyrics(t);
     } else {
@@ -1719,13 +1777,13 @@ async function lyricsButton(t) {
 let lockSentFor = '';
 function lockLyrics(t, ly) {
   if (!NATIVE || !t) return;
-  const on = !window.OrbitLab || window.OrbitLab.get('lockLyrics') === 'on';
+  const style = window.OrbitLab ? window.OrbitLab.get('lockStyle') : 'cover', on = style !== 'off';
   const lines = on && ly && Array.isArray(ly.synced) ? ly.synced.filter(l => Number.isFinite(Number(l.t))).slice(0, 500).map(l => ({ t: Number(l.t), text: String(l.text || '').replace(/<[^>]*>/g, '').trim().slice(0, 140) })) : [];
-  const key = `${t.id}|${on}|${lines.length}`;
+  const key = `${t.id}|${style}|${lines.length}`;
   if (key === lockSentFor) return; lockSentFor = key;
-  send('lockLyrics', { id: t.id, lines });
+  send('lockLyrics', { id: t.id, lines, style });
 }
-if (window.OrbitLab) window.OrbitLab.on(k => { if (k === 'lockLyrics' && current()) lockLyrics(current(), lyricsCache.get(current().id)); });
+if (window.OrbitLab) window.OrbitLab.on(k => { if (k === 'lockStyle' && current()) lockLyrics(current(), lyricsCache.get(current().id)); });
 // Karaoke in the full player: synced lyrics follow the song; tap a line to jump there.
 async function loadLyrics(t) {
   const request = ++lyricsRequest;

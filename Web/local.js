@@ -22,6 +22,7 @@
     return { status: r.status, ok: r.ok, json: () => r.json(), text: () => r.text() };
   }
   const yt = window.OrbitYT.createYT({ net });
+  window.orbitFetch = net;   // Orbit Lab: meta.js (album covers, artist pictures and logos, discography)
 
   // ---- storage
   const blank = { v: 1, likes: [], playlists: [], history: [], searches: [], searchFx: { picks: {}, wrong: {} }, cache: {}, nextId: 1, pc: null, base: null };
@@ -657,6 +658,8 @@
     return out;
   }
   // This phone's id (for play ids and op ids): made once, kept in the library.
+  // Which kind of device this is, for the PC's history: the iPhone app (default) or Orbit desktop (desktop/web/desktop.js).
+  const MY_DEVICE = window.orbitDevice === 'desktop' ? 'desktop' : 'iphone';
   const deviceId = () => D.deviceId || (D.deviceId = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(36).padStart(2, '0')).join(''));
   const nextOp = () => `${deviceId()}.${D.opSeq = (D.opSeq || 0) + 1}`;
 
@@ -720,7 +723,7 @@
     for (const r of rows) {
       if (r.listened == null && Date.now() - r.at < 3 * 3600e3) return { added, stop: true };
       D.pcCursor2 = { at: r.at, id: r.id };
-      if (r.device === 'iphone') continue;
+      if (r.device === MY_DEVICE) continue;   // our own plays, copied back (the phone is 'iphone', Orbit desktop 'desktop')
       D.history.push({ id: D.nextId++, t: slim(r.t), at: r.at, startup: r.startup, listened: r.listened, device: 'pc', synced: true });
       added = true;
     }
@@ -771,7 +774,7 @@
     }
     // 4. the phone's finished plays (the one playing now goes once it has ended)
     const plays = D.history.filter(x => !x.synced && x.device !== 'pc' && (x.listened != null || Date.now() - x.at > 3 * 3600e3));
-    for (const h of plays) ops.push({ opId: `${deviceId()}.play.${h.id}`, op: 'play', playId: `${deviceId()}:${h.id}`, t: slim(h.t), at: h.at, startup: h.startup ?? null, listened: h.listened ?? null });
+    for (const h of plays) ops.push({ opId: `${deviceId()}.play.${h.id}`, op: 'play', playId: `${deviceId()}:${h.id}`, device: MY_DEVICE, t: slim(h.t), at: h.at, startup: h.startup ?? null, listened: h.listened ?? null });
     // 5. saved with the phone's own changes in one write, then sent; the common past moves only once all of it is in
     D.outbox = { ops, base: done, plays: plays.map(h => h.id) };
     writeNow();
@@ -803,7 +806,7 @@
     for (const r of await pc('historySince', [D.pcCursor || 0])) {
       if (r.listened == null && Date.now() - r.at < 3 * 3600e3) break;
       D.pcCursor = r.at;
-      if (r.device === 'iphone') continue;
+      if (r.device === MY_DEVICE) continue;   // our own plays, copied back (the phone is 'iphone', Orbit desktop 'desktop')
       D.history.push({ id: D.nextId++, t: slim(r.t), at: r.at, startup: r.startup, listened: r.listened, device: 'pc', synced: true }); changed = true;
     }
     if (changed) { D.history.sort((a, b) => a.at - b.at); if (D.history.length > 10000) D.history.splice(0, D.history.length - 10000); }
