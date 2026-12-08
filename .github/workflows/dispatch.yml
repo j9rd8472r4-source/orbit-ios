@@ -1,0 +1,138 @@
+# Dispatch: tests, then the Windows app (ARM64 + x64) and the unsigned iPhone IPA, published together as a GitHub release
+# named after Dispatch/VERSION (tag dispatch-v<version>). Re-running the same version replaces that release's files.
+# The PC updater (Dispatch/tools/windows/Update-Dispatch.ps1) reads these releases.
+name: Dispatch
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'claude/**']
+    paths: ['Dispatch/**', '.github/workflows/dispatch.yml']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dispatch-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: Dispatch/app/package-lock.json }
+      - id: v
+        run: echo "version=$(cat Dispatch/VERSION)" >> "$GITHUB_OUTPUT"
+      - name: Install, type-check, test, build
+        working-directory: Dispatch/app
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npx vitest run
+          npx vite build
+      - uses: actions/upload-artifact@v4
+        with: { name: web-dist, path: Dispatch/app/dist }
+
+  windows:
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: windows-11-arm, target: aarch64-pc-windows-msvc }
+          - { arch: x64, runner: windows-latest, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: web-dist, path: Dispatch/app/dist }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: '${{ matrix.target }}' }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: Dispatch/windows/src-tauri, key: '${{ matrix.target }}' }
+      - name: Set version
+        run: node Dispatch/tools/set-version.mjs ${{ github.run_number }}
+      - name: Build
+        working-directory: Dispatch/windows
+        shell: pwsh
+        run: |
+          npm install --no-audit --no-fund
+          npx tauri build --target ${{ matrix.target }}
+      - name: Collect
+        shell: pwsh
+        run: |
+          $v = "${{ needs.web.outputs.version }}"
+          $rel = "Dispatch/windows/src-tauri/target/${{ matrix.target }}/release"
+          New-Item -ItemType Directory -Force out | Out-Null
+          $setup = Get-ChildItem "$rel/bundle/nsis/*.exe" | Select-Object -First 1
+          Copy-Item $setup.FullName "out/Dispatch-$v-windows-${{ matrix.arch }}-setup.exe"
+          Copy-Item "$rel/dispatch.exe" "out/Dispatch-$v-windows-${{ matrix.arch }}-portable.exe"
+          Get-ChildItem out
+      - uses: actions/upload-artifact@v4
+        with: { name: 'windows-${{ matrix.arch }}', path: out/* }
+
+  ios:
+    needs: web
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: web-dist, path: Dispatch/ios/Web }
+      - name: Set version
+        run: node Dispatch/tools/set-version.mjs ${{ github.run_number }}
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build (unsigned)
+        working-directory: Dispatch/ios
+        run: |
+          set -o pipefail
+          xcodegen generate
+          xcodebuild -project Dispatch.xcodeproj -scheme Dispatch -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -40
+      - name: Package IPA
+        working-directory: Dispatch/ios
+        run: |
+          V="${{ needs.web.outputs.version }}"
+          APP=build/Build/Products/Release-iphoneos/Dispatch.app
+          test -x "$APP/Dispatch" && test -f "$APP/Info.plist" && test -f "$APP/Web/index.html" || { echo "incomplete app bundle"; ls -la "$APP"; exit 1; }
+          rm -rf Payload && mkdir Payload
+          cp -R "$APP" Payload/
+          mkdir -p ../../out && zip -qry "../../out/Dispatch-$V.ipa" Payload
+          ls -la ../../out
+      - uses: actions/upload-artifact@v4
+        with: { name: ios-ipa, path: out/* }
+
+  release:
+    needs: [web, windows, ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dl, pattern: 'windows-*', merge-multiple: true }
+      - uses: actions/download-artifact@v4
+        with: { path: dl, name: ios-ipa }
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${{ needs.web.outputs.version }}"
+          TAG="dispatch-v$V"
+          cd dl && sha256sum * > SHA256SUMS.txt && ls -la && cd ..
+          NOTES=$(awk -v v="$V" '$0 ~ "^## " v {f=1; next} /^## / && f {exit} f' Dispatch/CHANGELOG.md)
+          [ -z "$NOTES" ] && NOTES="Dispatch $V"
+          NOTES="$NOTES
+
+          Built from ${GITHUB_SHA::7} (${GITHUB_REF_NAME}), run ${{ github.run_number }}. Windows: use the arm64 build on ARM PCs. iPhone: unsigned IPA, install with Sideloadly."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes "$NOTES" --target "$GITHUB_SHA"
+            gh release upload "$TAG" dl/* --clobber
+          else
+            gh release create "$TAG" dl/* --title "Dispatch $V" --notes "$NOTES" --target "$GITHUB_SHA" --prerelease
+          fi
