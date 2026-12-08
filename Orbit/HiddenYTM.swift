@@ -120,7 +120,7 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     // 640 px JPEG data URL, re-encoded only when the picture itself changes.
     private var metaKey = "", metaImage: ObjectIdentifier?, metaImageURL = ""
     func forceMeta() { metaKey = "" }
-    func setMeta(title: String, artist: String, album: String, image: UIImage?, playing: Bool, position: Double, duration: Double) {
+    func setMeta(title: String, artist: String, album: String, image: UIImage?, fallbackArt: String? = nil, playing: Bool, position: Double, duration: Double) {
         guard web != nil else { return }
         if let image, ObjectIdentifier(image) != metaImage {
             metaImage = ObjectIdentifier(image)
@@ -128,7 +128,7 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             let f = UIGraphicsImageRendererFormat(); f.scale = 1
             let small = UIGraphicsImageRenderer(size: CGSize(width: image.size.width * k, height: image.size.height * k), format: f).image { _ in image.draw(in: CGRect(x: 0, y: 0, width: image.size.width * k, height: image.size.height * k)) }
             metaImageURL = small.jpegData(compressionQuality: 0.82).map { "data:image/jpeg;base64," + $0.base64EncodedString() } ?? ""
-        } else if image == nil { metaImage = nil; metaImageURL = "" }
+        } else if image == nil { metaImage = nil; metaImageURL = fallbackArt ?? "" }   // 4.5: the cover's address until its picture is here
         let key = "\(title)|\(artist)|\(album)|\(metaImageURL.count)|\(metaImage.map { "\($0.hashValue)" } ?? "")|\(playing)"
         guard key != metaKey else { return }
         metaKey = key
@@ -488,6 +488,14 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
           return set(a, h);
         };
         try { set('seekforward', null); set('seekbackward', null); } catch (e) {}
+        // Orbit 4.5: the same rules for a call through the prototype (the site's player does that), so the Lock Screen
+        // never shows the site's ±10 s buttons, not even for the first seconds of a song
+        try {
+          const proto = window.MediaSession && MediaSession.prototype, pset = proto && proto.setActionHandler;
+          if (pset) proto.setActionHandler = function (a, h) { return navigator.mediaSession.setActionHandler(a, h); };
+        } catch (e) {}
+        // and they are put back the moment a new song's media starts, not up to 3 s later
+        for (const ev of ['loadstart', 'loadedmetadata', 'play', 'playing']) document.addEventListener(ev, () => { bindSession(); if (window.__orbitMineMeta) try { window.__orbitMineMeta(); } catch (e) {} }, true);
       }
       document.addEventListener('DOMContentLoaded', bindSession);
 
@@ -503,9 +511,11 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             try { if (v && /advertisement|^ad\b|sponsored/i.test(`${v.artist || ''} ${v.album || ''}`)) { const x = video(); if (x) { x.muted = true; if (isFinite(x.duration) && x.duration > 0) x.currentTime = x.duration; } } } catch (e) {}
             if (mine) d.set.call(this, mine);
           } });
+          window.__orbitMineMeta = () => { if (mine) d.set.call(navigator.mediaSession, mine); };
           window.orbitMeta = m => {
             try {
-              mine = new MediaMetadata({ title: m.title || '', artist: m.artist || '', album: m.album || '', artwork: m.art ? [{ src: m.art, sizes: '640x640', type: 'image/jpeg' }] : [] });
+              const kind = /^data:/.test(m.art || '') ? 'image/jpeg' : '';
+              mine = new MediaMetadata({ title: m.title || '', artist: m.artist || '', album: m.album || '', artwork: m.art ? [{ src: m.art, sizes: '640x640', ...(kind ? { type: kind } : {}) }] : [] });
               d.set.call(navigator.mediaSession, mine);
               navigator.mediaSession.playbackState = m.playing ? 'playing' : 'paused';
               if (m.duration > 0 && navigator.mediaSession.setPositionState) navigator.mediaSession.setPositionState({ duration: m.duration, position: Math.min(m.duration, Math.max(0, m.position || 0)), playbackRate: 1 });

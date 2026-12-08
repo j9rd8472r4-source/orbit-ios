@@ -108,7 +108,8 @@
     const s = await fetchJson(`https://api.genius.com/search?q=${encodeURIComponent(`${track.title} ${artist}`)}`, H);
     const hits = ((s.response || {}).hits || []).map(h => h.result).filter(Boolean);
     const want = norm(artist), title = norm(track.title).split(' ').slice(0, 3).join(' ');
-    const song = hits.find(h => norm(h.primary_artist && h.primary_artist.name).includes(want.split(' ')[0] || '') && norm(h.title).includes(title)) || hits.find(h => norm(h.primary_artist && h.primary_artist.name) === want);
+    // 4.5 (audit #10): the title must match too; never another song by the same artist
+    const song = hits.find(h => norm(h.primary_artist && h.primary_artist.name).includes(want.split(' ')[0] || '') && norm(h.title).includes(title));
     if (!song) return { url: '', notes: [] };
     const refs = [];
     for (let page = 1; page <= 3; page++) {
@@ -126,7 +127,11 @@
 
   const store = new Map();
   function forSong(track, lines, done) {
-    const key = track.id + '|' + lang() + '|' + [prefs.tr, prefs.rom, prefs.fur, prefs.gen].map(Number).join('');
+    // 4.5 (audit #10): the key carries the lyric text itself (a short hash) and the Genius token, so new lyrics or a
+    // newly added token are looked up afresh instead of reusing an older answer
+    let hv = 2166136261; for (const c of lines.join('\n') + '|' + (ls.get(TOKEN) || '')) { hv ^= c.charCodeAt(0); hv = Math.imul(hv, 16777619); }
+    const key = track.id + '|' + lang() + '|' + [prefs.tr, prefs.rom, prefs.fur, prefs.gen].map(Number).join('') + '|' + (hv >>> 0).toString(36);
+    if (store.size > 30) store.delete(store.keys().next().value);
     let x = store.get(key);
     if (!x) {
       x = { tr: null, rom: null, fur: null, gen: null, err: '' };

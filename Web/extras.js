@@ -110,12 +110,18 @@
   });
 
   // ---------------------------------------------------------------- the dock: hides while scrolling down (default)
-  let lastY = new WeakMap();
+  // Orbit 4.5: the class sits on the dock itself and is written only when it changes (it was on <html>, written on
+  // every scroll event, which restyled the whole document while the page scrolled).
+  let lastY = new WeakMap(), dockMin = false;
+  const dockEl = document.getElementById('dock');
+  const setMin = v => { if (v === dockMin) return; dockMin = v; if (dockEl) dockEl.classList.toggle('dock-min', v); };
   document.addEventListener('scroll', e => {
-    const el = e.target; if (!el || !el.classList || !el.classList.contains('screen') || !L() || L().get('dockHide') !== 'hide') { document.documentElement.classList.remove('dock-min'); return; }
-    const y = el.scrollTop, p = lastY.get(el) || 0; lastY.set(el, y);
-    if (Math.abs(y - p) < 6) return;
-    document.documentElement.classList.toggle('dock-min', y > p && y > 120);
+    const el = e.target; if (!el || !el.classList || !el.classList.contains('screen')) return;
+    if (!L() || L().get('dockHide') !== 'hide') { setMin(false); return; }
+    const y = el.scrollTop, p = lastY.get(el) || 0;
+    if (Math.abs(y - p) < 12) return;
+    lastY.set(el, y);
+    setMin(y > p && y > 120);
   }, { capture: true, passive: true });
 
   // ---------------------------------------------------------------- performance meter (opt-in)

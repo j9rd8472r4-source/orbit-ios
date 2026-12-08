@@ -76,6 +76,24 @@
       el.innerHTML = `<div class="rd"><div class="rd-in">${M.lines.map((l, i) => `<div class="rd-l" data-i="${i}" dir="auto"><p class="rd-en">${en(l, i)}${gn(i)}</p>${extra(i)}${l.bv ? `<p class="rd-bv">${wordsHTML(l.bv.words)}</p>` : ''}</div>`).join('')}<div class="rd-gap">${countdownHTML()}</div></div></div>`;
       this.L = [...el.querySelectorAll('.rd-l')]; this.W = this.L.map(n => [...n.querySelectorAll('.rd-en .w')]); this.B = this.L.map(n => [...n.querySelectorAll('.rd-bv .w')]);
       this.in = el.querySelector('.rd-in'); this.gap = el.querySelector('.rd-gap'); this.el = el; this.y = null; this.cur = -9;
+      // Orbit 4.5 (audit #3): the lyrics can be scrolled by hand. A finger takes over from the follow (with a flick
+      // carrying on and slowing down); 2.5 s after letting go the view glides back to the line being sung.
+      this.man = 0; this.vel = 0; this.drag = null;
+      const rd = el.querySelector('.rd');
+      const maxY = () => { const L = this.L[this.L.length - 1]; return L ? L.offsetTop : 0; };
+      rd.addEventListener('touchstart', e => { if (e.touches.length !== 1) return; this.drag = { y0: e.touches[0].clientY, s0: this.y || 0, last: e.touches[0].clientY, at: performance.now() }; this.vel = 0; this.man = Infinity; }, { passive: true });
+      rd.addEventListener('touchmove', e => {
+        const d = this.drag; if (!d) return;
+        const y = e.touches[0].clientY, now = performance.now(), dt = Math.max(8, now - d.at);
+        this.vel = (d.last - y) / dt; d.last = y; d.at = now;
+        const want = d.s0 - (y - d.y0), lo = -this.el.clientHeight * 0.25, hi = maxY();
+        this.y = want < lo ? lo - (lo - want) * 0.35 : want > hi ? hi + (want - hi) * 0.35 : want;
+        if (Math.abs(y - d.y0) > 6) this.moved = true;
+        this.in.style.transform = `translate3d(0,${-this.y.toFixed(1)}px,0)`;
+      }, { passive: true });
+      const up = () => { if (!this.drag) return; this.drag = null; this.man = performance.now() + 2500; };
+      rd.addEventListener('touchend', up, { passive: true });
+      rd.addEventListener('touchcancel', up, { passive: true });
     },
     frame(t, M, o) {
       const g = gapInfo(M, t), cur = Math.max(0, g.i), box = this.el.clientHeight;
@@ -94,6 +112,12 @@
       }
       const showGap = g.inGap || g.before; this.gap.style.display = showGap ? 'block' : 'none';
       if (showGap) { const ref = this.L[g.before ? 0 : cur]; this.gap.style.top = (g.before ? ref.offsetTop - 44 : ref.offsetTop + ref.offsetHeight + 4) + 'px'; setCountdown(this.gap, g); }
+      if (this.drag) return;   // the finger has it
+      const nowMs = performance.now();
+      if (nowMs < this.man) {   // let go a moment ago: the flick carries on and slows; then back to the sung line
+        if (Math.abs(this.vel) > 0.02) { this.y += this.vel * 16; this.vel *= 0.94; const hi = this.L.length ? this.L[this.L.length - 1].offsetTop : 0; this.y = Math.max(-box * 0.25, Math.min(hi, this.y)); this.in.style.transform = `translate3d(0,${-this.y.toFixed(1)}px,0)`; }
+        return;
+      }
       const tgt = this.L[cur].offsetTop - box * 0.28; if (this.y == null) this.y = tgt; this.y += (tgt - this.y) * (o.rm ? 1 : 0.14); this.in.style.transform = `translate3d(0,${-this.y.toFixed(1)}px,0)`;
     },
     tap(e, M) { const l = e.target.closest('.rd-l'); return l ? M.lines[+l.dataset.i].t : null; },

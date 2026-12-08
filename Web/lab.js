@@ -71,6 +71,9 @@
   const defaults = () => Object.fromEntries(Object.entries(OPTIONS).filter(([k]) => k !== 'look').map(([k, o]) => [k, o.def]));
   let prefs = defaults();
   try { const saved = JSON.parse(ls.get(KEY) || 'null'); if (saved && saved.v === 3) for (const k in prefs) if (OPTIONS[k].choices.some(c => c[0] === saved.p[k])) prefs[k] = saved.p[k]; if (saved && saved.look) prefs.look = saved.look; } catch { /* defaults */ }
+  // Orbit 4.5: the Monolith was the default before 4.4, so many phones still had it saved as their choice and kept
+  // seeing the floating slab. Once, it becomes the Artwork cover (anyone who wants the Monolith picks it again).
+  if (ls.get('orbit.obj.m45') !== '1') { ls.set('orbit.obj.m45', '1'); if (prefs.object === 'monolith') { prefs.object = 'flat'; try { const sv = JSON.parse(ls.get(KEY) || 'null'); if (sv && sv.p) { sv.p.object = 'flat'; ls.set(KEY, JSON.stringify(sv)); } } catch { /* fine */ } } }
   if (!prefs.look) prefs.look = 'riot';
   const save = () => { const { look, ...p } = prefs; ls.set(KEY, JSON.stringify({ v: 3, p, look })); };
 

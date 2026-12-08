@@ -109,8 +109,8 @@ html[data-dock="glass"] #tabs button.on svg { stroke: #0d0c11; }
 #dock #pill { transition: transform .3s cubic-bezier(.2, .8, .25, 1), opacity .3s; transform-origin: 50% 100%; }
 /* Lab round 2: the dock hides completely while you scroll down (pill AND its fade strip), back on scroll up */
 #dock { transition: transform .32s cubic-bezier(.2, .8, .2, 1), opacity .25s; will-change: transform; }
-html.dock-min #dock { transform: translateY(calc(100% + 12px)); opacity: 0; pointer-events: none; }
-html.dock-min #dock * { pointer-events: none !important; }
+#dock.dock-min { transform: translateY(calc(100% + 12px)); opacity: 0; pointer-events: none; }
+#dock.dock-min * { pointer-events: none !important; }
 
 /* ---- Home colour follows the song */
 html[data-hometint="song"] .home-mhead { background: radial-gradient(120% 90% at 20% 0%, color-mix(in srgb, var(--seam) 34%, transparent), transparent 70%), var(--bg); transition: background .6s; }
