@@ -1,6 +1,5 @@
 'use strict';
-// Pulsar, always behind the full player (Orbit 1.2: the Stage is no longer a separate screen, and Ribbons and Warp are
-// gone). It also shows each synced lyric line as it is sung ("pop-up lyrics": over the cover, or floating in Pulsar
+// The ground behind the full player (Orbit 4.4: Pulsar removed; the shader backgrounds draw in scenes.js). It also shows each synced lyric line as it is sung ("pop-up lyrics": over the cover, or floating in Pulsar
 // when the cover is hidden), and keeps the cover's shown/hidden state (gestures.js pinches it away and back).
 // Honest note: on the phone the audio plays natively (AVPlayer), so the page can't hear it live. Pulsar's spectrum is
 // simulated; its pulse uses the tempo VibeAnalyzer measured from the downloaded file when there is one, otherwise a
@@ -36,7 +35,7 @@
     return true;
   }
   function size() {
-    if (!cv) return;
+    if (!cv) return; groundKey = '';
     dpr = Math.min(devicePixelRatio || 1, 1.5); cw = innerWidth; ch = innerHeight;   // 3.0.2: 1.5x (thin lines on a dark ground; a third less to fill)
     cv.width = cw * dpr; cv.height = ch * dpr;
   }
@@ -55,110 +54,18 @@
   };
   const bandAt = (u, beat) => { const f = Math.max(0, Math.min(0.9999, u)) * 15, i = Math.floor(f), k = f - i, s = k * k * (3 - 2 * k); return band(i, 16, beat) * (1 - s) + band(i + 1 > 15 ? 15 : i + 1, 16, beat) * s; };
 
-  // Pulsar: ridges stacked into the distance, narrowing towards the horizon like a landscape. The front ones take the
-  // cover's colour, fading to bone further back; the line where colour starts rides the beat up the stack and sinks back
-  // between beats; the ridge on that line glows; each beat throws sparks off the front ridge's peaks. With the cover
-  // hidden it fills more of the screen. The bottom fades out under the controls so they stay readable.
-  function pulsar(dt) {
-    const LINES = 40, PTS = 72, STEP = 64, b = beatAt() * energy;
-    if (energy > 0.05 && !wasPlaying) hist = [];
-    wasPlaying = energy > 0.05;
-    if (!P.playing) hist.forEach(a => { const k = Math.exp(-dt / 0.09); for (let i = 0; i < a.length; i++) a[i] *= k; });
-    const snap = () => Float32Array.from({ length: PTS }, (_, i) => bandAt(i / (PTS - 1), b) * (0.72 + Math.random() * 0.56));
-    if (P.playing) {
-      while (hist.length < LINES + 1) hist.unshift(snap());
-      if (!pulsar.at || performance.now() - pulsar.at > STEP) { pulsar.at = performance.now(); hist.push(snap()); hist.shift(); }
-    } else while (hist.length < LINES + 1) hist.unshift(new Float32Array(PTS));
-    // Push the glowing ridge boundary farther into the distance, so more
-    // colour/shape is visible around the upper half of the physical slab.
-    const drift = 0.57 + 0.12 * Math.sin(t * 0.21 + songHash() % 7) + 0.07 * Math.sin(t * 0.57);
-    lineKick += (0 - lineKick) * (1 - Math.exp(-dt * 3.2));
-    line += (Math.min(0.95, drift + lineKick * energy) - line) * (1 - Math.exp(-dt * 9));
-    const c1 = rgbOf(colour()), cb = rgbOf(bone());
-    // Pulsar runs behind the cover and the idle player details.
-    // measured from the player's own top: the canvas moves with the player while it slides open, closed or is dragged
-    const py = player.getBoundingClientRect().top;
-    const st = player.querySelector('.np-stage'), sr = st && st.getBoundingClientRect();
-    const r = sr ? { top: sr.top - py, bottom: sr.bottom - py } : { top: ch * 0.1, bottom: ch * 0.62 };
-    // runs on under the song's name (the text has a shadow), fading out only just above the play controls
-    // Orbit 3.0.1: the seek bar's place, or the compact strip's in Lyrics and Queue (a hidden seek bar measured 0 and
-    // pulled every ridge up into the top band: the 3.0 "bugged waves")
-    const sk = player.querySelector('.np-seek'), skr = sk && sk.getBoundingClientRect();
-    const strip = player.querySelector('.np-strip'), str = strip && strip.getBoundingClientRect();
-    const cr = skr && skr.height > 0 ? { top: skr.top - py } : str && str.height > 0 ? { top: str.top - py } : { top: r.bottom + 120 };
-    const ir = { top: cr.top - 60 };
-    // Extend the visual field into the large empty area above the cover.
-    // Keep the top readout legible and let the ridges travel BEHIND artwork.
-    const safeTop = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat')) || 47);
-    // The waveform should occupy the entire Now Playing stage, including
-    // above the slab, instead of starting halfway down a tall iPhone screen.
-    const top = Math.max(28, safeTop - 12);
-    const frontNormal = Math.min(ch - 20, cr.top + 24);
-    const frontIdle = ch + 18;
-    const front = frontNormal + (frontIdle - frontNormal) * qk, span = Math.max(80, front - top);
-    let crest = null;
-    for (let k = 0; k < hist.length; k++) {
-      const pos = hist.length - 1 - k, depth = pos / LINES;
-      if (depth > 1) continue;
-      const u = 1 - depth;   // every ridge full width (narrowing towards the top looked worse)
-      const base = top + span * (1 - Math.pow(depth, 0.85)), amp = (span / LINES) * 6 * (0.6 + 0.7 * u), row = hist[k];
-      g.beginPath();
-      for (let i = 0; i < PTS; i++) {
-        const x = (i / (PTS - 1)) * cw, y = Math.max(0, base - row[i] * amp);   // edge to edge, never outside the canvas
-        i ? g.lineTo(x, y) : g.moveTo(x, y);
-        if (pos === 0 && (!crest || y < crest[1])) crest = [x, y];
-      }
-      g.lineTo(cw, ch); g.lineTo(0, ch); g.closePath();
-      g.fillStyle = 'rgba(13,12,17,.94)'; g.fill();                       // each ridge hides the ones behind it
-      const lit = depth <= line, glow = Math.max(0, 1 - Math.abs(depth - line) * LINES / 2.5);
-      const col = lit ? mix(c1, cb, Math.max(0, depth / Math.max(line, 0.01) - 0.55) * 0.6)
-        : mix(cb, [Math.round(c1[0]*.40+33),Math.round(c1[1]*.40+33),Math.round(c1[2]*.40+33)], depth);
-      g.strokeStyle = rgba(col, Math.min(1, 0.45 + 0.55 * u + glow * 0.45));
-      g.lineWidth = 0.7 + 1.6 * u * u + glow * 1.8;
-      g.stroke();
-      if (glow > 0.3) { g.strokeStyle = rgba(c1, 0.18 * glow); g.lineWidth = 7 * glow; g.stroke(); }   // the beat line's glow
-    }
-    // sparks: thrown up from the front ridge's peak on each beat, falling back as they fade
-    if (flash > 0.95 && crest && energy > 0.3) for (let i = 0; i < 10; i++) sparks.push({ x: crest[0] + (Math.random() - 0.5) * 60, y: crest[1], vx: (Math.random() - 0.5) * 90, vy: -60 - Math.random() * 120, life: 1 });
-    g.globalCompositeOperation = 'lighter';
-    sparks = sparks.filter(p => (p.life -= dt * 1.4) > 0);
-    for (const p of sparks) {
-      p.vy += 160 * dt; p.x += p.vx * dt; p.y += p.vy * dt;
-      const r = 1.2 + 2.8 * p.life, h = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 3);
-      h.addColorStop(0, rgba(cb, 0.9 * p.life)); h.addColorStop(0.4, rgba(c1, 0.5 * p.life)); h.addColorStop(1, rgba(c1, 0));
-      // kept inside the canvas: no fill ever reaches past its edges (see the fade below)
-      const x0 = Math.max(0, p.x - r * 3), y0 = Math.max(0, p.y - r * 3), x1 = Math.min(cw, p.x + r * 3), y1 = Math.min(ch, p.y + r * 3);
-      if (x1 > x0 && y1 > y0) { g.fillStyle = h; g.fillRect(x0, y0, x1 - x0, y1 - y0); }
-    }
-    g.globalCompositeOperation = 'source-over';
-    // The ridge field now starts higher, and the fade only protects controls,
-    // not the entire area beneath the cover.
-    // The fade under the controls. It was canvas paint, a near-black rectangle drawn on past the canvas's bottom edge,
-    // and on iPhone exactly that region showed as a flat white block below the front ridge (screen recordings: the
-    // white's top edge was always the front ridge, and only while this fill was showing). Now it is a page element
-    // whose shape changes only when the layout does and whose opacity follows idle; the canvas draws only in bounds.
-    if (fadeEl) {
-      const f0 = Math.round(Math.max(top + 90, ir.top + 10)), solid = Math.max(1, Math.round(frontNormal + 28 - f0));
-      const k = f0 + ',' + solid;
-      if (k !== fadeKey) { fadeKey = k; fadeEl.style.top = f0 + 'px';
-        fadeEl.style.background = `linear-gradient(rgba(13,12,17,0) 0px, rgba(13,12,17,.8) ${Math.round(solid * 0.6)}px, #0d0c11 ${solid}px)`; }
-      const op = Math.round((1 - qk) * 50) / 50;
-      if (op !== fadeOp) { fadeOp = op; fadeEl.style.opacity = String(op); }
-    }
-  }
-
-  // Audio labels come only from a measured or manually corrected vibe record.
-  function readout() {
-    const pl=document.getElementById('player'); if(pl&&(pl.classList.contains('q-view')||pl.classList.contains('ly-view')))return;
-    const song=current(), info=window.OrbitSlabs && song ? window.OrbitSlabs.readout(song) : {title:'NO AUDIO READ YET',sub:'VISUALS ARE DECORATIVE'};
-    const y=(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat'))||47)+58;
-    g.font='700 10px -apple-system,"Segoe UI",sans-serif';
-    g.textBaseline='middle';
-    g.fillStyle=rgba(rgbOf(colour()),.85);g.fillText(info.title.slice(0,48),34,y);
-    if(!info.sub)return;
-    g.fillStyle='rgba(236,230,214,.55)';g.fillText(info.sub.slice(0,48),34,y+15);
-    g.beginPath();g.arc(25,y+15,3,0,Math.PI*2);
-    g.fillStyle=rgba(rgbOf(colour()),.25+.55*flash);g.fill();
+  // Orbit 4.4: Pulsar is gone (Nozza). When no shader background draws (off, unsupported, safe mode), the ground is the
+  // cover's colour as a soft glow over the dark page, painted only when the song, colour or size changes.
+  let groundKey = '';
+  function ground() {
+    const c = colour(), k = `${c}|${cw}x${ch}`;
+    if (k === groundKey) return; groundKey = k;
+    const rgb = rgbOf(c);
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#0d0c11'; g.fillRect(0, 0, cw, ch);
+    const gr = g.createRadialGradient(cw * 0.5, ch * 0.34, 10, cw * 0.5, ch * 0.34, Math.max(cw, ch) * 0.8);
+    gr.addColorStop(0, rgba(rgb, 0.34)); gr.addColorStop(0.55, rgba(rgb, 0.1)); gr.addColorStop(1, 'rgba(13,12,17,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, cw, ch);
   }
 
   function frame(now) {
@@ -167,48 +74,59 @@
     raf = requestAnimationFrame(frame);
     const dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now;
     if (now - frame.drawn < 20) return;   // about 45 fps: smooth without draining the battery
-    frame.drawn = now; t += dt; phase += dt * pulseBpm() / 60;
+    // Orbit Lab: Motion (Full / Gentle / Still) slows or stops what moves by itself; the beat phase keeps its tempo
+    const pace = window.OrbitLab ? window.OrbitLab.pace() : 1;
+    frame.drawn = now; t += dt * pace; phase += dt * pulseBpm() / 60;
     qk += ((player.classList.contains('quiet') && P.playing ? 1 : 0) - qk) * (1 - Math.exp(-dt * 3.5));
     const target = P.playing ? 1 : 0;
     energy += (target - energy) * (1 - Math.exp(-dt * (target ? 5 : 16)));
     const n = Math.floor(beatPhase() + 0.5);
-    if (n !== lastBeatN) { lastBeatN = n; if (P.playing) { flash = 1; lineKick = 0.35 + (n % 4 === 0 ? 0.2 : 0); if (n % 4 === 0) glowHue = (glowHue + 17) % 360; } }
+    if (n !== lastBeatN) { lastBeatN = n; if (P.playing && pace) { flash = 1; lineKick = 0.35 + (n % 4 === 0 ? 0.2 : 0); if (n % 4 === 0) glowHue = (glowHue + 17) % 360; } }
     // Orbit 3.0: the Monolith (monolith.js) reads the same pulse for its seam and pillars. measured: the tempo came from
     // VibeAnalyzer; otherwise this is the decorative pulse (never shown as measured).
-    window.stagePulse = { playing: !!P.playing, energy, beatN: n, measured: !!(current() && window.OrbitSlabs && window.OrbitSlabs.tempo(current())) };
+    window.stagePulse = { playing: !!P.playing, energy: energy * (pace ? 1 : 0.5), beatN: pace ? n : 0, measured: !!(current() && window.OrbitSlabs && window.OrbitSlabs.tempo(current())) };
+    if (window.labBeat) window.labBeat(n, pace);
     if (window.OrbitMonolith && P.playing) window.OrbitMonolith.kick();
     flash *= Math.exp(-dt * 6);
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.fillStyle = '#0d0c11'; g.fillRect(0, 0, cw, ch);
-    pulsar(dt);
-    readout();
+    // Orbit Lab: a WebGL background (scenes.js), Still art or Black draws instead of Pulsar; Pulsar is the fallback
+    if (now - (frame.popAt || 0) > 90) { frame.popAt = now; popLyrics(); }
+    const scened = window.OrbitScenes ? window.OrbitScenes.frame(dt) : false;
+    cv.style.visibility = scened ? 'hidden' : '';
+    if (fadeEl) fadeEl.style.display = 'none';
+    if (scened) { groundKey = ''; return; }
+    ground();
   }
   frame.drawn = 0;
   const start = () => { if (!raf && player.classList.contains('open') && !document.hidden) { last = performance.now(); raf = requestAnimationFrame(frame); } };
 
   // Pop-up lyrics: the line being sung pops in, holds, and fades before the next (synced lyrics only; not while the
   // Lyrics or Queue view is open). Uses the lyrics app.js already fetched for the Lyrics button.
+  // Orbit 4.4: pop-up lyrics, in step with the lyrics view: the line in the same bold type, under the artwork, each word
+  // filling in as it is sung (CSS transitions timed from the lyric model, so no per-frame work), the next line faint
+  // beneath it. Shown in the cover view only, and only for synced lyrics.
+  let popModel = null, popFor = '';
   function popLyrics() {
     const box = player.querySelector('.np-pop'), tr = current();
     if (!box || !tr) return;
-    const ly = typeof lyricsCache !== 'undefined' ? lyricsCache.get(tr.id) : null, lines = ly && ly.synced ? ly.synced : [];
-    if (!popLyricsOn() || npView !== 'art' || !lines.length) { if (popLine !== -2) { box.classList.remove('show'); popLine = -2; } return; }
-    let i = -1;
-    while (i + 1 < lines.length && lines[i + 1].t <= P.position + 0.2) i++;
-    if (i === popLine) return;
-    popLine = i;
-    clearTimeout(popTimer);
-    const text = i >= 0 ? (lines[i].text || '').trim() : '';
-    box.classList.remove('show');
-    if (!text) return;
-    void box.offsetWidth;   // restart the pop
-    // each word its own span, popping in after the one before
-    const words = text.split(/\s+/);
-    box.innerHTML = words.map((w, k) => `<span class="w${k === words.length - 1 ? ' last' : ''}" style="--i:${k}">${esc(w)}</span>`).join(' ');
+    const ly = typeof lyricsCache !== 'undefined' ? lyricsCache.get(tr.id) : null;
+    const on = popLyricsOn() && npView === 'art' && ly && ly.synced && ly.synced.length && window.OrbitLyrics;
+    if (player.classList.contains('has-pop') !== !!on) { player.classList.toggle('has-pop', !!on); if (window.OrbitMonolith) requestAnimationFrame(() => window.OrbitMonolith.layout()); }
+    if (!on) { if (popLine !== -2) { box.classList.remove('show'); box.innerHTML = ''; popLine = -2; } return; }
+    if (popFor !== tr.id || !popModel) { popFor = tr.id; popModel = window.OrbitLyrics.model(ly, tr.duration || P.duration); }
+    const M = popModel, pos = (typeof songClock === 'function' ? songClock() : P.position) || 0;
+    let i = -1; for (let k = 0; k < M.lines.length && M.lines[k].t <= pos + 0.15; k++) i = k;
+    const ln = M.lines[i], live = ln && pos < ln.end + 1.2;
+    const key = live ? i : -1;
+    if (key === popLine) return;
+    popLine = key;
+    if (!live) { box.classList.remove('show'); return; }
+    const nx = M.lines[i + 1];
+    box.classList.remove('go');
+    box.innerHTML = `<p class="pp-l" dir="auto">${ln.words.map(w => `<span class="w" style="transition-delay:${Math.max(0, w.t - pos).toFixed(2)}s;transition-duration:${Math.max(0.12, w.d).toFixed(2)}s">${esc(w.w)} </span>`).join('')}</p>${nx && nx.t - ln.end < 4 ? `<p class="pp-n" dir="auto">${esc(nx.text)}</p>` : ''}`;
     box.classList.add('show');
-    const next = lines[i + 1], hold = next ? Math.max(0.8, Math.min(5, next.t - lines[i].t - 0.35)) : 4;
-    popTimer = setTimeout(() => box.classList.remove('show'), hold * 1000);
+    void box.offsetWidth; box.classList.add('go');
   }
+  window.stagePopReset = () => { popModel = null; popFor = ''; popLine = -2; };
 
   // The cover, hidden or shown (gestures.js: pinch it closed to hide it, pinch open or double tap to bring it back;
   // the "Show cover" button too). Remembered.
@@ -238,7 +156,7 @@
   //  - idle: everything above the seek bar (cover, background, title)
   // Buttons, the seek bar, lyric lines and the queue keep their own taps. On the cover a single tap waits 280 ms so a
   // double tap still flips it, and a drag still turns it (a drag makes no tap).
-  const idleView = () => npView === 'art' || npView === 'lyrics';
+  const idleView = () => npView === 'art';   // 4.4: the lyrics view keeps its controls (full-screen lyrics, like a real karaoke view)
   function idle() {
     clearTimeout(quietTimer); clearTimeout(pillTimer);
     if (!idleView() || !player.classList.contains('open')) { setQuiet(false); player.classList.remove('pill-off'); return; }
@@ -268,8 +186,7 @@
     if (player.classList.contains('quiet')) { setQuiet(false); idle(); player.classList.add('pill-off'); return; }
     player.classList.remove('pill-off'); idle();
   }, { capture: true, passive: true });
-  let tapTimer = 0;
-  const toggleIdle = () => {
+    const toggleIdle = () => {
     const on = !player.classList.contains('quiet');
     clearTimeout(quietTimer); clearTimeout(pillTimer);
     setQuiet(on);
@@ -278,10 +195,9 @@
   };
   player.addEventListener('click', e => {
     if (!player.classList.contains('open') || !idleView() || !inZone(e.target, e.clientY)) return;
-    const onCover = npView === 'art' && coverTouch(e);
-    if (!onCover) { clearTimeout(tapTimer); tapTimer = 0; return toggleIdle(); }
-    if (tapTimer) { clearTimeout(tapTimer); tapTimer = 0; return; }   // second tap: gestures.js flips the cover
-    tapTimer = setTimeout(() => { tapTimer = 0; toggleIdle(); }, 230);   // 3.0.2: was 280 ms (the double tap window is 240)
+    // Orbit 4.4: answers on the tap itself (no wait for a possible double tap; flipping the slab is in ⋯ and by drag)
+    if (window.coverIsHidden && window.coverIsHidden() && npView === 'art') return;
+    toggleIdle();
   });
   const lift = e => { down.delete(e.pointerId); if (!down.size && onCoverGesture) { onCoverGesture = false; if (!player.classList.contains('quiet')) idle(); } };
   player.addEventListener('pointerup', lift, { capture: true, passive: true });
@@ -293,7 +209,7 @@
   // app.js calls these: stageSync on every player update, stageMeta when the song changes.
   window.stageSync = () => { if (ensure()) { popLyrics(); start(); } };
   // a new song always starts with its cover showing
-  window.stageMeta = () => { popLine = -2; sparks = []; hist = []; if (coverHidden) window.coverShown(true); };
+  window.stageMeta = () => { popLine = -2; popModel = null; groundKey = ''; if (coverHidden) window.coverShown(true); };
   new MutationObserver(() => { if (ensure()) { popLyrics(); start(); } }).observe(player, { attributes: true, attributeFilter: ['class'] });
   addEventListener('resize', size);
   document.addEventListener('visibilitychange', start);

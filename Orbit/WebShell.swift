@@ -3,6 +3,7 @@ import WebKit
 import AVKit
 import Combine
 import Network
+import Darwin
 
 // The app's screens are web pages bundled inside the app (Web/, copied from orbit-app/phone by ios/sync-web.js) and shown
 // full screen here, so Orbit works anywhere, with no PC. The same pages run in the desktop's iPhone preview.
@@ -70,6 +71,9 @@ struct WebShell: UIViewRepresentable {
         slabPinch.delaysTouchesBegan = false
         slabPinch.delaysTouchesEnded = false   // on the window it sees every touch: never hold back a tap's end
         slabPinch.delegate = context.coordinator
+        // Orbit 4.5: off until the page asks for it (the full player is open with the Monolith). A recognizer on the
+        // whole window watched every finger on every page, scrolling included.
+        slabPinch.isEnabled = false
         // On the window, not the web view: WebKit defers (and then fails) gesture recognizers on the web view and its
         // subviews whenever the page handles the touch itself, which the slab's own touch code always does. That is
         // why the pinch was recognised in tests but never on the phone. PageView moves it to its window.
@@ -80,6 +84,7 @@ struct WebShell: UIViewRepresentable {
         web.scrollView.showsHorizontalScrollIndicator = false
         web.scrollView.showsVerticalScrollIndicator = false
         web.hideKeyboardBar()
+        web.uiDelegate = context.coordinator   // Orbit Lab: lets the page ask for tilt (device motion) for the slab's light, opt-in
         web.navigationDelegate = context.coordinator   // (only to recover if iOS stops the page: see webViewWebContentProcessDidTerminate)
         context.coordinator.web = web
         backend.web = web
@@ -328,6 +333,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             video.setStoryboard(id, VideoPlayer.Storyboard(urls: Array(urls), w: n("w"), h: n("h"), count: n("count"), cols: n("cols"), rows: n("rows"),
                                                            interval: (body["interval"] as? NSNumber)?.doubleValue ?? 0))
         case "videoHold": video.hold(body["on"] as? Bool ?? false)
+        case "pinchOn": (web as? PageView)?.slabPinch?.isEnabled = body["on"] as? Bool ?? false
         case "playbackTimings":
             web?.evaluateJavaScript("window.orbitPlaybackTimings && window.orbitPlaybackTimings(\(player.timingsJSON()))", completionHandler: nil)
         case "copyText": if let text = body["text"] as? String { UIPasteboard.general.string = String(text.prefix(200_000)) }
@@ -358,6 +364,21 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             video.showMore(Array(sections))
         case "videoToggle": video.toggle()
         case "videoSeek": if let s = (body["seconds"] as? NSNumber)?.doubleValue { video.remote(.seek(s)) }
+        // Orbit Lab: the sleep timer (minutes, or the end of this song; neither cancels) and Lock Screen lyrics
+        case "sleep": player.setSleep(minutes: (body["minutes"] as? NSNumber)?.doubleValue, endOfSong: body["endOfSong"] as? Bool ?? false)
+        case "lockLyrics":
+            let raw = body["lines"] as? [[String: Any]] ?? []
+            let lines: [(t: Double, text: String)] = raw.prefix(500).compactMap { d in
+                guard let t = (d["t"] as? NSNumber)?.doubleValue, t.isFinite, t >= 0 else { return nil }
+                return (t: t, text: String((d["text"] as? String ?? "").prefix(140)))
+            }
+            player.setLockLyrics(lines, for: body["id"] as? String ?? "", style: String((body["style"] as? String ?? "vinyl").prefix(20)))
+        // Orbit Lab: Stats › Make a poster: the page draws a PNG; the share sheet saves or sends it
+        case "sharePoster":
+            if let s = body["png"] as? String, s.count < 12_000_000, let comma = s.firstIndex(of: ","),
+               let data = Data(base64Encoded: String(s[s.index(after: comma)...])), let image = UIImage(data: data) {
+                presentOnTop(UIActivityViewController(activityItems: [image], applicationActivities: nil))
+            }
         case "shuffle": player.toggleShuffle()
         case "repeat": player.cycleRepeat()
         #if SIGNAL
@@ -457,12 +478,34 @@ extension Bridge: WKNavigationDelegate {
     // old data and then save over the newer file).
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         if webView === embed { closeEmbed(); return }
+        // Orbit 4.3: no longer silent. Each termination is logged (time, the app's memory footprint) to
+        // Caches/webkit-terminations.log, and the reloaded page is told (window.orbitRecovered), so it puts you back
+        // on the pages you had open and says why it reloaded.
+        Bridge.terminations += 1
+        let mb = Bridge.footprintMB()
+        let line = "\(ISO8601DateFormatter().string(from: Date())) web content process terminated (#\(Bridge.terminations) this run), app footprint \(mb) MB\n"
+        if let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            let f = dir.appendingPathComponent("webkit-terminations.log")
+            if let h = try? FileHandle(forWritingTo: f) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+            else { try? Data(line.utf8).write(to: f) }
+        }
         let scripts = webView.configuration.userContentController
-        let others = scripts.userScripts.filter { !$0.source.hasPrefix("window.orbitSaved") }
+        let others = scripts.userScripts.filter { !$0.source.hasPrefix("window.orbitSaved") && !$0.source.hasPrefix("window.orbitRecovered") }
         scripts.removeAllUserScripts()
         scripts.addUserScript(WKUserScript(source: "window.orbitSaved = \(Library.load());", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        scripts.addUserScript(WKUserScript(source: "window.orbitRecovered = { count: \(Bridge.terminations), footprintMB: \(mb) };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         others.forEach { scripts.addUserScript($0) }
         webView.reload()
+    }
+}
+
+extension Bridge {
+    static var terminations = 0
+    static func footprintMB() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) } }
+        return kr == KERN_SUCCESS ? Int(info.phys_footprint / 1_048_576) : -1
     }
 }
 
@@ -701,3 +744,12 @@ extension Bridge: UIGestureRecognizerDelegate {
     }
 }
 #endif
+
+// Orbit Lab: "Tilt light" (opt-in, Lab settings) reads the phone's tilt in the page; WebKit asks the app first. Only the
+// app's own page is granted (never YouTube's embedded player).
+extension Bridge: WKUIDelegate {
+    func webView(_ webView: WKWebView, requestDeviceOrientationAndMotionPermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(webView === web && origin.protocol == "orbit" ? .grant : .deny)
+    }
+}

@@ -114,6 +114,29 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
     private func run(_ js: String) { web?.evaluateJavaScript(js, completionHandler: nil) }
 
+    // Orbit Lab: the Lock Screen. WebKit reports the page's media session to iOS, so the page's metadata is what the
+    // Lock Screen shows; Orbit sets it (title, artist or the sung line, album, the cover or a Lock Screen style picture)
+    // and the site's own writes are ignored (script part 7). Only sent when something changed; the picture is a
+    // 640 px JPEG data URL, re-encoded only when the picture itself changes.
+    private var metaKey = "", metaImage: ObjectIdentifier?, metaImageURL = ""
+    func forceMeta() { metaKey = "" }
+    func setMeta(title: String, artist: String, album: String, image: UIImage?, fallbackArt: String? = nil, playing: Bool, position: Double, duration: Double) {
+        guard web != nil else { return }
+        if let image, ObjectIdentifier(image) != metaImage {
+            metaImage = ObjectIdentifier(image)
+            let side: CGFloat = 640, k = side / max(1, max(image.size.width, image.size.height))
+            let f = UIGraphicsImageRendererFormat(); f.scale = 1
+            let small = UIGraphicsImageRenderer(size: CGSize(width: image.size.width * k, height: image.size.height * k), format: f).image { _ in image.draw(in: CGRect(x: 0, y: 0, width: image.size.width * k, height: image.size.height * k)) }
+            metaImageURL = small.jpegData(compressionQuality: 0.82).map { "data:image/jpeg;base64," + $0.base64EncodedString() } ?? ""
+        } else if image == nil { metaImage = nil; metaImageURL = fallbackArt ?? "" }   // 4.5: the cover's address until its picture is here
+        let key = "\(title)|\(artist)|\(album)|\(metaImageURL.count)|\(metaImage.map { "\($0.hashValue)" } ?? "")|\(playing)"
+        guard key != metaKey else { return }
+        metaKey = key
+        let o: [String: Any] = ["title": title, "artist": artist, "album": album, "art": metaImageURL, "playing": playing, "position": position.isFinite ? position : 0, "duration": duration.isFinite ? duration : 0]
+        guard let data = try? JSONSerialization.data(withJSONObject: o), let json = String(data: data, encoding: .utf8) else { return }
+        run("window.orbitMeta && window.orbitMeta(\(json))")
+    }
+
     private func send(_ id: String, _ start: Double, in web: WKWebView) {
         sentId = id
         let js = "window.__orbit ? window.__orbit.load(\(Self.quote(id)), \(start.isFinite ? start : 0)) : 'none'"
@@ -347,6 +370,16 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
           try { return JSON.stringify(prune(parse(t), 0)); } catch (e) { return t; }
         });
       };
+      // Orbit 4.2: the same for answers read through XMLHttpRequest (an ad got through on 4.1)
+      try {
+        const XD = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'responseText'), RD = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'response');
+        const fix = (xhr, t) => {
+          if (typeof t !== 'string' || !/\/youtubei\/v1\/(player|next)/.test(xhr.responseURL || '') || (t.indexOf('adPlacements') < 0 && t.indexOf('playerAds') < 0 && t.indexOf('adSlots') < 0)) return t;
+          try { return JSON.stringify(prune(parse(t), 0)); } catch (e) { return t; }
+        };
+        if (XD && XD.get) Object.defineProperty(XMLHttpRequest.prototype, 'responseText', { configurable: true, get() { return fix(this, XD.get.call(this)); } });
+        if (RD && RD.get) Object.defineProperty(XMLHttpRequest.prototype, 'response', { configurable: true, get() { const r = RD.get.call(this); return typeof r === 'string' ? fix(this, r) : (r && typeof r === 'object' && looksAd(r) ? prune(r, 0) : r); } });
+      } catch (e) {}
       let initial;
       try {
         Object.defineProperty(window, 'ytInitialPlayerResponse', { configurable: true, get: () => initial, set: (v) => { initial = prune(v, 0); } });
@@ -391,7 +424,7 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
           return 'api';
         },
         play() { wantPlay = true; const v = video(); if (v) v.play().catch(e => report('error', { message: 'play: ' + e.name })); },
-        pause() { wantPlay = false; const v = video(); if (v) v.pause(); },
+        pause() { wantPlay = false; const v = video(); if (v) v.pause(); try { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'paused'; } catch (e) {} },
         seek(s) { const v = video(); if (v && isFinite(s)) v.currentTime = s; },
         keepGoing() { const v = video(); if (v && wantPlay && v.paused && !v.ended) v.play().catch(() => {}); }
       };
@@ -433,17 +466,63 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
           if (!navigator.mediaSession) return;
           navigator.mediaSession.setActionHandler('nexttrack', () => post({ remote: 'next' }));
           navigator.mediaSession.setActionHandler('previoustrack', () => post({ remote: 'previous' }));
+          navigator.mediaSession.setActionHandler('play', () => post({ remote: 'play' }));
+          navigator.mediaSession.setActionHandler('pause', () => post({ remote: 'pause' }));
+          try { navigator.mediaSession.setActionHandler('stop', () => post({ remote: 'pause' })); } catch (e) {}
+          navigator.mediaSession.setActionHandler('seekforward', null);
+          navigator.mediaSession.setActionHandler('seekbackward', null);
         } catch (e) {}
       };
+      setInterval(bindSession, 3000);   // the site re-registers its handlers when a new video loads
       if (navigator.mediaSession) {
         const set = navigator.mediaSession.setActionHandler.bind(navigator.mediaSession);
         navigator.mediaSession.setActionHandler = (a, h) => {
           if (a === 'nexttrack') return set(a, () => post({ remote: 'next' }));
           if (a === 'previoustrack') return set(a, () => post({ remote: 'previous' }));
+          // Orbit 4.4: play / pause / stop from the Lock Screen go to Orbit (it keeps the song on the Lock Screen)
+          if (a === 'play') return set(a, () => post({ remote: 'play' }));
+          if (a === 'pause') return set(a, () => post({ remote: 'pause' }));
+          if (a === 'stop') return set(a, () => post({ remote: 'pause' }));
+          // Orbit 4.2: a song's controls, not a video's: never the site's ±10 s skip buttons
+          if (a === 'seekforward' || a === 'seekbackward' || a === 'skipad') { try { set(a, null); } catch (e) {} return; }
           return set(a, h);
         };
+        try { set('seekforward', null); set('seekbackward', null); } catch (e) {}
+        // Orbit 4.5: the same rules for a call through the prototype (the site's player does that), so the Lock Screen
+        // never shows the site's ±10 s buttons, not even for the first seconds of a song
+        try {
+          const proto = window.MediaSession && MediaSession.prototype, pset = proto && proto.setActionHandler;
+          if (pset) proto.setActionHandler = function (a, h) { return navigator.mediaSession.setActionHandler(a, h); };
+        } catch (e) {}
+        // and they are put back the moment a new song's media starts, not up to 3 s later
+        for (const ev of ['loadstart', 'loadedmetadata', 'play', 'playing']) document.addEventListener(ev, () => { bindSession(); if (window.__orbitMineMeta) try { window.__orbitMineMeta(); } catch (e) {} }, true);
       }
       document.addEventListener('DOMContentLoaded', bindSession);
+
+      // 7. Orbit Lab: the Lock Screen shows Orbit's song info (WebKit hands the page's media session to iOS).
+      //    The site's own metadata writes are ignored once Orbit has set its own.
+      try {
+        const MS = window.MediaSession && MediaSession.prototype, d = MS && Object.getOwnPropertyDescriptor(MS, 'metadata');
+        let mine = null;
+        if (d && d.set && navigator.mediaSession) {
+          // Orbit 4.2: the site's own metadata never reaches the Lock Screen (an ad wrote "Advertisement" there before
+          // Orbit's arrived). A write that looks like an ad also mutes and skips it at once.
+          Object.defineProperty(navigator.mediaSession, 'metadata', { configurable: true, get() { return d.get.call(this); }, set(v) {
+            try { if (v && /advertisement|^ad\b|sponsored/i.test(`${v.artist || ''} ${v.album || ''}`)) { const x = video(); if (x) { x.muted = true; if (isFinite(x.duration) && x.duration > 0) x.currentTime = x.duration; } } } catch (e) {}
+            if (mine) d.set.call(this, mine);
+          } });
+          window.__orbitMineMeta = () => { if (mine) d.set.call(navigator.mediaSession, mine); };
+          window.orbitMeta = m => {
+            try {
+              const kind = /^data:/.test(m.art || '') ? 'image/jpeg' : '';
+              mine = new MediaMetadata({ title: m.title || '', artist: m.artist || '', album: m.album || '', artwork: m.art ? [{ src: m.art, sizes: '640x640', ...(kind ? { type: kind } : {}) }] : [] });
+              d.set.call(navigator.mediaSession, mine);
+              navigator.mediaSession.playbackState = m.playing ? 'playing' : 'paused';
+              if (m.duration > 0 && navigator.mediaSession.setPositionState) navigator.mediaSession.setPositionState({ duration: m.duration, position: Math.min(m.duration, Math.max(0, m.position || 0)), playbackRate: 1 });
+            } catch (e) {}
+          };
+        }
+      } catch (e) {}
     })();
     """#
 }

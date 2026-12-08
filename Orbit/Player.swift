@@ -18,7 +18,7 @@ final class Player: ObservableObject {
     @Published private(set) var index: Int? = nil
     @Published private(set) var isPlaying = false
     @Published private(set) var isLoading = false
-    @Published private(set) var position: Double = 0
+    @Published private(set) var position: Double = 0 { didSet { lyricTick() } }   // Orbit Lab: the lock screen's lyric line follows it
     @Published private(set) var duration: Double = 0
     @Published private(set) var shuffle = false
     @Published private(set) var repeatMode: Repeat = .off
@@ -48,6 +48,11 @@ final class Player: ObservableObject {
     private var statusObserver: NSKeyValueObservation?
     private var playingObserver: NSKeyValueObservation?
     private var artwork: MPMediaItemArtwork?
+    private var coverImage: UIImage?          // Orbit Lab: the song's cover (for the Lock Screen styles)
+    private var artImage: UIImage?            // what the Lock Screen shows now (cover or a style's poster)
+    private var lockStyle = "vinyl"
+    private var lockArtKey = ""
+    private var lockArtCache: [String: UIImage] = [:]
     private var historyId: Int?
     private var historyPending: Track?   // written once the song's audio actually moves (not at "ready")
     private var listened: Double = 0
@@ -143,6 +148,10 @@ final class Player: ObservableObject {
                 self.updateNowPlaying()
             }
         }
+        // Orbit 4.3: memory pressure drops every picture and clip that isn't on screen (the likeliest crash cause in 4.2)
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.trimMemory()
+        }
         // After a call or Siri, iOS may allow playback to resume: only if you were listening, and no video took over.
         NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             guard let self,
@@ -155,7 +164,19 @@ final class Player: ObservableObject {
         }
         registerRemoteCommands()
         ytm?.onState = { [weak self] s in self?.ytmState(s) }
-        ytm?.onRemote = { [weak self] r in r == "next" ? self?.next() : self?.previous() }
+        // Orbit 4.4: play and pause from the Lock Screen come here too (they went to the site's own handlers, which treated a
+        // pause like a video closing, so iOS dropped the whole Now Playing card). Now they are Orbit's own pause and play.
+        ytm?.onRemote = { [weak self] r in
+            guard let self else { return }
+            switch r {
+            case "next": self.next()
+            case "previous": self.previous()
+            case "pause", "stop": self.pause()
+            case "play": self.resume()
+            case "toggle": self.toggle()
+            default: break
+            }
+        }
         // The Live Activity's buttons (OrbitActivity.swift); like the page's play button, music starting ends a video.
         OrbitRemote.handler = { [weak self] command in
             guard let self else { return }
@@ -278,6 +299,20 @@ final class Player: ObservableObject {
         if isLoading { isPlaying = false }
         if let ytm = liveYTM { ytm.pause(); if !isLoading { isPlaying = false } } else { av.pause() }
         updateNowPlaying()
+        holdNowPlaying()
+    }
+    // Orbit 4.4: a paused song stays on the Lock Screen, like Spotify. The audio session stays active and Orbit's Now
+    // Playing info (rate 0, the position where it stopped) is put back a moment after the pause, in case WebKit's media
+    // session for the hidden player cleared it.
+    private func holdNowPlaying() {
+        try? AVAudioSession.sharedInstance().setActive(true)
+        for delay in [0.35, 1.5, 4.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, !self.isPlaying, !self.wantPlay, self.current != nil, self.video?.active != true else { return }
+                self.ytm?.forceMeta()
+                self.updateNowPlaying()
+            }
+        }
     }
 
     func resume() {
@@ -339,6 +374,11 @@ final class Player: ObservableObject {
         let key = "\(attempt).\(endCycle)"
         guard endedKey != key else { return }
         endedKey = key
+        if repeatMode == .one, stopAfterSong {   // sleep timer on a repeating song: stop here
+            stopAfterSong = false
+            pause()
+            return
+        }
         if repeatMode == .one {
             endCycle += 1
             finishHistory()
@@ -346,6 +386,10 @@ final class Player: ObservableObject {
             loadStarted = Date()
             seek(0)
             if wantPlay { startAudio() }
+        } else if stopAfterSong {   // Orbit Lab sleep timer, "end of this song": the next song is ready but doesn't start
+            stopAfterSong = false
+            advance(auto: true)
+            pause()
         } else {
             advance(auto: true)
         }
@@ -906,24 +950,65 @@ final class Player: ObservableObject {
 
     // The sharp cover, or the one YouTube listed if the sharp one doesn't exist (yt.js puts it after "#orig=").
     private func loadArtwork(_ track: Track) {
-        artwork = nil
-        if let old = NowPlaying.artFile { try? FileManager.default.removeItem(at: old) }   // no stale cover beside a new title
-        guard let art = track.art else { return }
+        // Orbit 4.3: a new generation per song: every late cover, picture, clip and shared file of an older one is dropped
+        artGen += 1
+        Player.shareGate.lock(); Player.shareGen = artGen
+        if let old = NowPlaying.artFile { try? FileManager.default.removeItem(at: old) }   // no stale cover beside a new title (under the lock: audit #11)
+        Player.shareGate.unlock()
+        artwork = nil; coverImage = nil; artImage = nil; lockArtKey = ""; lockArtCache.removeAll(); lockArtLine.removeAll()
+        resetMotion()
+        let gen = artGen
+        // Orbit 4.5: the cover was fetched while the previous song played (prefetchNextCover), so the Lock Screen has
+        // the right picture from the first moment: never the YouTube Music logo and colours for the first seconds.
+        if let image = Player.coverCache[track.id] {
+            coverImage = image; artImage = image
+            artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            shareCover(image, for: track.id, gen: gen)
+            DispatchQueue.main.async { [weak self] in self?.updateNowPlaying(); self?.updateLockArt() }
+            return
+        }
+        Player.fetchCover(track) { [weak self] image in
+            guard let self, let image, self.current?.id == track.id, self.artGen == gen else { return }
+            self.coverImage = image; self.artImage = image
+            self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            self.updateNowPlaying()
+            self.shareCover(image, for: track.id, gen: gen)
+            self.updateLockArt()
+        }
+    }
+
+    // Orbit 4.5: covers fetched ahead (the next song's, while this one plays). A few at most.
+    private static var coverCache: [String: UIImage] = [:]
+    private static var coverOrder: [String] = []
+    private static func keepCover(_ id: String, _ image: UIImage) {
+        coverCache[id] = image; coverOrder.removeAll { $0 == id }; coverOrder.append(id)
+        while coverOrder.count > 4 { coverCache[coverOrder.removeFirst()] = nil }
+    }
+    // The sharp cover (the album's own when the song only has a video frame), else the one YouTube listed. Main queue.
+    static func fetchCover(_ track: Track, done: @escaping (UIImage?) -> Void) {
+        guard let art = track.art else { return done(nil) }
         let parts = art.components(separatedBy: "#orig=")
-        let urls = [parts[0], parts.count > 1 ? (parts[1].removingPercentEncoding ?? "") : ""].compactMap { URL(string: $0) }
+        var urls = [parts[0], parts.count > 1 ? (parts[1].removingPercentEncoding ?? "") : ""].compactMap { URL(string: $0) }
         func fetch(_ i: Int) {
-            guard i < urls.count else { return }
-            URLSession.shared.dataTask(with: urls[i]) { [weak self] data, response, _ in
+            guard i < urls.count else { return DispatchQueue.main.async { done(nil) } }
+            URLSession.shared.dataTask(with: urls[i]) { data, response, _ in
                 guard let data, let image = UIImage(data: data), image.size.width > 120, (response as? HTTPURLResponse)?.statusCode ?? 200 < 400 else { return fetch(i + 1) }
-                DispatchQueue.main.async {
-                    guard let self, self.current?.id == track.id else { return }
-                    self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-                    self.updateNowPlaying()
-                    self.shareCover(image, for: track.id)
-                }
+                let small = image.size.width > 1000 ? UIGraphicsImageRenderer(size: CGSize(width: 1000, height: 1000 * image.size.height / image.size.width)).image { _ in image.draw(in: CGRect(x: 0, y: 0, width: 1000, height: 1000 * image.size.height / image.size.width)) } : image
+                DispatchQueue.main.async { keepCover(track.id, small); done(small) }
             }.resume()
         }
-        fetch(0)
+        // Orbit Lab: never YouTube's video thumbnail when the album's own cover can be found (iTunes Search)
+        if OfficialArt.isThumb(parts[0]) {
+            OfficialArt.resolve(title: track.title, artist: track.artistLine) { url in
+                DispatchQueue.main.async { if let url { urls.insert(url, at: 0) }; fetch(0) }
+            }
+        } else { fetch(0) }
+    }
+    private var coverAheadFor = ""
+    private func prefetchNextCover() {
+        guard let n = upNext.first, n.id != coverAheadFor, Player.coverCache[n.id] == nil else { return }
+        coverAheadFor = n.id
+        Player.fetchCover(n) { _ in }
     }
 
     // MARK: - Home-screen widgets (OrbitWidget): the song, play state, what's next, and the cover
@@ -939,15 +1024,27 @@ final class Player: ObservableObject {
         WidgetCenter.shared.reloadAllTimelines()
     }
 
-    private func shareCover(_ image: UIImage, for id: String) {
+    private var artGen = 0
+    private static let shareQ = DispatchQueue(label: "orbit.sharecover", qos: .utility)
+    static let shareGate = NSLock()
+    static var shareGen = 0
+    private static func shareCurrent(_ gen: Int) -> Bool { shareGate.lock(); defer { shareGate.unlock() }; return shareGen == gen }
+    private func shareCover(_ image: UIImage, for id: String, gen: Int) {
         guard let file = NowPlaying.artFile else { return }
         let side: CGFloat = 600, scale = side / max(1, min(image.size.width, image.size.height))
         let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
         let small = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
             image.draw(in: CGRect(x: (side - size.width) / 2, y: (side - size.height) / 2, width: size.width, height: size.height))   // centre square crop
         }
-        DispatchQueue.global(qos: .utility).async {
-            try? small.jpegData(compressionQuality: 0.85)?.write(to: file, options: .atomic)
+        Player.shareQ.async {
+            guard Player.shareCurrent(gen), let jpeg = small.jpegData(compressionQuality: 0.85) else { return }
+            // Orbit 4.5 (audit #11): encoded first, then checked and written under the same lock the song change takes,
+            // so an older song's picture can never land after the change.
+            Player.shareGate.lock()
+            let still = Player.shareGen == gen
+            if still { try? jpeg.write(to: file, options: .atomic) }
+            Player.shareGate.unlock()
+            guard still else { return }
             // The Live Activity's copy: small (iOS won't draw large images there), one file per song, older ones removed.
             let tint = PlaybackActivity.tint(of: small)
             if PlaybackActivity.supported, let cover = NowPlaying.cover(for: id), let dir = NowPlaying.container {
@@ -958,16 +1055,21 @@ final class Player: ObservableObject {
             }
             DispatchQueue.main.async { [weak self] in
                 WidgetCenter.shared.reloadAllTimelines()
-                guard let self, self.current?.id == id else { return }
+                guard let self, self.current?.id == id, self.artGen == gen else { return }
                 self.coverId = id
                 self.coverTint = tint
                 self.updateNowPlaying()
+                self.updateMotion()
             }
         }
     }
 
     // The Live Activity follows what the lock screen shows (called from updateNowPlaying, i.e. only on real changes).
     private func syncActivity() {
+        // Orbit 4.2: no Live Activity any more (Nozza: the Lock Screen artwork carries everything). Any old one is ended
+        // here and at launch (PlaybackActivity.init).
+        live.show(nil); return
+        #if false
         guard let t = current else { return live.show(nil) }
         let playing = (ytmActive ? isPlaying : av.timeControlStatus == .playing) && !isLoading   // a stall pauses its clock instead of letting it run ahead
         let hasCover = coverId == t.id
@@ -975,7 +1077,275 @@ final class Player: ObservableObject {
                                      start: playing ? Date(timeIntervalSince1970: (Date().timeIntervalSince1970 - position).rounded()) : .distantPast,
                                      position: playing ? 0 : position.rounded(), duration: duration.rounded(),
                                      cover: hasCover, tint: hasCover ? coverTint : 0xff3322))
+        #endif
     }
+
+    // MARK: - Orbit Lab: sleep timer and lyrics on the Lock Screen
+
+    // Sleep: pause after `minutes`, or at the end of the song playing now. A new call replaces the old one; nil + false cancels.
+    // A Timer on the main run loop keeps running while the app plays in the background.
+    private var sleepTimer: Timer?
+    private(set) var stopAfterSong = false
+    func setSleep(minutes: Double?, endOfSong: Bool) {
+        sleepTimer?.invalidate(); sleepTimer = nil
+        stopAfterSong = endOfSong
+        if let m = minutes, m.isFinite, m > 0 {
+            sleepTimer = Timer.scheduledTimer(withTimeInterval: m * 60, repeats: false) { [weak self] _ in
+                self?.sleepTimer = nil
+                self?.pause()
+            }
+        }
+    }
+
+    // Lock Screen lyrics (opt-in in the page's Lab settings): the page hands over the current song's synced lines once; the
+    // line being sung replaces the artist line in Now Playing. Updated only when the line changes (a few times a minute),
+    // never the Live Activity (its update budget is small).
+    private var lockLines: [(t: Double, text: String)] = []
+    private var lockLinesFor = ""
+    private var lockLine = -1
+    func setLockLyrics(_ lines: [(t: Double, text: String)], for id: String, style: String = "vinyl") {
+        lockLines = lines.sorted { $0.t < $1.t }
+        lockLinesFor = id
+        lockLine = -1
+        if style != lockStyle {
+            // Orbit 4.5 (audit #4): a new style is a new generation, so clips still being made in the old style are
+            // dropped instead of published
+            lockStyle = style; lockArtCache.removeAll(); lockArtLine.removeAll(); lockArtKey = ""
+            artGen += 1; Player.shareGate.lock(); Player.shareGen = artGen; Player.shareGate.unlock()
+            for (_, v) in motionClips { let u = v.clip.url; motionQ.async { try? FileManager.default.removeItem(at: u) } }
+            motionClips.removeAll(); motionPending.removeAll(); motionFor = ""; animKey = ""; animArt = nil
+            if let t = current, let img = coverImage { coverId = ""; shareCover(img, for: t.id, gen: artGen) }
+        }
+        if lines.isEmpty { refreshNowPlayingText(); updateLockArt() } else { lyricTick() }
+    }
+
+    // Orbit 4.3: the Lock Screen style's picture for the line being sung (LockArt.swift).
+    // Stable composition: once a song has synced lyrics, blank lines and instrumental gaps keep the last picture instead of
+    // flipping back to the plain cover, and the intro (before the first line) shows the title in the same style. Songs
+    // without lyrics show the cover the whole time. At most 3 pictures (1000 px, ~4 MB each) are kept: the one showing and
+    // the next line's.
+    private var lockArtLine: [String: Int] = [:]
+    private func lockLyricsOn(_ t: Track) -> Bool { LockArt.styles.contains(lockStyle) && lockLinesFor == t.id && !lockLines.isEmpty }
+    private func updateLockArt() {
+        updateMotion()
+        guard let t = current, video?.active != true else { return }
+        guard lockLyricsOn(t) else {
+            if lockArtKey != "" { lockArtKey = ""; lockArtCache.removeAll(); lockArtLine.removeAll(); if let c = coverImage { showLockArt(c) } }
+            return
+        }
+        var line: String, idx = lockLine
+        if let l = lockLyricText() { line = l }
+        else if lockLine < 0 { line = t.title; idx = -1 }   // intro: the title, same style
+        else if lockArtKey.hasPrefix("\(t.id)|\(lockStyle)|") { return }   // a gap: keep what is showing
+        else { line = t.title; idx = -1 }
+        let key = "\(t.id)|\(lockStyle)|\(idx)|\(coverId == t.id)"
+        guard key != lockArtKey else { return }
+        lockArtKey = key
+        if let img = lockArtCache[key] { trimLockArt(); return showLockArt(img) }
+        let prev = idx > 0 ? lockLines[idx - 1].text : nil, next = idx + 1 < lockLines.count ? lockLines[idx + 1].text : nil
+        let input = LockArt.Input(style: lockStyle, cover: coverImage, line: line, prev: prev, next: idx < 0 ? nil : next, title: t.title, artist: t.artistLine, tint: tintColor())
+        let gen = artGen
+        DispatchQueue.global(qos: .userInitiated).async {
+            let img = autoreleasepool { LockArt.render(input) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.artGen == gen, self.lockArtKey == key else { return }   // a newer line or song: drop it
+                self.lockArtCache[key] = img; self.lockArtLine[key] = idx
+                self.trimLockArt()
+                self.showLockArt(img)
+            }
+        }
+    }
+    private func trimLockArt() {
+        for (k, l) in lockArtLine where k != lockArtKey && (l < lockLine - 1 || lockArtLine.count > 3) {
+            lockArtCache[k] = nil; lockArtLine[k] = nil
+        }
+    }
+    private func tintColor() -> UIColor {
+        UIColor(red: CGFloat((coverTint >> 16) & 255) / 255, green: CGFloat((coverTint >> 8) & 255) / 255, blue: CGFloat(coverTint & 255) / 255, alpha: 1)
+    }
+
+    // MARK: Orbit 4.3: moving Lock Screen artwork (LockMotion.swift, iOS 26)
+    // Clips are made only once the song's own cover and colour are ready (no throwaway clips), one at a time off the main
+    // thread. The moving cover is made first, so there is always something moving; then the current line and the next one.
+    // What shows never drops back to nothing or to another composition while a replacement is being made: blank lines
+    // and gaps keep the clip that is showing. Memory is bounded: the clip showing, the cover loop and the next two lines,
+    // with older clips (and their files) removed as the song goes on, and everything but the showing clip on a memory warning.
+    private let motionQ = DispatchQueue(label: "orbit.lockmotion", qos: .utility)
+    private var motionClips: [String: (line: Int, clip: LockMotion.Clip)] = [:]
+    private var motionPending = Set<String>()
+    private var motionFor = ""
+    private var motionWanted = ""
+    private var animArt: Any?
+    private var animKey = ""
+    private let motionGate = NSLock()
+    private var motionLive = (song: "", line: -1, gen: 0)   // read by the clip queue to skip and stop stale jobs
+    private var motionAssets: (key: String, a: LockMotion.Assets)?
+
+    private func motionOK() -> Bool {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) { return MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) }
+        #endif
+        return false
+    }
+    private func motionStyle() -> String { LockMotion.styles.contains(lockStyle) ? lockStyle : "vinyl" }
+    private func clipKey(_ id: String, _ style: String, _ line: Int) -> String { "\(id)_\(style)_\(line)_g\(artGen)" }
+
+    // A new song (or a new cover for it): everything moving from the last one is dropped at once.
+    private func resetMotion() {
+        motionClips.removeAll(); motionPending.removeAll(); motionAssets = nil; motionFor = ""; motionWanted = ""
+        motionGate.lock(); motionLive = ("", -1, artGen); motionGate.unlock()
+        if !animKey.isEmpty || animArt != nil { animKey = ""; animArt = nil }
+    }
+
+    private func updateMotion() {
+        guard let t = current, video?.active != true, lockStyle != "off", motionOK() else { setAnim(nil, key: ""); return }
+        guard coverId == t.id, coverImage != nil else { return }   // wait for the cover: no clips of a blank backdrop
+        if motionFor != t.id {
+            motionFor = t.id; motionClips.removeAll(); motionPending.removeAll(); motionAssets = nil
+            let keep = t.id.replacingOccurrences(of: "[^A-Za-z0-9_-]", with: "_", options: .regularExpression)
+            motionQ.async { LockMotion.clear(keeping: keep) }
+        }
+        let style = motionStyle()
+        let lyrics = style != "cover" && lockLinesFor == t.id && !lockLines.isEmpty
+        var line = -1
+        if lyrics {
+            if lockLyricText() != nil { line = lockLine }
+            else if lockLine >= 0, let shown = motionClips.first(where: { $0.key == animKey })?.value.line { line = shown }   // a gap: keep it
+        }
+        motionGate.lock(); motionLive = (t.id, max(line, lockLine), artGen); motionGate.unlock()
+        let key = clipKey(t.id, style, line)
+        motionWanted = key
+        if let c = motionClips[key] { setAnim(c.clip, key: key) }
+        else if animKey.isEmpty, let c = motionClips[clipKey(t.id, style, -1)] { setAnim(c.clip, key: clipKey(t.id, style, -1)) }
+        // otherwise: keep what is showing until the new clip is ready
+        if animKey.isEmpty { makeClip(-1) }
+        if line >= 0 { makeClip(line) }
+        if lyrics { makeClip(nextSung(after: max(line, lockLine))) }
+        makeClip(-1)
+        trimMotion(current: max(line, lockLine))
+    }
+    private func nextSung(after i: Int) -> Int {
+        var j = i + 1
+        while j < lockLines.count, lockLines[j].text.trimmingCharacters(in: .whitespaces).isEmpty { j += 1 }
+        return j < lockLines.count ? j : -2
+    }
+    // Orbit 4.5 (audit #4): an explicit keep set (on screen, wanted, the next sung line, the cover loop) and a cap,
+    // whichever way the song was seeked
+    private func trimMotion(current: Int, hard: Bool = false) {
+        let upcoming = nextSung(after: current)
+        var keep = Set([animKey, motionWanted])
+        if !hard { for (k, v) in motionClips where v.line == -1 || v.line == upcoming || v.line == current { keep.insert(k) } }
+        if keep.count > 5 { keep = Set([animKey, motionWanted]) }
+        for (k, v) in motionClips where !keep.contains(k) {
+            motionClips[k] = nil
+            let url = v.clip.url
+            motionQ.async { try? FileManager.default.removeItem(at: url) }
+        }
+    }
+    // Called on a memory warning: only what is on screen stays.
+    func trimMemory() {
+        trimMotion(current: lockLine, hard: true)
+        for k in lockArtCache.keys where k != lockArtKey { lockArtCache[k] = nil; lockArtLine[k] = nil }
+        URLCache.shared.removeAllCachedResponses()
+    }
+
+    private func makeClip(_ line: Int) {
+        guard let t = current, line == -1 || (line >= 0 && line < lockLines.count) else { return }
+        let style = motionStyle(), key = clipKey(t.id, style, line)
+        guard motionClips[key] == nil, !motionPending.contains(key) else { return }
+        if line >= 0 && (lockLinesFor != t.id || lockLines[line].text.trimmingCharacters(in: .whitespaces).isEmpty) { return }
+        guard motionPending.count < 3 else { return }   // a short queue: the next update asks again
+        motionPending.insert(key)
+        let tint = tintColor()
+        let text = line >= 0 ? lockLines[line].text : ""
+        let prev = line > 0 ? lockLines[line - 1].text : nil, next = line >= 0 && line + 1 < lockLines.count ? lockLines[line + 1].text : nil
+        let seconds = line < 0 ? 6 : (line + 1 < lockLines.count ? lockLines[line + 1].t - lockLines[line].t : 5)
+        let input = LockArt.Input(style: line < 0 ? "cover" : style, cover: coverImage, line: text, prev: prev, next: next, title: t.title, artist: t.artistLine, tint: tint)
+        let akey = "\(t.id)|\(artGen)|\(coverTint)"
+        var assets = motionAssets?.key == akey ? motionAssets?.a : nil
+        let id = t.id, gen = artGen
+        let stale: () -> Bool = { [weak self] in
+            guard let self else { return true }
+            self.motionGate.lock(); let live = self.motionLive; self.motionGate.unlock()
+            return live.song != id || live.gen != gen || (line >= 0 && line < live.line)
+        }
+        motionQ.async { [weak self] in
+            guard let self else { return }
+            if stale() { DispatchQueue.main.async { self.motionPending.remove(key) }; return }
+            if assets == nil { assets = autoreleasepool { LockMotion.assets(cover: input.cover, tint: tint) } }
+            let clip = LockMotion.make(input, seconds: seconds, assets: assets!, name: key, stale: stale)
+            DispatchQueue.main.async {
+                self.motionPending.remove(key)
+                guard self.artGen == gen, self.motionFor == id, let clip else {
+                    if let clip { try? FileManager.default.removeItem(at: clip.url) }
+                    return
+                }
+                if self.motionAssets?.key != akey, let a = assets { self.motionAssets = (akey, a) }
+                self.motionClips[key] = (line, clip)
+                if self.motionWanted == key || self.animKey.isEmpty { self.setAnim(clip, key: key) }
+                self.updateMotion()   // queue the next one
+            }
+        }
+    }
+
+    private func setAnim(_ clip: LockMotion.Clip?, key: String) {
+        guard key != animKey else { return }
+        animKey = key
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), let clip {
+            let img = clip.preview, url = clip.url
+            animArt = MPMediaItemAnimatedArtwork(artworkID: key, previewImageRequestHandler: { _, done in done(img) }, videoAssetFileURLRequestHandler: { _, done in done(url) })
+        } else { animArt = nil }
+        #else
+        animArt = nil
+        #endif
+        updateNowPlaying()
+    }
+
+    private func showLockArt(_ img: UIImage) {
+        artImage = img
+        artwork = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+        updateNowPlaying()
+    }
+    private func lockLyricText() -> String? {
+        guard lockLinesFor == current?.id, lockLine >= 0, lockLine < lockLines.count else { return nil }
+        let s = lockLines[lockLine].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.isEmpty ? nil : s
+    }
+    private func lyricTick() {
+        guard !lockLines.isEmpty, lockLinesFor == current?.id, position.isFinite else { return }
+        var lo = 0, hi = lockLines.count
+        while lo < hi { let m = (lo + hi) / 2; if lockLines[m].t <= position + 0.2 { lo = m + 1 } else { hi = m } }
+        let i = lo - 1
+        if i != lockLine { lockLine = i; refreshNowPlayingText(); updateLockArt() }
+    }
+    private func refreshNowPlayingText() {
+        guard video?.active != true, let track = current, var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
+        info[MPMediaItemPropertyArtist] = lockStyle == "off" ? track.artistLine : lockLyricText().map { "♪ \($0)" } ?? track.artistLine
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        ytm?.setMeta(title: track.title, artist: info[MPMediaItemPropertyArtist] as? String ?? track.artistLine, album: track.album ?? "", image: artImage, fallbackArt: Player.artURL(track), playing: isPlaying && !isLoading, position: position, duration: duration)
+    }
+    // Orbit 4.5: while the hidden YouTube Music page plays, WebKit publishes its own Now Playing (from the page's media
+    // session) after Orbit's, and its version has no full-screen artwork. Orbit's own (with the 3:4 moving artwork) is
+    // written again just after, so it is the last word.
+    private var lastInfo: [String: Any]?
+    private var reassertWork: [DispatchWorkItem] = []
+    private func reassertNowPlaying() {
+        reassertWork.forEach { $0.cancel() }
+        reassertWork = [0.45, 1.6].map { delay in
+            let w = DispatchWorkItem { [weak self] in
+                guard let self, self.video?.active != true, var info = self.lastInfo, self.current != nil else { return }
+                info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = self.position
+                info[MPNowPlayingInfoPropertyPlaybackRate] = self.isPlaying && !self.isLoading ? 1.0 : 0.0
+                MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
+            return w
+        }
+    }
+    // the song's own cover address, for the moment before its picture has downloaded
+    static func artURL(_ t: Track) -> String? { t.art.flatMap { $0.components(separatedBy: "#orig=").first }.flatMap { $0.hasPrefix("https://") ? $0 : nil } }
 
     func updateNowPlaying() {
         if video?.active == true { return }   // the video's info is showing
@@ -986,14 +1356,23 @@ final class Player: ObservableObject {
         }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
-            MPMediaItemPropertyArtist: track.artistLine,
+            MPMediaItemPropertyArtist: lockStyle == "off" ? track.artistLine : lockLyricText().map { "♪ \($0)" } ?? track.artistLine,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying && !isLoading ? 1.0 : 0.0,
         ]
         if let album = track.album { info[MPMediaItemPropertyAlbumTitle] = album }
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), let a = animArt as? MPMediaItemAnimatedArtwork { info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = a }
+        #endif
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        lastInfo = info
+        // Orbit Lab fix: while the hidden YouTube Music page plays, WebKit's media session owns the Lock Screen and
+        // showed nothing (or the site's own). The page now shows Orbit's title, artist and picture instead.
+        ytm?.setMeta(title: track.title, artist: info[MPMediaItemPropertyArtist] as? String ?? track.artistLine, album: track.album ?? "", image: artImage, fallbackArt: Player.artURL(track), playing: isPlaying && !isLoading, position: position, duration: duration)
+        if isPlaying, position > 5 { prefetchNextCover() }
+        if ytmActive { reassertNowPlaying() }
         shareWidget()
         syncActivity()
     }
@@ -1016,6 +1395,13 @@ final class Player: ObservableObject {
         bind(center.togglePlayPauseCommand, .toggle) { $0.toggle() }
         bind(center.nextTrackCommand, .next) { $0.next() }
         bind(center.previousTrackCommand, .previous) { $0.previous() }
+        // Orbit 4.2: previous / next like a song, never ±10 s skip buttons like a video
+        center.skipForwardCommand.isEnabled = false
+        center.skipBackwardCommand.isEnabled = false
+        center.seekForwardCommand.isEnabled = false
+        center.seekBackwardCommand.isEnabled = false
+        center.nextTrackCommand.isEnabled = true
+        center.previousTrackCommand.isEnabled = true
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             DispatchQueue.main.async {

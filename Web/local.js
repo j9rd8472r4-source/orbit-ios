@@ -22,6 +22,7 @@
     return { status: r.status, ok: r.ok, json: () => r.json(), text: () => r.text() };
   }
   const yt = window.OrbitYT.createYT({ net });
+  window.orbitFetch = net;   // Orbit Lab: meta.js (album covers, artist pictures and logos, discography)
 
   // ---- storage
   const blank = { v: 1, likes: [], playlists: [], history: [], searches: [], searchFx: { picks: {}, wrong: {} }, cache: {}, nextId: 1, pc: null, base: null };
@@ -74,6 +75,8 @@
   };
   // Answers from the catalogue are reused for a while in memory (going back to a screen is instant).
   const memo = new Map();
+  const ART_LS = 'orbit.artists.v2';   // 4.5: v2 (artist pages carry the audience line and play counts)
+  let artStore = {}; try { artStore = JSON.parse(localStorage.getItem(ART_LS) || '{}') || {}; } catch { artStore = {}; }
   const remember = (key, ms, fn) => {
     const hit = memo.get(key);
     if (hit && Date.now() - hit.at < ms) return hit.p;
@@ -152,7 +155,7 @@
     for (let i = D.history.length - 1; i >= 0 && out.length < n; i--) { const t = D.history[i].t; if (!seen.has(t.id)) { seen.add(t.id); out.push(t); } }
     return out;
   }
-  const lyrics = createLyrics({ cache: { get: k => cacheGet(k), set: cacheSet }, fetcher: (u, o) => net(u, { headers: o.headers, timeout: 8 }) });
+  const lyrics = createLyrics({ cache: { get: k => cacheGet(k), set: cacheSet }, fetcher: (u, o) => net(u, { headers: o.headers, timeout: o.timeout || 10 }) });
 
   // ---- audio: the song's own AAC link from YouTube, reused until shortly before it expires
   const streams = new Map();
@@ -435,7 +438,19 @@
     // "Not this version" (Undo: on = false): ranks lower for this query only.
     searchWrong(q, id, on = true) { searchFeedback('wrong', q, id, on !== false); if (on !== false) searchFeedback('picks', q, id, false); return null; },
     suggest: q => provider.suggest(q),   // as-you-type
-    artist: id => remember(`artist:${id}`, 30 * 60e3, () => yt.artist(String(id))),
+    // Orbit 4.2: artist pages open at once from a saved copy (a week), refreshed in the background
+    artist(id) {
+      id = String(id);
+      const fresh = remember(`artist:${id}`, 30 * 60e3, () => yt.artist(id).then(a => {
+        artStore[id] = { at: Date.now(), a };
+        const ks = Object.keys(artStore); if (ks.length > 40) delete artStore[ks[0]];
+        try { localStorage.setItem(ART_LS, JSON.stringify(artStore)); } catch { /* full */ }
+        return a;
+      }));
+      const c = artStore[id];
+      if (c && c.a && Date.now() - c.at < 7 * 864e5) { fresh.catch(() => {}); return Promise.resolve(c.a); }
+      return fresh;
+    },
     album: id => remember(`album:${id}`, 60 * 60e3, () => yt.album(String(id))),
     radio: id => remember(`radio:${id}`, 10 * 60e3, () => yt.radio(String(id))).then(list => {
       const seed = list.find(t => t.id === id) || null, now = Date.now();
@@ -483,6 +498,7 @@
     spotifySignOut: () => spotify('signout'),
     spotifyPlaylists: () => spotify('playlists').then(j => j.playlists || []),
     spotifyTracks: id => spotify('tracks', { id: String(id) }).then(j => j.tracks || []),
+    spotifyLink: url => spotify('link', { url: String(url || '') }),
     // Spotify's Liked Songs go into Liked songs (newest first, as on Spotify); songs already liked stay where they are.
     addLikes(tracks) {
       const have = new Set(D.likes.map(l => l.t.id)), now = Date.now();
@@ -620,7 +636,12 @@
     async linkPc(host, code) {
       host = String(host).trim().replace(/^https?:\/\//, '').replace(/\/+$/, ''); if (!/:\d+$/.test(host)) host += ':47800';
       code = String(code).toUpperCase().replace(/[^A-Z0-9]/g, '');
-      const r = await net(`http://${host}/api/ping`, { headers: { Authorization: `Bearer ${code}` }, timeout: 8 });
+      if (!code) throw new Error('Type the pairing code shown in Orbit on the PC.');
+      // the first request can fail while iOS is still asking for Local Network permission: try once more
+      const ping = () => net(`http://${host}/api/ping`, { headers: { Authorization: `Bearer ${code}` }, timeout: 8 });
+      let r = await ping().catch(() => null);
+      if (!r || r.status === 0) { await new Promise(res => setTimeout(res, 1800)); r = await ping().catch(() => null); }
+      if (!r || r.status === 0) throw new Error(`Couldn't reach your PC at ${host}. Keep Orbit open on the PC, use the same Wi-Fi, and allow Local Network for Orbit in iPhone Settings › Privacy.`);
       if (r.status === 401) throw new Error("That code isn't right. It's in Orbit on the PC: Settings › iPhone.");
       if (!r.ok) throw new Error(`The PC answered ${r.status}.`);
       const info = await r.json().catch(() => ({}));
@@ -657,6 +678,8 @@
     return out;
   }
   // This phone's id (for play ids and op ids): made once, kept in the library.
+  // Which kind of device this is, for the PC's history: the iPhone app (default) or Orbit desktop (desktop/web/desktop.js).
+  const MY_DEVICE = window.orbitDevice === 'desktop' ? 'desktop' : 'iphone';
   const deviceId = () => D.deviceId || (D.deviceId = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(36).padStart(2, '0')).join(''));
   const nextOp = () => `${deviceId()}.${D.opSeq = (D.opSeq || 0) + 1}`;
 
@@ -720,7 +743,7 @@
     for (const r of rows) {
       if (r.listened == null && Date.now() - r.at < 3 * 3600e3) return { added, stop: true };
       D.pcCursor2 = { at: r.at, id: r.id };
-      if (r.device === 'iphone') continue;
+      if (r.device === MY_DEVICE) continue;   // our own plays, copied back (the phone is 'iphone', Orbit desktop 'desktop')
       D.history.push({ id: D.nextId++, t: slim(r.t), at: r.at, startup: r.startup, listened: r.listened, device: 'pc', synced: true });
       added = true;
     }
@@ -771,7 +794,7 @@
     }
     // 4. the phone's finished plays (the one playing now goes once it has ended)
     const plays = D.history.filter(x => !x.synced && x.device !== 'pc' && (x.listened != null || Date.now() - x.at > 3 * 3600e3));
-    for (const h of plays) ops.push({ opId: `${deviceId()}.play.${h.id}`, op: 'play', playId: `${deviceId()}:${h.id}`, t: slim(h.t), at: h.at, startup: h.startup ?? null, listened: h.listened ?? null });
+    for (const h of plays) ops.push({ opId: `${deviceId()}.play.${h.id}`, op: 'play', playId: `${deviceId()}:${h.id}`, device: MY_DEVICE, t: slim(h.t), at: h.at, startup: h.startup ?? null, listened: h.listened ?? null });
     // 5. saved with the phone's own changes in one write, then sent; the common past moves only once all of it is in
     D.outbox = { ops, base: done, plays: plays.map(h => h.id) };
     writeNow();
@@ -803,7 +826,7 @@
     for (const r of await pc('historySince', [D.pcCursor || 0])) {
       if (r.listened == null && Date.now() - r.at < 3 * 3600e3) break;
       D.pcCursor = r.at;
-      if (r.device === 'iphone') continue;
+      if (r.device === MY_DEVICE) continue;   // our own plays, copied back (the phone is 'iphone', Orbit desktop 'desktop')
       D.history.push({ id: D.nextId++, t: slim(r.t), at: r.at, startup: r.startup, listened: r.listened, device: 'pc', synced: true }); changed = true;
     }
     if (changed) { D.history.sort((a, b) => a.at - b.at); if (D.history.length > 10000) D.history.splice(0, D.history.length - 10000); }

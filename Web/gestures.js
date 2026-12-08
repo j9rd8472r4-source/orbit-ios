@@ -62,8 +62,14 @@
       }
       g = null;
       const p = e.touches[0], ctx = r.begin(e, p.clientX, p.clientY);
-      if (ctx) g = { ctx, x: p.clientX, y: p.clientY, dx: 0, dy: 0, on: false, s: [[e.timeStamp, p.clientX, p.clientY]] };
+      // 4.3: remember the scroller under the finger, so a soft recognizer can step aside once the page scrolls
+      const sc = r.soft && e.target.closest ? e.target.closest('.screen, .np-list, .sheet-card') : null;
+      if (ctx) g = { ctx, x: p.clientX, y: p.clientY, dx: 0, dy: 0, on: false, sc, st: sc ? sc.scrollTop : 0, s: [[e.timeStamp, p.clientX, p.clientY]] };
     }, { passive: true });
+    // Orbit 4.4: on the document (back swipe, row swipes) the touchmove listener is passive. A non-passive one there
+    // made iOS hold every scroll on every page until the page answered, which is the scroll that stops mid-finger.
+    // The player and mini player keep their own non-passive listeners (they don't scroll).
+    const passive = el === document;
     el.addEventListener('touchmove', e => {
       if (!g) return;
       if (owner && owner !== g) { g = null; return; }                       // another recognizer has this touch
@@ -84,16 +90,23 @@
       }
       const p = e.touches[0], dx = p.clientX - g.x, dy = p.clientY - g.y;
       if (!g.on) {
-        if (Math.hypot(dx, dy) < AXIS) return;
-        if (!r.accept(g.ctx, Math.abs(dx) > Math.abs(dy) ? 'x' : 'y', dx, dy)) { g = null; return; }
+        // 4.3 arbitration: a soft recognizer (song-row swipes) needs a clearly sideways start (further, and at least 2:1),
+        // and never claims once the page under it has begun to scroll. Vertical scrolling always wins a diagonal.
+        if (Math.hypot(dx, dy) < (r.min || AXIS)) return;
+        const scrolled = g.sc && Math.abs(g.sc.scrollTop - g.st) > 2;
+        const axis = Math.abs(dx) > Math.abs(dy) * (r.ratio || 1) ? 'x' : Math.abs(dy) > Math.abs(dx) ? 'y' : '';
+        if (scrolled || !axis || !r.accept(g.ctx, axis, dx, dy)) { g = null; return; }
         g.on = true; owner = g; cancelHold();
+      } else if (r.soft && (Math.abs(dy) > 26 && Math.abs(dy) > Math.abs(dx) * 0.8 || (g.sc && Math.abs(g.sc.scrollTop - g.st) > 14))) {
+        // the finger turned vertical (or the page scrolled): give the touch back to scrolling and undo the swipe
+        r.end(g.ctx, 0, 0, 0, 0); owner = null; g = null; return;
       }
-      if (e.cancelable) e.preventDefault();
+      if (e.cancelable && !r.soft && !passive) e.preventDefault();
       g.s.push([e.timeStamp, p.clientX, p.clientY]);
       while (g.s.length > 2 && e.timeStamp - g.s[0][0] > 100) g.s.shift();
       g.dx = dx; g.dy = dy;
       r.move(g.ctx, dx, dy);
-    }, { passive: false });
+    }, { passive });
     const up = e => {
       if (!g) return;
       if (g.on) {
@@ -105,7 +118,8 @@
       g = null;
     };
     el.addEventListener('touchend', up, { passive: true });
-    el.addEventListener('touchcancel', up, { passive: true });
+    // 4.3: a cancelled touch (a call, a system gesture, Control Centre) rolls back: it never completes an action
+    el.addEventListener('touchcancel', () => { if (g && g.on) { r.end(g.ctx, 0, 0, 0, 0); dragEnded = Date.now(); } if (owner === g) owner = null; g = null; }, { passive: true });
   }
 
   // ------------------------------------------------------------ hold for a menu
@@ -366,14 +380,14 @@
     const now = Date.now(), second = now - lastTap < 240;
     lastTap = second ? 0 : now;
     if (!second) return;
-    if (window.coverIsHidden && window.coverIsHidden()) { window.coverShown(true); haptic(); }
-    else if (e.target.closest('.np-art')) { spin.flip(); haptic(); }
+    if (window.coverIsHidden && window.coverIsHidden()) { window.coverShown(true); haptic(); }   // 4.4: no double-tap flip (a single tap toggles compact view at once)
   });
 
   recognizer(player, {
     begin(e, x, y) {
       if (!openNow() && !player.classList.contains('dragging')) return null;
       if (e.target.closest('.np-seek, input')) return null;   // the seek bar is never a skip or a close
+      if (e.target.closest('.lyx .rd')) return null;          // 4.5: full-screen lyrics scroll by hand (lyrics.js)
       // the slab itself (not the whole stage the WebGL canvas fills): off it, a drag closes or opens the queue as in 2.x
       const art = e.target.closest('.np-art'), box = art && window.OrbitMonolith && window.OrbitMonolith.box ? window.OrbitMonolith.box() : null;
       const onSlab = art && (!box || onCover({ clientX: x, clientY: y }, { getBoundingClientRect: () => box }, 24));
@@ -453,11 +467,16 @@
 
   // ------------------------------------------------------------ back: the screen follows the finger from the left edge
   let backTimer = 0, backFinish = null;   // the last swipe's settle, finished at once if a new swipe starts first
+  // Orbit 4.4: swipe right from anywhere on a page goes back (not only from the edge), except where a sideways swipe
+  // means something else: song rows (queue/like), shelves that scroll sideways, chips, sliders, inputs. From the very
+  // edge it always goes back. While it is held, the page can't scroll under the finger.
   recognizer(document, {
+    soft: true, min: 18, ratio: 2.4,   // soft: never claims a touch once the page under it has begun to scroll
     begin(e, x) {
       if (backFinish) { clearTimeout(backTimer); const f = backFinish; backFinish = null; f(); }
       const s = stacks[tab];
-      if (x > EDGE || s.length < 2 || openNow() || !$('#sheet').hidden) return null;
+      if (s.length < 2 || openNow() || !$('#sheet').hidden || !e.target.closest || !e.target.closest('#screens')) return null;
+      if (x > EDGE && e.target.closest('.trow, .row-scroll, .chips, input, textarea, [data-grip], .gwall, .dx-chips, .crop-frame')) return null;
       const top = s[s.length - 1];
       return { top, under: s[s.length - 2] };
     },
@@ -465,6 +484,8 @@
     move(c, dx) {
       const w = innerWidth, d = Math.max(0, dx), u = c.under.el;
       if (!c.shown) {
+        // Orbit 4.5: the page's overflow is never switched off here (4.4 did, and a swipe that turned vertical left the
+        // page unable to scroll until the swipe had settled: the scroll that "stops" mid-finger)
         c.shown = true;
         u.hidden = false;
         if (c.under.y != null) u.scrollTop = c.under.y;
@@ -481,6 +502,10 @@
       const ms = glide(c.top.el, done ? `translateX(${w}px)` : '', vx);
       glide(u, done ? 'translateX(0)' : 'translateX(-28%)', vx, `, filter ${dur(vx)}ms`);
       u.style.filter = done ? 'brightness(1)' : 'brightness(.6)';
+      if (!done) {   // a cancelled swipe puts everything back at once: nothing waits for a timer
+        for (const el of [c.top.el, u]) { el.style.transition = el.style.transform = el.style.filter = ''; el.classList.remove('swiping', 'swipe-under'); }
+        u.hidden = true; return;
+      }
       backFinish = () => {
         for (const el of [c.top.el, u]) { el.style.transition = el.style.transform = el.style.filter = ''; el.classList.remove('swiping', 'swipe-under'); }
         if (done) { haptic(); back(); } else u.hidden = true;
@@ -503,9 +528,10 @@
       left: { label: liked.has(t.id) ? 'Unlike' : 'Like', run: () => toggleLike(t) } };
   }
   recognizer(document, {
+    soft: true, min: 16, ratio: 2,
     begin(e, x) {
       const row = e.target.closest('.trow');
-      if (x < EDGE || !row || e.target.closest('[data-grip]')) return null;
+      if (x < EDGE || !row || e.target.closest('[data-grip], .row-scroll, .more, input, .np-ctl')) return null;
       if (row.closest('.np-list') && row.dataset.qi == null) return null;   // the song playing now stays put
       return { row };
     },
@@ -571,25 +597,37 @@
     haptic('medium');
     requestAnimationFrame(autoScroll);
   }, { passive: true });
-  document.addEventListener('touchmove', e => {
+  document.addEventListener('touchmove', e => {   // passive: the handle has touch-action: none, so nothing scrolls under it
     if (!ro) return;
-    if (e.cancelable) e.preventDefault();
     ro.y = e.touches[0].clientY;
     layoutReorder();
-  }, { passive: false });
-  const drop = () => {
+  }, { passive: true });
+  const drop = cancelled => {
     if (!ro) return;
     const { row, rows, grip, from, slot } = ro;
     ro = null; dragEnded = Date.now();
     rows.forEach(r => { r.classList.remove('shifting'); r.style.transform = ''; });
     row.classList.remove('lifted');
-    if (slot === from) return;
+    if (cancelled === true || slot === from) return;   // Orbit 4.5: an interrupted drag (a call, Control Centre) changes nothing
     const fromIdx = +grip.dataset.grip, toIdx = +rows[slot].querySelector('[data-grip]').dataset.grip;
     if (slot > from) rows[slot].after(row); else rows[slot].before(row);   // where it was dropped, at once
     if (row.closest('.np-list')) { send('move', { from: fromIdx, to: toIdx }); return; }
     const r = fromRef(row.querySelector('[data-play]').dataset.play);
     if (r && r.ctx.playlistId != null) call('movePlaylistTrack', r.ctx.playlistId, fromIdx, toIdx).then(() => r.ctx.redraw && r.ctx.redraw()).catch(err => toast(err.message));
   };
-  document.addEventListener('touchend', drop, { passive: true });
-  document.addEventListener('touchcancel', drop, { passive: true });
+  document.addEventListener('touchend', () => drop(false), { passive: true });
+  document.addEventListener('touchcancel', () => drop(true), { passive: true });
+
+  // Orbit 4.5: the native two-finger pinch (for the Monolith) is only switched on while the full player is open with
+  // the Monolith cover. Everywhere else no recognizer outside the page watches your fingers.
+  if (NATIVE) {
+    let pinch = null;
+    const syncPinch = () => {
+      const on = $('#player').classList.contains('open') && !!window.OrbitLab && window.OrbitLab.get('object') === 'monolith';
+      if (on !== pinch) { pinch = on; send('pinchOn', { on }); }
+    };
+    new MutationObserver(syncPinch).observe($('#player'), { attributes: true, attributeFilter: ['class'] });
+    if (window.OrbitLab && window.OrbitLab.on) window.OrbitLab.on(k => { if (k === 'object') syncPinch(); });
+    syncPinch();
+  }
 })();
