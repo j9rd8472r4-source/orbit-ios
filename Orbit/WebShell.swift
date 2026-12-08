@@ -71,6 +71,9 @@ struct WebShell: UIViewRepresentable {
         slabPinch.delaysTouchesBegan = false
         slabPinch.delaysTouchesEnded = false   // on the window it sees every touch: never hold back a tap's end
         slabPinch.delegate = context.coordinator
+        // Orbit 4.5: off until the page asks for it (the full player is open with the Monolith). A recognizer on the
+        // whole window watched every finger on every page, scrolling included.
+        slabPinch.isEnabled = false
         // On the window, not the web view: WebKit defers (and then fails) gesture recognizers on the web view and its
         // subviews whenever the page handles the touch itself, which the slab's own touch code always does. That is
         // why the pinch was recognised in tests but never on the phone. PageView moves it to its window.
@@ -330,6 +333,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             video.setStoryboard(id, VideoPlayer.Storyboard(urls: Array(urls), w: n("w"), h: n("h"), count: n("count"), cols: n("cols"), rows: n("rows"),
                                                            interval: (body["interval"] as? NSNumber)?.doubleValue ?? 0))
         case "videoHold": video.hold(body["on"] as? Bool ?? false)
+        case "pinchOn": (web as? PageView)?.slabPinch?.isEnabled = body["on"] as? Bool ?? false
         case "playbackTimings":
             web?.evaluateJavaScript("window.orbitPlaybackTimings && window.orbitPlaybackTimings(\(player.timingsJSON()))", completionHandler: nil)
         case "copyText": if let text = body["text"] as? String { UIPasteboard.general.string = String(text.prefix(200_000)) }

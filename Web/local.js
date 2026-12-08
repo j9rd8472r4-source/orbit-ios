@@ -75,7 +75,7 @@
   };
   // Answers from the catalogue are reused for a while in memory (going back to a screen is instant).
   const memo = new Map();
-  const ART_LS = 'orbit.artists.v1';
+  const ART_LS = 'orbit.artists.v2';   // 4.5: v2 (artist pages carry the audience line and play counts)
   let artStore = {}; try { artStore = JSON.parse(localStorage.getItem(ART_LS) || '{}') || {}; } catch { artStore = {}; }
   const remember = (key, ms, fn) => {
     const hit = memo.get(key);

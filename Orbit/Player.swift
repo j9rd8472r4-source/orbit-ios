@@ -951,26 +951,50 @@ final class Player: ObservableObject {
     // The sharp cover, or the one YouTube listed if the sharp one doesn't exist (yt.js puts it after "#orig=").
     private func loadArtwork(_ track: Track) {
         // Orbit 4.3: a new generation per song: every late cover, picture, clip and shared file of an older one is dropped
-        artGen += 1; Player.shareGate.lock(); Player.shareGen = artGen; Player.shareGate.unlock()
+        artGen += 1
+        Player.shareGate.lock(); Player.shareGen = artGen
+        if let old = NowPlaying.artFile { try? FileManager.default.removeItem(at: old) }   // no stale cover beside a new title (under the lock: audit #11)
+        Player.shareGate.unlock()
         artwork = nil; coverImage = nil; artImage = nil; lockArtKey = ""; lockArtCache.removeAll(); lockArtLine.removeAll()
         resetMotion()
         let gen = artGen
-        if let old = NowPlaying.artFile { try? FileManager.default.removeItem(at: old) }   // no stale cover beside a new title
-        guard let art = track.art else { return }
+        // Orbit 4.5: the cover was fetched while the previous song played (prefetchNextCover), so the Lock Screen has
+        // the right picture from the first moment: never the YouTube Music logo and colours for the first seconds.
+        if let image = Player.coverCache[track.id] {
+            coverImage = image; artImage = image
+            artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            shareCover(image, for: track.id, gen: gen)
+            DispatchQueue.main.async { [weak self] in self?.updateNowPlaying(); self?.updateLockArt() }
+            return
+        }
+        Player.fetchCover(track) { [weak self] image in
+            guard let self, let image, self.current?.id == track.id, self.artGen == gen else { return }
+            self.coverImage = image; self.artImage = image
+            self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            self.updateNowPlaying()
+            self.shareCover(image, for: track.id, gen: gen)
+            self.updateLockArt()
+        }
+    }
+
+    // Orbit 4.5: covers fetched ahead (the next song's, while this one plays). A few at most.
+    private static var coverCache: [String: UIImage] = [:]
+    private static var coverOrder: [String] = []
+    private static func keepCover(_ id: String, _ image: UIImage) {
+        coverCache[id] = image; coverOrder.removeAll { $0 == id }; coverOrder.append(id)
+        while coverOrder.count > 4 { coverCache[coverOrder.removeFirst()] = nil }
+    }
+    // The sharp cover (the album's own when the song only has a video frame), else the one YouTube listed. Main queue.
+    static func fetchCover(_ track: Track, done: @escaping (UIImage?) -> Void) {
+        guard let art = track.art else { return done(nil) }
         let parts = art.components(separatedBy: "#orig=")
         var urls = [parts[0], parts.count > 1 ? (parts[1].removingPercentEncoding ?? "") : ""].compactMap { URL(string: $0) }
         func fetch(_ i: Int) {
-            guard i < urls.count else { return }
-            URLSession.shared.dataTask(with: urls[i]) { [weak self] data, response, _ in
+            guard i < urls.count else { return DispatchQueue.main.async { done(nil) } }
+            URLSession.shared.dataTask(with: urls[i]) { data, response, _ in
                 guard let data, let image = UIImage(data: data), image.size.width > 120, (response as? HTTPURLResponse)?.statusCode ?? 200 < 400 else { return fetch(i + 1) }
-                DispatchQueue.main.async {
-                    guard let self, self.current?.id == track.id, self.artGen == gen else { return }
-                    self.coverImage = image; self.artImage = image
-                    self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-                    self.updateNowPlaying()
-                    self.shareCover(image, for: track.id, gen: gen)
-                    self.updateLockArt()
-                }
+                let small = image.size.width > 1000 ? UIGraphicsImageRenderer(size: CGSize(width: 1000, height: 1000 * image.size.height / image.size.width)).image { _ in image.draw(in: CGRect(x: 0, y: 0, width: 1000, height: 1000 * image.size.height / image.size.width)) } : image
+                DispatchQueue.main.async { keepCover(track.id, small); done(small) }
             }.resume()
         }
         // Orbit Lab: never YouTube's video thumbnail when the album's own cover can be found (iTunes Search)
@@ -979,6 +1003,12 @@ final class Player: ObservableObject {
                 DispatchQueue.main.async { if let url { urls.insert(url, at: 0) }; fetch(0) }
             }
         } else { fetch(0) }
+    }
+    private var coverAheadFor = ""
+    private func prefetchNextCover() {
+        guard let n = upNext.first, n.id != coverAheadFor, Player.coverCache[n.id] == nil else { return }
+        coverAheadFor = n.id
+        Player.fetchCover(n) { _ in }
     }
 
     // MARK: - Home-screen widgets (OrbitWidget): the song, play state, what's next, and the cover
@@ -1007,8 +1037,14 @@ final class Player: ObservableObject {
             image.draw(in: CGRect(x: (side - size.width) / 2, y: (side - size.height) / 2, width: size.width, height: size.height))   // centre square crop
         }
         Player.shareQ.async {
-            guard Player.shareCurrent(gen) else { return }   // the song changed meanwhile: never overwrite its cover
-            try? small.jpegData(compressionQuality: 0.85)?.write(to: file, options: .atomic)
+            guard Player.shareCurrent(gen), let jpeg = small.jpegData(compressionQuality: 0.85) else { return }
+            // Orbit 4.5 (audit #11): encoded first, then checked and written under the same lock the song change takes,
+            // so an older song's picture can never land after the change.
+            Player.shareGate.lock()
+            let still = Player.shareGen == gen
+            if still { try? jpeg.write(to: file, options: .atomic) }
+            Player.shareGate.unlock()
+            guard still else { return }
             // The Live Activity's copy: small (iOS won't draw large images there), one file per song, older ones removed.
             let tint = PlaybackActivity.tint(of: small)
             if PlaybackActivity.supported, let cover = NowPlaying.cover(for: id), let dir = NowPlaying.container {
@@ -1071,7 +1107,15 @@ final class Player: ObservableObject {
         lockLines = lines.sorted { $0.t < $1.t }
         lockLinesFor = id
         lockLine = -1
-        if style != lockStyle { lockStyle = style; lockArtCache.removeAll(); lockArtLine.removeAll(); lockArtKey = ""; motionClips.removeAll(); motionPending.removeAll() }
+        if style != lockStyle {
+            // Orbit 4.5 (audit #4): a new style is a new generation, so clips still being made in the old style are
+            // dropped instead of published
+            lockStyle = style; lockArtCache.removeAll(); lockArtLine.removeAll(); lockArtKey = ""
+            artGen += 1; Player.shareGate.lock(); Player.shareGen = artGen; Player.shareGate.unlock()
+            for (_, v) in motionClips { let u = v.clip.url; motionQ.async { try? FileManager.default.removeItem(at: u) } }
+            motionClips.removeAll(); motionPending.removeAll(); motionFor = ""; animKey = ""; animArt = nil
+            if let t = current, let img = coverImage { coverId = ""; shareCover(img, for: t.id, gen: artGen) }
+        }
         if lines.isEmpty { refreshNowPlayingText(); updateLockArt() } else { lyricTick() }
     }
 
@@ -1185,8 +1229,14 @@ final class Player: ObservableObject {
         while j < lockLines.count, lockLines[j].text.trimmingCharacters(in: .whitespaces).isEmpty { j += 1 }
         return j < lockLines.count ? j : -2
     }
+    // Orbit 4.5 (audit #4): an explicit keep set (on screen, wanted, the next sung line, the cover loop) and a cap,
+    // whichever way the song was seeked
     private func trimMotion(current: Int, hard: Bool = false) {
-        for (k, v) in motionClips where k != animKey && k != motionWanted && (hard || (v.line >= 0 && v.line < current)) {
+        let upcoming = nextSung(after: current)
+        var keep = Set([animKey, motionWanted])
+        if !hard { for (k, v) in motionClips where v.line == -1 || v.line == upcoming || v.line == current { keep.insert(k) } }
+        if keep.count > 5 { keep = Set([animKey, motionWanted]) }
+        for (k, v) in motionClips where !keep.contains(k) {
             motionClips[k] = nil
             let url = v.clip.url
             motionQ.async { try? FileManager.default.removeItem(at: url) }
@@ -1274,8 +1324,28 @@ final class Player: ObservableObject {
         info[MPMediaItemPropertyArtist] = lockStyle == "off" ? track.artistLine : lockLyricText().map { "♪ \($0)" } ?? track.artistLine
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        ytm?.setMeta(title: track.title, artist: info[MPMediaItemPropertyArtist] as? String ?? track.artistLine, album: track.album ?? "", image: artImage, playing: isPlaying && !isLoading, position: position, duration: duration)
+        ytm?.setMeta(title: track.title, artist: info[MPMediaItemPropertyArtist] as? String ?? track.artistLine, album: track.album ?? "", image: artImage, fallbackArt: Player.artURL(track), playing: isPlaying && !isLoading, position: position, duration: duration)
     }
+    // Orbit 4.5: while the hidden YouTube Music page plays, WebKit publishes its own Now Playing (from the page's media
+    // session) after Orbit's, and its version has no full-screen artwork. Orbit's own (with the 3:4 moving artwork) is
+    // written again just after, so it is the last word.
+    private var lastInfo: [String: Any]?
+    private var reassertWork: [DispatchWorkItem] = []
+    private func reassertNowPlaying() {
+        reassertWork.forEach { $0.cancel() }
+        reassertWork = [0.45, 1.6].map { delay in
+            let w = DispatchWorkItem { [weak self] in
+                guard let self, self.video?.active != true, var info = self.lastInfo, self.current != nil else { return }
+                info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = self.position
+                info[MPNowPlayingInfoPropertyPlaybackRate] = self.isPlaying && !self.isLoading ? 1.0 : 0.0
+                MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
+            return w
+        }
+    }
+    // the song's own cover address, for the moment before its picture has downloaded
+    static func artURL(_ t: Track) -> String? { t.art.flatMap { $0.components(separatedBy: "#orig=").first }.flatMap { $0.hasPrefix("https://") ? $0 : nil } }
 
     func updateNowPlaying() {
         if video?.active == true { return }   // the video's info is showing
@@ -1297,9 +1367,12 @@ final class Player: ObservableObject {
         if #available(iOS 26.0, *), let a = animArt as? MPMediaItemAnimatedArtwork { info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = a }
         #endif
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        lastInfo = info
         // Orbit Lab fix: while the hidden YouTube Music page plays, WebKit's media session owns the Lock Screen and
         // showed nothing (or the site's own). The page now shows Orbit's title, artist and picture instead.
-        ytm?.setMeta(title: track.title, artist: info[MPMediaItemPropertyArtist] as? String ?? track.artistLine, album: track.album ?? "", image: artImage, playing: isPlaying && !isLoading, position: position, duration: duration)
+        ytm?.setMeta(title: track.title, artist: info[MPMediaItemPropertyArtist] as? String ?? track.artistLine, album: track.album ?? "", image: artImage, fallbackArt: Player.artURL(track), playing: isPlaying && !isLoading, position: position, duration: duration)
+        if isPlaying, position > 5 { prefetchNextCover() }
+        if ytmActive { reassertNowPlaying() }
         shareWidget()
         syncActivity()
     }

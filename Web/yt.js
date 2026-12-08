@@ -65,7 +65,9 @@
     const c = cols(r), b = byline((c[1] || {}).runs, album);
     if (b.duration == null) b.duration = secs(text(all(r.fixedColumns || [], 'text')[0]));   // album rows keep the length apart
     if (!b.artists.length && album && album.artists) b.artists = album.artists;
-    return { id, title: text(c[0]), artists: b.artists, album: b.album, albumId: b.albumId, duration: b.duration, explicit: explicit(r), art: thumb(r.thumbnail) || art || null, kind: kindOf(w), source: 'ytmusic' };
+    // Orbit 4.5: the play count YouTube Music shows on artist pages ("1.2B plays"), for the Popular list
+    const pc = c.map(x => text(x)).concat(((c[1] || {}).runs || []).map(x => x.text || '')).find(t => /^[\d.,]+\s*[KMB]?\s+(plays|views)$/i.test((t || '').trim()));
+    return { id, title: text(c[0]), artists: b.artists, album: b.album, albumId: b.albumId, duration: b.duration, explicit: explicit(r), art: thumb(r.thumbnail) || art || null, kind: kindOf(w), source: 'ytmusic', ...(pc ? { plays: pc.trim().replace(/\s+(plays|views)$/i, '') } : {}) };
   }
   const rowPage = r => page({ navigationEndpoint: r.navigationEndpoint }) || page(((cols(r)[0] || {}).runs || [])[0]);
   const artistOf = r => { const p = rowPage(r); return p && /ARTIST/.test(p.type) ? { id: p.id, name: text(cols(r)[0]), art: thumb(r.thumbnail, 640) } : null; };
@@ -165,7 +167,9 @@
         const albums = all(j, 'musicCarouselShelfRenderer').filter(c => /album|single|ep/i.test(text(all(c.header, 'title')[0])))
           .flatMap(c => (c.contents || []).map(x => x.musicTwoRowItemRenderer && twoRow(x.musicTwoRowItemRenderer)))
           .filter(a => a && /ALBUM/.test(a.type)).map(a => ({ id: a.id, title: a.title, year: a.year, art: a.art }));
-        return { id, name: text(h.title), art: thumb(h.thumbnail, 1200), songs: shelf ? rows(shelf).map(r => songOf(r)).filter(Boolean) : [], albums };
+        // Orbit 4.5: the audience line ("26.1M monthly audience") for the artist page's sub line
+        const aud = text(h.monthlyListenerCount) || text(all(h, 'subscriberCountText')[0]) || '';
+        return { id, name: text(h.title), art: thumb(h.thumbnail, 1440), listeners: aud.replace(/monthly audience/i, 'monthly listeners').trim(), songs: shelf ? rows(shelf).map(r => songOf(r)).filter(Boolean) : [], albums };
       },
       async album(id) {
         if (!BROWSE_ID.test(id)) throw new Error('bad id');

@@ -48,17 +48,25 @@ function createLyrics({ cache, fetcher = fetch, userAgent = 'Orbit (personal mus
     if (track.duration) q.set('duration', String(Math.round(track.duration)));
     const close = x => !track.duration || !x.duration || Math.abs(x.duration - track.duration) <= 4;
     const cached = await get(`${API}/get-cached?${q}`, 6).catch(() => undefined);
-    if (cached && cached.syncedLyrics) return cached;
+    if (cached && (cached.syncedLyrics || cached.instrumental)) return cached;
+    // Orbit 4.5 (audit #6): the first good answer wins at once. A synced search result whose length matches the song
+    // (within 4 s) or the exact lookup's synced (or instrumental) answer, whichever comes first; nobody waits for the
+    // slower request. An instrumental answer is an answer. One overall budget (20 s), not stacked waits.
     const errs = [];
-    const exact = get(`${API}/get?${q}`, 22).catch(e => { errs.push(e); return undefined; });
+    const exact = get(`${API}/get?${q}`, 18).catch(e => { errs.push(e); return undefined; });
     const loose = get(`${API}/search?${new URLSearchParams({ track_name: title, artist_name: artist })}`, 12).catch(e => { errs.push(e); return undefined; });
-    const list = (await loose) || [];
-    const synced = list.find(x => x.syncedLyrics && close(x));
-    const ex = await exact;
-    if (ex && ex.syncedLyrics) return ex;
-    if (synced) return synced;
+    let ex, list = [];
+    const first = await new Promise(res => {
+      let left = 2;
+      const done = () => { if (--left === 0) res(null); };
+      exact.then(v => { ex = v; if (v && (v.syncedLyrics || v.instrumental)) res(v); done(); });
+      loose.then(v => { list = v || []; const s = list.find(x => x.syncedLyrics && close(x)); if (s) res(s); done(); });
+      setTimeout(() => res(null), 20000);
+    });
+    if (first) return first;
     const plain = (ex && ex.plainLyrics && ex) || (cached && cached.plainLyrics && cached) || list.find(x => x.plainLyrics && close(x)) || null;
-    if (!plain && errs.length >= 2) throw errs[0];   // nothing answered: a network problem, not "no lyrics" (nothing cached)
+    // nothing, and a request failed: unknown, not "no lyrics" (thrown, so it isn't cached as missing and is retried)
+    if (!plain && errs.length) throw errs[0];
     return plain;
   }
 
@@ -69,7 +77,7 @@ function createLyrics({ cache, fetcher = fetch, userAgent = 'Orbit (personal mus
       const hit = cache.get(key);
       if (hit && (hit.data.found || Date.now() - hit.at < 864e5)) return hit.data.lyrics;
       if (inflight.has(key)) return inflight.get(key);
-      const job = lookup(track).then(found => { const lyrics = shape(found); cache.set(key, { found: !!lyrics, lyrics }); return lyrics; });
+      const job = lookup(track).then(found => { const lyrics = shape(found); cache.set(key, { found: !!lyrics, lyrics }); return lyrics; });   // a throw is never cached
       inflight.set(key, job); job.finally(() => inflight.delete(key)).catch(() => {});
       return job;
     },

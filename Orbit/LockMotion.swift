@@ -215,8 +215,8 @@ enum LockMotion {
     // Plain / Bold: words rise into place one by one over the drifting cover; the next line waits, dim, underneath
     private static func plain(_ g: CGContext, _ i: LockArt.Input, _ a: Assets, _ t: Double, _ dur: Double, bold: Bool) {
         backdrop(g, a, t, dim: 0.34)
-        let L = layout(i.line, font: .systemFont(ofSize: bold ? 64 : 52, weight: bold ? .heavy : .semibold), width: 500, origin: CGPoint(x: 50, y: 0), align: .left, lineH: 1.04)
-        let top = (CGFloat(H) - L.height) / 2 - 30
+        let L = layout(i.line, font: .systemFont(ofSize: bold ? 40 : 32, weight: bold ? .heavy : .semibold), width: zw, origin: CGPoint(x: zx, y: 0), align: .left, lineH: 1.04)
+        let top = max(zy + 30, (zy + zb) / 2 - L.height / 2 - 20)
         for (k, w) in L.words.enumerated() {
             let p = ease((t - appear(k, L.words.count, dur)) / 0.42)
             guard p > 0 else { continue }
@@ -224,73 +224,8 @@ enum LockMotion {
             (w.s as NSString).draw(at: CGPoint(x: w.r.minX, y: top + w.r.minY + (1 - p) * 26), withAttributes: att)
         }
         if let n = i.next, !n.isEmpty {
-            say(n, .systemFont(ofSize: 26, weight: .semibold), UIColor(white: 1, alpha: 0.38), in: CGRect(x: 50, y: top + L.height + 26, width: 500, height: 70), align: .left)
+            say(n, .systemFont(ofSize: 17, weight: .semibold), UIColor(white: 1, alpha: 0.38), in: CGRect(x: zx, y: top + L.height + 16, width: zw, height: 46), align: .left)
         }
-    }
-
-    // Poster: a colour field from the cover, words slam in huge and condensed, a credit strip at the foot
-    private static func poster(_ g: CGContext, _ i: LockArt.Input, _ a: Assets, _ t: Double, _ dur: Double) {
-        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, al: CGFloat = 0
-        a.tint.getHue(&h, saturation: &s, brightness: &b, alpha: &al)
-        let shift = 0.02 * CGFloat(sin(t / 6 * 2 * .pi))
-        let top = UIColor(hue: (h + shift + 1).truncatingRemainder(dividingBy: 1), saturation: max(0.5, s * 0.85), brightness: 1, alpha: 1)
-        let mid = UIColor(hue: h, saturation: max(0.6, s), brightness: max(0.75, b), alpha: 1)
-        let low = UIColor(hue: h, saturation: min(1, s + 0.1), brightness: max(0.32, b * 0.5), alpha: 1)
-        let grad = CGGradient(colorsSpace: nil, colors: [top.cgColor, mid.cgColor, low.cgColor] as CFArray, locations: [0, 0.55, 1])!
-        g.drawLinearGradient(grad, start: .zero, end: CGPoint(x: 0, y: H), options: [])
-        // halftone dots drifting
-        UIColor(white: 0, alpha: 0.07).setFill()
-        let off = CGFloat(t * 6).truncatingRemainder(dividingBy: 24)
-        for yy in stride(from: CGFloat(-24), to: CGFloat(H), by: 24) { for xx in stride(from: CGFloat(-24), to: CGFloat(W), by: 24) { g.fillEllipse(in: CGRect(x: xx + off, y: yy + off, width: 6, height: 6)) } }
-        var r: CGFloat = 0, gg: CGFloat = 0, bb: CGFloat = 0
-        mid.getRed(&r, green: &gg, blue: &bb, alpha: &al)
-        let ink = 0.299 * r + 0.587 * gg + 0.114 * bb > 0.55 ? UIColor(white: 0.06, alpha: 1) : UIColor.white
-        let L = layout(i.line.uppercased(), font: condensed(96), width: 520, origin: CGPoint(x: 40, y: 0), align: .left, lineH: 0.86, kern: -1.5, maxLines: 6)
-        let y0 = max(90, (CGFloat(H) - L.height) / 2 - 40)
-        for (k, w) in L.words.enumerated() {
-            let p = t - appear(k, L.words.count, dur)
-            guard p > 0 else { continue }
-            let sc = 1 + 0.35 * (1 - back(p / 0.28)) * -1 + 0.35 * (1 - ease(p / 0.2))
-            g.saveGState()
-            g.translateBy(x: w.r.midX, y: y0 + w.r.midY); g.scaleBy(x: sc, y: sc)
-            (w.s as NSString).draw(at: CGPoint(x: -w.r.width / 2, y: -w.r.height / 2), withAttributes: [.font: L.font, .foregroundColor: ink.withAlphaComponent(min(1, CGFloat(p) / 0.08)), .kern: -1.5])
-            g.restoreGState()
-        }
-        ink.withAlphaComponent(0.9).setFill(); g.fill(CGRect(x: 40, y: CGFloat(H) - 96, width: 520, height: 3))
-        say("\(i.title.uppercased()) — \(i.artist.uppercased())", .systemFont(ofSize: 18, weight: .bold), ink, in: CGRect(x: 40, y: CGFloat(H) - 82, width: 520, height: 26), align: .left, kern: 2.5)
-    }
-
-    // Vinyl: the record spins under a fixed sheen; the line appears word by word in serif italics
-    private static func vinyl(_ g: CGContext, _ i: LockArt.Input, _ a: Assets, _ t: Double, _ dur: Double) {
-        backdrop(g, a, t, dim: 0.5)
-        let c = CGPoint(x: CGFloat(W) / 2, y: 268), R: CGFloat = 200
-        g.saveGState()
-        g.setShadow(offset: CGSize(width: 0, height: 16), blur: 34, color: UIColor.black.withAlphaComponent(0.7).cgColor)
-        UIColor(white: 0.035, alpha: 1).setFill(); g.fillEllipse(in: CGRect(x: c.x - R, y: c.y - R, width: 2 * R, height: 2 * R))
-        g.restoreGState()
-        for k in stride(from: R - 8, to: R * 0.42, by: -6) {
-            UIColor(white: 1, alpha: k.truncatingRemainder(dividingBy: 18) < 6 ? 0.075 : 0.035).setStroke()
-            g.setLineWidth(1); g.strokeEllipse(in: CGRect(x: c.x - k, y: c.y - k, width: 2 * k, height: 2 * k))
-        }
-        let ang = CGFloat(t / 1.8 * 2 * .pi)   // 33⅓ rpm
-        let lr = R * 0.4
-        g.saveGState(); g.translateBy(x: c.x, y: c.y); g.rotate(by: ang)
-        g.addEllipse(in: CGRect(x: -lr, y: -lr, width: 2 * lr, height: 2 * lr)); g.clip()
-        cover(g, a.cover, CGRect(x: -lr, y: -lr, width: 2 * lr, height: 2 * lr))
-        g.restoreGState()
-        UIColor(white: 0.04, alpha: 1).setFill(); g.fillEllipse(in: CGRect(x: c.x - 7, y: c.y - 7, width: 14, height: 14))
-        g.saveGState()
-        g.addEllipse(in: CGRect(x: c.x - R, y: c.y - R, width: 2 * R, height: 2 * R)); g.clip()
-        let sheen = CGGradient(colorsSpace: nil, colors: [UIColor(white: 1, alpha: 0).cgColor, UIColor(white: 1, alpha: 0.13).cgColor, UIColor(white: 1, alpha: 0).cgColor] as CFArray, locations: [0.38, 0.5, 0.62])!
-        g.drawLinearGradient(sheen, start: CGPoint(x: c.x - R, y: c.y - R), end: CGPoint(x: c.x + R, y: c.y + R), options: [])
-        g.restoreGState()
-        let L = layout(i.line, font: serif(48, italic: true), width: 500, origin: CGPoint(x: 50, y: 520), align: .center, lineH: 1.0, maxLines: 4)
-        for (k, w) in L.words.enumerated() {
-            let p = ease((t - appear(k, L.words.count, dur)) / 0.5)
-            guard p > 0 else { continue }
-            (w.s as NSString).draw(at: CGPoint(x: w.r.minX, y: w.r.minY + (1 - p) * 10), withAttributes: [.font: L.font, .foregroundColor: UIColor(white: 1, alpha: p)])
-        }
-        if let n = i.next, !n.isEmpty { say(n, serif(22, italic: false), UIColor(white: 1, alpha: 0.45), in: CGRect(x: 50, y: 520 + L.height + 14, width: 500, height: 56)) }
     }
 
     // Neon: a dark wall; each word's tube flickers on, then hums with a slow glow in the cover's colour
@@ -325,93 +260,157 @@ enum LockMotion {
         say("\(i.title) · \(i.artist)", .systemFont(ofSize: 18, weight: .semibold), tube.withAlphaComponent(0.55), in: CGRect(x: 40, y: CGFloat(H) - 90, width: 520, height: 26))
     }
 
-    // Messages: the last line sits as a grey bubble; dots type for a moment, then the line pops in as a blue reply
+    // MARK: - Orbit 4.5: Chroma-style full-screen compositions
+    // iOS shows the 3:4 clip edge to edge on the Lock Screen (aspect-fill): on an iPhone only the middle ~360 of the 600
+    // pixels across are visible, the clock covers the top and the player the lower third. Everything that matters sits in
+    // the safe zone below: x 130-470, y 150-540.
+    static let zx: CGFloat = 130, zw: CGFloat = 340, zy: CGFloat = 150, zb: CGFloat = 540
+    private static func flat(_ g: CGContext, _ c: UIColor) { c.setFill(); g.fill(CGRect(origin: .zero, size: size)) }
+    private static func fullCover(_ g: CGContext, _ a: Assets, _ t: Double, dim: CGFloat) {
+        flat(g, UIColor(white: 0.05, alpha: 1))
+        if let img = a.cover {
+            let ph = t / 10 * 2 * .pi, k = 1.08 + 0.03 * CGFloat(sin(ph))
+            let s = max(CGFloat(W) / img.size.width, CGFloat(H) / img.size.height) * k
+            let w = img.size.width * s, h = img.size.height * s
+            img.draw(in: CGRect(x: (CGFloat(W) - w) / 2 + 10 * CGFloat(cos(ph)), y: (CGFloat(H) - h) / 2, width: w, height: h))
+        }
+        UIColor(white: 0, alpha: dim).setFill(); g.fill(CGRect(origin: .zero, size: size))
+    }
+
+    // Vinyl (Chroma): a near-black screen, a small record turning under the clock with the cover as its label, the line
+    // in italic serif under it, the next line small and dim.
+    private static func vinyl(_ g: CGContext, _ i: LockArt.Input, _ a: Assets, _ t: Double, _ dur: Double) {
+        flat(g, UIColor(red: 0.055, green: 0.055, blue: 0.06, alpha: 1))
+        let glow = CGGradient(colorsSpace: nil, colors: [a.tint.withAlphaComponent(0.16).cgColor, UIColor.clear.cgColor] as CFArray, locations: [0, 1])!
+        g.drawRadialGradient(glow, startCenter: CGPoint(x: 300, y: 230), startRadius: 0, endCenter: CGPoint(x: 300, y: 230), endRadius: 260, options: [])
+        let c = CGPoint(x: 300, y: 232), R: CGFloat = 66
+        UIColor(white: 0.02, alpha: 1).setFill(); g.fillEllipse(in: CGRect(x: c.x - R, y: c.y - R, width: 2 * R, height: 2 * R))
+        for k in stride(from: R - 3, to: R * 0.42, by: -3) {
+            UIColor(white: 1, alpha: k.truncatingRemainder(dividingBy: 9) < 3 ? 0.07 : 0.03).setStroke()
+            g.setLineWidth(0.8); g.strokeEllipse(in: CGRect(x: c.x - k, y: c.y - k, width: 2 * k, height: 2 * k))
+        }
+        let lr = R * 0.38, ang = CGFloat(t / 1.8 * 2 * .pi)
+        g.saveGState(); g.translateBy(x: c.x, y: c.y); g.rotate(by: ang)
+        g.addEllipse(in: CGRect(x: -lr, y: -lr, width: 2 * lr, height: 2 * lr)); g.clip()
+        cover(g, a.cover, CGRect(x: -lr, y: -lr, width: 2 * lr, height: 2 * lr))
+        g.restoreGState()
+        UIColor(white: 0.02, alpha: 1).setFill(); g.fillEllipse(in: CGRect(x: c.x - 3, y: c.y - 3, width: 6, height: 6))
+        let L = layout(i.line, font: serif(31, italic: true), width: zw, origin: CGPoint(x: zx, y: 0), align: .center, lineH: 1.0, maxLines: 4)
+        let top: CGFloat = 330
+        for (k, w) in L.words.enumerated() {
+            let p = ease((t - appear(k, L.words.count, dur)) / 0.5)
+            guard p > 0 else { continue }
+            (w.s as NSString).draw(at: CGPoint(x: w.r.minX, y: top + w.r.minY + (1 - p) * 8), withAttributes: [.font: L.font, .foregroundColor: UIColor(white: 1, alpha: p)])
+        }
+        if let n = i.next, !n.isEmpty { say(n, serif(15, italic: false), UIColor(white: 1, alpha: 0.5), in: CGRect(x: zx, y: top + L.height + 10, width: zw, height: 40)) }
+    }
+
+    // Poster (Chroma): the whole screen one bright colour from the cover, lighter at the top; the line huge in condensed
+    // capitals, left-aligned, dark until each word is sung, then white; the credit in small spaced capitals under it.
+    private static func poster(_ g: CGContext, _ i: LockArt.Input, _ a: Assets, _ t: Double, _ dur: Double) {
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, al: CGFloat = 0
+        a.tint.getHue(&h, saturation: &s, brightness: &b, alpha: &al)
+        let top = UIColor(hue: h, saturation: max(0.62, s), brightness: 0.98, alpha: 1)
+        let mid = UIColor(hue: h, saturation: max(0.7, s), brightness: 0.78, alpha: 1)
+        let low = UIColor(hue: h, saturation: max(0.7, s), brightness: 0.36, alpha: 1)
+        let grad = CGGradient(colorsSpace: nil, colors: [top.cgColor, mid.cgColor, low.cgColor] as CFArray, locations: [0.1, 0.55, 1])!
+        g.drawLinearGradient(grad, start: .zero, end: CGPoint(x: 0, y: H), options: [])
+        let ink = UIColor(white: 0.05, alpha: 1)
+        let L = layout(i.line.uppercased(), font: condensed(52), width: zw, origin: CGPoint(x: zx, y: 0), align: .left, lineH: 0.88, kern: -0.6, maxLines: 6)
+        let y0 = max(zy + 40, (zy + zb) / 2 - L.height / 2 - 10)
+        for (k, w) in L.words.enumerated() {
+            let p = t - appear(k, L.words.count, dur)
+            let col = p > 0 ? UIColor.white.blended(with: ink, by: CGFloat(max(0, 1 - p / 0.18))) : ink
+            (w.s as NSString).draw(at: CGPoint(x: w.r.minX, y: y0 + w.r.minY), withAttributes: [.font: L.font, .foregroundColor: col, .kern: -0.6])
+        }
+        say("\(i.title.uppercased()) — \(i.artist.uppercased())", .systemFont(ofSize: 10, weight: .bold), ink.withAlphaComponent(0.85), in: CGRect(x: zx, y: y0 + L.height + 12, width: zw, height: 16), align: .left, kern: 1.6)
+    }
+
+    // Messages (Chroma): a dark screen, "Song · Artist" small above, the last line as their grey bubble, the line now as
+    // your blue reply (typed first), and their typing dots under it.
     private static func messages(_ g: CGContext, _ i: LockArt.Input, _ a: Assets, _ t: Double, _ dur: Double) {
-        backdrop(g, a, t, dim: 0.5)
-        say("\(i.title) · \(i.artist)", .systemFont(ofSize: 18, weight: .medium), UIColor(white: 1, alpha: 0.6), in: CGRect(x: 0, y: 130, width: CGFloat(W), height: 26))
-        let f = UIFont.systemFont(ofSize: 32, weight: .regular)
+        flat(g, UIColor(red: 0.04, green: 0.04, blue: 0.05, alpha: 1))
+        say("\(i.title) · \(i.artist)", .systemFont(ofSize: 10, weight: .medium), UIColor(white: 1, alpha: 0.55), in: CGRect(x: zx, y: 205, width: zw, height: 16))
+        let f = UIFont.systemFont(ofSize: 15, weight: .regular)
         func box(_ s: String) -> CGSize {
-            let b = (s as NSString).boundingRect(with: CGSize(width: 400, height: 400), options: [.usesLineFragmentOrigin], attributes: [.font: f], context: nil)
-            return CGSize(width: ceil(b.width) + 44, height: min(400, ceil(b.height)) + 28)
+            let b = (s as NSString).boundingRect(with: CGSize(width: 220, height: 300), options: [.usesLineFragmentOrigin], attributes: [.font: f], context: nil)
+            return CGSize(width: ceil(b.width) + 26, height: min(300, ceil(b.height)) + 16)
         }
         func bubble(_ s: String, _ r: CGRect, mine: Bool, scale: CGFloat = 1, alpha: CGFloat = 1) {
             g.saveGState()
             let anchor = CGPoint(x: mine ? r.maxX : r.minX, y: r.maxY)
             g.translateBy(x: anchor.x, y: anchor.y); g.scaleBy(x: scale, y: scale); g.translateBy(x: -anchor.x, y: -anchor.y)
-            (mine ? UIColor(red: 0.16, green: 0.45, blue: 1, alpha: alpha) : UIColor(white: 1, alpha: 0.2 * alpha)).setFill()
-            UIBezierPath(roundedRect: r, cornerRadius: 26).fill()
-            (s as NSString).draw(with: r.insetBy(dx: 22, dy: 14), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [.font: f, .foregroundColor: UIColor(white: 1, alpha: alpha)], context: nil)
+            (mine ? UIColor(red: 0.04, green: 0.42, blue: 1, alpha: alpha) : UIColor(white: 0.17, alpha: alpha)).setFill()
+            UIBezierPath(roundedRect: r, cornerRadius: 15).fill()
+            (s as NSString).draw(with: r.insetBy(dx: 13, dy: 8), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: [.font: f, .foregroundColor: UIColor(white: 1, alpha: alpha)], context: nil)
             g.restoreGState()
         }
-        var y: CGFloat = 190
-        if let p = i.prev, !p.isEmpty { let b = box(p); bubble(p, CGRect(x: 40, y: y, width: b.width, height: b.height), mine: false); y += b.height + 16 }
-        let b = box(i.line), typing = min(0.7, dur * 0.18)
-        if t < typing {
-            let d = CGRect(x: CGFloat(W) - 40 - 96, y: y, width: 96, height: 54)
-            UIColor(red: 0.16, green: 0.45, blue: 1, alpha: 0.9).setFill(); UIBezierPath(roundedRect: d, cornerRadius: 27).fill()
-            for k in 0..<3 {
-                let bob = CGFloat(sin((t * 7) - Double(k) * 0.8)) * 4
-                UIColor(white: 1, alpha: 0.85).setFill(); g.fillEllipse(in: CGRect(x: d.minX + 22 + CGFloat(k) * 20, y: d.midY - 6 + bob, width: 12, height: 12))
-            }
-        } else {
-            let p = t - typing
-            bubble(i.line, CGRect(x: CGFloat(W) - 40 - b.width, y: y, width: b.width, height: b.height), mine: true, scale: back(p / 0.32) * 0.15 + 0.85 + 0.0, alpha: min(1, CGFloat(p) / 0.1))
-            if p > 0.4 { say("Delivered", .systemFont(ofSize: 15, weight: .medium), UIColor(white: 1, alpha: 0.5 * min(1, CGFloat(p - 0.4) / 0.3)), in: CGRect(x: 40, y: y + b.height + 6, width: CGFloat(W) - 80, height: 20), align: .right) }
+        var y: CGFloat = 230
+        if let p = i.prev, !p.isEmpty { let b = box(p); bubble(p, CGRect(x: zx, y: y, width: b.width, height: b.height), mine: false); y += b.height + 10 }
+        let b = box(i.line), typing = min(0.6, dur * 0.15), p = t - typing
+        if p > 0 {
+            bubble(i.line, CGRect(x: zx + zw - b.width, y: y, width: b.width, height: b.height), mine: true, scale: back(p / 0.3) * 0.15 + 0.85, alpha: min(1, CGFloat(p) / 0.1))
+            y += b.height + 10
+        }
+        let d = CGRect(x: zx, y: y, width: 52, height: 30)
+        UIColor(white: 0.17, alpha: 1).setFill(); UIBezierPath(roundedRect: d, cornerRadius: 15).fill()
+        for k in 0..<3 {
+            let lift = CGFloat(max(0, sin((t * 6) - Double(k) * 0.9))) * 3
+            UIColor(white: 1, alpha: 0.5).setFill(); g.fillEllipse(in: CGRect(x: d.minX + 12 + CGFloat(k) * 10, y: d.midY - 3 - lift, width: 7, height: 7))
         }
     }
 
-    // Polaroid: the photo sways on its tape; the line writes itself on the strip from left to right
+    // Polaroid (Chroma): a dark screen, the cover as an instant photo tilted a little under the clock, the line written
+    // on its white strip by hand.
     private static func polaroid(_ g: CGContext, _ i: LockArt.Input, _ a: Assets, _ t: Double, _ dur: Double) {
-        backdrop(g, a, t, dim: 0.55)
+        let grad = CGGradient(colorsSpace: nil, colors: [UIColor(white: 0.2, alpha: 1).cgColor, UIColor(white: 0.1, alpha: 1).cgColor] as CFArray, locations: [0, 1])!
+        g.drawLinearGradient(grad, start: .zero, end: CGPoint(x: 0, y: H), options: [])
         g.saveGState()
-        g.translateBy(x: CGFloat(W) / 2, y: 120); g.rotate(by: -0.04 + 0.025 * CGFloat(sin(t / 3.2 * 2 * .pi)))
-        let card = CGRect(x: -230, y: 20, width: 460, height: 560)
-        g.setShadow(offset: CGSize(width: 0, height: 18), blur: 36, color: UIColor.black.withAlphaComponent(0.6).cgColor)
-        UIColor(red: 0.97, green: 0.96, blue: 0.93, alpha: 1).setFill(); g.fill(card)
+        g.translateBy(x: 300, y: 165); g.rotate(by: 0.045 + 0.012 * CGFloat(sin(t / 3.4 * 2 * .pi)))
+        let card = CGRect(x: -118, y: 0, width: 236, height: 290)
+        g.setShadow(offset: CGSize(width: 0, height: 12), blur: 24, color: UIColor.black.withAlphaComponent(0.55).cgColor)
+        UIColor(red: 0.97, green: 0.96, blue: 0.94, alpha: 1).setFill(); g.fill(card)
         g.setShadow(offset: .zero, blur: 0, color: nil)
-        cover(g, a.cover, CGRect(x: card.minX + 26, y: card.minY + 26, width: card.width - 52, height: card.width - 52))
-        UIColor(white: 1, alpha: 0.55).setFill()
-        g.saveGState(); g.translateBy(x: 0, y: card.minY + 2); g.rotate(by: 0.06); g.fill(CGRect(x: -64, y: -18, width: 128, height: 34)); g.restoreGState()
-        let hand = UIFont(name: "Noteworthy-Bold", size: 34) ?? serif(34, italic: true)
-        let strip = CGRect(x: card.minX + 26, y: card.minY + card.width - 14, width: card.width - 52, height: 120)
+        cover(g, a.cover, CGRect(x: card.minX + 14, y: card.minY + 14, width: card.width - 28, height: card.width - 28))
+        let hand = UIFont(name: "Noteworthy-Bold", size: 17) ?? serif(17, italic: true)
+        let strip = CGRect(x: card.minX + 14, y: card.minY + card.width - 6, width: card.width - 28, height: 52)
         let reveal = ease(t / max(0.6, dur * 0.7))
-        g.saveGState(); g.clip(to: CGRect(x: strip.minX, y: strip.minY, width: strip.width * reveal + 4, height: strip.height))
-        say(i.line, hand, UIColor(white: 0.12, alpha: 1), in: strip)
+        g.saveGState(); g.clip(to: CGRect(x: strip.minX, y: strip.minY, width: strip.width * reveal + 2, height: strip.height))
+        say(i.line, hand, UIColor(white: 0.14, alpha: 1), in: strip)
         g.restoreGState()
         g.restoreGState()
     }
 
-    // Stickers: every word is slapped on as a cut-out sticker, one after another
+    // Stickers (Chroma): the cover fills the screen; each word lands as a cut-out label, white with black type or black
+    // with white type, slightly askew.
     private static func stickers(_ g: CGContext, _ i: LockArt.Input, _ a: Assets, _ t: Double, _ dur: Double) {
-        backdrop(g, a, t, dim: 0.3)
-        let words = Array(i.line.split(separator: " ").map(String.init).prefix(14))
-        let palette: [(UIColor, UIColor)] = [(.white, .black), (UIColor(white: 0.08, alpha: 1), .white), (UIColor(red: 1, green: 0.18, blue: 0.53, alpha: 1), .white),
-                                             (UIColor(red: 0.78, green: 1, blue: 0.18, alpha: 1), .black), (UIColor(red: 0.24, green: 0.36, blue: 1, alpha: 1), .white), (UIColor(red: 1, green: 0.62, blue: 0.1, alpha: 1), .black)]
-        let fonts = [UIFont.systemFont(ofSize: 50, weight: .black), serif(54, italic: true, weight: .bold), rounded(50, .heavy), condensed(58)]
+        fullCover(g, a, t, dim: 0.2)
+        let words = Array(i.line.lowercased().split(separator: " ").map(String.init).prefix(14))
+        let fonts = [rounded(30, .heavy), UIFont.systemFont(ofSize: 30, weight: .black), serif(32, italic: false, weight: .heavy)]
         var seed: UInt32 = 2166136261
         for u in i.line.unicodeScalars { seed = (seed ^ u.value) &* 16777619 }
         seed |= 1
         func rnd() -> CGFloat { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return CGFloat(seed % 1000) / 1000 }
-        var x: CGFloat = 50, y: CGFloat = 170, rowH: CGFloat = 0
+        var x: CGFloat = zx, y: CGFloat = 215, rowH: CGFloat = 0
         for (k, w) in words.enumerated() {
-            let f = fonts[Int(rnd() * 4) % 4], (bg, fg) = palette[(k + Int(rnd() * 6)) % palette.count], rot = (rnd() - 0.5) * 0.18
+            let f = fonts[Int(rnd() * 3) % 3], dark = (k + Int(rnd() * 2)) % 2 == 0, rot = (rnd() - 0.5) * 0.12
             let sz = (w as NSString).size(withAttributes: [.font: f])
-            let bw = sz.width + 26, bh = sz.height + 10
-            if x + bw > CGFloat(W) - 44 { x = 50; y += rowH + 14; rowH = 0 }
-            if y + bh > CGFloat(H) - 70 { break }
+            let bw = min(zw, sz.width + 16), bh = sz.height + 4
+            if x + bw > zx + zw { x = zx; y += rowH + 8; rowH = 0 }
+            if y + bh > zb { break }
             let p = t - appear(k, words.count, dur)
             if p > 0 {
-                let sc = 1 + 0.6 * (1 - ease(p / 0.16)), al = min(1, CGFloat(p) / 0.06)
+                let sc = 1 + 0.5 * (1 - ease(p / 0.15)), al = min(1, CGFloat(p) / 0.05)
                 g.saveGState()
-                g.translateBy(x: x + bw / 2, y: y + bh / 2); g.rotate(by: rot + (1 - ease(p / 0.16)) * 0.25); g.scaleBy(x: sc, y: sc)
+                g.translateBy(x: x + bw / 2, y: y + bh / 2); g.rotate(by: rot); g.scaleBy(x: sc, y: sc)
                 let r = CGRect(x: -bw / 2, y: -bh / 2, width: bw, height: bh)
-                g.setShadow(offset: CGSize(width: 3, height: 5 * sc), blur: 5 * sc, color: UIColor.black.withAlphaComponent(0.45 * al).cgColor)
-                bg.withAlphaComponent(al).setFill(); g.fill(r)
+                g.setShadow(offset: CGSize(width: 2, height: 3), blur: 4, color: UIColor.black.withAlphaComponent(0.4 * al).cgColor)
+                (dark ? UIColor(white: 0.06, alpha: al) : UIColor(white: 1, alpha: al)).setFill(); g.fill(r)
                 g.setShadow(offset: .zero, blur: 0, color: nil)
-                (w as NSString).draw(at: CGPoint(x: r.minX + 13, y: r.minY + 5), withAttributes: [.font: f, .foregroundColor: fg.withAlphaComponent(al)])
+                (w as NSString).draw(at: CGPoint(x: r.minX + 8, y: r.minY + 2), withAttributes: [.font: f, .foregroundColor: dark ? UIColor(white: 1, alpha: al) : UIColor(white: 0.04, alpha: al)])
                 g.restoreGState()
             }
-            x += bw + 12; rowH = max(rowH, bh)
+            x += bw + 8; rowH = max(rowH, bh)
         }
     }
 
@@ -420,7 +419,7 @@ enum LockMotion {
     private static func coverMotion(_ g: CGContext, _ i: LockArt.Input, _ a: Assets, _ t: Double, _ dur: Double) {
         backdrop(g, a, t, dim: 0.28)
         let ph = t / dur * 2 * .pi
-        let side: CGFloat = 440, c = CGPoint(x: CGFloat(W) / 2, y: 330 + 8 * CGFloat(sin(ph)))
+        let side: CGFloat = 300, c = CGPoint(x: CGFloat(W) / 2, y: 330 + 6 * CGFloat(sin(ph)))
         let turn = CGFloat(sin(ph)) * 0.09
         g.saveGState()
         g.translateBy(x: c.x, y: c.y)
@@ -441,7 +440,16 @@ enum LockMotion {
         g.drawLinearGradient(band, start: CGPoint(x: gx - 90, y: -side / 2), end: CGPoint(x: gx + 90, y: side / 2), options: [])
         g.restoreGState()
         g.restoreGState()
-        say(i.title, .systemFont(ofSize: 30, weight: .heavy), .white, in: CGRect(x: 40, y: 590, width: 520, height: 40))
-        say(i.artist, .systemFont(ofSize: 22, weight: .semibold), UIColor(white: 1, alpha: 0.6), in: CGRect(x: 40, y: 632, width: 520, height: 30))
+        // (the title and artist are on the Lock Screen's own player just below)
+    }
+}
+
+private extension UIColor {
+    // a mix of two colours (k = how much of `other`)
+    func blended(with other: UIColor, by k: CGFloat) -> UIColor {
+        var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0, r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+        getRed(&r1, green: &g1, blue: &b1, alpha: &a1); other.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+        let t = max(0, min(1, k))
+        return UIColor(red: r1 + (r2 - r1) * t, green: g1 + (g2 - g1) * t, blue: b1 + (b2 - b1) * t, alpha: a1 + (a2 - a1) * t)
     }
 }

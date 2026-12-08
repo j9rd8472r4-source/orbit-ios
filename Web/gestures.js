@@ -387,6 +387,7 @@
     begin(e, x, y) {
       if (!openNow() && !player.classList.contains('dragging')) return null;
       if (e.target.closest('.np-seek, input')) return null;   // the seek bar is never a skip or a close
+      if (e.target.closest('.lyx .rd')) return null;          // 4.5: full-screen lyrics scroll by hand (lyrics.js)
       // the slab itself (not the whole stage the WebGL canvas fills): off it, a drag closes or opens the queue as in 2.x
       const art = e.target.closest('.np-art'), box = art && window.OrbitMonolith && window.OrbitMonolith.box ? window.OrbitMonolith.box() : null;
       const onSlab = art && (!box || onCover({ clientX: x, clientY: y }, { getBoundingClientRect: () => box }, 24));
@@ -470,7 +471,7 @@
   // means something else: song rows (queue/like), shelves that scroll sideways, chips, sliders, inputs. From the very
   // edge it always goes back. While it is held, the page can't scroll under the finger.
   recognizer(document, {
-    soft: true, min: 16, ratio: 1.8,   // soft: never claims a touch once the page under it has begun to scroll
+    soft: true, min: 18, ratio: 2.4,   // soft: never claims a touch once the page under it has begun to scroll
     begin(e, x) {
       if (backFinish) { clearTimeout(backTimer); const f = backFinish; backFinish = null; f(); }
       const s = stacks[tab];
@@ -483,7 +484,8 @@
     move(c, dx) {
       const w = innerWidth, d = Math.max(0, dx), u = c.under.el;
       if (!c.shown) {
-        c.top.el.style.overflowY = 'hidden';
+        // Orbit 4.5: the page's overflow is never switched off here (4.4 did, and a swipe that turned vertical left the
+        // page unable to scroll until the swipe had settled: the scroll that "stops" mid-finger)
         c.shown = true;
         u.hidden = false;
         if (c.under.y != null) u.scrollTop = c.under.y;
@@ -500,8 +502,11 @@
       const ms = glide(c.top.el, done ? `translateX(${w}px)` : '', vx);
       glide(u, done ? 'translateX(0)' : 'translateX(-28%)', vx, `, filter ${dur(vx)}ms`);
       u.style.filter = done ? 'brightness(1)' : 'brightness(.6)';
+      if (!done) {   // a cancelled swipe puts everything back at once: nothing waits for a timer
+        for (const el of [c.top.el, u]) { el.style.transition = el.style.transform = el.style.filter = ''; el.classList.remove('swiping', 'swipe-under'); }
+        u.hidden = true; return;
+      }
       backFinish = () => {
-        c.top.el.style.overflowY = '';
         for (const el of [c.top.el, u]) { el.style.transition = el.style.transform = el.style.filter = ''; el.classList.remove('swiping', 'swipe-under'); }
         if (done) { haptic(); back(); } else u.hidden = true;
       };
@@ -597,19 +602,32 @@
     ro.y = e.touches[0].clientY;
     layoutReorder();
   }, { passive: true });
-  const drop = () => {
+  const drop = cancelled => {
     if (!ro) return;
     const { row, rows, grip, from, slot } = ro;
     ro = null; dragEnded = Date.now();
     rows.forEach(r => { r.classList.remove('shifting'); r.style.transform = ''; });
     row.classList.remove('lifted');
-    if (slot === from) return;
+    if (cancelled === true || slot === from) return;   // Orbit 4.5: an interrupted drag (a call, Control Centre) changes nothing
     const fromIdx = +grip.dataset.grip, toIdx = +rows[slot].querySelector('[data-grip]').dataset.grip;
     if (slot > from) rows[slot].after(row); else rows[slot].before(row);   // where it was dropped, at once
     if (row.closest('.np-list')) { send('move', { from: fromIdx, to: toIdx }); return; }
     const r = fromRef(row.querySelector('[data-play]').dataset.play);
     if (r && r.ctx.playlistId != null) call('movePlaylistTrack', r.ctx.playlistId, fromIdx, toIdx).then(() => r.ctx.redraw && r.ctx.redraw()).catch(err => toast(err.message));
   };
-  document.addEventListener('touchend', drop, { passive: true });
-  document.addEventListener('touchcancel', drop, { passive: true });
+  document.addEventListener('touchend', () => drop(false), { passive: true });
+  document.addEventListener('touchcancel', () => drop(true), { passive: true });
+
+  // Orbit 4.5: the native two-finger pinch (for the Monolith) is only switched on while the full player is open with
+  // the Monolith cover. Everywhere else no recognizer outside the page watches your fingers.
+  if (NATIVE) {
+    let pinch = null;
+    const syncPinch = () => {
+      const on = $('#player').classList.contains('open') && !!window.OrbitLab && window.OrbitLab.get('object') === 'monolith';
+      if (on !== pinch) { pinch = on; send('pinchOn', { on }); }
+    };
+    new MutationObserver(syncPinch).observe($('#player'), { attributes: true, attributeFilter: ['class'] });
+    if (window.OrbitLab && window.OrbitLab.on) window.OrbitLab.on(k => { if (k === 'object') syncPinch(); });
+    syncPinch();
+  }
 })();

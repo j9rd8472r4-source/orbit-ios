@@ -188,14 +188,25 @@ void main(){
   // Orbit 4.3: keyed by the song AND its artwork address, so a better cover arriving later (meta.js swaps YouTube's
   // thumbnail for the album's own) re-reads the texture and palette; only marked done once the picture has loaded, so a
   // failed fetch is tried again on the next frame that asks instead of leaving the previous song's colours.
-  let coverDone = '', coverTry = 0;
+  // Orbit 4.5 (audit #7): a new song never keeps the last song's colours while its own cover loads (a neutral dark
+  // look until then), and only one request per cover is ever in flight.
+  let coverDone = '', coverTry = 0, coverBusy = '', coverSong = '';
   function loadCover(tr) {
     const key = tr ? `${tr.id}|${tr.art || ''}` : '';
-    if (key === coverDone || (key === coverFor && Date.now() - coverTry < 4000)) return;
+    if (key === coverDone || key === coverBusy || (key === coverFor && Date.now() - coverTry < 4000)) return;
     coverKey = key; coverFor = key; coverTry = Date.now();
     pal.seam = cssColour(getComputedStyle(document.documentElement).getPropertyValue('--seam').trim() || '#ff3b2a');
     if (!tr) { coverDone = key; return; }
+    if (tr.id !== coverSong && gl) {
+      coverSong = tr.id;
+      pal.c = [[0.16, 0.16, 0.18], [0.1, 0.1, 0.12], [0.24, 0.24, 0.27], [0.07, 0.07, 0.08]].slice(0, (pal.c && pal.c.length) || 4);
+      const n = document.createElement('canvas'); n.width = n.height = 8; const ng = n.getContext('2d'); ng.fillStyle = '#1c1c20'; ng.fillRect(0, 0, 8, 8);
+      gl.bindTexture(gl.TEXTURE_2D, tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, n);
+      drawnKey = '';
+    }
+    coverBusy = key;
     bitmapOf(tr.art).then(bm => {
+      if (coverBusy === key) coverBusy = '';
       if (!bm || coverFor !== key || !gl) return;
       coverDone = key;
       const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
