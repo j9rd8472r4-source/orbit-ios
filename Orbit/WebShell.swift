@@ -80,6 +80,7 @@ struct WebShell: UIViewRepresentable {
         web.scrollView.showsHorizontalScrollIndicator = false
         web.scrollView.showsVerticalScrollIndicator = false
         web.hideKeyboardBar()
+        web.uiDelegate = context.coordinator   // Orbit Lab: lets the page ask for tilt (device motion) for the slab's light, opt-in
         web.navigationDelegate = context.coordinator   // (only to recover if iOS stops the page: see webViewWebContentProcessDidTerminate)
         context.coordinator.web = web
         backend.web = web
@@ -358,6 +359,15 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             video.showMore(Array(sections))
         case "videoToggle": video.toggle()
         case "videoSeek": if let s = (body["seconds"] as? NSNumber)?.doubleValue { video.remote(.seek(s)) }
+        // Orbit Lab: the sleep timer (minutes, or the end of this song; neither cancels) and Lock Screen lyrics
+        case "sleep": player.setSleep(minutes: (body["minutes"] as? NSNumber)?.doubleValue, endOfSong: body["endOfSong"] as? Bool ?? false)
+        case "lockLyrics":
+            let raw = body["lines"] as? [[String: Any]] ?? []
+            let lines: [(t: Double, text: String)] = raw.prefix(500).compactMap { d in
+                guard let t = (d["t"] as? NSNumber)?.doubleValue, t.isFinite, t >= 0 else { return nil }
+                return (t: t, text: String((d["text"] as? String ?? "").prefix(140)))
+            }
+            player.setLockLyrics(lines, for: body["id"] as? String ?? "")
         case "shuffle": player.toggleShuffle()
         case "repeat": player.cycleRepeat()
         #if SIGNAL
@@ -701,3 +711,12 @@ extension Bridge: UIGestureRecognizerDelegate {
     }
 }
 #endif
+
+// Orbit Lab: "Tilt light" (opt-in, Lab settings) reads the phone's tilt in the page; WebKit asks the app first. Only the
+// app's own page is granted (never YouTube's embedded player).
+extension Bridge: WKUIDelegate {
+    func webView(_ webView: WKWebView, requestDeviceOrientationAndMotionPermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(webView === web && origin.protocol == "orbit" ? .grant : .deny)
+    }
+}

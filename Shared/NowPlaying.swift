@@ -12,7 +12,7 @@ struct NowPlaying: Codable {
     var upNext: [Song]
     var at: Date
 
-    static let group = "group.app.orbit.test"
+    static let group = "group.app.orbit.lab"
     static var container: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) }
     static var artFile: URL? { container?.appendingPathComponent("nowplaying.jpg") }
     private static var file: URL? { container?.appendingPathComponent("nowplaying.json") }

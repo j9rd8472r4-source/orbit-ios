@@ -18,7 +18,7 @@ final class Player: ObservableObject {
     @Published private(set) var index: Int? = nil
     @Published private(set) var isPlaying = false
     @Published private(set) var isLoading = false
-    @Published private(set) var position: Double = 0
+    @Published private(set) var position: Double = 0 { didSet { lyricTick() } }   // Orbit Lab: the lock screen's lyric line follows it
     @Published private(set) var duration: Double = 0
     @Published private(set) var shuffle = false
     @Published private(set) var repeatMode: Repeat = .off
@@ -339,6 +339,11 @@ final class Player: ObservableObject {
         let key = "\(attempt).\(endCycle)"
         guard endedKey != key else { return }
         endedKey = key
+        if repeatMode == .one, stopAfterSong {   // sleep timer on a repeating song: stop here
+            stopAfterSong = false
+            pause()
+            return
+        }
         if repeatMode == .one {
             endCycle += 1
             finishHistory()
@@ -346,6 +351,10 @@ final class Player: ObservableObject {
             loadStarted = Date()
             seek(0)
             if wantPlay { startAudio() }
+        } else if stopAfterSong {   // Orbit Lab sleep timer, "end of this song": the next song is ready but doesn't start
+            stopAfterSong = false
+            advance(auto: true)
+            pause()
         } else {
             advance(auto: true)
         }
@@ -977,6 +986,54 @@ final class Player: ObservableObject {
                                      cover: hasCover, tint: hasCover ? coverTint : 0xff3322))
     }
 
+    // MARK: - Orbit Lab: sleep timer and lyrics on the Lock Screen
+
+    // Sleep: pause after `minutes`, or at the end of the song playing now. A new call replaces the old one; nil + false cancels.
+    // A Timer on the main run loop keeps running while the app plays in the background.
+    private var sleepTimer: Timer?
+    private(set) var stopAfterSong = false
+    func setSleep(minutes: Double?, endOfSong: Bool) {
+        sleepTimer?.invalidate(); sleepTimer = nil
+        stopAfterSong = endOfSong
+        if let m = minutes, m.isFinite, m > 0 {
+            sleepTimer = Timer.scheduledTimer(withTimeInterval: m * 60, repeats: false) { [weak self] _ in
+                self?.sleepTimer = nil
+                self?.pause()
+            }
+        }
+    }
+
+    // Lock Screen lyrics (opt-in in the page's Lab settings): the page hands over the current song's synced lines once; the
+    // line being sung replaces the artist line in Now Playing. Updated only when the line changes (a few times a minute),
+    // never the Live Activity (its update budget is small).
+    private var lockLines: [(t: Double, text: String)] = []
+    private var lockLinesFor = ""
+    private var lockLine = -1
+    func setLockLyrics(_ lines: [(t: Double, text: String)], for id: String) {
+        lockLines = lines.sorted { $0.t < $1.t }
+        lockLinesFor = id
+        lockLine = -1
+        if lines.isEmpty { refreshNowPlayingText() } else { lyricTick() }
+    }
+    private func lockLyricText() -> String? {
+        guard lockLinesFor == current?.id, lockLine >= 0, lockLine < lockLines.count else { return nil }
+        let s = lockLines[lockLine].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.isEmpty ? nil : s
+    }
+    private func lyricTick() {
+        guard !lockLines.isEmpty, lockLinesFor == current?.id, position.isFinite else { return }
+        var lo = 0, hi = lockLines.count
+        while lo < hi { let m = (lo + hi) / 2; if lockLines[m].t <= position + 0.2 { lo = m + 1 } else { hi = m } }
+        let i = lo - 1
+        if i != lockLine { lockLine = i; refreshNowPlayingText() }
+    }
+    private func refreshNowPlayingText() {
+        guard video?.active != true, let track = current, var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
+        info[MPMediaItemPropertyArtist] = lockLyricText().map { "♪ \($0)" } ?? track.artistLine
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
     func updateNowPlaying() {
         if video?.active == true { return }   // the video's info is showing
         guard let track = current else {
@@ -986,7 +1043,7 @@ final class Player: ObservableObject {
         }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
-            MPMediaItemPropertyArtist: track.artistLine,
+            MPMediaItemPropertyArtist: lockLyricText().map { "♪ \($0)" } ?? track.artistLine,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying && !isLoading ? 1.0 : 0.0,
