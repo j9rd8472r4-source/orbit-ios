@@ -75,6 +75,8 @@
   };
   // Answers from the catalogue are reused for a while in memory (going back to a screen is instant).
   const memo = new Map();
+  const ART_LS = 'orbit.artists.v1';
+  let artStore = {}; try { artStore = JSON.parse(localStorage.getItem(ART_LS) || '{}') || {}; } catch { artStore = {}; }
   const remember = (key, ms, fn) => {
     const hit = memo.get(key);
     if (hit && Date.now() - hit.at < ms) return hit.p;
@@ -436,7 +438,19 @@
     // "Not this version" (Undo: on = false): ranks lower for this query only.
     searchWrong(q, id, on = true) { searchFeedback('wrong', q, id, on !== false); if (on !== false) searchFeedback('picks', q, id, false); return null; },
     suggest: q => provider.suggest(q),   // as-you-type
-    artist: id => remember(`artist:${id}`, 30 * 60e3, () => yt.artist(String(id))),
+    // Orbit 4.2: artist pages open at once from a saved copy (a week), refreshed in the background
+    artist(id) {
+      id = String(id);
+      const fresh = remember(`artist:${id}`, 30 * 60e3, () => yt.artist(id).then(a => {
+        artStore[id] = { at: Date.now(), a };
+        const ks = Object.keys(artStore); if (ks.length > 40) delete artStore[ks[0]];
+        try { localStorage.setItem(ART_LS, JSON.stringify(artStore)); } catch { /* full */ }
+        return a;
+      }));
+      const c = artStore[id];
+      if (c && c.a && Date.now() - c.at < 7 * 864e5) { fresh.catch(() => {}); return Promise.resolve(c.a); }
+      return fresh;
+    },
     album: id => remember(`album:${id}`, 60 * 60e3, () => yt.album(String(id))),
     radio: id => remember(`radio:${id}`, 10 * 60e3, () => yt.radio(String(id))).then(list => {
       const seed = list.find(t => t.id === id) || null, now = Date.now();

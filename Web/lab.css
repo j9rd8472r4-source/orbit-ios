@@ -264,3 +264,34 @@ html[data-motion="still"] *, html[data-motion="still"] *::before, html[data-moti
 #player { will-change: transform; contain: layout paint; }
 #mini { transition: transform .16s cubic-bezier(.2, .8, .2, 1); }
 #mini.tapped { transform: scale(.97); }
+
+/* Orbit 4.2: once the top header has slid away, nothing is left behind around the Dynamic Island / notch: no strip
+   of background beside it. The page runs under the clock, fully transparent (as asked). */
+.screen.hdr-away::before { content: none !important; display: none !important; background: transparent !important; }
+
+/* ================= Orbit 4.2: artist page ================= */
+.ax-photo { will-change: transform, opacity; transform-origin: 50% 0; }
+.ax-photo img { position: absolute; inset: 0; }
+.ax-photo img.ax-new { opacity: 0; transition: opacity .6s ease; }
+.ax-photo img.ax-new.in { opacity: 1; }
+.ax-id { will-change: transform, opacity; }
+.ax-fade { will-change: opacity; }
+.ax-name { display: flex; flex-direction: column; align-items: center; gap: 0; line-height: .86; font: inherit; text-shadow: none; margin: 0 0 2px; width: 100%; }
+.ax-name .axw { position: relative; display: block; white-space: nowrap; font: 400 100px/.86 var(--df); text-transform: uppercase; letter-spacing: -.035em; color: #fff; }
+.ax-name .axw i { display: inline-block; font-style: normal; background: linear-gradient(180deg, #fff 35%, color-mix(in srgb, var(--c) 55%, #fff) 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 3px 0 color-mix(in srgb, var(--c) 70%, #000)) drop-shadow(0 10px 22px #000a);
+  animation: axIn .7s cubic-bezier(.2, .9, .2, 1) both; animation-delay: calc(var(--i) * 30ms + 80ms); }
+@keyframes axIn { from { opacity: 0; transform: translateY(.45em) rotate(4deg) scale(.9); } to { opacity: 1; transform: none; } }
+/* 1: a script first name over huge caps */
+.ax-name .axs { display: block; font: italic 400 clamp(30px, 10vw, 54px)/1 "Instrument Serif", Georgia, serif; text-transform: none; letter-spacing: 0; color: color-mix(in srgb, var(--c) 45%, #fff);
+  margin-bottom: -.12em; position: relative; z-index: 1; text-shadow: 0 2px 14px #000b; animation: axIn .8s cubic-bezier(.2, .9, .2, 1) both; }
+/* 2: echoes stacked above the name, fading out */
+.axn-2 .axw::before, .axn-2 .axw::after { content: attr(data-text); position: absolute; left: 0; right: 0; color: transparent; -webkit-text-stroke: 1.5px color-mix(in srgb, var(--c) 75%, #fff); pointer-events: none; animation: axEcho 1s cubic-bezier(.2, .9, .2, 1) both .25s; }
+.axn-2 .axw::before { top: -.62em; opacity: .55; }
+.axn-2 .axw::after { top: -1.24em; opacity: .25; }
+.axn-2 .axw + .axw::before, .axn-2 .axw + .axw::after { display: none; }
+@keyframes axEcho { from { transform: translateY(.5em); opacity: 0; } }
+/* 0: the outline sits just behind the caps, offset */
+.axn-0 .axw::before { content: attr(data-text); position: absolute; inset: 0; transform: translate(4px, 4px); color: transparent; -webkit-text-stroke: 1.5px color-mix(in srgb, var(--c) 80%, #fff); z-index: -1; animation: axEcho .9s cubic-bezier(.2, .9, .2, 1) both .3s; }
+.ax-hero .ax-id { bottom: 10px; }
+.ax-name .axw i.sp { width: .28em; }

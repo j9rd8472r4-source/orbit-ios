@@ -51,7 +51,7 @@
   }
   function swapInPage(oldUrl, url) {
     if (!oldUrl || !url) return;
-    document.querySelectorAll('img').forEach(im => { if (im.getAttribute('src') === oldUrl) im.src = url; });
+    document.querySelectorAll('img').forEach(im => { if (im.getAttribute('src') === oldUrl) im.src = im.loading === 'lazy' ? url.replace(/\/1200x1200bb\./, '/300x300bb.') : url; });
     document.querySelectorAll('[data-tint-art]').forEach(el => { if (el.dataset.tintArt === oldUrl) el.dataset.tintArt = url; });
   }
   function apply(t, url) {

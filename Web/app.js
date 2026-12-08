@@ -24,7 +24,10 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const safeImg = u => (typeof u === 'string' && /^https:\/\//.test(u) ? u : '');
 const artistLine = t => (t.artists || []).map(a => a && a.name).filter(Boolean).join(', ');
 const clock = s => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-const img = (url, cls = '', eager = false) => (safeImg(url) ? `<img src="${esc(safeImg(url))}" alt="" loading="${eager ? 'eager' : 'lazy'}" decoding="async" class="${cls}">` : `<div class="noimg ${cls}"></div>`);
+// Orbit 4.2: list and card pictures use a 300 px copy of an album cover (a 1200 px cover decoded for a 44 px row made
+// scrolling stutter); the big headers (eager) keep the full size.
+const smallArt = u => String(u || '').replace(/\/1200x1200bb\./, '/300x300bb.');
+const img = (url, cls = '', eager = false) => (safeImg(url) ? `<img src="${esc(eager ? safeImg(url) : smallArt(safeImg(url)))}" alt="" loading="${eager ? 'eager' : 'lazy'}" decoding="async" class="${cls}">` : `<div class="noimg ${cls}"></div>`);
 const plural = (n, one, many = `${one}s`) => `${Number(n).toLocaleString()} ${n === 1 ? one : many}`;
 const duration = ms => { const m = Math.round(ms / 60000); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
 
@@ -151,6 +154,9 @@ function setPlayer(patch) {
   }
   if (t && t.id !== prefetchedFor) {   // the next songs' liner notes (awards) are looked up while this one plays
     prefetchedFor = t.id;
+    // Orbit 4.2: the artist page of the song playing is fetched ahead, so opening it from the player is instant
+    const ar = (t.artists || []).find(x => x && x.id);
+    setTimeout(() => { if (!current() || current().id !== t.id) return; if (ar) call('artist', ar.id).catch(() => {}); if (ar && ar.name && window.OrbitMeta) window.OrbitMeta.artistInfo(ar.name).catch(() => {}); }, 2500);
     if (window.OrbitMonolith && window.OrbitMonolith.prefetch) window.OrbitMonolith.prefetch(P.queue.slice(P.index + 1, P.index + 3));
   }
 }
@@ -955,6 +961,57 @@ const playRow = (k, extra = '') => `<div class="act-row">${extra}<button class="
 // Artist (Tour poster): a duotone header from the photo in the colour of your most played cover of theirs, the name
 // huge and overhanging its bottom edge (shrunk to fit two lines), a "you: N plays" sticker, Shuffle, Radio and Play;
 // Popular ranked by your plays first, then YouTube Music's own order (its views).
+// Orbit 4.2 (Chroma-style artist names): the name as poster type, one of three treatments picked per artist: huge
+// condensed caps fitted to the width, a script first name over huge caps, or caps with stacked echoes. Each letter rises
+// in when the page opens; the fill takes the artist's colour.
+function axName(name, force) {
+  let h = 2166136261; for (const c of name) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); }
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const style = force != null ? force : words.length > 1 ? (h >>> 0) % 3 : [0, 2][(h >>> 0) % 2];
+  let n = 0;
+  const letters = w => [...w].map(ch => (ch === ' ' ? '<i class="sp">&nbsp;</i>' : `<i style="--i:${n++}">${esc(ch)}</i>`)).join('');
+  const mega = w => `<span class="axw" data-text="${esc(w)}">${letters(w)}</span>`;
+  const inner = style === 1
+    ? `<em class="axs">${esc(words.slice(0, -1).join(' '))}</em>${mega(words[words.length - 1])}`
+    : (words.length > 3 ? [words.slice(0, Math.ceil(words.length / 2)).join(' '), words.slice(Math.ceil(words.length / 2)).join(' ')] : words).map(mega).join('');
+  return `<h1 class="ax-name axn-${style}" aria-label="${esc(name)}">${inner}</h1>`;
+}
+// each line of the name is sized to fill the width (short names get very big, long ones still fit)
+function fitAxName(hero, max = 132) {
+  const box = $('.ax-name', hero); if (!box) return;
+  const run = () => {
+    const W = Math.min(hero.clientWidth - 36, 560);
+    box.querySelectorAll('.axw').forEach(w => {
+      w.style.fontSize = '100px';
+      const k = W / Math.max(1, w.scrollWidth);
+      w.style.fontSize = `${Math.max(26, Math.min(max, Math.floor(100 * k)))}px`;
+    });
+  };
+  run();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (hero.isConnected) run(); });
+}
+// scrolling: the photo moves at half speed, grows a touch and fades out under the page; the name drifts and fades
+// with it. Pulled down past the top, the photo grows. Transforms and opacity only, once per frame.
+function axScroll(body, hero) {
+  const scr = body.closest('.screen') || body, ph = $('.ax-photo', hero), id = $('.ax-id', hero), fade = $('.ax-fade', hero);
+  let raf = 0;
+  const on = () => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      if (!hero.isConnected) { scr.removeEventListener('scroll', on); return; }
+      const H = hero.offsetHeight || 400, y = scr.scrollTop;
+      if (y < 0) { ph.style.transform = `translate3d(0,${(y / 2).toFixed(1)}px,0) scale(${(1 - y / H).toFixed(3)})`; ph.style.opacity = '1'; id.style.transform = ''; id.style.opacity = ''; return; }
+      const p = Math.min(1, y / (H * 0.8));
+      ph.style.transform = `translate3d(0,${(y * 0.5).toFixed(1)}px,0) scale(${(1 + p * 0.08).toFixed(3)})`;
+      ph.style.opacity = (1 - p * 0.95).toFixed(3);
+      if (fade) fade.style.opacity = (1 + p).toFixed(3);
+      id.style.transform = `translate3d(0,${(y * 0.25).toFixed(1)}px,0)`;
+      id.style.opacity = Math.max(0, 1 - p * 1.35).toFixed(3);
+    });
+  };
+  scr.addEventListener('scroll', on, { passive: true });
+}
 function ArtistScreen(id) {
   // Orbit Lab round 2 (Chroma-style): a full-bleed photo that fades into the page (it drifts slowly with Moving covers
   // on), the artist's logo for the name when TheAudioDB has one (else the name), info / Play / shuffle, "You liked",
@@ -968,7 +1025,7 @@ function ArtistScreen(id) {
     const k = reg(songs, { from: ['artist', a.name] });
     const moving = !window.OrbitLab || window.OrbitLab.get('coverMotion') !== 'off';
     body.innerHTML = `<div class="ax-hero${moving ? ' moving' : ''}"><div class="ax-photo">${img(a.art, '', true)}</div><div class="ax-fade"></div>
-        <div class="ax-id"><h1 class="ax-name">${esc(a.name)}</h1><p class="ax-sub">${mine >= 1 ? `You: ${plural(mine, 'play')}` : ''}</p>
+        <div class="ax-id">${axName(a.name || '')}<p class="ax-sub">${mine >= 1 ? `You: ${plural(mine, 'play')}` : ''}</p>
         <div class="ax-acts"><button class="ax-round" data-ax-info aria-label="About">i</button><button class="ax-play" data-play="${k}:0" aria-label="Play">${icon('play')}</button><button class="ax-round" data-shuffle="${k}" aria-label="Shuffle">${icon('shuffle')}</button><button class="ax-round" data-radio="${reg(songs.slice(0, 1))}:0" aria-label="Radio">${icon('live')}</button></div></div></div>
       ${liked.length ? `<button class="ax-liked" data-ax-liked><span class="ax-heart">${icon('heartOn')}</span><span><b>You liked</b><small>${plural(liked.length, 'song')} · ${esc(a.name)}</small></span><i class="chev">${icon('back')}</i></button>` : ''}
       <h2 class="sh">Popular</h2><div class="ax-pop">${tlist(songs.slice(0, 10), { from: ['artist', a.name] }, { plays: counts, mine: true })}</div>
@@ -976,16 +1033,17 @@ function ArtistScreen(id) {
       ${shelf('Albums and singles', (a.albums || []).map(x => card(x.title, x.year || '', x.art, `data-go="album" data-arg="${esc(x.id)}"`)).join(''))}`;
     const hero = $('.ax-hero', body);
     colourOf(hero, (songs[0] && songs[0].art) || a.art);
+    fitAxName(hero);
+    axScroll(body, hero);
     $('[data-ax-disco]', body).onclick = () => push(DiscographyScreen(a));
     const lk = $('[data-ax-liked]', body); if (lk) lk.onclick = () => push(ListScreen(`Liked · ${a.name}`, async () => liked, 'liked'));
     let info = {};
     $('[data-ax-info]', body).onclick = () => sheet(`<div class="sheet-title">${esc(a.name)}<small>${esc([info.genre, info.country, info.formed].filter(Boolean).join(' · '))}</small></div><p class="ax-bio">${esc(info.bio || 'No biography found.')}</p>`, [['Close', '']], () => {}, 'float tall');
-    // the photo and logo arrive after the page is drawn (cached for a day)
+    // a wider photo arrives after the page is drawn (cached for a day): it cross-fades in, nothing moves
     if (window.OrbitMeta && a.name) window.OrbitMeta.artistInfo(a.name).then(v => {
       info = v || {}; if (!hero.isConnected) return;
       const pic = info.wide || info.fan;
-      if (pic) { const im = new Image(); im.onload = () => { const ph = $('.ax-photo', hero); if (ph && hero.isConnected) { ph.innerHTML = ''; ph.append(im); } }; im.src = pic; }
-      if (info.logo) { const lg = new Image(); lg.className = 'ax-logo'; lg.alt = a.name; lg.onload = () => { const n = $('.ax-name', hero); if (n && hero.isConnected) { n.textContent = ''; n.append(lg); n.classList.add('has-logo'); } }; lg.src = info.logo; }
+      if (pic) { const im = new Image(); im.decoding = 'async'; im.className = 'ax-new'; im.onload = () => { const ph = $('.ax-photo', hero); if (!ph || !hero.isConnected) return; ph.append(im); requestAnimationFrame(() => im.classList.add('in')); setTimeout(() => { [...ph.children].forEach(c => { if (c !== im) c.remove(); }); }, 700); }; im.src = pic; }
       const sub = $('.ax-sub', hero); if (sub && info.genre) sub.textContent = [mine >= 1 ? `You: ${plural(mine, 'play')}` : '', info.genre].filter(Boolean).join(' · ');
     }).catch(() => {});
   }, 'hero');
@@ -1039,12 +1097,9 @@ function AlbumScreen(id) {
       <div class="alb-tracks">${tlist(a.tracks, { from: ['album', a.title] }, { number: true, plays: counts, len: true })}</div>`;
     colourOf($('.alb-tracks', body), a.art);
     colourOf($('.mx-hero', body), a.art);
-    // the artist's logo over the moving cover, when TheAudioDB has one
-    const who = (a.artists || [])[0];
-    if (window.OrbitMeta && who) window.OrbitMeta.artistInfo(typeof who === 'string' ? who : who.name).then(v => {
-      const box = $('.mx-logo', body); if (!box || !v || !v.logo) return;
-      const lg = new Image(); lg.alt = ''; lg.onload = () => { if (box.isConnected) box.append(lg); }; lg.src = v.logo;
-    }).catch(() => {});
+    // Orbit 4.2: the album's title as poster type over the moving cover (logo images showed as white boxes)
+    const mxh = $('.mx-hero', body), box = $('.mx-logo', body);
+    if (mxh && box && a.title) { box.innerHTML = a.title.length <= 28 ? axName(a.title, 0) : ''; colourOf(mxh, a.art); fitAxName(mxh, 76); }
   }, 'hero');
 }
 
