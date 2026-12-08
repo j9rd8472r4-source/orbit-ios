@@ -41,6 +41,7 @@ final class Player: ObservableObject {
     private var ytmProgressAt = Date()
     private var ytmAttemptStart = Date()
     private var ytmIds: [String: String] = [:]   // song id -> the verified recording id to hand the site (official audio / lyrics video)
+    private var pendingSeek: (target: Double, deadline: Date)?
     private var ytmQuietUntil = Date.distantPast   // just after a seek or a start: a stale "ended" from the page is ignored
     private var ytmId = ""   // the id the hidden site is playing for `current`: the song's lyrics video when there is one (Orbit 2.1)
     weak var video: VideoPlayer?   // while a video is open, the lock screen and headphones control it instead
@@ -353,7 +354,13 @@ final class Player: ObservableObject {
     }
 
     func seek(_ seconds: Double) {
-        if let ytm = liveYTM { ytm.seek(seconds); ytmQuietUntil = Date().addingTimeInterval(1.5) }
+        guard seconds.isFinite else { return }
+        let seconds = max(0, min(seconds, duration > 0 ? max(0, duration - 0.05) : seconds))
+        if let ytm = liveYTM {
+            pendingSeek = (seconds, Date().addingTimeInterval(8))
+            ytmQuietUntil = Date().addingTimeInterval(8)
+            ytm.seek(seconds)
+        }
         else { av.seek(to: CMTime(seconds: seconds, preferredTimescale: 600)) }
         position = seconds
         lastTick = nil
@@ -473,6 +480,7 @@ final class Player: ObservableObject {
         isLoading = true
         isPlaying = true
         error = nil
+        pendingSeek = nil
         position = 0
         duration = track.duration ?? 0
         loadStarted = Date()
@@ -833,6 +841,13 @@ final class Player: ObservableObject {
         }
         if s.ad { return }   // an ad that got through is being skipped (muted) by the page
         if s.length > 0 { duration = s.length }
+        if let pending = pendingSeek {
+            if abs(s.time - pending.target) < 1.5 || Date() >= pending.deadline {
+                pendingSeek = nil
+                ytmQuietUntil = Date().addingTimeInterval(0.5)
+                lastTick = nil
+            } else { return }
+        }
         let quiet = Date() < ytmQuietUntil
         if isLoading {
             if !s.paused, s.time > 0 {

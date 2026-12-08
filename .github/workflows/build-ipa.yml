@@ -1,11 +1,15 @@
 # Orbit 4.2 branch: builds only the UNSIGNED Orbit IPA (Videos and Signal are built from their own branches).
 # Builds UNSIGNED Orbit.ipa and Videos.ipa (the simple video app) on a free cloud Mac. Sideloadly signs it with your Apple ID when you install it.
-name: Build apps (Orbit 4.x branch)
+name: Orbit Fluid candidate
 
 on:
   workflow_dispatch:      # the "Run workflow" button on the Actions tab
   push:
     branches: [main]
+
+concurrency:
+  group: orbit-fluid-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -53,6 +57,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Orbit-ipa
+          name: Orbit-fluid-ipa
           path: Orbit-${{ env.LAB_V }}.ipa
 

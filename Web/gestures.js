@@ -135,7 +135,8 @@
     const p = e.touches[0];
     hold = { x: p.clientX, y: p.clientY, t: setTimeout(() => { hold = null; held = true; haptic('medium'); open(); }, 450) };
   }, { passive: true });
-  document.addEventListener('touchmove', e => { if (hold && Math.hypot(e.touches[0].clientX - hold.x, e.touches[0].clientY - hold.y) > AXIS) cancelHold(); }, { passive: true });
+  document.addEventListener('touchmove', e => { if (hold && (!e.touches.length || Math.hypot(e.touches[0].clientX - hold.x, e.touches[0].clientY - hold.y) > 6)) cancelHold(); }, { passive: true });
+  document.addEventListener('scroll', cancelHold, { capture: true, passive: true });
   const lift = () => { cancelHold(); if (held) { held = false; liftedAt = Date.now(); } };
   document.addEventListener('touchend', lift, { passive: true });
   document.addEventListener('touchcancel', lift, { passive: true });
@@ -476,7 +477,7 @@
       if (backFinish) { clearTimeout(backTimer); const f = backFinish; backFinish = null; f(); }
       const s = stacks[tab];
       if (s.length < 2 || openNow() || !$('#sheet').hidden || !e.target.closest || !e.target.closest('#screens')) return null;
-      if (x > EDGE && e.target.closest('.trow, .row-scroll, .chips, input, textarea, [data-grip], .gwall, .dx-chips, .crop-frame')) return null;
+      if (x > EDGE) return null;   // page content belongs to native scrolling; navigation starts at the edge
       const top = s[s.length - 1];
       return { top, under: s[s.length - 2] };
     },

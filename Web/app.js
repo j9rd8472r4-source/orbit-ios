@@ -2024,7 +2024,7 @@ function drawPlayer(force) {
       const up = ev => {
         line.removeEventListener('pointermove', move); line.removeEventListener('pointerup', up); line.removeEventListener('pointercancel', up);
         line.classList.remove('drag'); seeking = false;
-        if (ev.type === 'pointerup') { const seconds = scrubAt(ev) * P.duration; send('seek', { seconds }); buzz('rigid'); if (npView === 'lyrics') { lyricsLine = -2; lightLyric(seconds, true); } }
+        if (ev.type === 'pointerup') { const seconds = scrubAt(ev) * P.duration; P.position = seconds; posAt = performance.now(); send('seek', { seconds }); buzz('rigid'); if (npView === 'lyrics') { lyricsLine = -2; lightLyric(seconds, true); } }
       };
       line.addEventListener('pointermove', move); line.addEventListener('pointerup', up); line.addEventListener('pointercancel', up);
     });
@@ -2034,7 +2034,34 @@ function drawPlayer(force) {
     seek.addEventListener('input', () => { const k = Math.floor(seek.value / 100); if (seekTick >= 0 && k !== seekTick) buzz('selection'); seekTick = k; });
     seek.addEventListener('change', () => { seekTick = -1; buzz('rigid'); });
     seek.oninput = () => { seeking = true; seek.style.setProperty('--p', `${seek.value / 10}%`); $('.np-pos', el).textContent = clock(seek.value / 1000 * P.duration); };
-    seek.onchange = () => { seeking = false; const seconds = seek.value / 1000 * P.duration; send('seek', { seconds }); if (npView === 'lyrics') { lyricsLine = -2; lightLyric(seconds, true); } };
+    seek.onchange = () => { seeking = false; const seconds = seek.value / 1000 * P.duration; P.position = seconds; posAt = performance.now(); send('seek', { seconds }); if (npView === 'lyrics') { lyricsLine = -2; lightLyric(seconds, true); } };
+    // Capture a drag starting anywhere on the track, while retaining keyboard range input.
+    let scrubPointer = null;
+    const scrubMain = event => {
+      const bounds = seek.getBoundingClientRect();
+      seek.value = Math.round(Math.max(0, Math.min(1, (event.clientX - bounds.left) / Math.max(1, bounds.width))) * 1000);
+      seek.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    seek.addEventListener('pointerdown', event => {
+      if (!P.duration || scrubPointer !== null || event.button > 0) return;
+      event.preventDefault(); event.stopPropagation();
+      scrubPointer = event.pointerId;
+      seek.setPointerCapture(event.pointerId);
+      scrubMain(event);
+    });
+    seek.addEventListener('pointermove', event => { if (event.pointerId === scrubPointer) scrubMain(event); });
+    const finishScrub = event => {
+      if (event.pointerId !== scrubPointer) return;
+      scrubPointer = null;
+      if (event.type === 'pointerup') {
+        scrubMain(event);
+        seek.dispatchEvent(new Event('change', { bubbles: true }));
+      } else { seeking = false; drawPlayer(); }
+      if (seek.hasPointerCapture(event.pointerId)) seek.releasePointerCapture(event.pointerId);
+    };
+    seek.addEventListener('pointerup', finishScrub);
+    seek.addEventListener('pointercancel', finishScrub);
+    seek.addEventListener('lostpointercapture', finishScrub);
     el.addEventListener('click', e => { const v = e.target.closest('[data-view]'); if (v) { npView = npView === v.dataset.view ? 'art' : v.dataset.view; el.dataset.track = ''; drawPlayer(); if (window.stageIdle) window.stageIdle(); } });
   }
   el.classList.toggle('art-view', npView === 'art');

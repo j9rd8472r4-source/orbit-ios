@@ -425,7 +425,16 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         },
         play() { wantPlay = true; const v = video(); if (v) v.play().catch(e => report('error', { message: 'play: ' + e.name })); },
         pause() { wantPlay = false; const v = video(); if (v) v.pause(); try { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'paused'; } catch (e) {} },
-        seek(s) { const v = video(); if (v && isFinite(s)) v.currentTime = s; },
+        seek(s) {
+          const v = video(), p = player();
+          if (!v || !Number.isFinite(s)) return;
+          const target = Math.max(0, Math.min(s, Number.isFinite(v.duration) ? Math.max(0, v.duration - .05) : s));
+          try {
+            if (p && typeof p.seekTo === 'function') p.seekTo(target, true);
+            else v.currentTime = target;
+            if (wantPlay && v.paused) v.play().catch(() => {});
+          } catch (e) { report('error', { message: 'seek: ' + e.name }); }
+        },
         keepGoing() { const v = video(); if (v && wantPlay && v.paused && !v.ended) v.play().catch(() => {}); }
       };
 

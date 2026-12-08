@@ -60,7 +60,15 @@ struct WebShell: UIViewRepresentable {
         web.scrollView.bounces = false
         // The page never moves as a whole (each screen scrolls inside itself), so the web view's own scrolling is off from
         // the start: no sideways wobble while the first screen is still loading.
+        #if !SIGNAL && !VIDEOS
+        // Keep WebKit's native pan recognizer available to nested page scrollers.
+        // The document viewport is fixed by CSS; it has no scrollable overflow.
+        web.scrollView.isScrollEnabled = true
+        web.scrollView.alwaysBounceVertical = false
+        web.scrollView.alwaysBounceHorizontal = false
+        #else
         web.scrollView.isScrollEnabled = false
+        #endif
         // No pinch-zoom anywhere (the page, the mini player, picture in picture, the feed previews): the web view ignores
         // the page's own "no zoom" setting, so its pinch recognizer is switched off.
         web.scrollView.pinchGestureRecognizer?.isEnabled = false
