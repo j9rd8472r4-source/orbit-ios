@@ -2326,7 +2326,7 @@ document.addEventListener('click', e => {
     openPlayer();
   }, { passive:true });
   mini.addEventListener('click', e => {
-    if (!e.target.closest('button') && performance.now() - openedAt > 400) openPlayer();
+    if (e.detail === 0 && !e.target.closest('button') && performance.now() - openedAt > 400) openPlayer();
   });
 }
 
