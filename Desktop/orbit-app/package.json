@@ -1,0 +1,1 @@
+{"name":"orbit","version":"0.1.0","private":true,"main":"main.js","scripts":{"start":"electron .","test":"node --test tests/","bench":"electron . --bench bench/tracks.txt"},"devDependencies":{"electron":"^45.3.0"}}
