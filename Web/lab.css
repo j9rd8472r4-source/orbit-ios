@@ -224,7 +224,7 @@ html[data-motion="still"] *, html[data-motion="still"] *::before, html[data-moti
 .ax-heart svg { width: 17px; height: 17px; fill: #fff; stroke: #fff; }
 .ax-liked .chev svg, .ax-disco .chev svg { transform: rotate(180deg); width: 16px; height: 16px; opacity: .6; }
 .ax-disco { margin-top: 10px; }
-.ax-bio { font: 400 14px/1.5 var(--tf); color: var(--ink); padding: 0 18px 10px; max-height: 50vh; overflow: auto; white-space: pre-line; }
+.ax-bio { font: 400 14px/1.5 var(--tf); color: var(--ink); padding: 0 18px 10px; white-space: pre-line; }   /* 4.3: no inner scroll: the sheet scrolls as one */
 .ax-pop .trow .art { border-radius: 4px; }
 
 /* Discography */
@@ -295,3 +295,74 @@ html[data-motion="still"] *, html[data-motion="still"] *::before, html[data-moti
 .axn-0 .axw::before { content: attr(data-text); position: absolute; inset: 0; transform: translate(4px, 4px); color: transparent; -webkit-text-stroke: 1.5px color-mix(in srgb, var(--c) 80%, #fff); z-index: -1; animation: axEcho .9s cubic-bezier(.2, .9, .2, 1) both .3s; }
 .ax-hero .ax-id { bottom: 10px; }
 .ax-name .axw i.sp { width: .28em; }
+
+/* ---------------------------------------------------------------- Orbit 4.3 */
+/* page-specific skeletons (same proportions as the pages they stand in for) */
+.sk-artist { position: relative; height: calc(min(62vh, 520px) + var(--sat)); margin-top: calc(-1 * (44px + var(--sat))); display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 14px; padding-bottom: 8px; }
+.sk-artist > i { position: absolute; inset: 0; opacity: .5; }
+.sk-artist > b { position: relative; width: 62%; height: 54px; }
+.sk-artist > span { position: relative; display: flex; gap: 16px; align-items: center; }
+.sk-artist > span i { width: 42px; height: 42px; border-radius: 50%; }
+.sk-artist > span i.big { width: 62px; height: 62px; }
+.sk-album { position: relative; height: calc(min(56vh, 470px) + var(--sat)); margin-top: calc(-1 * (44px + var(--sat))); display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 10px; padding-bottom: 12px; }
+.sk-album > i { position: absolute; inset: 0; opacity: .5; }
+.sk-album > b { position: relative; width: 58%; height: 40px; }
+.sk-album > b.short { width: 34%; height: 14px; }
+.sk-album > span { position: relative; display: flex; gap: 14px; }
+.sk-album > span i { width: 44px; height: 44px; border-radius: 50%; }
+.sk-top { display: grid; grid-template-columns: 92px 1fr; gap: 14px; align-items: center; padding: 10px 16px 14px; }
+.sk-top i { width: 92px; height: 92px; border-radius: 50%; }
+.sk-top b { height: 22px; width: 60%; }
+
+/* page colour: the artist's or album's colour at the top of the screen, blending into the app's background */
+.screen.tinted { background: linear-gradient(color-mix(in srgb, var(--pc) 38%, var(--bg)) 0, color-mix(in srgb, var(--pc) 16%, var(--bg)) 70vh, var(--bg) 140vh); }
+.screen.tinted .ax-hero, .screen.tinted .mx-hero { background: color-mix(in srgb, var(--pc) 40%, #050506); }
+.ax-fade { background: linear-gradient(#0000 30%, color-mix(in srgb, color-mix(in srgb, var(--pc, var(--bg)) 38%, var(--bg)) 55%, transparent) 62%, color-mix(in srgb, var(--pc, var(--bg)) 38%, var(--bg)) 96%); }
+.mx-fade { background: linear-gradient(#0000 38%, color-mix(in srgb, color-mix(in srgb, var(--pc, var(--bg)) 38%, var(--bg)) 60%, transparent) 70%, color-mix(in srgb, var(--pc, var(--bg)) 38%, var(--bg)) 98%); }
+/* the veil that deepens with the scroll (--p 0..1, clamped in JS): the photo dissolves into the page colour */
+.ax-veil { position: absolute; inset: 0; pointer-events: none; background: color-mix(in srgb, var(--pc, var(--bg)) 38%, var(--bg)); opacity: calc(var(--p, 0) * .92); will-change: opacity; }
+.ax-id { will-change: auto; z-index: 1; }
+.ax-name { will-change: transform, opacity; transform-origin: 50% 100%; }
+.mx-logo { z-index: 1; }
+
+/* real logo wordmarks: their own colour; only a near-black one is lifted to light; a soft shadow for legibility */
+.ax-logo-box { display: grid; place-items: center; line-height: 0; margin: 0 0 6px; }
+.ax-logo-img { display: block; max-width: 100%; height: auto; object-fit: contain; filter: drop-shadow(0 2px 14px #000a); }
+.ax-logo-img.tone-dark { filter: invert(1) hue-rotate(180deg) drop-shadow(0 2px 14px #000a); }
+.ax-name.ax-out { position: absolute; opacity: 0; transition: opacity .4s ease; pointer-events: none; }
+.ax-name.ax-in { animation: axLogoIn .55s cubic-bezier(.2, .9, .25, 1) both; }
+@keyframes axLogoIn { from { opacity: 0; transform: translateY(10px) scale(.96); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
+.ax-name.long .axw { white-space: normal; text-align: center; }
+
+/* CD mode (Look › Album header): the disc slides out of the sleeve and spins */
+.mx-hero.cd .mx-art { filter: blur(28px) saturate(1.3) brightness(.7); transform: scale(1.2); }
+.cd-stage { position: absolute; left: 50%; top: calc(var(--sat) + 74px); width: min(62vw, 270px); aspect-ratio: 1; transform-origin: 50% 0; will-change: transform, opacity; translate: -62% 0; }
+.cd-sleeve { position: absolute; inset: 0; z-index: 2; box-shadow: 0 18px 44px #000a, 0 0 0 1px #ffffff14; border-radius: 3px; overflow: hidden; }
+.cd-sleeve img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cd-disc { position: absolute; inset: 3%; z-index: 1; border-radius: 50%; animation: cdOut 1.1s cubic-bezier(.2, .9, .25, 1) .25s both, cdSpin 6s linear 1.2s infinite;
+  background: radial-gradient(circle, #0000 0 7%, #d9dde3 7.4% 8.6%, #0000 9% 17%, #ffffff30 17.5% 18%, #0000 18.5%),
+    conic-gradient(from 20deg, #c9ced6, #eef1f4, #b6bcc6, #f6e8ff, #c8f0ff, #d7dbe0, #ffffff, #bfc5cd, #e9f7ff, #ffe9f6, #c9ced6);
+  box-shadow: 0 10px 30px #0008, inset 0 0 0 1px #ffffff40; }
+.cd-disc::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: repeating-radial-gradient(circle, #ffffff0d 0 1px, #0000 1px 3px); mix-blend-mode: overlay; }
+.cd-label { position: absolute; inset: 26%; border-radius: 50%; background: var(--art) center / cover, #333; box-shadow: inset 0 0 0 1px #0004;
+  -webkit-mask: radial-gradient(circle, #0000 0 15%, #000 15.5%); mask: radial-gradient(circle, #0000 0 15%, #000 15.5%); }
+.cd-disc.real { background: none; box-shadow: none; }
+.cd-disc.real::after { display: none; }
+.cd-disc.real img { width: 100%; height: 100%; object-fit: contain; display: block; }
+@keyframes cdOut { from { transform: translateX(0) rotate(-40deg); } to { transform: translateX(46%) rotate(0); } }
+@keyframes cdSpin { from { transform: translateX(46%) rotate(0); } to { transform: translateX(46%) rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .cd-disc { animation: cdOut 0s both; } }
+.mx-hero.cd + .alb-head { margin-top: -4px; }
+
+/* lyrics states (4.3): the view never flips back to the cover; it says what's going on */
+.ly-state { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 46vh; text-align: center; padding: 0 28px; color: var(--ink, #fff); }
+.ly-state b { font: 600 18px/1.25 var(--tf); }
+.ly-state small { font: 500 13px/1.4 var(--tf); opacity: .6; max-width: 260px; }
+.ly-state .btn { margin-top: 10px; }
+.ly-eq { display: flex; gap: 4px; align-items: flex-end; height: 26px; margin-bottom: 6px; }
+.ly-eq i { width: 4px; border-radius: 2px; background: currentColor; opacity: .55; animation: lyEq 1.1s ease-in-out infinite; }
+.ly-eq i:nth-child(2) { animation-delay: -.3s; } .ly-eq i:nth-child(3) { animation-delay: -.6s; } .ly-eq i:nth-child(4) { animation-delay: -.15s; } .ly-eq i:nth-child(5) { animation-delay: -.45s; }
+.ly-state.none .ly-eq i { animation-duration: 2.4s; }
+@keyframes lyEq { 0%, 100% { height: 5px; } 50% { height: 26px; } }
+#player [data-view="lyrics"].none { opacity: .45; }
+#player [data-view="lyrics"].pending { opacity: .7; }

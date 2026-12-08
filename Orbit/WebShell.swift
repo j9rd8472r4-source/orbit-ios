@@ -3,6 +3,7 @@ import WebKit
 import AVKit
 import Combine
 import Network
+import Darwin
 
 // The app's screens are web pages bundled inside the app (Web/, copied from orbit-app/phone by ios/sync-web.js) and shown
 // full screen here, so Orbit works anywhere, with no PC. The same pages run in the desktop's iPhone preview.
@@ -473,12 +474,34 @@ extension Bridge: WKNavigationDelegate {
     // old data and then save over the newer file).
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         if webView === embed { closeEmbed(); return }
+        // Orbit 4.3: no longer silent. Each termination is logged (time, the app's memory footprint) to
+        // Caches/webkit-terminations.log, and the reloaded page is told (window.orbitRecovered), so it puts you back
+        // on the pages you had open and says why it reloaded.
+        Bridge.terminations += 1
+        let mb = Bridge.footprintMB()
+        let line = "\(ISO8601DateFormatter().string(from: Date())) web content process terminated (#\(Bridge.terminations) this run), app footprint \(mb) MB\n"
+        if let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            let f = dir.appendingPathComponent("webkit-terminations.log")
+            if let h = try? FileHandle(forWritingTo: f) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+            else { try? Data(line.utf8).write(to: f) }
+        }
         let scripts = webView.configuration.userContentController
-        let others = scripts.userScripts.filter { !$0.source.hasPrefix("window.orbitSaved") }
+        let others = scripts.userScripts.filter { !$0.source.hasPrefix("window.orbitSaved") && !$0.source.hasPrefix("window.orbitRecovered") }
         scripts.removeAllUserScripts()
         scripts.addUserScript(WKUserScript(source: "window.orbitSaved = \(Library.load());", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        scripts.addUserScript(WKUserScript(source: "window.orbitRecovered = { count: \(Bridge.terminations), footprintMB: \(mb) };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         others.forEach { scripts.addUserScript($0) }
         webView.reload()
+    }
+}
+
+extension Bridge {
+    static var terminations = 0
+    static func footprintMB() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) } }
+        return kr == KERN_SUCCESS ? Int(info.phys_footprint / 1_048_576) : -1
     }
 }
 

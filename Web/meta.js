@@ -53,6 +53,8 @@
     if (!oldUrl || !url) return;
     document.querySelectorAll('img').forEach(im => { if (im.getAttribute('src') === oldUrl) im.src = im.loading === 'lazy' ? url.replace(/\/1200x1200bb\./, '/300x300bb.') : url; });
     document.querySelectorAll('[data-tint-art]').forEach(el => { if (el.dataset.tintArt === oldUrl) el.dataset.tintArt = url; });
+    // 4.3: blurred backdrops and labels drawn from the old picture (style="--art:url(...)") follow too, in every view
+    document.querySelectorAll('[style*="url("]').forEach(el => { const st = el.getAttribute('style'); if (st && st.includes(oldUrl)) el.setAttribute('style', st.split(oldUrl).join(url)); });
   }
   function apply(t, url) {
     if (!t || !url || t.art === url) return;
@@ -91,7 +93,7 @@
       const a = j && j.artists && j.artists.find(x => norm(x.strArtist) === norm(name));
       if (!a) return {};
       const https = u => (u ? String(u).replace(/^http:/, 'https:') : '');
-      return { logo: https(a.strArtistLogo), wide: https(a.strArtistWideThumb), fan: https(a.strArtistFanart), thumb: https(a.strArtistThumb), genre: a.strGenre || '', formed: a.intFormedYear || a.intBornYear || '', country: a.strCountry || '', bio: (a.strBiographyEN || '').slice(0, 1200) };
+      return { logo: https(a.strArtistLogo), clear: https(a.strArtistClearart), cutout: https(a.strArtistCutout), wide: https(a.strArtistWideThumb), fan: https(a.strArtistFanart), thumb: https(a.strArtistThumb), genre: a.strGenre || '', formed: a.intFormedYear || a.intBornYear || '', country: a.strCountry || '', bio: (a.strBiographyEN || '').slice(0, 1200) };
     }) || {};
     C[key] = { at: Date.now(), v }; save();
     return v;
@@ -119,5 +121,21 @@
     return v;
   }
 
-  window.OrbitMeta = { fix, isThumb, artistInfo, discography, clean, norm };
+  // ---- Orbit 4.3: an album's extra art (TheAudioDB): the disc (transparent CD art, for CD mode) and the back cover
+  async function albumInfo(artist, title) {
+    const key = 'al:' + norm(artist) + '|' + norm(title); const hit = C[key];
+    if (hit && Date.now() - hit.at < DAY * 3) return hit.v;
+    const v = await queued(async () => {
+      const j = await getJSON(`https://www.theaudiodb.com/api/v1/json/123/searchalbum.php?s=${encodeURIComponent(artist)}&a=${encodeURIComponent(clean(title))}`);
+      const list = (j && j.album) || [];
+      const a = list.find(x => norm(x.strAlbum) === norm(clean(title))) || list[0];
+      if (!a) return {};
+      const https = u => (u ? String(u).replace(/^http:/, 'https:') : '');
+      return { cd: https(a.strAlbumCDart), back: https(a.strAlbumBack), year: a.intYearReleased || '', genre: a.strGenre || '' };
+    }) || {};
+    C[key] = { at: Date.now(), v }; save();
+    return v;
+  }
+
+  window.OrbitMeta = { fix, isThumb, artistInfo, albumInfo, discography, clean, norm };
 })();
