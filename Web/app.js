@@ -134,7 +134,15 @@ let P = { queue: [], index: -1, playing: false, loading: false, position: 0, dur
 // 3.0.2: a new song's player (and its slab, cover and back) is built while the player is closed, a moment after the
 // song changes, so tapping the mini player only slides it up.
 let prebuiltFor = null, prefetchedFor = null;
+// Orbit Lab: the song's clock between the app's updates (lyric theatre, nightstand): the last position plus the time since,
+// while playing. Reset by every update that carries a position.
+let posAt = performance.now();
+function songClock() {
+  const run = P.playing && !P.loading ? (performance.now() - posAt) / 1000 : 0;
+  return Math.max(0, Math.min(P.duration || Infinity, (P.position || 0) + Math.min(run, 5)));
+}
 function setPlayer(patch) {
+  if (patch && 'position' in patch) posAt = performance.now();
   P = { ...P, ...patch }; syncSeam(); drawMini(); drawPlayer(); markPlaying(); if (window.stageSync) window.stageSync();
   const t = current();
   if (t && t.id !== prebuiltFor && !$('#player').classList.contains('open')) {
@@ -1150,7 +1158,7 @@ async function importSpotifyPlaylist(p, step = '') {
 // Settings (the gear in Library): Spotify, Now playing, your PC, about.
 // Orbit 3.0 Settings (Riot A, grouped): PLAYER, LIBRARY, DOWNLOADS, YOUR PC, ABOUT. Lime group labels over rounded
 // cards; lime switches. (No app icon picker: alternate icons don't ship in this release.)
-const APP_VERSION = '3.0.2';
+const APP_VERSION = '4.0.0 Lab';
 function SettingsScreen(body, setTitle) {
   setTitle('Settings');
   const row = (attr, label, sub = '', cls = '') => `<button class="set-row ${cls}" ${attr}><span><b>${esc(label)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span><i class="chev">${icon('back')}</i></button>`;
@@ -1161,6 +1169,7 @@ function SettingsScreen(body, setTitle) {
     const [sp, off, pc] = await Promise.all([NATIVE ? call('spotifyStatus').catch(() => ({ signedIn: false })) : null, call('offlineState').catch(() => ({ ids: [], bytes: 0 })), call('pcStatus')]);
     const T = window.OrbitSlabs ? window.OrbitSlabs.tune : { auto: true, glow: 1 };
     body.innerHTML = `<h1 class="set-title">Settings</h1>
+      ${window.OrbitLab ? window.OrbitLab.settingsHtml() : ''}
       ${grp('Player', sw('glow', (T.glow == null ? 1 : T.glow) > 0, 'Beat light', "The slab's seam and pillars react to the music")
         + sw('auto', T.auto !== false, 'Automatic slab metal', "Each song gets its metal, nudged by its measured sound. A metal you pick always wins.")
         + sw('pop', popLyricsOn(), 'Pop-up lyrics', 'The line being sung, over the slab'))}
@@ -1171,7 +1180,7 @@ function SettingsScreen(body, setTitle) {
         <div class="store-bar"><i style="width:${Math.min(100, Math.max(off.bytes ? 2 : 0, (off.bytes || 0) / 4e9 * 100))}%"></i></div>`)}
       ${grp('Your PC', `<div class="set-pc">${pcPanel(pc)}</div>`)}
       ${grp('About', `<div class="set-row static"><span><b>Version</b></span><em class="mono-n">${APP_VERSION}</em></div>${row('data-timings', 'Playback timings', 'How long songs took to start, measured on this phone')}`)}
-      <p class="set-note">Orbit for iPhone. Works on its own; a linked PC is optional.</p>`;
+      <p class="set-note">Orbit Lab: the experimental Orbit. It installs next to Orbit and keeps its own library and settings.</p>`;
     body.querySelectorAll('[data-sw]').forEach(b => { b.onclick = () => {
       const k = b.dataset.sw, on = b.getAttribute('aria-checked') !== 'true';
       buzz('selection');
@@ -1188,6 +1197,7 @@ function SettingsScreen(body, setTitle) {
       if (k === 'out') { await call('spotifySignOut').catch(() => {}); toast('Signed out of Spotify'); draw(); }
     }; });
     pcActions(body, draw);
+    if (window.OrbitLab) window.OrbitLab.bindSettings(body, draw);
     $('[data-timings]', body).onclick = () => (NATIVE ? send('playbackTimings') : toast('Measured in the iPhone app'));
   };
   load(body, draw);
@@ -1393,8 +1403,10 @@ function StatsScreen(body, setTitle) {
         ${arts.length ? `<h2 class="sh">Top artists</h2><div class="abars">${arts.map((x, i) => `<button class="abar" ${x.id ? `data-go="artist" data-arg="${esc(x.id)}"` : ''}><span class="an">${esc(x.name)}</span><span class="at"><i style="width:${Math.max(6, x.plays / maxA * 100)}%;background:var(${['--a1', '--a2', '--a3', '--sub'][i]})"></i></span><small>${x.plays}</small></button>`).join('')}</div>` : ''}
         <h2 class="sh">When you listen</h2><div class="hours">${st.byHour.map((n, h) => `<i style="opacity:${Math.max(0.08, n / maxH).toFixed(2)}" title="${h}:00"></i>`).join('')}</div><div class="hours-l"><span>12a</span><span>6a</span><span>12p</span><span>6p</span></div></div>
         <div class="stats">${[[st.plays.toLocaleString(), 'plays'], [st.uniqueSongs, 'different songs'], [st.uniqueArtists, 'artists'], [st.streak, 'day streak']].map(([v, l]) => `<div class="stat"><b>${esc(v)}</b><small>${esc(l)}</small></div>`).join('')}</div>
-        <h2 class="sh">Top songs</h2>${tlist(st.topSongs, { from: ['stats', 'Your top songs'] }, { rank: true })}`;
+        <h2 class="sh">Top songs</h2>${tlist(st.topSongs, { from: ['stats', 'Your top songs'] }, { rank: true })}
+        ${window.labStatsExtra ? window.labStatsExtra(st) : ''}`;
       tintMonos(body);
+      if (window.labStatsBind) window.labStatsBind(body, st, label);
     }
     body.querySelectorAll('[data-range]').forEach(c => { c.onclick = () => { buzz('selection'); range = +c.dataset.range; load(body, draw); }; });
   };
@@ -1419,7 +1431,8 @@ function songMenu(ref) {
   const goAlbum = t.albumId ? [mi('Go to album', 'album', 'disc')] : [];
   const M = window.OrbitMonolith;
   const items = r.ctx.player
-    ? [mi('Add to queue', 'queue', 'queue'), mi('Add to playlist…', 'addto', 'plus'), SEP, ...goArtist, ...goAlbum, SEP,
+    ? [mi('Customise look…', 'labCustom', 'hanger'), mi(window.labSleepLabel ? window.labSleepLabel() : 'Sleep timer…', 'labSleep', 'clock'), mi('Nightstand', 'labNight', 'bulb'), SEP,
+      mi('Add to queue', 'queue', 'queue'), mi('Add to playlist…', 'addto', 'plus'), SEP, ...goArtist, ...goAlbum, SEP,
       mi(popLyricsOn() ? 'Turn off pop-up lyrics' : 'Turn on pop-up lyrics', 'pop', 'mic'),
       ...(M && M.ok() ? [mi('Next metal', 'slabNext', 'swap'), ...(M.isManual(t) ? [mi('Automatic metal', 'slabAuto', 'refresh')] : []), mi(M.showingBack() ? 'Turn the slab to the front' : 'Turn the slab around', 'flip', 'flipIcon')] : [])]
     : [mi('Play next', 'next', 'playNext'), mi('Add to queue', 'queue', 'queue'), mi('Start radio', 'radio', 'live'), SEP,
@@ -1429,6 +1442,9 @@ function songMenu(ref) {
   const head = `<div class="sheet-head">${img(t.art)}<span><b>${esc(t.title)}</b><small>${esc(artistLine(t))}</small></span>
     <button class="sh-like ${liked.has(t.id) ? 'on' : ''}" data-key="like" aria-label="${liked.has(t.id) ? 'Remove from Liked songs' : 'Like'}">${icon(liked.has(t.id) ? 'heartOn' : 'heart')}</button></div>`;
   sheet(head, items, async act => {
+    if (act === 'labCustom' && window.OrbitLab) window.OrbitLab.customise();
+    if (act === 'labSleep' && window.labSleep) window.labSleep();
+    if (act === 'labNight' && window.labNightstand) window.labNightstand(true);
     if (act === 'next') { send('playNext', { track: t }); toast('Plays next'); }
     if (act === 'queue') { send('addToQueue', { track: t }); toast('Added to queue'); }
     if (act === 'radio') send('radio', { track: t });
@@ -1695,8 +1711,21 @@ async function lyricsButton(t) {
   if (!current() || current().id !== t.id) return;
   const has = !!(ly && ((ly.synced && ly.synced.length) || (ly.plain && ly.plain.some(Boolean))));
   b.hidden = !has;
+  lockLyrics(t, ly);
   if (!has && npView === 'lyrics') { npView = 'art'; $('#player').dataset.track = ''; drawPlayer(); }
 }
+// Orbit Lab: the song's synced lines go to the Lock Screen once per song (Player.swift shows the line being sung under the
+// title); off in Lab settings sends an empty list, which puts the artist back.
+let lockSentFor = '';
+function lockLyrics(t, ly) {
+  if (!NATIVE || !t) return;
+  const on = !window.OrbitLab || window.OrbitLab.get('lockLyrics') === 'on';
+  const lines = on && ly && Array.isArray(ly.synced) ? ly.synced.filter(l => Number.isFinite(Number(l.t))).slice(0, 500).map(l => ({ t: Number(l.t), text: String(l.text || '').replace(/<[^>]*>/g, '').trim().slice(0, 140) })) : [];
+  const key = `${t.id}|${on}|${lines.length}`;
+  if (key === lockSentFor) return; lockSentFor = key;
+  send('lockLyrics', { id: t.id, lines });
+}
+if (window.OrbitLab) window.OrbitLab.on(k => { if (k === 'lockLyrics' && current()) lockLyrics(current(), lyricsCache.get(current().id)); });
 // Karaoke in the full player: synced lyrics follow the song; tap a line to jump there.
 async function loadLyrics(t) {
   const request = ++lyricsRequest;
@@ -1710,6 +1739,9 @@ async function loadLyrics(t) {
   // An older response must never overwrite lyrics for the current song.
   const box = $('.np-lyrics');
   if (request !== lyricsRequest || !box || !current() || current().id !== t.id || npView !== 'lyrics') return;
+  box.classList.remove('theatre');
+  // Orbit Lab: a lyric theatre style takes the box (lyrics.js); Classic (3.0) and unsynced lyrics use the list below
+  if (!failed && ly && window.OrbitLyrics && window.OrbitLyrics.mount(box, t, ly)) { lyricsLines = []; return; }
   lyricsLines = ly && Array.isArray(ly.synced) && ly.synced.length
     ? ly.synced.slice().filter(l => Number.isFinite(Number(l.t))).sort((x, y) => Number(x.t) - Number(y.t)) : [];
   if (failed) box.innerHTML = '<p class="hint">Couldn\'t reach the lyrics service.</p>';

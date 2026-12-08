@@ -59,8 +59,8 @@
   // cover's colour, fading to bone further back; the line where colour starts rides the beat up the stack and sinks back
   // between beats; the ridge on that line glows; each beat throws sparks off the front ridge's peaks. With the cover
   // hidden it fills more of the screen. The bottom fades out under the controls so they stay readable.
-  function pulsar(dt) {
-    const LINES = 40, PTS = 72, STEP = 64, b = beatAt() * energy;
+  function pulsar(dt, pace = 1) {
+    const LINES = 40, PTS = 72, STEP = pace ? 64 / pace : 1e9, b = beatAt() * energy * (pace ? 1 : 0);
     if (energy > 0.05 && !wasPlaying) hist = [];
     wasPlaying = energy > 0.05;
     if (!P.playing) hist.forEach(a => { const k = Math.exp(-dt / 0.09); for (let i = 0; i < a.length; i++) a[i] *= k; });
@@ -167,20 +167,29 @@
     raf = requestAnimationFrame(frame);
     const dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now;
     if (now - frame.drawn < 20) return;   // about 45 fps: smooth without draining the battery
-    frame.drawn = now; t += dt; phase += dt * pulseBpm() / 60;
+    // Orbit Lab: Motion (Full / Gentle / Still) slows or stops what moves by itself; the beat phase keeps its tempo
+    const pace = window.OrbitLab ? window.OrbitLab.pace() : 1;
+    frame.drawn = now; t += dt * pace; phase += dt * pulseBpm() / 60;
     qk += ((player.classList.contains('quiet') && P.playing ? 1 : 0) - qk) * (1 - Math.exp(-dt * 3.5));
     const target = P.playing ? 1 : 0;
     energy += (target - energy) * (1 - Math.exp(-dt * (target ? 5 : 16)));
     const n = Math.floor(beatPhase() + 0.5);
-    if (n !== lastBeatN) { lastBeatN = n; if (P.playing) { flash = 1; lineKick = 0.35 + (n % 4 === 0 ? 0.2 : 0); if (n % 4 === 0) glowHue = (glowHue + 17) % 360; } }
+    if (n !== lastBeatN) { lastBeatN = n; if (P.playing && pace) { flash = 1; lineKick = 0.35 + (n % 4 === 0 ? 0.2 : 0); if (n % 4 === 0) glowHue = (glowHue + 17) % 360; } }
     // Orbit 3.0: the Monolith (monolith.js) reads the same pulse for its seam and pillars. measured: the tempo came from
     // VibeAnalyzer; otherwise this is the decorative pulse (never shown as measured).
-    window.stagePulse = { playing: !!P.playing, energy, beatN: n, measured: !!(current() && window.OrbitSlabs && window.OrbitSlabs.tempo(current())) };
+    window.stagePulse = { playing: !!P.playing, energy: energy * (pace ? 1 : 0.5), beatN: pace ? n : 0, measured: !!(current() && window.OrbitSlabs && window.OrbitSlabs.tempo(current())) };
+    if (window.labBeat) window.labBeat(n, pace);
     if (window.OrbitMonolith && P.playing) window.OrbitMonolith.kick();
     flash *= Math.exp(-dt * 6);
+    // Orbit Lab: a WebGL background (scenes.js), Still art or Black draws instead of Pulsar; Pulsar is the fallback
+    const scened = window.OrbitScenes ? window.OrbitScenes.frame(dt) : false;
+    cv.style.visibility = scened ? 'hidden' : '';
+    if (fadeEl) fadeEl.style.display = scened ? 'none' : '';
+    if (scened) return;
+    if (!pace) { const k = `${(current() || {}).id}|${P.playing}|${cw}x${ch}`; if (frame.stillKey === k && frame.stillN > 3) return; if (frame.stillKey !== k) { frame.stillKey = k; frame.stillN = 0; } frame.stillN++; }
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.fillStyle = '#0d0c11'; g.fillRect(0, 0, cw, ch);
-    pulsar(dt);
+    pulsar(dt * (pace || 1), pace);
     readout();
   }
   frame.drawn = 0;

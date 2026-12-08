@@ -368,6 +368,12 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 return (t: t, text: String((d["text"] as? String ?? "").prefix(140)))
             }
             player.setLockLyrics(lines, for: body["id"] as? String ?? "")
+        // Orbit Lab: Stats › Make a poster: the page draws a PNG; the share sheet saves or sends it
+        case "sharePoster":
+            if let s = body["png"] as? String, s.count < 12_000_000, let comma = s.firstIndex(of: ","),
+               let data = Data(base64Encoded: String(s[s.index(after: comma)...])), let image = UIImage(data: data) {
+                presentOnTop(UIActivityViewController(activityItems: [image], applicationActivities: nil))
+            }
         case "shuffle": player.toggleShuffle()
         case "repeat": player.cycleRepeat()
         #if SIGNAL
