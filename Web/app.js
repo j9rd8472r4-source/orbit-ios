@@ -401,7 +401,7 @@ const skeleton = (kind = 'rows') => kind === 'hero'
   : kind === 'artist' ? '<div class="sk-artist"><i class="sk"></i><b class="sk"></b><span><i class="sk"></i><i class="sk big"></i><i class="sk"></i></span></div>' + skRows(5)
   : kind === 'album' ? '<div class="sk-album"><i class="sk"></i><b class="sk"></b><b class="sk short"></b><span><i class="sk"></i><i class="sk"></i></span></div>' + skRows(6)
   : kind === 'search' ? '<div class="sk-top"><i class="sk"></i><b class="sk"></b></div>' + skRows(6)
-  : kind === 'list' ? skRows(9)
+  : kind === 'list' || kind === 'rows' ? skRows(9)
   : '<div class="sk-shelf">' + '<i class="sk"></i>'.repeat(3) + '</div>' + skRows(6);
 const spinner = skeleton();
 const searchSkeleton = skeleton('search');
@@ -609,7 +609,7 @@ function HomeScreen(body) {
           <span class="hc-art">${img(last.art, '', true)}</span></div>` : ''}
       ${quick.length ? `<div class="quick">${quick.map((t, i) => `<button class="q" data-play="${quickKey}:${i + 1}"><span class="q-art">${img(t.art)}<i class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></i></span><span class="q-t">${esc(t.title)}</span></button>`).join('')}</div>` : ''}
       ${recent.length > 7 ? shelf('Jump back in', trackCards(recent.slice(7), { home: true, from: ['Home', 'Jump back in'] }), 'recent') : ''}
-      ${feed ? feed.shelves.map(homeShelf).join('') : skeleton()}`;
+      ${feed ? feed.shelves.map(homeShelf).join('') : skeleton('home')}`;
     const hc = $('.hero-card', feedEl);
     if (hc) tintOf(hc.dataset.tintArt).then(c => { if (c && hc.isConnected) hc.style.setProperty('--c', seamHex(c)); });
     tintMonos(feedEl);

@@ -72,11 +72,12 @@
       if (!t || !isThumb(t.art)) continue;
       const artist = firstArtist(t), title = clean(t.title); if (!artist || !title) continue;
       const key = 'c:' + norm(artist) + '|' + norm(title);
-      if (typeof C[key] === 'string') { if (C[key]) apply(t, C[key]); continue; }
+      if (typeof C[key] === 'string' && C[key]) { apply(t, C[key]); continue; }
+      if (C[key] && typeof C[key] === 'object' && Date.now() - C[key].at < 60000) continue;
       if (pending.has(key)) { pending.get(key).push(t); continue; }
       pending.set(key, [t]);
       queued(() => lookupCover(artist, title)).then(url => {
-        C[key] = url || ''; save();
+        C[key] = url || { at: Date.now() }; save();
         for (const x of pending.get(key) || []) if (url) apply(x, url);
         pending.delete(key);
       });
