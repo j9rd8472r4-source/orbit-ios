@@ -125,6 +125,7 @@
     return job.then(data => JSON.parse(data));
   }
   async function sendSignedRequest(kind, id = "", extra = null) {
+    const generation = accountGeneration;
     const counted = kind !== 'status' ? countRequest('signed', kind === 'next' ? (extra?.continuation ? 'Comments / next page' : 'Watch page') : kind === 'page' ? ({ FEplaylist_aggregation: 'Playlists', FEhistory: 'History', FEwhat_to_watch: 'Home', FEsubscriptions: 'Subscriptions' }[id] || 'Browse') : kind === 'subs' ? 'Subscriptions' : 'Other account activity') : null, key = `signed|${kind}|${id}|${extra ? JSON.stringify(extra).slice(0, 4000) : ''}`;
     requestSeen(key, counted);
     let r;
@@ -132,6 +133,7 @@
     catch (e) { requestFinished(key, counted, false); throw e; }
     requestFinished(key, counted, r.ok);
     const data = await r.json().catch(() => ({}));
+    if (generation !== accountGeneration) throw new DOMException('Account changed.', 'AbortError');
     if (!r.ok) {
       // (2.27) the account is kept for hours: a request that says you're no longer signed in makes the next one ask again
       if (kind !== 'status' && /sign-in cookie|signed-in account|answered 401/i.test(data.error || '')) { acct = null; if (D) { D.vAcct = null; save(); } }
