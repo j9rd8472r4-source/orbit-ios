@@ -7,7 +7,7 @@
 //  - Discography: every album, EP and single from iTunes, newest first.
 // Everything is cached in localStorage (covers for good, artists and discographies for a day). No match = left alone.
 (function () {
-  const LS = 'orbit.meta.v1', DAY = 864e5;
+  const LS = 'orbit.meta.v2', DAY = 864e5;
   let C = {}; try { C = JSON.parse(localStorage.getItem(LS) || '{}') || {}; } catch { C = {}; }
   let saveT = 0; const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { const keys = Object.keys(C); if (keys.length > 4000) keys.slice(0, keys.length - 3000).forEach(k => delete C[k]); localStorage.setItem(LS, JSON.stringify(C)); } catch { /* full */ } }, 800); };
   const net = () => window.orbitFetch;
@@ -30,11 +30,23 @@
   // ---- official covers
   const pending = new Map();   // key -> [tracks]
   async function lookupCover(artist, title) {
-    const j = await getJSON(`https://itunes.apple.com/search?term=${encodeURIComponent(`${artist} ${title}`)}&entity=song&limit=8`);
+    const j = await getJSON(`https://itunes.apple.com/search?term=${encodeURIComponent(`${artist} ${title}`)}&entity=song&limit=15`);
     const a = norm(artist), t = norm(title), rs = (j && j.results) || [];
     const artistOk = r => { const n = norm(r.artistName); return a && (n.includes(a) || a.includes(n)); };
-    const hit = rs.find(r => artistOk(r) && (norm(r.trackName) === t || norm(r.trackName).startsWith(t) || t.startsWith(norm(r.trackName))))
-      || rs.find(r => artistOk(r) && norm(r.trackName).includes(t));
+    const VAR = /\b(remix|mix|feat|ft|with|version|live|acoustic|sped|slowed|instrumental|karaoke|edit|demo|reprise)\b/i;
+    const want = VAR.test(title);
+    // prefer the original album over remixes, features and singles
+    const score = r => {
+      const tn = norm(r.trackName), cn = String(r.collectionName || '');
+      let s = tn === t ? 0 : 1;
+      if (!want && VAR.test(String(r.trackName || ''))) s += 4;
+      if (!want && VAR.test(cn)) s += 2;
+      if (/-\s*(single|ep)$/i.test(cn) || (r.trackCount || 99) <= 3) s += 1;
+      if (/compilation|greatest|hits|best of/i.test(cn)) s += 1;
+      return s;
+    };
+    const titleOk = r => { const n = norm(r.trackName); return n === t || n.startsWith(t) || t.startsWith(n) || n.includes(t); };
+    const hit = rs.filter(r => artistOk(r) && titleOk(r)).sort((x, y) => score(x) - score(y))[0];
     return hit && hit.artworkUrl100 ? big(hit.artworkUrl100) : '';
   }
   function swapInPage(oldUrl, url) {

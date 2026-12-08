@@ -243,17 +243,28 @@ enum OfficialArt {
         lock.lock(); let hit = cache[key]; lock.unlock()
         if let hit { return done(hit) }
         var c = URLComponents(string: "https://itunes.apple.com/search")!
-        c.queryItems = [URLQueryItem(name: "term", value: "\(artist) \(clean(title))"), URLQueryItem(name: "entity", value: "song"), URLQueryItem(name: "limit", value: "6")]
+        c.queryItems = [URLQueryItem(name: "term", value: "\(artist) \(clean(title))"), URLQueryItem(name: "entity", value: "song"), URLQueryItem(name: "limit", value: "15")]
         guard let url = c.url else { return done(nil) }
         URLSession.shared.dataTask(with: url) { data, _, _ in
             var out: URL? = nil
             if let data, let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let rs = j["results"] as? [[String: Any]] {
                 let a0 = artist.lowercased().split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
                 let tt = clean(title).lowercased()
-                let ok = rs.first { r in
+                let variant = try? NSRegularExpression(pattern: "\\b(remix|mix|feat|ft|with|version|live|acoustic|sped|slowed|instrumental|karaoke|edit|demo|reprise)\\b", options: [.caseInsensitive])
+                func isVar(_ s: String) -> Bool { variant?.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil }
+                let want = isVar(title)
+                func score(_ r: [String: Any]) -> Int {
+                    let tn = (r["trackName"] as? String ?? ""), cn = (r["collectionName"] as? String ?? "")
+                    var s = tn.lowercased() == tt ? 0 : 1
+                    if !want && isVar(tn) { s += 4 }
+                    if !want && isVar(cn) { s += 2 }
+                    if cn.lowercased().hasSuffix("- single") || cn.lowercased().hasSuffix("- ep") || (r["trackCount"] as? Int ?? 99) <= 3 { s += 1 }
+                    return s
+                }
+                let ok = rs.filter { r in
                     let an = (r["artistName"] as? String ?? "").lowercased(), tn = (r["trackName"] as? String ?? "").lowercased()
                     return !a0.isEmpty && (an.contains(a0) || a0.contains(an)) && (tn.hasPrefix(tt) || tt.hasPrefix(tn) || tn.contains(tt))
-                } ?? rs.first { r in let an = (r["artistName"] as? String ?? "").lowercased(); return !a0.isEmpty && an.contains(a0) }
+                }.min { score($0) < score($1) } ?? rs.first { r in let an = (r["artistName"] as? String ?? "").lowercased(); return !a0.isEmpty && an.contains(a0) }
                 if let s = ok?["artworkUrl100"] as? String { out = URL(string: s.replacingOccurrences(of: "100x100bb", with: "1200x1200bb")) }
             }
             lock.lock(); cache[key] = out; lock.unlock()
