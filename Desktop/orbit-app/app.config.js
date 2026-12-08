@@ -209,6 +209,6 @@ module.exports = {
 
   // titleBarHeight: height of the strip at the top where the window buttons float and the window can be dragged.
   // Orbit desktop 4.0 (desktop/, web/): the iPhone app's screens on Windows. Shown in Settings › About.
-  desktopVersion: '4.4.0', desktopBuild: '104',
+  desktopVersion: '4.5.0', desktopBuild: '105',
   window: { width: 1280, height: 820, minWidth: 900, minHeight: 600, titleBarHeight: 32 },
 };
