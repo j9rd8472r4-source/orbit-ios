@@ -37,8 +37,8 @@ jobs:
           set -euo pipefail
           app="$RUNNER_TEMP/orbit-nova-build/Build/Products/Release-iphoneos/Orbit.app"
           widget="$app/PlugIns/OrbitWidget.appex"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = app.orbit.nova
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$widget/Info.plist")" = app.orbit.nova.widget
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = app.orbit.test
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$widget/Info.plist")" = app.orbit.test.widget
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$app/Info.plist")" = "Orbit Nova"
           cmp Web/nova.js "$app/Web/nova.js"
           cmp Web/nova.css "$app/Web/nova.css"
@@ -48,14 +48,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/orbit-nova-package/Payload"
           cp -R "$app" "$RUNNER_TEMP/orbit-nova-package/Payload/Orbit.app"
           cd "$RUNNER_TEMP/orbit-nova-package"
-          zip -qry Orbit-Nova-0.1.0.ipa Payload
-          shasum -a 256 Orbit-Nova-0.1.0.ipa > Orbit-Nova-0.1.0.ipa.sha256
+          zip -qry Orbit-Nova-Update-3.0.3.ipa Payload
+          shasum -a 256 Orbit-Nova-Update-3.0.3.ipa > Orbit-Nova-Update-3.0.3.ipa.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Orbit-Nova-0.1.0-${{ github.run_id }}
+          name: Orbit-Nova-Update-3.0.3-${{ github.run_id }}
           path: |
-            ${{ runner.temp }}/orbit-nova-package/Orbit-Nova-0.1.0.ipa
-            ${{ runner.temp }}/orbit-nova-package/Orbit-Nova-0.1.0.ipa.sha256
+            ${{ runner.temp }}/orbit-nova-package/Orbit-Nova-Update-3.0.3.ipa
+            ${{ runner.temp }}/orbit-nova-package/Orbit-Nova-Update-3.0.3.ipa.sha256
           if-no-files-found: error
           compression-level: 0
 

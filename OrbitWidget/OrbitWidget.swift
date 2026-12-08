@@ -46,7 +46,7 @@ struct OrbitWidgets: WidgetBundle {
 
 struct NowPlayingWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "OrbitNovaNowPlaying", provider: Provider()) { WidgetView(entry: $0) }
+        StaticConfiguration(kind: "OrbitNowPlaying", provider: Provider()) { WidgetView(entry: $0) }
             .configurationDisplayName("Orbit Nova")
             .description("What's playing. Loudly.")
             .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])

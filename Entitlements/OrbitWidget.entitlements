@@ -4,7 +4,7 @@
 <dict>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.app.orbit.nova</string>
+		<string>group.app.orbit.test</string>
 	</array>
 </dict>
 </plist>

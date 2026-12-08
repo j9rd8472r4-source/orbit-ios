@@ -1,3 +1,9 @@
+# Orbit Nova update 3.0.3 (43)
+
+This IPA updates Orbit 3.0.2 in place when signed under the same Apple ID and effective bundle identifiers as the existing install. It uses Orbit's original app ID app.orbit.test, widget ID app.orbit.test.widget, shared group, keychain service, background task ID and widget kind. Install over the current app without deleting it. The Home Screen display name becomes Orbit Nova. Phone installation and data retention were not tested on a device.
+
+The source and build remain on experiment/orbit-nova. The earlier standalone IPA and existing releases are unchanged.
+
 # Orbit Nova 0.1.0
 
 Experimental iPhone sibling pinned to Orbit 3.0.2 build 42. App ID app.orbit.nova, widget app.orbit.nova.widget, and separate iOS sandbox, app group, keychain service and background task. Pairing with the same Orbit PC is optional and can deliberately sync the selected library.

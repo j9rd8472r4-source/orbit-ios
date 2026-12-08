@@ -5,12 +5,12 @@ import UIKit
 // run in the background, so these are chances, never a schedule:
 //  - leaving the app: a few extra seconds to write the library and finish a sync (beginBackgroundTask)
 //  - music playing in the background: a song changing is a natural moment; at most one sync per 10 minutes
-//  - iOS's background refresh (BGAppRefreshTask "app.orbit.nova.sync"): asked for every 30 minutes at the earliest; iOS runs
+//  - iOS's background refresh (BGAppRefreshTask "app.orbit.sync"): asked for every 30 minutes at the earliest; iOS runs
 //    it when it sees fit, or not at all (Low Power Mode, Background App Refresh off, the app swiped away)
 // The sync itself is the page's (Web/local.js syncNow: one snapshot and one batch of changes). Nothing plays silent audio
 // to stay awake. Each attempt is logged (the last 30, no titles) and shown in Library under "Your PC".
 enum BackgroundSync {
-    static let taskId = "app.orbit.nova.sync"
+    static let taskId = "app.orbit.sync"
     static weak var backend: Backend?
     private static var lastSongSync = Date.distantPast
 

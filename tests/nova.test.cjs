@@ -34,17 +34,19 @@ test('lyric display and seek use inverse offsets and clamp bounds', () => {
   assert.equal(seekTime(40, 1000, 40.5), 40.5);
 });
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-test('native identifiers and the build are distinct from the base app', () => {
+test('the update keeps Orbit device identifiers and Nova keeps its own workflow', () => {
   const project = read('project.yml');
-  assert.match(project, /PRODUCT_BUNDLE_IDENTIFIER: app\.orbit\.nova$/m);
-  assert.match(project, /PRODUCT_BUNDLE_IDENTIFIER: app\.orbit\.nova\.widget$/m);
+  assert.match(project, /PRODUCT_BUNDLE_IDENTIFIER: app\.orbit\.test$/m);
+  assert.match(project, /PRODUCT_BUNDLE_IDENTIFIER: app\.orbit\.test\.widget$/m);
   assert.match(project, /CFBundleDisplayName: Orbit Nova/);
-  assert.match(project, /\[app\.orbit\.nova\.sync\]/);
+  assert.match(project, /CFBundleShortVersionString: "3\.0\.3"/);
+  assert.match(project, /CFBundleVersion: "43"/);
+  assert.match(project, /\[app\.orbit\.sync\]/);
   for (const file of ['Entitlements/Orbit.entitlements', 'Entitlements/OrbitWidget.entitlements', 'Shared/NowPlaying.swift']) {
-    assert.match(read(file), /group\.app\.orbit\.nova/);
-    assert.doesNotMatch(read(file), /group\.app\.orbit\.test/);
+    assert.match(read(file), /group\.app\.orbit\.test/);
+    assert.doesNotMatch(read(file), /group\.app\.orbit\.nova/);
   }
-  assert.match(read('Orbit/BackgroundSync.swift'), /"app\.orbit\.nova\.sync"/);
+  assert.match(read('Orbit/BackgroundSync.swift'), /"app\.orbit\.sync"/);
   assert.match(read('Web/index.html'), /nova\.js"><\/script>\s*<script src="app\.js"/);
   assert.match(read('.github/workflows/build-nova.yml'), /branches: \[experiment\/orbit-nova\]/);
 });
