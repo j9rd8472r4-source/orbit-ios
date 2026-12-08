@@ -48,6 +48,11 @@ final class Player: ObservableObject {
     private var statusObserver: NSKeyValueObservation?
     private var playingObserver: NSKeyValueObservation?
     private var artwork: MPMediaItemArtwork?
+    private var coverImage: UIImage?          // Orbit Lab: the song's cover (for the Lock Screen styles)
+    private var artImage: UIImage?            // what the Lock Screen shows now (cover or a style's poster)
+    private var lockStyle = "vinyl"
+    private var lockArtKey = ""
+    private var lockArtCache: [String: UIImage] = [:]
     private var historyId: Int?
     private var historyPending: Track?   // written once the song's audio actually moves (not at "ready")
     private var listened: Double = 0
@@ -915,24 +920,31 @@ final class Player: ObservableObject {
 
     // The sharp cover, or the one YouTube listed if the sharp one doesn't exist (yt.js puts it after "#orig=").
     private func loadArtwork(_ track: Track) {
-        artwork = nil
+        artwork = nil; coverImage = nil; artImage = nil; lockArtKey = ""; lockArtCache.removeAll()
         if let old = NowPlaying.artFile { try? FileManager.default.removeItem(at: old) }   // no stale cover beside a new title
         guard let art = track.art else { return }
         let parts = art.components(separatedBy: "#orig=")
-        let urls = [parts[0], parts.count > 1 ? (parts[1].removingPercentEncoding ?? "") : ""].compactMap { URL(string: $0) }
+        var urls = [parts[0], parts.count > 1 ? (parts[1].removingPercentEncoding ?? "") : ""].compactMap { URL(string: $0) }
         func fetch(_ i: Int) {
             guard i < urls.count else { return }
             URLSession.shared.dataTask(with: urls[i]) { [weak self] data, response, _ in
                 guard let data, let image = UIImage(data: data), image.size.width > 120, (response as? HTTPURLResponse)?.statusCode ?? 200 < 400 else { return fetch(i + 1) }
                 DispatchQueue.main.async {
                     guard let self, self.current?.id == track.id else { return }
+                    self.coverImage = image; self.artImage = image
                     self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                     self.updateNowPlaying()
                     self.shareCover(image, for: track.id)
+                    self.updateLockArt()
                 }
             }.resume()
         }
-        fetch(0)
+        // Orbit Lab: never YouTube's video thumbnail when the album's own cover can be found (iTunes Search)
+        if OfficialArt.isThumb(parts[0]) {
+            OfficialArt.resolve(title: track.title, artist: track.artistLine) { url in
+                DispatchQueue.main.async { if let url { urls.insert(url, at: 0) }; fetch(0) }
+            }
+        } else { fetch(0) }
     }
 
     // MARK: - Home-screen widgets (OrbitWidget): the song, play state, what's next, and the cover
@@ -1009,11 +1021,43 @@ final class Player: ObservableObject {
     private var lockLines: [(t: Double, text: String)] = []
     private var lockLinesFor = ""
     private var lockLine = -1
-    func setLockLyrics(_ lines: [(t: Double, text: String)], for id: String) {
+    func setLockLyrics(_ lines: [(t: Double, text: String)], for id: String, style: String = "vinyl") {
         lockLines = lines.sorted { $0.t < $1.t }
         lockLinesFor = id
         lockLine = -1
-        if lines.isEmpty { refreshNowPlayingText() } else { lyricTick() }
+        if style != lockStyle { lockStyle = style; lockArtCache.removeAll(); lockArtKey = "" }
+        if lines.isEmpty { refreshNowPlayingText(); updateLockArt() } else { lyricTick() }
+    }
+
+    // Orbit Lab: the Lock Screen style's picture for the line being sung (LockArt.swift); the cover between lines
+    private func updateLockArt() {
+        guard let t = current, video?.active != true else { return }
+        let text = LockArt.styles.contains(lockStyle) ? lockLyricText() : nil
+        guard let line = text, lockLinesFor == t.id else {
+            if lockArtKey != "" { lockArtKey = ""; if let c = coverImage { artImage = c; artwork = MPMediaItemArtwork(boundsSize: c.size) { _ in c }; updateNowPlaying() } }
+            return
+        }
+        let key = "\(t.id)|\(lockStyle)|\(lockLine)"
+        guard key != lockArtKey else { return }
+        lockArtKey = key
+        if let img = lockArtCache[key] { return showLockArt(img) }
+        let prev = lockLine > 0 ? lockLines[lockLine - 1].text : nil, next = lockLine + 1 < lockLines.count ? lockLines[lockLine + 1].text : nil
+        let tint = UIColor(red: CGFloat((coverTint >> 16) & 255) / 255, green: CGFloat((coverTint >> 8) & 255) / 255, blue: CGFloat(coverTint & 255) / 255, alpha: 1)
+        let input = LockArt.Input(style: lockStyle, cover: coverImage, line: line, prev: prev, next: next, title: t.title, artist: t.artistLine, tint: tint)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let img = LockArt.render(input)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if self.lockArtCache.count > 40 { self.lockArtCache.removeAll() }
+                self.lockArtCache[key] = img
+                if self.lockArtKey == key { self.showLockArt(img) }
+            }
+        }
+    }
+    private func showLockArt(_ img: UIImage) {
+        artImage = img
+        artwork = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+        updateNowPlaying()
     }
     private func lockLyricText() -> String? {
         guard lockLinesFor == current?.id, lockLine >= 0, lockLine < lockLines.count else { return nil }
@@ -1025,13 +1069,14 @@ final class Player: ObservableObject {
         var lo = 0, hi = lockLines.count
         while lo < hi { let m = (lo + hi) / 2; if lockLines[m].t <= position + 0.2 { lo = m + 1 } else { hi = m } }
         let i = lo - 1
-        if i != lockLine { lockLine = i; refreshNowPlayingText() }
+        if i != lockLine { lockLine = i; refreshNowPlayingText(); updateLockArt() }
     }
     private func refreshNowPlayingText() {
         guard video?.active != true, let track = current, var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
-        info[MPMediaItemPropertyArtist] = lockLyricText().map { "♪ \($0)" } ?? track.artistLine
+        info[MPMediaItemPropertyArtist] = lockStyle == "off" ? track.artistLine : lockLyricText().map { "♪ \($0)" } ?? track.artistLine
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        ytm?.setMeta(title: track.title, artist: info[MPMediaItemPropertyArtist] as? String ?? track.artistLine, album: track.album ?? "", image: artImage, playing: isPlaying && !isLoading, position: position, duration: duration)
     }
 
     func updateNowPlaying() {
@@ -1043,7 +1088,7 @@ final class Player: ObservableObject {
         }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
-            MPMediaItemPropertyArtist: lockLyricText().map { "♪ \($0)" } ?? track.artistLine,
+            MPMediaItemPropertyArtist: lockStyle == "off" ? track.artistLine : lockLyricText().map { "♪ \($0)" } ?? track.artistLine,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying && !isLoading ? 1.0 : 0.0,
@@ -1051,6 +1096,9 @@ final class Player: ObservableObject {
         if let album = track.album { info[MPMediaItemPropertyAlbumTitle] = album }
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        // Orbit Lab fix: while the hidden YouTube Music page plays, WebKit's media session owns the Lock Screen and
+        // showed nothing (or the site's own). The page now shows Orbit's title, artist and picture instead.
+        ytm?.setMeta(title: track.title, artist: info[MPMediaItemPropertyArtist] as? String ?? track.artistLine, album: track.album ?? "", image: artImage, playing: isPlaying && !isLoading, position: position, duration: duration)
         shareWidget()
         syncActivity()
     }

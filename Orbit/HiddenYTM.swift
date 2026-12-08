@@ -114,6 +114,28 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
     private func run(_ js: String) { web?.evaluateJavaScript(js, completionHandler: nil) }
 
+    // Orbit Lab: the Lock Screen. WebKit reports the page's media session to iOS, so the page's metadata is what the
+    // Lock Screen shows; Orbit sets it (title, artist or the sung line, album, the cover or a Lock Screen style picture)
+    // and the site's own writes are ignored (script part 7). Only sent when something changed; the picture is a
+    // 640 px JPEG data URL, re-encoded only when the picture itself changes.
+    private var metaKey = "", metaImage: ObjectIdentifier?, metaImageURL = ""
+    func setMeta(title: String, artist: String, album: String, image: UIImage?, playing: Bool, position: Double, duration: Double) {
+        guard web != nil else { return }
+        if let image, ObjectIdentifier(image) != metaImage {
+            metaImage = ObjectIdentifier(image)
+            let side: CGFloat = 640, k = side / max(1, max(image.size.width, image.size.height))
+            let f = UIGraphicsImageRendererFormat(); f.scale = 1
+            let small = UIGraphicsImageRenderer(size: CGSize(width: image.size.width * k, height: image.size.height * k), format: f).image { _ in image.draw(in: CGRect(x: 0, y: 0, width: image.size.width * k, height: image.size.height * k)) }
+            metaImageURL = small.jpegData(compressionQuality: 0.82).map { "data:image/jpeg;base64," + $0.base64EncodedString() } ?? ""
+        } else if image == nil { metaImage = nil; metaImageURL = "" }
+        let key = "\(title)|\(artist)|\(album)|\(metaImageURL.count)|\(metaImage.map { "\($0.hashValue)" } ?? "")|\(playing)"
+        guard key != metaKey else { return }
+        metaKey = key
+        let o: [String: Any] = ["title": title, "artist": artist, "album": album, "art": metaImageURL, "playing": playing, "position": position.isFinite ? position : 0, "duration": duration.isFinite ? duration : 0]
+        guard let data = try? JSONSerialization.data(withJSONObject: o), let json = String(data: data, encoding: .utf8) else { return }
+        run("window.orbitMeta && window.orbitMeta(\(json))")
+    }
+
     private func send(_ id: String, _ start: Double, in web: WKWebView) {
         sentId = id
         let js = "window.__orbit ? window.__orbit.load(\(Self.quote(id)), \(start.isFinite ? start : 0)) : 'none'"
@@ -444,6 +466,24 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         };
       }
       document.addEventListener('DOMContentLoaded', bindSession);
+
+      // 7. Orbit Lab: the Lock Screen shows Orbit's song info (WebKit hands the page's media session to iOS).
+      //    The site's own metadata writes are ignored once Orbit has set its own.
+      try {
+        const MS = window.MediaSession && MediaSession.prototype, d = MS && Object.getOwnPropertyDescriptor(MS, 'metadata');
+        let mine = null;
+        if (d && d.set && navigator.mediaSession) {
+          Object.defineProperty(navigator.mediaSession, 'metadata', { configurable: true, get() { return d.get.call(this); }, set(v) { if (!mine) d.set.call(this, v); } });
+          window.orbitMeta = m => {
+            try {
+              mine = new MediaMetadata({ title: m.title || '', artist: m.artist || '', album: m.album || '', artwork: m.art ? [{ src: m.art, sizes: '640x640', type: 'image/jpeg' }] : [] });
+              d.set.call(navigator.mediaSession, mine);
+              navigator.mediaSession.playbackState = m.playing ? 'playing' : 'paused';
+              if (m.duration > 0 && navigator.mediaSession.setPositionState) navigator.mediaSession.setPositionState({ duration: m.duration, position: Math.min(m.duration, Math.max(0, m.position || 0)), playbackRate: 1 });
+            } catch (e) {}
+          };
+        }
+      } catch (e) {}
     })();
     """#
 }

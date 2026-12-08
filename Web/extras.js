@@ -109,10 +109,10 @@
     if (k === 'hud') hudSync();
   });
 
-  // ---------------------------------------------------------------- the dock: shrink while scrolling down (opt-in)
+  // ---------------------------------------------------------------- the dock: hides while scrolling down (default)
   let lastY = new WeakMap();
   document.addEventListener('scroll', e => {
-    const el = e.target; if (!el || !el.classList || !el.classList.contains('screen') || !L() || L().get('dockHide') !== 'shrink') return;
+    const el = e.target; if (!el || !el.classList || !el.classList.contains('screen') || !L() || L().get('dockHide') !== 'hide') { document.documentElement.classList.remove('dock-min'); return; }
     const y = el.scrollTop, p = lastY.get(el) || 0; lastY.set(el, y);
     if (Math.abs(y - p) < 6) return;
     document.documentElement.classList.toggle('dock-min', y > p && y > 120);

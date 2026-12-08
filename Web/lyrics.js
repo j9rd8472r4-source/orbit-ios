@@ -81,7 +81,7 @@
         n.classList.toggle('on', on);
         n.style.opacity = on ? 1 : clamp(0.55 - Math.abs(d) * 0.12, 0.12);
         n.style.filter = o.rm || i === cur || Math.abs(d) > 7 ? 'none' : `blur(${Math.min(3, Math.abs(d) * 0.7)}px)`;
-        const ws = this.W[i]; l.words.forEach((w, j) => ws[j] && ws[j].style.setProperty('--p', i === g.i ? wp(w, t).toFixed(3) : i < g.i ? 1 : 0));
+        const ws = this.W[i]; l.words.forEach((w, j) => { if (!ws[j]) return; const p = i === g.i ? wp(w, t) : i < g.i ? 1 : 0; ws[j].style.setProperty('--p', p.toFixed(3)); ws[j].classList.toggle('s', p > 0); });
         if (l.bv) { const bvEl = n.querySelector('.rd-bv'), show = (t >= l.bv.t - 0.3 && t < l.bv.end + 1.5) || i < g.i; bvEl.classList.toggle('show', show); l.bv.words.forEach((w, j) => this.B[i][j] && this.B[i][j].style.setProperty('--p', wp(w, t).toFixed(3))); }
       }
       const showGap = g.inGap || g.before; this.gap.style.display = showGap ? 'block' : 'none';
@@ -90,15 +90,12 @@
     },
     tap(e, M) { const l = e.target.closest('.rd-l'); return l ? M.lines[+l.dataset.i].t : null; },
   };
-  ST.foil = {
-    mount(el) { el.innerHTML = `<div class="fo"><div class="fo-plate"><p class="fo-en"></p><p class="fo-bv"></p></div><div class="fo-gap">${countdownHTML()}</div></div>`; this.el = el; this.cur = -2; this.en = el.querySelector('.fo-en'); this.bv = el.querySelector('.fo-bv'); this.plate = el.querySelector('.fo-plate'); this.gap = el.querySelector('.fo-gap'); },
-    frame(t, M) {
-      const g = gapInfo(M, t), i = g.inGap ? -1 : g.i, l = M.lines[i];
-      if (i !== this.cur) { this.cur = i; this.plate.classList.remove('in'); void this.plate.offsetWidth; if (l) { this.en.innerHTML = l.words.map(w => `<span class="w">${esc(w.w)}</span>`).join(' '); this.plate.classList.add('in'); } else this.en.textContent = ''; this.bv.textContent = ''; fitText(this.en, this.el.clientWidth * 0.86, this.el.clientHeight * 0.5, 26, 96); this.ws = [...this.en.querySelectorAll('.w')]; }
-      if (l) { l.words.forEach((w, j) => { const p = wp(w, t); if (this.ws[j]) { this.ws[j].style.setProperty('--p', p.toFixed(3)); this.ws[j].classList.toggle('sung', p > 0); } }); this.bv.textContent = l.bv && t >= l.bv.t - 0.2 ? l.bv.text : ''; }
-      this.gap.style.display = g.inGap || g.before ? 'flex' : 'none'; setCountdown(this.gap, g);
-    },
-  };
+  // Lab round 2: word by word (Chroma-style layout: the cover blurred behind, left-aligned lines, the sung line sharp)
+  // and eight type treatments on the same layout. Each skin is only CSS (lab.css .sk-*); Split-flap also clacks the
+  // line in. All original code.
+  const SKINS = ['neon', 'inferno', 'hologram', 'chrome', 'blueprint', 'flap', 'frost', 'gold'];
+  for (const k of SKINS) ST[k] = Object.assign(Object.create(ST.reading), { skin: k });
+
   ST.projection = {
     mount(el) { el.innerHTML = `<div class="pj"><canvas></canvas><p class="sr" aria-live="polite"></p></div>`; this.c = el.querySelector('canvas'); this.sr = el.querySelector('.sr'); this.g = this.c.getContext('2d'); this.el = el; this.last = -2; this.seam = seamHexNow(); this.seamAt = 0; },
     frame(t, M, o) {
@@ -106,6 +103,7 @@
       if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = Math.round(w * d); c.height = Math.round(h * d); }
       if (performance.now() - this.seamAt > 1000) { this.seamAt = performance.now(); this.seam = seamHexNow(); }
       const g = this.g, seam = this.seam, gi = gapInfo(M, t); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h);
+      { const dk = g.createRadialGradient(w * 0.5, h * 0.46, 10, w * 0.5, h * 0.46, Math.max(w, h) * 0.75); dk.addColorStop(0, 'rgba(4,4,8,.78)'); dk.addColorStop(1, 'rgba(4,4,8,.5)'); g.fillStyle = dk; g.fillRect(0, 0, w, h); }   // Lab round 2: projection light always reads, whatever the background
       if (gi.i !== this.last) { this.last = gi.i; this.sr.textContent = gi.ln ? gi.ln.text : ''; }
       const gr = g.createRadialGradient(w * 0.5, -h * 0.1, 10, w * 0.5, h * 0.4, h * 0.9); gr.addColorStop(0, seam + '30'); gr.addColorStop(1, '#00000000'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
       g.save(); g.translate(w / 2, h * 0.46); g.transform(1, 0, -0.12, 1, 0, 0);
@@ -141,42 +139,6 @@
     },
     tap(e, M) { const l = e.target.closest('.dp-l'); return l ? M.lines[+l.dataset.i].t : null; },
   };
-  const RF = ["'Archivo Black'", "'Instrument Serif'", "'Permanent Marker'", "'Space Grotesk'", "'JetBrains Mono'"], RB = [['#f6f2ea', '#16141c'], ['#c8ff2e', '#16141c'], ['#ff2e88', '#fff'], ['#16141c', '#f6f2ea'], ['#3d5cff', '#fff'], ['#efe1c2', '#16141c']];
-  const hsh = s => { let h = 7; for (const c of s) h = h * 31 + c.charCodeAt(0) | 0; return Math.abs(h); };
-  ST.riot = {
-    mount(el) { el.innerHTML = `<div class="ri"><div class="ri-prev"></div><div class="ri-line"></div><div class="ri-bv"></div><div class="ri-gap">${countdownHTML()}</div></div>`; this.el = el; this.cur = -2; this.line = el.querySelector('.ri-line'); this.prev = el.querySelector('.ri-prev'); this.bv = el.querySelector('.ri-bv'); this.gap = el.querySelector('.ri-gap'); },
-    frame(t, M, o) {
-      const g = gapInfo(M, t), i = g.inGap ? -1 : g.i;
-      if (i !== this.cur) { const pl = M.lines[this.cur]; this.prev.textContent = pl ? pl.text : ''; this.cur = i; const l = M.lines[i];
-        this.line.innerHTML = l ? l.words.map((w, j) => { const h = hsh(w.w + i + j), [bg, fg] = RB[h % RB.length], f = RF[(h >> 3) % RF.length], rot = ((h >> 5) % 13) - 6, sz = 1 + ((h >> 7) % 5) * 0.14; return `<span class="sc" style="--bg:${bg};--fg:${fg};--f:${f};--r:${rot}deg;--s:${sz}">${esc(w.w)}</span>`; }).join(' ') : '';
-        this.ss = [...this.line.querySelectorAll('.sc')]; }
-      const l = M.lines[i]; if (l) { l.words.forEach((w, j) => this.ss[j] && this.ss[j].classList.toggle('in', o.rm ? t >= w.t - 0.3 : t >= w.t)); this.bv.textContent = l.bv && t >= l.bv.t - 0.2 ? l.bv.text : ''; } else this.bv.textContent = '';
-      this.gap.style.display = g.inGap || g.before ? 'flex' : 'none'; setCountdown(this.gap, g);
-    },
-  };
-  const FL = ' ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\',.:()-!?';
-  ST.flap = {
-    mount(el, M, o) { this.el = el; this.build(); this.cur = -3; },
-    build() { const w = this.el.clientWidth || 360; this.cols = Math.max(12, Math.min(20, Math.floor(w / 26))); this.rows = 4; this.el.innerHTML = `<div class="fl" style="--cols:${this.cols}">${Array.from({ length: this.cols * this.rows }, () => '<b><i> </i></b>').join('')}</div><p class="sr" aria-live="polite"></p>`; this.cells = [...this.el.querySelectorAll('.fl b')]; this.state = this.cells.map(() => ({ ch: ' ', tgt: ' ', next: 0 })); this.sr = this.el.querySelector('.sr'); this.lw = this.el.clientWidth; },
-    wrap(s) { const out = [], words = s.toUpperCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').split(' '); let row = ''; for (const wd of words) { if ((row + ' ' + wd).trim().length > this.cols) { out.push(row.trim()); row = wd.slice(0, this.cols); } else row += ' ' + wd; } out.push(row.trim()); return out; },
-    frame(t, M, o) {
-      if (Math.abs(this.el.clientWidth - this.lw) > 40) { this.build(); this.cur = -3; }
-      const g = gapInfo(M, t), key = g.inGap || g.before ? 'gap' + Math.ceil(g.toNext) : g.over ? 'end' : g.i;
-      const a = performance.now() / 1000;   // flaps animate on the wall clock (they finish even while paused)
-      if (key !== this.cur) { this.cur = key; let rows;
-        if (g.inGap || g.before) rows = ['', 'NEXT LINE IN', '0:' + String(Math.min(59, Math.ceil(g.toNext))).padStart(2, '0'), ''];
-        else if (!g.ln) rows = ['', '', '', ''];
-        else { const r = this.wrap(g.ln.text).slice(0, 3); rows = r.length < 3 ? ['', ...r] : r; while (rows.length < 3) rows.push(''); rows.push(''); this.sr.textContent = g.ln.text; }
-        rows.forEach((r, ri) => { const pad = Math.floor((this.cols - r.length) / 2); for (let c = 0; c < this.cols; c++) { const s = this.state[ri * this.cols + c], ch = r[c - pad] || ' '; if (s.tgt !== ch) { s.tgt = ch; s.next = a + (o.rm ? 0 : (c * 0.025 + ri * 0.06)); } } }); }
-      if (g.ln && g.ln.bv && !g.inGap) { const on = t >= g.ln.bv.t - 0.2 && t < g.ln.bv.end + 1.4, r = on ? this.wrap(g.ln.bv.text)[0] : '', pad = Math.floor((this.cols - r.length) / 2); for (let c = 0; c < this.cols; c++) { const s = this.state[3 * this.cols + c], ch = r[c - pad] || ' '; if (s.tgt !== ch) { s.tgt = ch; s.next = a + c * 0.02; } } }
-      let litWord = -1; if (g.ln && !g.inGap) g.ln.words.forEach((w, j) => { if (t >= w.t) litWord = j; });
-      let wi = 0, inWord = false;
-      this.state.forEach((s, k) => { const n = this.cells[k];
-        if (s.ch !== s.tgt && a >= s.next) { if (o.rm || FL.indexOf(s.tgt) < 0) s.ch = s.tgt; else { s.ch = FL[(FL.indexOf(s.ch) + 1) % FL.length]; s.next = a + 0.035; n.classList.remove('flip'); void n.offsetWidth; n.classList.add('flip'); } n.firstChild.textContent = s.ch; }
-        const row = Math.floor(k / this.cols); if (row < 3 && !g.inGap) { if (k % this.cols === 0) inWord = false; if (s.tgt !== ' ' && !inWord) inWord = true; else if (s.tgt === ' ' && inWord) { inWord = false; wi++; } n.classList.toggle('lit', s.tgt !== ' ' && wi === litWord); if (k % this.cols === this.cols - 1 && inWord) { inWord = false; wi++; } } else n.classList.toggle('lit', row === 3 && s.tgt !== ' ');
-      });
-    },
-  };
   ST.giant = {
     mount(el) { el.innerHTML = `<div class="gi"><p class="gi-bv"></p><p class="gi-w"></p><p class="gi-next"></p></div>`; this.el = el; this.w = el.querySelector('.gi-w'); this.bv = el.querySelector('.gi-bv'); this.nx = el.querySelector('.gi-next'); this.last = null; },
     frame(t, M, o) {
@@ -203,7 +165,8 @@
   function songTime() { return (typeof songClock === 'function' ? songClock() : (P.position || 0)); }
   function loop() {
     raf = 0;
-    if (!cur || !cur.el.isConnected || document.hidden || !$('#player').classList.contains('open') || npView !== 'lyrics') return;
+    if (!cur || !cur.el.isConnected || npView !== 'lyrics') { if (npView !== 'lyrics') coverBg(null); return; }
+    if (document.hidden || !$('#player').classList.contains('open')) return;
     raf = requestAnimationFrame(loop);
     const L = window.OrbitLab; cur.o.rm = L ? L.motion() === 'still' : false;
     try { cur.S.frame(songTime() + cur.o.off, cur.M, cur.o); } catch (e) { console.warn('[lyrics]', e); }
@@ -215,7 +178,18 @@
     const name = (window.OrbitLab.OPTIONS.lyrics.choices.find(c => c[0] === style) || [0, style])[1];
     return `<div class="lyx-bar"><button class="lyx-style" data-lyx="style">${esc(name)}</button><span class="lyx-off"><button data-lyx="minus" aria-label="Lyrics earlier">−</button><b class="lyx-offv">${o.off >= 0 ? '+' : ''}${o.off.toFixed(2)} s</b><button data-lyx="plus" aria-label="Lyrics later">+</button></span></div>`;
   }
+  // the blurred cover behind word-by-word lyrics (the whole player, under the controls); null removes it
+  function coverBg(track) {
+    const pl = $('#player'); if (!pl) return;
+    const art = track && safeImg(track.art);
+    pl.classList.toggle('lyr-cover', !!art);
+    if (!art) return;
+    let bg = pl.querySelector(':scope > .np-lyrbg');
+    if (!bg) { bg = document.createElement('div'); bg.className = 'np-lyrbg'; bg.setAttribute('aria-hidden', 'true'); bg.innerHTML = '<img alt=""><img alt="">'; const top = pl.querySelector(':scope > .np-top'); pl.insertBefore(bg, top || pl.firstChild); }
+    const ims = bg.querySelectorAll('img'); if (ims[0].getAttribute('src') !== art) { ims[0].src = art; ims[1].src = art; }
+  }
   const api = {
+    coverBg,
     // true when it took over the lyrics box (app.js then skips its own list)
     mount(box, track, ly) {
       const L = window.OrbitLab, style = L ? L.get('lyrics') : 'classic';
@@ -224,8 +198,10 @@
       if (!M.lines.length) { cur = null; return false; }
       box.classList.add('theatre');
       const o = { off: offOf(track.id), rm: L.motion() === 'still' };
-      box.innerHTML = `<div class="lyx lyx-${style}${o.rm ? ' rm' : ''}"></div>${toolbar(o, style)}`;
-      const el = box.querySelector('.lyx'), S = Object.create(ST[style]);
+      const S = Object.create(ST[style]), list = style === 'reading' || !!S.skin;
+      box.innerHTML = `<div class="lyx lyx-${list ? 'reading' : style}${S.skin ? ' sk-' + S.skin : ''}${o.rm ? ' rm' : ''}"></div>${toolbar(o, style)}`;
+      const el = box.querySelector('.lyx');
+      coverBg(list ? track : null);
       S.mount(el, M, o);
       cur = { el, box, S, M, o, trackId: track.id };
       box.onclick = e => {
@@ -248,6 +224,6 @@
     kick,
     model: build,   // exposed for tests
   };
-  if (window.OrbitLab) window.OrbitLab.on(k => { if ((k === 'lyrics' || k === 'motion') && typeof npView !== 'undefined' && npView === 'lyrics') { const p = $('#player'); if (p) { p.dataset.track = ''; drawPlayer(); } } });
+  if (window.OrbitLab) window.OrbitLab.on(k => { if (k === 'lyrics' && typeof npView !== 'undefined' && npView === 'lyrics') { const p = $('#player'); if (p) { p.dataset.track = ''; drawPlayer(); } } });
   window.OrbitLyrics = api;
 })();

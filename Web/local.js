@@ -22,6 +22,7 @@
     return { status: r.status, ok: r.ok, json: () => r.json(), text: () => r.text() };
   }
   const yt = window.OrbitYT.createYT({ net });
+  window.orbitFetch = net;   // Orbit Lab: meta.js (album covers, artist pictures and logos, discography)
 
   // ---- storage
   const blank = { v: 1, likes: [], playlists: [], history: [], searches: [], searchFx: { picks: {}, wrong: {} }, cache: {}, nextId: 1, pc: null, base: null };
