@@ -227,6 +227,8 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         switch cmd {
         case "ready": sentQueue = "\u{0}"; pushState(); sendNet(); sendOffline(); sendSyncLog()
         #if !SIGNAL && !VIDEOS
+        case "lyricsLandscape":
+            if !video.active { OrbitAppDelegate.allowLandscape(body["on"] as? Bool ?? false) }
         case "lyricsLanguage":
             guard let id = body["id"] as? String, let text = body["text"] as? String else { return }
             let sample = String(text.prefix(6000))

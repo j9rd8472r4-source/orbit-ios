@@ -39,3 +39,14 @@ html, body { touch-action: manipulation; }
 .home-feed .card > img, .home-feed .card > .noimg { width:100%; height:auto; aspect-ratio:1; }
 .hero-card .hc-t { font-size:clamp(25px,7vw,34px); line-height:1.05; }
 @media(max-width:350px) { .lib-list.grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+/* Sideways karaoke keeps transport reachable and gives the words the wide canvas. */
+@media (orientation:landscape) and (max-height:600px) {
+  #player.ly-view { padding:8px max(24px,env(safe-area-inset-right)) 8px max(24px,env(safe-area-inset-left)); }
+  #player.ly-view .np-top { min-height:30px; height:30px; }
+  #player.ly-view .np-stage { margin:0; min-height:0; }
+  #player.ly-view .np-strip { padding:3px 8px; min-height:36px; }
+  #player.ly-view .np-views { height:30px; margin-top:0; }
+  #player.ly-view .lyx .rd-en { font-size:clamp(24px,5vw,42px); }
+  #player.ly-view .lyx-bar { bottom:4px; right:8px; }
+}

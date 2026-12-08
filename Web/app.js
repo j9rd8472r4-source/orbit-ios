@@ -1979,7 +1979,19 @@ function openPlayer() {
     if (window.OrbitMonolith) requestAnimationFrame(() => { window.OrbitMonolith.layout(); window.OrbitMonolith.kick(); });
   }));
 }
-function closePlayer() { $('#player').classList.remove('open'); if (window.stageIdle) window.stageIdle(); }
+function closePlayer() { $('#player').classList.remove('open'); syncLyricsOrientation(); if (window.stageIdle) window.stageIdle(); }
+let lyricsLandscape = false;
+function syncLyricsOrientation() {
+  const on = npView === 'lyrics' && $('#player').classList.contains('open');
+  if (on === lyricsLandscape) return;
+  lyricsLandscape = on;
+  if (NATIVE) send('lyricsLandscape', { on });
+}
+function playerIcon(el, name) {
+  if (el.dataset.icon === name) return;
+  el.dataset.icon = name;
+  el.innerHTML = icon(name);
+}
 function drawPlayer(force) {
   const el = $('#player'), t = current();
   if (!el.classList.contains('open') && !force) return;
@@ -2067,6 +2079,7 @@ function drawPlayer(force) {
   }
   el.classList.toggle('art-view', npView === 'art');
   el.classList.toggle('ly-view', npView === 'lyrics');
+  syncLyricsOrientation();
   el.classList.toggle('q-view', npView === 'queue');
   const key = `${t.id}|${npView}|${P.queue.length}|${P.index}|${npView === 'queue' ? P.repeat + P.queue.slice(P.index + 1).map(x => x.id).join(',') : ''}`;
   const changed = el.dataset.track !== key;
@@ -2114,14 +2127,14 @@ function drawPlayer(force) {
     tintOf(t.art).then(c => { if (current() && current().id === t.id) el.style.setProperty('--tint', c || ''); });
     document.querySelectorAll('.np-views button').forEach(b => b.classList.toggle('on', b.dataset.view === npView));
   }
-  $('.np-like', el).innerHTML = icon(liked.has(t.id) ? 'heartOn' : 'heart');
+  playerIcon($('.np-like', el), liked.has(t.id) ? 'heartOn' : 'heart');
   $('.np-like', el).classList.toggle('on', liked.has(t.id));
-  $('.np-play', el).innerHTML = icon(P.playing ? 'pause' : 'play');
+  playerIcon($('.np-play', el), P.playing ? 'pause' : 'play');
   el.classList.toggle('playing', !!P.playing);
-  $('.nps-play', el).innerHTML = icon(P.playing ? 'pause' : 'play');
+  playerIcon($('.nps-play', el), P.playing ? 'pause' : 'play');
   if (!seeking) $('.nps-line b', el).style.width = `${P.duration ? Math.min(100, P.position / P.duration * 100) : 0}%`;
   $('.np-shuffle', el).classList.toggle('on', P.shuffle);
-  $('.np-repeat', el).innerHTML = icon(P.repeat === 'one' ? 'repeat1' : 'repeat');
+  playerIcon($('.np-repeat', el), P.repeat === 'one' ? 'repeat1' : 'repeat');
   $('.np-repeat', el).classList.toggle('on', P.repeat !== 'off');
   if (!seeking) {
     $('.np-seek', el).value = P.duration ? Math.round(P.position / P.duration * 1000) : 0;
@@ -2296,7 +2309,26 @@ document.addEventListener('click', e => {
   }
   return null;
 });
-$('#mini').addEventListener('click', e => { if (!e.target.closest('button')) openPlayer(); });
+{
+  const mini = $('#mini');
+  let press = null, openedAt = -Infinity;
+  mini.addEventListener('pointerdown', e => {
+    press = !e.target.closest('button') && e.isPrimary ? { id:e.pointerId, x:e.clientX, y:e.clientY, at:performance.now() } : null;
+  }, { passive:true });
+  mini.addEventListener('pointermove', e => {
+    if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) press = null;
+  }, { passive:true });
+  mini.addEventListener('pointercancel', () => { press = null; }, { passive:true });
+  mini.addEventListener('pointerup', e => {
+    const tap = press; press = null;
+    if (!tap || tap.id !== e.pointerId || performance.now() - tap.at > 450 || e.target.closest('button')) return;
+    openedAt = performance.now();
+    openPlayer();
+  }, { passive:true });
+  mini.addEventListener('click', e => {
+    if (!e.target.closest('button') && performance.now() - openedAt > 400) openPlayer();
+  });
+}
 
 // A finger on a song: its address is fetched now, so the tap that follows (~100-200 ms later) usually finds it ready.
 document.addEventListener('touchstart', e => {
