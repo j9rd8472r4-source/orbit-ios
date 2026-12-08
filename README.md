@@ -67,3 +67,9 @@ Gestures live in `orbit-app/phone/gestures.js` (Signal has its own copy in `orbi
 ## Limits
 
 Streaming uses YouTube's own APIs, which change from time to time. If songs stop playing on the phone, linking the PC keeps them playing (through the PC's engine, which updates itself) until the app is updated.
+
+## Signal 3.18 (build 126)
+
+Cancelled or multi-finger pulls no longer refresh. Concurrent identical account reads share one request with account-generation isolation; subscription taps share their pending operation. Pagination checks run once per frame and stop on hidden pages. Signal no longer installs a global blocking touchmove handler. Button effects clean up on backgrounding, Reduce Motion and detached surfaces; expanding rings use transforms instead of animated layout dimensions. Existing refusal holds, rate-limit handling, anonymous playback and cached-only preview policy are retained.
+
+Validation: `node --test tests/signal-318.test.cjs`. These offline regressions do not measure physical-phone scroll cadence or provider block frequency.

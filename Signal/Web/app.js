@@ -11,7 +11,8 @@
 // Hard block on zoom: pinches never scale the page (belt and braces with the native pinch being off).
 document.addEventListener('gesturestart', e => e.preventDefault(), { passive: false });
 document.addEventListener('gesturechange', e => e.preventDefault(), { passive: false });
-document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+// Signal's native web view already disables page pinch. Do not put a blocking touchmove handler over every feed.
+if (!window.VIDEO_ONLY) document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
 
 const params = new URLSearchParams(location.search);
 const NATIVE = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.orbit);

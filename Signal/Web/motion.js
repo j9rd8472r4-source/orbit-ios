@@ -23,7 +23,7 @@
   function el(layer, cls, css) { const d = document.createElement('i'); d.className = cls; d.style.cssText = css; layer.appendChild(d); return d; }
   function play(d, kf, dur, delay, ease) { const a = d.animate(kf, { duration: dur, delay: delay || 0, easing: ease || 'cubic-bezier(.15,.7,.3,1)', fill: 'forwards' }); a.onfinish = () => d.remove(); }
   function burst(L, x, y, n, r0, r1, dur, delay, big) { for (let i = 0; i < n; i++) { const a = Math.PI * 2 * i / n + Math.random() * .5, r = r0 + Math.random() * (r1 - r0), s = (big ? 2 : 1.5) + Math.random() * (big ? 2.2 : 1.5), c = i % 3 ? '#FFFF00' : '#FFFFFF'; const d = el(L, 'sfx-pt', `left:${x - s / 2}px;top:${y - s / 2}px;width:${s}px;height:${s}px;background:${c};box-shadow:0 0 4px ${c}`); play(d, [{ transform: 'translate(0,0) scale(1)', opacity: 1 }, { transform: `translate(${Math.cos(a) * r}px,${Math.sin(a) * r}px) scale(.3)`, opacity: 0 }], dur * (.8 + Math.random() * .4), delay); } }
-  function ring(L, x, y, r0, r1, dur, delay, w) { const d = el(L, 'sfx-pt', `left:${x}px;top:${y}px;border:${w || 1.3}px solid #FFFF00;transform:translate(-50%,-50%)`); play(d, [{ width: r0 * 2 + 'px', height: r0 * 2 + 'px', opacity: .9 }, { width: r1 * 2 + 'px', height: r1 * 2 + 'px', opacity: 0 }], dur, delay); }
+  function ring(L, x, y, r0, r1, dur, delay, w) { const d = el(L, 'sfx-pt', `left:${x}px;top:${y}px;width:${r1 * 2}px;height:${r1 * 2}px;border:${w || 1.3}px solid #FFFF00`); play(d, [{ transform: `translate(-50%,-50%) scale(${r0 / r1})`, opacity: .9 }, { transform: 'translate(-50%,-50%) scale(1)', opacity: 0 }], dur, delay); }
   function sparkle(L, x, y, s, delay, dur) { const d = el(L, 'sfx-spk', `left:${x - s / 2}px;top:${y - s / 2}px;width:${s}px;height:${s}px;background:#fff;filter:drop-shadow(0 0 3px #FFFF00)`); play(d, [{ transform: 'scale(0) rotate(0deg)', opacity: 0 }, { transform: 'scale(1) rotate(45deg)', opacity: 1, offset: .4 }, { transform: 'scale(0) rotate(90deg)', opacity: 0 }], dur || 520, delay, 'ease-out'); }
   function streak(L, x, y, w, c, dx, dur, delay) { const d = el(L, 'sfx-pt', `left:${x}px;top:${y}px;width:${w}px;height:2px;border-radius:1px;background:${c}`); play(d, [{ transform: 'translateX(0)', opacity: 1 }, { transform: `translateX(${dx}px)`, opacity: 0 }], dur, delay, 'cubic-bezier(.2,.7,.4,1)'); }
   function puff(L, x, y, n, spread, dy, dur, delay) { for (let i = 0; i < n; i++) { const s = 5 + Math.random() * 7, d = el(L, 'sfx-pt', `left:${x + (Math.random() - .5) * spread - s / 2}px;top:${y - s / 2}px;width:${s}px;height:${s}px;background:#d9d6e8`); play(d, [{ transform: 'translate(0,0) scale(.4)', opacity: .85 }, { transform: `translate(${(Math.random() - .5) * spread * .8}px,${dy * (.6 + Math.random() * .6)}px) scale(1.5)`, opacity: 0 }], dur, delay + i * 25); } }
@@ -126,15 +126,31 @@
   };
 
   /* driver (the reference's): p moves toward target over ms, a() draws each frame, fx fires once when turning on */
-  function makeAnim(ms, apply, onOn, done) {
+  function makeAnim(ms, apply, onOn, done, alive = () => true) {
     const s = { p: 0, target: 0, ms, raf: 0, last: 0 };
-    s.step = now => { const dt = Math.min(64, now - s.last); s.last = now; const d = s.target > s.p ? 1 : -1; s.p = cl(s.p + d * dt / s.ms); if ((d > 0 && s.p >= s.target) || (d < 0 && s.p <= s.target)) s.p = s.target; apply(s.p, s); if (s.p !== s.target) s.raf = requestAnimationFrame(s.step); else { s.raf = 0; done(s); } };
+    s.step = now => { if (!alive()) { s.raf = 0; return; } const dt = Math.min(64, now - s.last); s.last = now; const d = s.target > s.p ? 1 : -1; s.p = cl(s.p + d * dt / s.ms); if ((d > 0 && s.p >= s.target) || (d < 0 && s.p <= s.target)) s.p = s.target; apply(s.p, s); if (s.p !== s.target) s.raf = requestAnimationFrame(s.step); else { s.raf = 0; done(s); } };
     s.set = (v, fire = true) => { if (s.target === v) { if (!s.raf) done(s); return; } s.target = v; if (v && fire && onOn) onOn(s); if (!s.raf) { s.last = performance.now() - 16; s.step(performance.now()); } };
     s.snap = v => { cancelAnimationFrame(s.raf); s.raf = 0; s.p = s.target = v; apply(v, s); };
     return s;
   }
 
   const prefs = Object.assign({}, DEFAULTS);
+  const activeEffects = new Set();
+  function ownEffect(btn, layer, s) {
+    s.dispose = () => {
+      clearTimeout(s.safety); cancelAnimationFrame(s.anim?.raf); s.mo?.disconnect();
+      for (const animation of layer.getAnimations?.({ subtree: true }) || []) animation.cancel();
+      layer.remove(); activeEffects.delete(s);
+      if (btn._sfx === s) {
+        btn.classList.remove('sfx-busy'); btn._sfx = null;
+        if (btn.dataset.sfxw) { btn.style.width = ''; delete btn.dataset.sfxw; }
+      }
+    };
+    activeEffects.add(s);
+    return () => { if (btn.isConnected && !document.hidden && !btn.closest('[hidden]')) return true; s.dispose(); return false; };
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) for (const s of [...activeEffects]) s.dispose(); });
+  still.addEventListener?.('change', () => { if (still.matches) for (const s of [...activeEffects]) s.dispose(); });
   const styleOf = k => still.matches ? 'none' : (prefs[k] || DEFAULTS[k]);
   const CHECK = '<svg class="sfx-ck" viewBox="-1.5 -1.5 18 14"><path d="M0 6l5 5 10-11" pathLength="1" fill="none" stroke="#FFFF00" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="1" stroke-dashoffset="1"/></svg>';
 
@@ -174,13 +190,13 @@
     geo(e);
     const [ms] = MS[id] || MS.overload, map = SUB[id] || SUB.overload;
     s = btn._sfx = { want: on, ov };
+    const alive = ownEffect(btn, ov, s);
     const finish = () => {
       // done when the button really shows the state the overlay ended on (the tap's click lands after touch-down)
       if (btn._sfx !== s || s.anim.raf || btn.classList.contains('on') !== !!s.want) return;
-      clearTimeout(s.safety); s.mo.disconnect(); ov.remove(); btn.classList.remove('sfx-busy'); btn._sfx = null;
-      if (btn.dataset.sfxw) { btn.style.width = ''; delete btn.dataset.sfxw; }
+      s.dispose();
     };
-    s.anim = makeAnim(ms, (u, st) => { place(); map.a(u, e, st); }, st => map.fx && map.fx(st, e), finish);
+    s.anim = makeAnim(ms, (u, st) => { place(); map.a(u, e, st); }, st => map.fx && map.fx(st, e), finish, alive);
     s.anim.ox = pt ? Math.min(W, Math.max(0, pt[0])) : W / 2; s.anim.oy = pt ? Math.min(H, Math.max(0, pt[1])) : H / 2;
     s.mo = new MutationObserver(finish); s.mo.observe(btn, { attributes: true, attributeFilter: ['class'] });
     s.safety = setTimeout(() => { s.want = btn.classList.contains('on'); s.anim.snap(s.want ? 1 : 0); finish(); }, 4000);
@@ -211,11 +227,12 @@
     const e = { b: btn, o, f, icw: w, fx, sat, S };
     const [, ims] = MS[id] || MS.overload, map = ICN[id] || ICN.overload;
     s = btn._sfx = { want: on };
+    const alive = ownEffect(btn, w, s);
     const finish = () => {
       if (btn._sfx !== s || s.anim.raf || btn.classList.contains('on') !== !!s.want) return;
-      clearTimeout(s.safety); s.mo.disconnect(); w.remove(); btn.classList.remove('sfx-busy'); btn._sfx = null;
+      s.dispose();
     };
-    s.anim = makeAnim(ims, u => map.a(u, e), st => map.fx && map.fx(Object.assign(st, { ms: ims }), e), finish);
+    s.anim = makeAnim(ims, u => map.a(u, e), st => map.fx && map.fx(Object.assign(st, { ms: ims }), e), finish, alive);
     s.mo = new MutationObserver(finish); s.mo.observe(btn, { attributes: true, attributeFilter: ['class'] });
     s.safety = setTimeout(() => { s.want = btn.classList.contains('on'); s.anim.snap(s.want ? 1 : 0); finish(); }, 4000);
     s.anim.snap(btn.classList.contains('on') ? 1 : 0);
