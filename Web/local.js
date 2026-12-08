@@ -484,6 +484,7 @@
     spotifySignOut: () => spotify('signout'),
     spotifyPlaylists: () => spotify('playlists').then(j => j.playlists || []),
     spotifyTracks: id => spotify('tracks', { id: String(id) }).then(j => j.tracks || []),
+    spotifyLink: url => spotify('link', { url: String(url || '') }),
     // Spotify's Liked Songs go into Liked songs (newest first, as on Spotify); songs already liked stay where they are.
     addLikes(tracks) {
       const have = new Set(D.likes.map(l => l.t.id)), now = Date.now();
@@ -621,7 +622,12 @@
     async linkPc(host, code) {
       host = String(host).trim().replace(/^https?:\/\//, '').replace(/\/+$/, ''); if (!/:\d+$/.test(host)) host += ':47800';
       code = String(code).toUpperCase().replace(/[^A-Z0-9]/g, '');
-      const r = await net(`http://${host}/api/ping`, { headers: { Authorization: `Bearer ${code}` }, timeout: 8 });
+      if (!code) throw new Error('Type the pairing code shown in Orbit on the PC.');
+      // the first request can fail while iOS is still asking for Local Network permission: try once more
+      const ping = () => net(`http://${host}/api/ping`, { headers: { Authorization: `Bearer ${code}` }, timeout: 8 });
+      let r = await ping().catch(() => null);
+      if (!r || r.status === 0) { await new Promise(res => setTimeout(res, 1800)); r = await ping().catch(() => null); }
+      if (!r || r.status === 0) throw new Error(`Couldn't reach your PC at ${host}. Keep Orbit open on the PC, use the same Wi-Fi, and allow Local Network for Orbit in iPhone Settings › Privacy.`);
       if (r.status === 401) throw new Error("That code isn't right. It's in Orbit on the PC: Settings › iPhone.");
       if (!r.ok) throw new Error(`The PC answered ${r.status}.`);
       const info = await r.json().catch(() => ({}));

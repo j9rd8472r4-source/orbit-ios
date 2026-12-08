@@ -254,3 +254,8 @@ html[data-motion="still"] *, html[data-motion="still"] *::before, html[data-moti
 .mx-hero + .alb-head { text-align: center; margin-top: -6px; }
 .mx-hero + .alb-head .alb-top { justify-content: center; }
 .mx-hero + .alb-head .alb-info { flex-direction: row; gap: 12px; }
+
+/* Orbit 4.2: dialogs show their own progress and errors */
+.dialog-msg { margin: 10px 2px 0; font: 600 13px/1.35 var(--tf, system-ui); color: var(--ink2, #bbb); }
+.dialog-msg.bad { color: #ff7a6b; }
+.dialog.busy .btn.primary { opacity: .55; }

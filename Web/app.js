@@ -931,10 +931,20 @@ function pcActions(body, redraw) {
   on('[data-sync]', async () => { toast('Syncing…'); const st = await call('syncNow').catch(e => ({ ok: false, problem: e.message })); toast(st.ok ? 'Synced' : st.problem); refreshLibrary(); redraw(); });
   on('[data-unlink]', async () => { if (await confirmBox('Unlink this PC?', 'Everything stays on this phone and on the PC. They just stop syncing.', 'Unlink')) { await call('unlinkPc'); redraw(); } });
   on('[data-link]', async () => {
-    const host = await ask('PC address (Orbit on the PC: Settings › iPhone)', ''); if (!host) return;
-    const code = await ask('Pairing code', ''); if (!code) return;
-    toast('Linking…');
-    try { await call('linkPc', host, code); toast('Linked'); refreshLibrary(); } catch (e) { toast(e.message); }
+    let host = '';
+    host = await ask('PC address (Orbit on the PC: Settings › iPhone)', '', { caps: 'off', mode: 'url', action: 'Next' }); if (!host) return;
+    // the PC shows "CODE @ address:port": pasted whole, both are taken from it
+    const both = host.match(/([A-Za-z0-9-]{6,})\s*@\s*((?:https?:\/\/)?[\w.-]+(?::\d+)?)/);
+    if (both) {
+      host = both[2];
+      toast('Linking…');
+      try { await call('linkPc', host, both[1]); toast('Linked to your PC'); refreshLibrary(); } catch (e) { sheet(`<div class="sheet-title">Couldn't link<small>${esc(e.message)}</small></div>`, [['OK', 'ok']], () => {}); }
+      return redraw();
+    }
+    host = host.replace(/\s+/g, '');
+    const ok = await ask('Pairing code', '', { caps: 'characters', go: true, action: 'Link', busy: 'Linking to your PC…',
+      check: async code => { await call('linkPc', host, code); return true; } });
+    if (ok) { toast('Linked to your PC'); refreshLibrary(); }
     redraw();
   });
 }
@@ -1149,13 +1159,32 @@ async function spotifyConnect() {
     if (!(await call('setSpotifyClient', typed))) { toast("That isn't a Client ID (32 letters and numbers)"); return null; }
     client = typed.trim();
   }
-  try { return await call('spotifySignIn', client); } catch (e) { toast(e.message); return null; }
+  try { return await call('spotifySignIn', client); } catch (e) { spotifyProblem(e.message); return null; }
 }
 async function spotifyLists() {
   try { const lists = (await call('spotifyPlaylists')).filter(p => p.count > 0); if (!lists.length) toast('No playlists with songs on that Spotify account'); return lists; }
-  catch (e) { toast(e.message); return []; }
+  catch (e) { spotifyProblem(e.message); return []; }
+}
+// A long Spotify problem (the dashboard steps) goes in a sheet with a way out, not a toast that vanishes.
+function spotifyProblem(msg) {
+  sheet(`<div class="sheet-title">Spotify<small>${esc(msg)}</small></div>`, [['Import from a link instead', 'link'], ['Open Spotify dashboard', 'dash']], k => {
+    if (k === 'link') spotifyLinkImport();
+    if (k === 'dash') send('open', { url: 'https://developer.spotify.com/dashboard' });
+  });
+}
+// Orbit 4.2: a public playlist or album link, no Spotify sign-in (Spotify.swift fromLink).
+async function spotifyLinkImport() {
+  if (!NATIVE) return toast('Spotify import works in the iPhone app');
+  const got = await ask('Spotify playlist or album link', '', { caps: 'off', mode: 'url', go: true, action: 'Import', busy: 'Reading it from Spotify…',
+    check: async url => call('spotifyLink', url) });
+  if (!got || !got.tracks) return;
+  await importSpotifyPlaylist({ id: got.id, name: got.name, image: got.image, preset: got.tracks });
 }
 async function spotifyImport() {
+  const how = await new Promise(done => sheet(`<div class="sheet-title">Import from Spotify<small>Paste a link to any public playlist or album (no sign-in), or sign in to pick from your own playlists.</small></div>`,
+    [['Import from a link', 'link'], ['Sign in and pick playlists', 'signin']], done));
+  if (how === 'link') return spotifyLinkImport();
+  if (how !== 'signin') return;
   const st = await spotifyConnect(); if (!st) return;
   const lists = await spotifyLists(); if (!lists.length) return;
   sheet(`<div class="sheet-title">Import from Spotify<small>Signed in as ${esc(st.name || 'you')}. Each song is matched on YouTube Music.</small></div>`,
@@ -1183,7 +1212,7 @@ async function spotifyImportAll(lists) {
 async function importSpotifyPlaylist(p, step = '') {
   const label = p.id === 'liked' ? 'Liked Songs' : p.name;
   let tracks;
-  try { tracks = await call('spotifyTracks', p.id); } catch (e) { if (!step) toast(`${label}: ${e.message}`); return { error: e.message }; }
+  try { tracks = p.preset || await call('spotifyTracks', p.id); } catch (e) { if (!step) toast(`${label}: ${e.message}`); return { error: e.message }; }
   const found = new Array(tracks.length).fill(null);
   let next = 0, done = 0;
   // three songs at a time; the toast counts up so a long playlist visibly moves
@@ -1214,7 +1243,7 @@ async function importSpotifyPlaylist(p, step = '') {
 // Settings (the gear in Library): Spotify, Now playing, your PC, about.
 // Orbit 3.0 Settings (Riot A, grouped): PLAYER, LIBRARY, DOWNLOADS, YOUR PC, ABOUT. Lime group labels over rounded
 // cards; lime switches. (No app icon picker: alternate icons don't ship in this release.)
-const APP_VERSION = '4.1.0 Lab';
+const APP_VERSION = '4.2.0';
 function SettingsScreen(body, setTitle) {
   setTitle('Settings');
   const row = (attr, label, sub = '', cls = '') => `<button class="set-row ${cls}" ${attr}><span><b>${esc(label)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span><i class="chev">${icon('back')}</i></button>`;
@@ -1229,14 +1258,15 @@ function SettingsScreen(body, setTitle) {
       ${grp('Player', sw('glow', (T.glow == null ? 1 : T.glow) > 0, 'Beat light', "The slab's seam and pillars react to the music")
         + sw('auto', T.auto !== false, 'Automatic slab metal', "Each song gets its metal, nudged by its measured sound. A metal you pick always wins.")
         + sw('pop', popLyricsOn(), 'Pop-up lyrics', 'The line being sung, over the slab'))}
-      ${grp('Library', sp && sp.signedIn ? row('data-sp="all"', 'Import from Spotify', `Signed in as ${sp.name || 'you'}. Everything: playlists update, nothing doubles.`)
+      ${grp('Library', (sp && sp.signedIn ? row('data-sp="all"', 'Import from Spotify', `Signed in as ${sp.name || 'you'}. Everything: playlists update, nothing doubles.`)
           + row('data-sp="pick"', 'Choose what to import…') + row('data-sp="out"', 'Sign out of Spotify', '', 'danger')
-          : row('data-sp="in"', 'Import from Spotify', sp ? 'Sign in once; each song is matched on YouTube Music' : 'Works in the iPhone app'))}
+          : row('data-sp="in"', 'Import from Spotify', sp ? 'Sign in once; each song is matched on YouTube Music' : 'Works in the iPhone app'))
+          + (sp ? row('data-sp="link"', 'Import from a Spotify link', 'Any public playlist or album. No sign-in.') : ''))}
       ${grp('Downloads', `<div class="set-row static"><span><b>Storage</b><small>${plural(off.ids.length, 'song')} on this phone</small></span><em class="mono-n">${mb(off.bytes || 0)}</em></div>
         <div class="store-bar"><i style="width:${Math.min(100, Math.max(off.bytes ? 2 : 0, (off.bytes || 0) / 4e9 * 100))}%"></i></div>`)}
       ${grp('Your PC', `<div class="set-pc">${pcPanel(pc)}</div>`)}
       ${grp('About', `<div class="set-row static"><span><b>Version</b></span><em class="mono-n">${APP_VERSION}</em></div>${row('data-timings', 'Playback timings', 'How long songs took to start, measured on this phone')}`)}
-      <p class="set-note">Orbit Lab: the experimental Orbit. It installs next to Orbit and keeps its own library and settings.</p>`;
+`;
     body.querySelectorAll('[data-sw]').forEach(b => { b.onclick = () => {
       const k = b.dataset.sw, on = b.getAttribute('aria-checked') !== 'true';
       buzz('selection');
@@ -1248,6 +1278,7 @@ function SettingsScreen(body, setTitle) {
     body.querySelectorAll('[data-sp]').forEach(b => { b.onclick = async () => {
       const k = b.dataset.sp;
       if (k === 'in') { if (await spotifyConnect()) draw(); }
+      if (k === 'link') spotifyLinkImport();
       if (k === 'all') spotifyImportAll();
       if (k === 'pick') spotifyImport();
       if (k === 'out') { await call('spotifySignOut').catch(() => {}); toast('Signed out of Spotify'); draw(); }
@@ -1611,16 +1642,36 @@ function sheet(headHtml, items, onPick, cls = '') {
   };
 }
 // Text and confirm boxes drawn in the page (a web view inside an app shows no browser prompt() or confirm()).
-function ask(title, value) {
+function ask(title, value, opts = {}) {
   return new Promise(resolve => {
     const el = $('#sheet');
     sheetSeq++;
-    el.innerHTML = `<form class="dialog"><b>${esc(title)}</b><input value="${esc(value)}" maxlength="100" autocapitalize="sentences"><div><button class="btn primary">Save</button></div></form>`;
+    el.innerHTML = `<form class="dialog"><b>${esc(title)}</b><input value="${esc(value)}" maxlength="100" autocapitalize="${opts.caps || 'sentences'}" autocorrect="off" spellcheck="false" enterkeyhint="${opts.go ? 'go' : 'done'}"${opts.mode ? ` inputmode="${opts.mode}"` : ''}><p class="dialog-msg" hidden></p><div><button type="button" class="btn" data-no>Cancel</button><button type="submit" class="btn primary">${esc(opts.action || 'Save')}</button></div></form>`;
     el.hidden = false; el.classList.add('open');
-    const input = $('input', el), done = v => { el.classList.remove('open'); el.hidden = true; resolve(v); };
+    const input = $('input', el), form = $('form', el), msg = $('.dialog-msg', el);
+    let busy = false, typedAt = 0;
+    const close = () => { el.classList.remove('open'); el.hidden = true; };
+    const done = v => { close(); resolve(v); };
+    // Orbit 4.2: the keyboard closing moves the dialog, so a tap on Save used to land on the backdrop and cancel. Save now
+    // fires on touch down (before the keyboard moves anything), and the backdrop ignores taps while you're typing.
+    const submit = async () => {
+      if (busy) return; const v = input.value.trim(); if (!v) { input.focus(); return; }
+      if (!opts.check) { buzz('light'); return done(v); }
+      busy = true; form.classList.add('busy'); msg.hidden = false; msg.className = 'dialog-msg'; msg.textContent = opts.busy || 'Working…';
+      try { const r = await opts.check(v); buzz('success'); done(r === undefined ? v : r); }
+      catch (e) { busy = false; form.classList.remove('busy'); msg.className = 'dialog-msg bad'; msg.textContent = (e && e.message) || 'That didn\'t work.'; buzz('warning'); }
+    };
     setTimeout(() => input.focus(), 50);
-    el.onclick = e => { if (e.target.closest('[data-no]') || e.target === el) done(null); };
-    $('form', el).onsubmit = e => { e.preventDefault(); done(input.value.trim() || null); };
+    input.addEventListener('input', () => { typedAt = Date.now(); if (!busy) msg.hidden = true; });
+    input.addEventListener('focus', () => { typedAt = Date.now(); });
+    const save = $('button[type=submit]', el);
+    save.addEventListener('pointerdown', e => { e.preventDefault(); submit(); });
+    save.addEventListener('click', e => e.preventDefault());
+    el.onclick = e => {
+      if (e.target.closest('[data-no]')) return busy ? null : done(null);
+      if (e.target === el && !busy && Date.now() - typedAt > 700 && document.activeElement !== input) done(null);
+    };
+    form.onsubmit = e => { e.preventDefault(); submit(); };
   });
 }
 function confirmBox(title, message, action) {

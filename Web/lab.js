@@ -68,7 +68,7 @@
   };
   // Looks: one tap for a whole direction. Each is only a set of the options above.
   const LOOKS = [
-    ['riot', 'Orbit Lab (default)', 'Pulsar, the Monolith, word-by-word lyrics', { scene: 'pulsar', object: 'monolith', lyrics: 'reading' }],
+    ['riot', 'Orbit (default)', 'Pulsar, the Monolith, word-by-word lyrics', { scene: 'pulsar', object: 'monolith', lyrics: 'reading' }],
     ['studio', 'Studio', 'Pigment field, Chrome lyrics', { scene: 'pigment', object: 'monolith', lyrics: 'chrome' }],
     ['theatre', 'Theatre', 'Beam in haze, Projection lyrics', { scene: 'haze', object: 'monolith', lyrics: 'projection' }],
     ['neon', 'Neon', 'Liquid dye, Neon sign lyrics', { scene: 'dye', object: 'monolith', lyrics: 'neon' }],
@@ -138,7 +138,7 @@
     },
     customise() {
       const keys = ['look', 'scene', 'object', 'lyrics', 'lockStyle', 'coverMotion'];
-      sheet(`<div class="sheet-title">Customise<small>Orbit Lab: every choice applies at once and is kept. ${safe ? 'Safe mode is on: GPU effects paused.' : ''}</small></div>`,
+      sheet(`<div class="sheet-title">Customise<small>Every choice applies at once and is kept. ${safe ? 'Safe mode is on: GPU effects paused.' : ''}</small></div>`,
         [...keys.map(k => [`${OPTIONS[k].label}: ${api.labelOf(k)}`, k]), ['', '', 'sep'], ['More in Settings › Lab', '*']], k => {
           if (k === '*') { closePlayer(); switchTab('library'); go('settings'); return; }
           if (k) api.pick(k, () => api.customise());
@@ -149,13 +149,13 @@
       const groups = {};
       for (const [k, o] of Object.entries(OPTIONS)) (groups[o.group] = groups[o.group] || []).push(k);
       const row = k => `<button class="set-row" data-lab="${k}"><span><b>${esc(OPTIONS[k].label)}</b><small>${esc(api.labelOf(k))}</small></span><i class="chev">${icon('back')}</i></button>`;
-      return `${safe ? `<div class="lab-safe"><b>Safe mode</b><span>Orbit Lab restarted twice quickly, so the shader background and tilt are paused.</span><button data-lab-safe>Turn effects back on</button></div>` : ''}`
-        + Object.entries(groups).map(([g, ks]) => `<section class="set-sec"><h2 class="grp">${g === 'Look' ? 'Lab' : esc(g)}</h2><div class="set-card">${ks.map(row).join('')}${g === 'Diagnostics' ? '<button class="set-row" data-lab-reset><span><b>Reset Lab settings</b><small>Back to the defaults. Your library is not touched</small></span></button>' : ''}</div></section>`).join('');
+      return `${safe ? `<div class="lab-safe"><b>Safe mode</b><span>Orbit restarted twice quickly, so the shader background and tilt are paused.</span><button data-lab-safe>Turn effects back on</button></div>` : ''}`
+        + Object.entries(groups).map(([g, ks]) => `<section class="set-sec"><h2 class="grp">${g === 'Look' ? 'Look' : esc(g)}</h2><div class="set-card">${ks.map(row).join('')}${g === 'Diagnostics' ? '<button class="set-row" data-lab-reset><span><b>Reset look settings</b><small>Back to the defaults. Your library is not touched</small></span></button>' : ''}</div></section>`).join('');
     },
     bindSettings(body, redraw) {
       body.querySelectorAll('[data-lab]').forEach(b => { b.onclick = () => api.pick(b.dataset.lab, v => { if (v) redraw(); }); });
       const s = body.querySelector('[data-lab-safe]'); if (s) s.onclick = () => { api.leaveSafe(); toast('Effects back on'); redraw(); };
-      const r = body.querySelector('[data-lab-reset]'); if (r) r.onclick = async () => { if (await confirmBox('Reset Lab settings?', 'Every Lab option goes back to its default.', 'Reset')) { api.reset(); toast('Lab settings reset'); redraw(); } };
+      const r = body.querySelector('[data-lab-reset]'); if (r) r.onclick = async () => { if (await confirmBox('Reset look settings?', 'Every look option goes back to its default.', 'Reset')) { api.reset(); toast('Look settings reset'); redraw(); } };
     },
   };
   window.OrbitLab = api;

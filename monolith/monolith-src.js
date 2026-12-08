@@ -566,10 +566,15 @@ function layout() {
   const r = host.getBoundingClientRect(); if (!r.width || !r.height) return;
   const cs = getComputedStyle(document.getElementById('player') || document.documentElement);
   card = parseFloat(cs.getPropertyValue('--np-card-size')) || Math.min(r.width, 330);
-  if (r.width === cssW && r.height === cssH && camera.userData.card === card) return;
-  cssW = r.width; cssH = r.height; camera.userData.card = card;
-  renderer.setSize(cssW, cssH, false); canvas.style.width = cssW + 'px'; canvas.style.height = cssH + 'px';
+  // the canvas reaches up to the top of the screen, so a tilting slab is never cut off under the top bar
+  const pl = document.getElementById('player'), pr = pl ? pl.getBoundingClientRect() : { top: 0 };
+  const ext = Math.max(0, Math.round(r.top - pr.top));
+  if (r.width === cssW && r.height === cssH && camera.userData.card === card && camera.userData.ext === ext) return;
+  cssW = r.width; cssH = r.height; camera.userData.card = card; camera.userData.ext = ext;
+  renderer.setSize(cssW, cssH + ext, false); canvas.style.width = cssW + 'px'; canvas.style.height = (cssH + ext) + 'px';
+  canvas.style.top = (-ext) + 'px'; canvas.style.bottom = 'auto';
   camera.aspect = cssW / cssH;
+  if (ext) camera.setViewOffset(cssW, cssH, 0, -ext, cssW, cssH + ext); else camera.clearViewOffset();
   // the slab's width on screen is the card size; its centre sits slightly above the middle (room for the floor glow)
   const vis = cssH / card, d = vis / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   const cy = SIZE[objKind].h / 2 - (cssH * 0.04) / card;

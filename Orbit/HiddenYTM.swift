@@ -369,6 +369,16 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
           try { return JSON.stringify(prune(parse(t), 0)); } catch (e) { return t; }
         });
       };
+      // Orbit 4.2: the same for answers read through XMLHttpRequest (an ad got through on 4.1)
+      try {
+        const XD = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'responseText'), RD = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'response');
+        const fix = (xhr, t) => {
+          if (typeof t !== 'string' || !/\/youtubei\/v1\/(player|next)/.test(xhr.responseURL || '') || (t.indexOf('adPlacements') < 0 && t.indexOf('playerAds') < 0 && t.indexOf('adSlots') < 0)) return t;
+          try { return JSON.stringify(prune(parse(t), 0)); } catch (e) { return t; }
+        };
+        if (XD && XD.get) Object.defineProperty(XMLHttpRequest.prototype, 'responseText', { configurable: true, get() { return fix(this, XD.get.call(this)); } });
+        if (RD && RD.get) Object.defineProperty(XMLHttpRequest.prototype, 'response', { configurable: true, get() { const r = RD.get.call(this); return typeof r === 'string' ? fix(this, r) : (r && typeof r === 'object' && looksAd(r) ? prune(r, 0) : r); } });
+      } catch (e) {}
       let initial;
       try {
         Object.defineProperty(window, 'ytInitialPlayerResponse', { configurable: true, get: () => initial, set: (v) => { initial = prune(v, 0); } });
@@ -455,15 +465,21 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
           if (!navigator.mediaSession) return;
           navigator.mediaSession.setActionHandler('nexttrack', () => post({ remote: 'next' }));
           navigator.mediaSession.setActionHandler('previoustrack', () => post({ remote: 'previous' }));
+          navigator.mediaSession.setActionHandler('seekforward', null);
+          navigator.mediaSession.setActionHandler('seekbackward', null);
         } catch (e) {}
       };
+      setInterval(bindSession, 3000);   // the site re-registers its handlers when a new video loads
       if (navigator.mediaSession) {
         const set = navigator.mediaSession.setActionHandler.bind(navigator.mediaSession);
         navigator.mediaSession.setActionHandler = (a, h) => {
           if (a === 'nexttrack') return set(a, () => post({ remote: 'next' }));
           if (a === 'previoustrack') return set(a, () => post({ remote: 'previous' }));
+          // Orbit 4.2: a song's controls, not a video's: never the site's ±10 s skip buttons
+          if (a === 'seekforward' || a === 'seekbackward' || a === 'skipad') { try { set(a, null); } catch (e) {} return; }
           return set(a, h);
         };
+        try { set('seekforward', null); set('seekbackward', null); } catch (e) {}
       }
       document.addEventListener('DOMContentLoaded', bindSession);
 
@@ -473,7 +489,12 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         const MS = window.MediaSession && MediaSession.prototype, d = MS && Object.getOwnPropertyDescriptor(MS, 'metadata');
         let mine = null;
         if (d && d.set && navigator.mediaSession) {
-          Object.defineProperty(navigator.mediaSession, 'metadata', { configurable: true, get() { return d.get.call(this); }, set(v) { if (!mine) d.set.call(this, v); } });
+          // Orbit 4.2: the site's own metadata never reaches the Lock Screen (an ad wrote "Advertisement" there before
+          // Orbit's arrived). A write that looks like an ad also mutes and skips it at once.
+          Object.defineProperty(navigator.mediaSession, 'metadata', { configurable: true, get() { return d.get.call(this); }, set(v) {
+            try { if (v && /advertisement|^ad\b|sponsored/i.test(`${v.artist || ''} ${v.album || ''}`)) { const x = video(); if (x) { x.muted = true; if (isFinite(x.duration) && x.duration > 0) x.currentTime = x.duration; } } } catch (e) {}
+            if (mine) d.set.call(this, mine);
+          } });
           window.orbitMeta = m => {
             try {
               mine = new MediaMetadata({ title: m.title || '', artist: m.artist || '', album: m.album || '', artwork: m.art ? [{ src: m.art, sizes: '640x640', type: 'image/jpeg' }] : [] });
