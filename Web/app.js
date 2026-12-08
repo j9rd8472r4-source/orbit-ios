@@ -163,7 +163,8 @@ function syncSeam() {
   if (!t) return;
   tintOf(t.art).then(c => {
     if (!current() || current().id !== id) return;
-    document.documentElement.style.setProperty('--seam', seamHex(c));
+    if (c) document.documentElement.style.setProperty('--seam', seamHex(c));
+    else document.documentElement.style.removeProperty('--seam');
     if (window.OrbitMonolith) window.OrbitMonolith.setColour(c);
   });
 }

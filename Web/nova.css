@@ -5,7 +5,7 @@
 :root[data-nova-theme="ember"] { --bg:#150e0d; --sf:#291919; --sf2:#392222; --ink:#fff4e9; --sub:#d5ada7; --line:#ffbba72c; --a1:#a93948; --a2:#ffc592; --a3:#f55d7c; --on-a2:#381a12; --nova-mid:#f78572; --nova-deep:#762f49; }
 :root[data-nova-theme="graphite"] { --bg:#101113; --sf:#1c1e22; --sf2:#2a2e32; --ink:#f7fafc; --sub:#b8bec5; --line:#ffffff2b; --a1:#566578; --a2:#dae6f3; --a3:#99a9bf; --on-a2:#171c24; --nova-mid:#9ba9be; --nova-deep:#465369; }
 :root[data-nova-theme="classic"] { --nova-mid:#ff81bb; --nova-deep:#412879; }
-:root:not([data-nova-theme="classic"]) { --rad:12px; }
+:root[data-nova-theme]:not([data-nova-theme="classic"]) { --rad:12px; --seam:var(--a2); }
 :root:not([data-nova-theme="classic"]) .home-head { padding-top:10px; align-items:flex-end; }
 :root:not([data-nova-theme="classic"]) .home-head .greet { font:650 12px/1.5 var(--tf); letter-spacing:.025em; color:var(--sub); }
 :root:not([data-nova-theme="classic"]) .home-head h1.big { font:780 clamp(33px, 10vw, 53px)/.99 var(--tf); letter-spacing:-.087em; text-transform:none; }
@@ -27,14 +27,14 @@
 [data-nova-density="compact"] .meta .t { font-size:14.5px; }
 [data-nova-density="compact"] .meta .s { font-size:12.5px; }
 
-#player > .nova-space { isolation:isolate; position:absolute; inset:0; z-index:0; overflow:hidden; pointer-events:none; background:var(--bg); }
+#player > .nova-space[aria-hidden] { isolation:isolate; position:absolute; inset:0; z-index:0; overflow:hidden; pointer-events:none; background:var(--bg); }
 .nova-space::before,.nova-space::after,.nova-space > i { content:""; position:absolute; pointer-events:none; }
 .nova-space::after { inset:0; z-index:2; background:linear-gradient(#07081183, transparent 30%, #090b1326 57%, var(--bg) 97%); }
-[data-nova-scene="eclipse"] .nova-space { background:radial-gradient(ellipse at 47% 42%,color-mix(in srgb,var(--tint,var(--nova-mid)) 30%,var(--bg)),var(--bg) 72%); }
+[data-nova-scene="eclipse"] .nova-space { background:radial-gradient(ellipse at 47% 42%,var(--nova-deep),var(--bg) 72%); background:radial-gradient(ellipse at 47% 42%,color-mix(in srgb,var(--tint,var(--nova-mid)) 30%,var(--bg)),var(--bg) 72%); }
 [data-nova-scene="eclipse"] .nova-space::before { width:min(116vw,74vh); aspect-ratio:1; left:50%; top:42%; transform:translate(-50%,-50%); border-radius:50%; background:radial-gradient(circle,#0a0a1400 45%,#0a0a1300 58%,color-mix(in srgb,var(--tint,var(--nova-mid)) 62%,transparent) 62%,transparent 73%); }
 [data-nova-scene="eclipse"] .nova-space > i { width:min(106vw,67vh); aspect-ratio:1; left:50%; top:42%; border-radius:50%; transform:translate(-50%,-50%) rotate(-12deg) scaleY(.43); border:1px solid #f4eaff55; box-shadow:0 0 15px color-mix(in srgb,var(--nova-mid) 40%,transparent); }
 
-[data-nova-scene="aurora"] .nova-space { background:linear-gradient(147deg,var(--bg),color-mix(in srgb,var(--nova-deep) 70%,var(--bg)) 48%,var(--bg) 77%); }
+[data-nova-scene="aurora"] .nova-space { background:linear-gradient(147deg,var(--bg),var(--nova-deep) 48%,var(--bg) 77%); background:linear-gradient(147deg,var(--bg),color-mix(in srgb,var(--nova-deep) 70%,var(--bg)) 48%,var(--bg) 77%); }
 [data-nova-scene="aurora"] .nova-space::before { inset:-12%; background:radial-gradient(ellipse at 25% 30%,color-mix(in srgb,var(--tint,var(--nova-mid)) 72%,transparent),transparent 40%),radial-gradient(ellipse at 72% 45%,var(--nova-deep),transparent 43%); }
 [data-nova-scene="aurora"] .nova-space > i { inset:18% -36% 25%; border-radius:50%; border-top:2px solid #e9ddff75; transform:rotate(-32deg) skewX(23deg); box-shadow:0 -10px 32px color-mix(in srgb,var(--nova-mid) 34%,transparent); }
 
@@ -42,10 +42,10 @@
 [data-nova-scene="observatory"] .nova-space::before { width:min(117vw,77vh); aspect-ratio:1; left:50%; top:42%; transform:translate(-50%,-50%) rotate(-29deg) scaleY(.67); border:1px solid #efedff45; border-radius:50%; background:repeating-radial-gradient(circle,transparent 0 12%,#f2eaff25 12.4% 12.8%,transparent 13% 18%); }
 [data-nova-scene="observatory"] .nova-space > i { top:52%; left:0; right:0; height:1px; transform:rotate(-15deg); background:linear-gradient(90deg,transparent,#efeaff54,transparent); }
 
-[data-nova-scene="pigment"] .nova-space { background:radial-gradient(ellipse at 32% 33%,color-mix(in srgb,var(--tint,var(--nova-mid)) 55%,var(--bg)),transparent 69%),radial-gradient(ellipse at 76% 60%,var(--nova-deep),var(--bg) 68%); }
+[data-nova-scene="pigment"] .nova-space { background:radial-gradient(ellipse at 32% 33%,var(--nova-deep),var(--bg) 69%); background:radial-gradient(ellipse at 32% 33%,color-mix(in srgb,var(--tint,var(--nova-mid)) 55%,var(--bg)),transparent 69%),radial-gradient(ellipse at 76% 60%,var(--nova-deep),var(--bg) 68%); }
 [data-nova-scene="pigment"] .nova-space::before { inset:-12%; background:radial-gradient(ellipse at 55% 60%,color-mix(in srgb,var(--nova-mid) 35%,transparent),transparent 65%); }
 [data-nova-scene="off"] .nova-space::after { display:none; }
-[data-nova-scene="pulsar"] #player > .nova-space { display:none; }
+[data-nova-scene="pulsar"] #player > .nova-space[aria-hidden] { display:none; }
 :root[data-nova-scene]:not([data-nova-scene="pulsar"]) #player .np-bg,
 :root[data-nova-scene]:not([data-nova-scene="pulsar"]) #player .np-fade { display:none; }
 [data-nova-scene="eclipse"].nova-animate #player.open.art-view .nova-space > i { animation:nova-orbit 17s ease-in-out infinite alternate; }
@@ -75,6 +75,11 @@
 .nova-studio { font-family:var(--tf); padding:0 13px 10px; }
 .nova-sample { position:relative; isolation:isolate; display:flex; align-items:flex-end; min-height:112px; overflow:hidden; margin:10px 0 4px; border:1px solid var(--line); border-radius:13px; padding:12px; background:radial-gradient(ellipse at 78% 30%,var(--nova-deep),var(--sf) 73%); }
 .nova-sample i { pointer-events:none; width:144px; height:78px; border:1px solid #fff8; box-shadow:0 0 24px var(--nova-mid); border-radius:50%; position:absolute; top:12px; right:12px; transform:rotate(-28deg); }
+[data-nova-scene="aurora"] .nova-sample { background:linear-gradient(145deg,var(--sf) 22%,var(--nova-deep) 63%,var(--sf)); }
+[data-nova-scene="observatory"] .nova-sample { background-image:radial-gradient(#ffffff77 .65px,transparent 1.15px),radial-gradient(ellipse at 70% 20%,var(--nova-deep),var(--sf)); background-size:14px 17px,auto; }
+[data-nova-scene="pigment"] .nova-sample { background:radial-gradient(ellipse at 65% 15%,var(--nova-mid),var(--nova-deep) 50%,var(--sf)); }
+[data-nova-scene="off"] .nova-sample { background:var(--sf); }
+[data-nova-scene="off"] .nova-sample i { display:none; }
 .nova-sample b { position:relative; font-size:32px; font-weight:780; line-height:1; letter-spacing:-.08em; }
 .nova-option,.nova-offset { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:51px; border-bottom:1px solid var(--line); font-size:15px; }
 .nova-option > select { appearance:auto; max-width:53%; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:7px; padding:6px; font:inherit; }
