@@ -1,0 +1,61 @@
+name: Build Orbit Nova
+on:
+  push:
+    branches: [experiment/orbit-nova]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: orbit-nova-ipa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  nova:
+    if: github.ref == 'refs/heads/experiment/orbit-nova'
+    runs-on: macos-15-intel
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test Nova
+        run: |
+          node --test tests/nova.test.cjs
+          for file in Web/*.js; do node --check "$file"; done
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Compile the iPhone app
+        run: >
+          xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Release
+          -sdk iphoneos -destination 'generic/platform=iOS'
+          -derivedDataPath "$RUNNER_TEMP/orbit-nova-build"
+          CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Verify and package Orbit Nova
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/orbit-nova-build/Build/Products/Release-iphoneos/Orbit.app"
+          widget="$app/PlugIns/OrbitWidget.appex"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = app.orbit.nova
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$widget/Info.plist")" = app.orbit.nova.widget
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$app/Info.plist")" = "Orbit Nova"
+          cmp Web/nova.js "$app/Web/nova.js"
+          cmp Web/nova.css "$app/Web/nova.css"
+          codesign -f -s - --entitlements Entitlements/OrbitWidget.entitlements "$widget"
+          codesign -f -s - --entitlements Entitlements/Orbit.entitlements "$app"
+          codesign --verify --deep --strict "$app"
+          mkdir -p "$RUNNER_TEMP/orbit-nova-package/Payload"
+          cp -R "$app" "$RUNNER_TEMP/orbit-nova-package/Payload/Orbit.app"
+          cd "$RUNNER_TEMP/orbit-nova-package"
+          zip -qry Orbit-Nova-0.1.0.ipa Payload
+          shasum -a 256 Orbit-Nova-0.1.0.ipa > Orbit-Nova-0.1.0.ipa.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Orbit-Nova-0.1.0-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/orbit-nova-package/Orbit-Nova-0.1.0.ipa
+            ${{ runner.temp }}/orbit-nova-package/Orbit-Nova-0.1.0.ipa.sha256
+          if-no-files-found: error
+          compression-level: 0
+

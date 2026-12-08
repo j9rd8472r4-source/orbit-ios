@@ -135,7 +135,7 @@ let P = { queue: [], index: -1, playing: false, loading: false, position: 0, dur
 // song changes, so tapping the mini player only slides it up.
 let prebuiltFor = null, prefetchedFor = null;
 function setPlayer(patch) {
-  P = { ...P, ...patch }; syncSeam(); drawMini(); drawPlayer(); markPlaying(); if (window.stageSync) window.stageSync();
+  P = { ...P, ...patch }; if (window.OrbitNova) window.OrbitNova.sync(current()?.id || '', !!P.playing && !P.loading); syncSeam(); drawMini(); drawPlayer(); markPlaying(); if (window.stageSync) window.stageSync();
   const t = current();
   if (t && t.id !== prebuiltFor && !$('#player').classList.contains('open')) {
     prebuiltFor = t.id;
@@ -537,7 +537,7 @@ let homeFilter = 'all';   // all | mixes | new | offline
 function HomeScreen(body) {
   const hour = new Date().getHours();
   const greeting = hour < 5 ? 'good night' : hour < 12 ? 'good morning' : hour < 18 ? 'good afternoon' : hour < 22 ? 'good evening' : 'good night';
-  body.innerHTML = `<div class="mhead home-mhead"><div class="head home-head"><div><span class="hand greet">${greeting}</span><h1 class="big">Orbit</h1></div>
+  body.innerHTML = `<div class="mhead home-mhead"><div class="head home-head"><div><span class="hand greet">${greeting}</span><h1 class="big">Orbit Nova</h1></div>
       <button class="rbtn" data-go="settings" aria-label="Settings">${icon('gear')}</button></div>
       <div class="chips" id="home-chips">${[['all', 'All'], ['mixes', 'Mixes'], ['new', 'New to you'], ['offline', 'Offline']].map(([k, l]) => `<button class="chip ${homeFilter === k ? 'on' : ''}" data-filter="${k}">${l}</button>`).join('')}</div></div>
     <div class="home-feed"></div><div class="home-offline" hidden></div>`;
@@ -1150,7 +1150,7 @@ async function importSpotifyPlaylist(p, step = '') {
 // Settings (the gear in Library): Spotify, Now playing, your PC, about.
 // Orbit 3.0 Settings (Riot A, grouped): PLAYER, LIBRARY, DOWNLOADS, YOUR PC, ABOUT. Lime group labels over rounded
 // cards; lime switches. (No app icon picker: alternate icons don't ship in this release.)
-const APP_VERSION = '3.0.2';
+const APP_VERSION = '0.1.0';
 function SettingsScreen(body, setTitle) {
   setTitle('Settings');
   const row = (attr, label, sub = '', cls = '') => `<button class="set-row ${cls}" ${attr}><span><b>${esc(label)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span><i class="chev">${icon('back')}</i></button>`;
@@ -1161,6 +1161,7 @@ function SettingsScreen(body, setTitle) {
     const [sp, off, pc] = await Promise.all([NATIVE ? call('spotifyStatus').catch(() => ({ signedIn: false })) : null, call('offlineState').catch(() => ({ ids: [], bytes: 0 })), call('pcStatus')]);
     const T = window.OrbitSlabs ? window.OrbitSlabs.tune : { auto: true, glow: 1 };
     body.innerHTML = `<h1 class="set-title">Settings</h1>
+      ${window.OrbitNova ? grp('Nova Studio', window.OrbitNova.markup()) : ''}
       ${grp('Player', sw('glow', (T.glow == null ? 1 : T.glow) > 0, 'Beat light', "The slab's seam and pillars react to the music")
         + sw('auto', T.auto !== false, 'Automatic slab metal', "Each song gets its metal, nudged by its measured sound. A metal you pick always wins.")
         + sw('pop', popLyricsOn(), 'Pop-up lyrics', 'The line being sung, over the slab'))}
@@ -1171,7 +1172,8 @@ function SettingsScreen(body, setTitle) {
         <div class="store-bar"><i style="width:${Math.min(100, Math.max(off.bytes ? 2 : 0, (off.bytes || 0) / 4e9 * 100))}%"></i></div>`)}
       ${grp('Your PC', `<div class="set-pc">${pcPanel(pc)}</div>`)}
       ${grp('About', `<div class="set-row static"><span><b>Version</b></span><em class="mono-n">${APP_VERSION}</em></div>${row('data-timings', 'Playback timings', 'How long songs took to start, measured on this phone')}`)}
-      <p class="set-note">Orbit for iPhone. Works on its own; a linked PC is optional.</p>`;
+      <p class="set-note">Orbit Nova for iPhone. A linked PC is optional.</p>`;
+    if (window.OrbitNova) window.OrbitNova.bind(body);
     body.querySelectorAll('[data-sw]').forEach(b => { b.onclick = () => {
       const k = b.dataset.sw, on = b.getAttribute('aria-checked') !== 'true';
       buzz('selection');
@@ -1592,7 +1594,7 @@ function drawPlayer(force) {
     // Orbit 3.0 (Riot, Now playing A refitted): a column. The top bar; the slab area takes the free space (flex: 1) with the
     // Monolith centred in it; the title, seek bar, controls and the utility row are pinned to the bottom. Idle and the
     // Lyrics view swap the bottom block for a compact strip (title, prev/pause/next, a thin seek line).
-    el.innerHTML = `<div class="np-top"><button data-cmd="close" aria-label="Close">${icon('down')}</button><span class="np-label"><small class="np-from-k"></small><b class="np-from"></b></span><button data-cmd="np-more" aria-label="More">${icon('more')}</button></div>
+    el.innerHTML = `<div class="nova-space" aria-hidden="true"><i></i></div><div class="np-top"><button data-cmd="close" aria-label="Close">${icon('down')}</button><span class="np-label"><small class="np-from-k"></small><b class="np-from"></b></span><button data-cmd="np-more" aria-label="More">${icon('more')}</button></div>
       <div class="np-stage"></div>
       <div class="np-bottom">
         <div class="np-info"><span><b class="np-t"></b><span class="np-a"></span></span><button class="np-like" data-cmd="like" aria-label="Like"></button></div>
@@ -1605,7 +1607,7 @@ function drawPlayer(force) {
         <span class="nps-c"><button data-cmd="previous" aria-label="Previous">${icon('prev')}</button><button data-cmd="toggle" class="nps-play" aria-label="Play or pause"></button><button data-cmd="next" aria-label="Next">${icon('next')}</button></span>
         <i class="nps-line"><b></b></i></div>
       <div class="np-views"><button data-view="lyrics" hidden aria-label="Lyrics">${icon('mic')}</button><button data-cmd="airplay" aria-label="AirPlay">${icon('airplay')}</button>
-          <button class="slab-switch" data-cmd="slab-switch" aria-label="Next metal">NEXT METAL</button><button data-view="queue" aria-label="Queue">${icon('queue')}</button></div>`;
+          <button class="nova-scene-button" data-cmd="nova-scene" aria-label="Change listening space">${icon('live')}</button><button class="slab-switch" data-cmd="slab-switch" aria-label="Next metal">Metal</button><button data-view="queue" aria-label="Queue">${icon('queue')}</button></div>`;
     const seek = $('.np-seek', el);
     // the slab takes the card size that fits the free space (small phones shrink the slab, never the controls)
     const fit = () => {
@@ -1661,7 +1663,8 @@ function drawPlayer(force) {
       stage.innerHTML = `<div class="np-art"></div>
         <button class="np-uncover" data-cmd="uncover">${icon('music')}<span>Show cover</span></button>`;
       const art = $('.np-art', stage);
-      if (!(window.OrbitMonolith && window.OrbitMonolith.attach(art, t))) art.innerHTML = `<div class="np-flat">${img(t.art, '', true)}</div>`;
+      const sleeve = window.OrbitNova && window.OrbitNova.flatArtwork();
+      if (sleeve || !(window.OrbitMonolith && window.OrbitMonolith.attach(art, t))) art.innerHTML = `<div class="${sleeve ? 'nova-sleeve' : 'np-flat'}">${img(t.art, '', true)}</div>`;
       if (seamFor === t.id) tintOf(t.art).then(c => window.OrbitMonolith && window.OrbitMonolith.setColour(c));
     }
     tintOf(t.art).then(c => { if (current() && current().id === t.id) el.style.setProperty('--tint', c || ''); });
@@ -1714,14 +1717,22 @@ async function loadLyrics(t) {
     ? ly.synced.slice().filter(l => Number.isFinite(Number(l.t))).sort((x, y) => Number(x.t) - Number(y.t)) : [];
   if (failed) box.innerHTML = '<p class="hint">Couldn\'t reach the lyrics service.</p>';
   else if (!ly) box.innerHTML = '<p class="hint">No lyrics found for this song.</p>';
-  else if (lyricsLines.length) box.innerHTML = lyricsLines.map((l, k) => '<p class="ly" data-k="' + k + '">' + (l.text ? l.text.split(/(\s+)/).map(w => (/^\s*$/.test(w) ? w : '<span class="lw">' + esc(w) + '</span>')).join('') : '♪') + '</p>').join('');
+  else if (lyricsLines.length) box.innerHTML = '<p class="nova-lyric-mode">Line-synced · word shading estimated</p>' + lyricsLines.map((l, k) => '<p class="ly" role="button" tabindex="0" dir="auto" data-k="' + k + '">' + (l.text ? l.text.split(/(\s+)/).map(w => (/^\s*$/.test(w) ? w : '<span class="lw">' + esc(w) + '</span>')).join('') : '♪') + '</p>').join('');
   else box.innerHTML = (ly.plain || []).map(l => '<p class="ly plain">' + (esc(l) || '&nbsp;') + '</p>').join('') + '<p class="hint">Not synced to the song.</p>';
-  box.onclick = e => {
+  const seekLine = e => {
     const p = e.target.closest('.ly[data-k]');
     if (!p || !lyricsLines[+p.dataset.k]) return;
-    const seconds = Number(lyricsLines[+p.dataset.k].t);
+    const cue = Number(lyricsLines[+p.dataset.k].t);
+    const seconds = window.OrbitNova ? window.OrbitNova.seek(cue, P.duration) : cue;
     send('seek', { seconds });
     lightLyric(seconds, true);
+  };
+  box.onclick = seekLine;
+  box.onkeydown = e => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('.ly[data-k]')) {
+      e.preventDefault();
+      seekLine(e);
+    }
   };
   // Scroll after the browser has laid out the lyrics; otherwise scrollHeight/
   // offsetTop may still be zero and the tab stays at the beginning.
@@ -1736,7 +1747,8 @@ function lightLyric(position, immediate = false) {
   if (!lyricsLines.length || npView !== 'lyrics') return;
   const box = $('.np-lyrics');
   if (!box) return;
-  const seconds = Number.isFinite(position) ? position : Number(P.position) || 0;
+  const audioPosition = Number.isFinite(position) ? position : Number(P.position) || 0;
+  const seconds = window.OrbitNova ? window.OrbitNova.position(audioPosition) : audioPosition;
   // Upper-bound search: starts at the song's real playhead on first entry,
   // not at the first line, and continues to work for seeking backwards.
   let lo = 0, hi = lyricsLines.length;
@@ -1777,7 +1789,7 @@ function lightLyric(position, immediate = false) {
   const needsAlignment = immediate || (changed && (drift > 10));
   if (!needsAlignment && drift < 32) return;
   if (!changed && !immediate && drift < 80) return;
-  const behavior = immediate || Math.abs(i - lyricsScrollPending) > 2 || now - lyricsLastScrollAt < 250 ? 'auto' : 'smooth';
+  const behavior = immediate || (window.OrbitNova && !window.OrbitNova.allowsMotion()) || Math.abs(i - lyricsScrollPending) > 2 || now - lyricsLastScrollAt < 250 ? 'auto' : 'smooth';
   lyricsScrollPending = i;
   lyricsLastScrollAt = now;
   box.scrollTo({ top: target, behavior });
@@ -1812,6 +1824,7 @@ document.addEventListener('click', e => {
     if (d.cmd === 'like') return current() && toggleLike(current());
     if (d.cmd === 'np-more') { const k = reg([current()], { player: true }); return songMenu(`${k}:0`); }
     if (d.cmd === 'uncover') return window.coverShown && window.coverShown(true);
+    if (d.cmd === 'nova-scene') { if (window.OrbitNova) { buzz('selection'); toast(window.OrbitNova.advanceScene()); } return null; }
     if (d.cmd === 'slab-switch') {
       const name = window.OrbitMonolith && window.OrbitMonolith.nextMaterial();
       if (name) { buzz('medium'); toast(name); }
@@ -1845,6 +1858,7 @@ function start() {
     tick(); setInterval(tick, 15000);
   }
   $('#tabs').innerHTML = [['home', 'Home'], ['search', 'Search'], ['library', 'Library']].map(([k, l]) => `<button data-tab="${k}" aria-label="${l}"><i>${icon(k)}</i><span>${l}</span></button>`).join('');
+  if (window.OrbitNova) window.OrbitNova.apply();
   switchTab('home');
   refreshLibrary();
   if (NATIVE) send('ready');

@@ -26,10 +26,23 @@
   // redrawn on every song change): put them back whenever they're missing.
   function ensure() {
     if (!player.dataset.built) return false;
-    // alpha:false: an opaque canvas (it is painted edge to edge every frame), so it is never composited as see-through.
-    if (!cv || !cv.isConnected) { cv = document.createElement('canvas'); cv.className = 'np-bg'; cv.setAttribute('aria-hidden', 'true'); player.prepend(cv); g = cv.getContext('2d', { alpha: false }); size(); }
-    // The fade under the controls is a page element, not canvas paint (see the end of pulsar()).
-    if (!fadeEl || !fadeEl.isConnected) { fadeEl = document.createElement('div'); fadeEl.className = 'np-fade'; fadeEl.setAttribute('aria-hidden', 'true'); cv.after(fadeEl); fadeKey = ''; fadeOp = -1; }
+    const showPulsar = !window.OrbitNova || window.OrbitNova.drawPulsar();
+    if (showPulsar && (!cv || !cv.isConnected)) {
+      cv = document.createElement('canvas');
+      cv.className = 'np-bg';
+      cv.setAttribute('aria-hidden', 'true');
+      player.prepend(cv);
+      g = cv.getContext('2d', { alpha: false });
+      size();
+      fadeEl = document.createElement('div');
+      fadeEl.className = 'np-fade';
+      fadeEl.setAttribute('aria-hidden', 'true');
+      cv.after(fadeEl);
+      fadeKey = ''; fadeOp = -1;
+    } else if (!showPulsar && cv) {
+      cv.width = 0; cv.height = 0; cv.remove(); fadeEl?.remove();
+      cv = g = fadeEl = null;
+    }
     const stage = player.querySelector('.np-stage');
     if (stage && !stage.querySelector('.np-pop')) { const p = document.createElement('div'); p.className = 'np-pop'; p.setAttribute('aria-live', 'off'); stage.append(p); popLine = -2; }
     player.classList.toggle('cover-off', coverHidden);
@@ -164,7 +177,8 @@
   function frame(now) {
     raf = 0;
     if (!player.classList.contains('open') || document.hidden || !ensure()) return;   // closed or hidden: stops until opened
-    raf = requestAnimationFrame(frame);
+    const pulsarVisible = !window.OrbitNova || window.OrbitNova.drawPulsar();
+    if (P.playing || pulsarVisible) raf = requestAnimationFrame(frame);
     const dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now;
     if (now - frame.drawn < 20) return;   // about 45 fps: smooth without draining the battery
     frame.drawn = now; t += dt; phase += dt * pulseBpm() / 60;
@@ -178,6 +192,7 @@
     window.stagePulse = { playing: !!P.playing, energy, beatN: n, measured: !!(current() && window.OrbitSlabs && window.OrbitSlabs.tempo(current())) };
     if (window.OrbitMonolith && P.playing) window.OrbitMonolith.kick();
     flash *= Math.exp(-dt * 6);
+    if (!pulsarVisible || !g) return;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.fillStyle = '#0d0c11'; g.fillRect(0, 0, cw, ch);
     pulsar(dt);
@@ -194,7 +209,8 @@
     const ly = typeof lyricsCache !== 'undefined' ? lyricsCache.get(tr.id) : null, lines = ly && ly.synced ? ly.synced : [];
     if (!popLyricsOn() || npView !== 'art' || !lines.length) { if (popLine !== -2) { box.classList.remove('show'); popLine = -2; } return; }
     let i = -1;
-    while (i + 1 < lines.length && lines[i + 1].t <= P.position + 0.2) i++;
+    const position = window.OrbitNova ? window.OrbitNova.position(P.position) : P.position;
+    while (i + 1 < lines.length && lines[i + 1].t <= position + 0.2) i++;
     if (i === popLine) return;
     popLine = i;
     clearTimeout(popTimer);

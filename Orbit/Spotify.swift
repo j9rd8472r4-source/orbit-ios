@@ -176,7 +176,7 @@ enum Spotify {
 
     // ---- Keychain (this device only)
     private static let keychain: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                                  kSecAttrService as String: "app.orbit.spotify", kSecAttrAccount as String: "tokens"]
+                                                  kSecAttrService as String: "app.orbit.nova.spotify", kSecAttrAccount as String: "tokens"]
     private static func load() -> Tokens? {
         var q = keychain; q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: AnyObject?
