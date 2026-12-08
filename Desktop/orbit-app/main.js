@@ -91,7 +91,7 @@ app.whenReady().then(async () => {
     hosts: allowedHosts(engine.providers), tuning: config.streaming, emit,
   });
   const phonePort = await phoneProxy.listen();
-  phone = createPhoneServer({ api, db, engine, phoneProxy, getProxyPort: () => phonePort, config, emit, onPhone: () => pairingChanged(),
+  phone = createPhoneServer({ api, db, engine, phoneProxy, getProxyPort: () => phonePort, config, emit, onPhone: () => pairingChanged(), logFile: path.join(app.getPath('userData'), 'phone-link.log'),
     onWarm: ts => { ts.forEach(t => engine.resolver.register(t)); rawPrefetch(ts.map(t => t.id)); } });
   if (db.prefs().phoneAccess) phone.start();
   // The desktop window's own link to this library (desktop/web/desktop.js links to it like a phone does, same protocol),

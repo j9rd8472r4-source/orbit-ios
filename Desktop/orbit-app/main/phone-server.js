@@ -140,7 +140,7 @@ function addresses() {
     .sort((a, b) => b.tailscale - a.tailscale);
 }
 
-function createPhoneServer({ api, db, engine, phoneProxy, getProxyPort, config = null, port = PORT, host = '0.0.0.0', emit = () => {}, onWarm = null, onPhone = () => {} }) {
+function createPhoneServer({ api, db, engine, phoneProxy, getProxyPort, config = null, port = PORT, host = '0.0.0.0', emit = () => {}, onWarm = null, onPhone = () => {}, logFile = null }) {
   let lastPhone = null;
   let server = null, error = null;
   let busy = Promise.resolve();   // start/stop queue (see start below)
@@ -289,7 +289,15 @@ function createPhoneServer({ api, db, engine, phoneProxy, getProxyPort, config =
     start: () => queued(() => new Promise(resolve => {
       if (server) return resolve(status());
       error = null;
-      const srv = http.createServer((req, res) => handle(req, res).catch(e => send(res, e.status || 500, { error: e.status ? e.message : 'Something went wrong on the PC.' })));
+      const srv = http.createServer((req, res) => {
+        // Every request from another device (the phone), one line in phone-link.log: when linking "does nothing", this
+        // shows whether the phone reached the PC at all, and what it was told.
+        if (logFile && !/^(::ffff:)?127\.|^::1$/.test(req.socket.remoteAddress || '')) {
+          const t0 = Date.now();
+          res.on('finish', () => { try { fs.appendFileSync(logFile, `${new Date(t0).toISOString()} ${String(req.socket.remoteAddress).replace(/^::ffff:/, '')} ${req.method} ${String(req.url).split('?')[0].slice(0, 60)} -> ${res.statusCode} ${Date.now() - t0}ms\n`); } catch { /* ignore */ } });
+        }
+        return handle(req, res).catch(e => send(res, e.status || 500, { error: e.status ? e.message : 'Something went wrong on the PC.' }));
+      });
       srv.once('error', e => { error = e.code === 'EADDRINUSE' ? `Port ${port} is in use by another program.` : e.message; server = null; resolve(status()); });
       srv.listen(port, host, () => { server = srv; port = srv.address().port; resolve(status()); });
     })),
