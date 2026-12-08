@@ -67,12 +67,16 @@ Remove-Item -Recurse -Force $stage
 Copy-Item THIRD_PARTY_NOTICES.md $Dest -ErrorAction SilentlyContinue
 
 # 6. Shortcuts
+$ver = (Push-Location $src; node -e "console.log(require('./app.config.js').desktopVersion || 'app')"; Pop-Location)
+$icoCopy = Join-Path $Dest "$name-$ver.ico"
+Copy-Item (Join-Path $app $cfg.icon) $icoCopy -Force
 $shell = New-Object -ComObject WScript.Shell
 foreach ($folder in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
   $lnk = $shell.CreateShortcut("$folder\$name.lnk")
   $lnk.TargetPath = "$Dest\$name.exe"
   $lnk.WorkingDirectory = $Dest
-  $lnk.IconLocation = Join-Path $app $cfg.icon
+  # A file name per version: Windows caches shortcut icons by path, so a new icon under the old path keeps showing the old one
+  $lnk.IconLocation = $icoCopy
   $lnk.Description = $cfg.description
   $lnk.Save()
 }
