@@ -47,14 +47,15 @@ enum LockMotion {
 
     // MARK: - making a clip
 
-    static func make(_ i: LockArt.Input, seconds: Double, assets a: Assets, name: String) -> Clip? {
+    static func make(_ i: LockArt.Input, seconds: Double, assets a: Assets, name: String, stale: @escaping () -> Bool = { false }) -> Clip? {
         let dur = max(2.5, min(8, seconds))
         let frames = Int(dur * Double(fps))
         let safe = name.replacingOccurrences(of: "[^A-Za-z0-9_-]", with: "_", options: .regularExpression)
         for codec in [AVVideoCodecType.h264, AVVideoCodecType.jpeg] {
             let url = dir.appendingPathComponent("\(safe)-\(codec == .h264 ? "h" : "j").mov")
             if FileManager.default.fileExists(atPath: url.path), let p = preview(i, dur: dur, a) { return Clip(url: url, preview: p) }
-            if let p = write(i, dur: dur, frames: frames, a, to: url, codec: codec) { return Clip(url: url, preview: p) }
+            if stale() { return nil }
+            if let p = write(i, dur: dur, frames: frames, a, to: url, codec: codec, stale: stale) { return Clip(url: url, preview: p) }
         }
         return nil
     }
@@ -64,7 +65,7 @@ enum LockMotion {
         return UIGraphicsImageRenderer(size: CGSize(width: W, height: H), format: f).image { ctx in draw(ctx.cgContext, i, a, t: 0, dur: dur) }
     }
 
-    private static func write(_ i: LockArt.Input, dur: Double, frames: Int, _ a: Assets, to url: URL, codec: AVVideoCodecType) -> UIImage? {
+    private static func write(_ i: LockArt.Input, dur: Double, frames: Int, _ a: Assets, to url: URL, codec: AVVideoCodecType, stale: () -> Bool) -> UIImage? {
         let tmp = url.deletingLastPathComponent().appendingPathComponent(".part-\(UUID().uuidString).mov")
         guard let w = try? AVAssetWriter(outputURL: tmp, fileType: .mov) else { return nil }
         var settings: [String: Any] = [AVVideoCodecKey: codec, AVVideoWidthKey: W, AVVideoHeightKey: H]
@@ -80,12 +81,16 @@ enum LockMotion {
         guard w.startWriting() else { try? FileManager.default.removeItem(at: tmp); return nil }
         w.startSession(atSourceTime: .zero)
         var first: UIImage?
+        var cancelled = false
         for n in 0..<frames {
+            // Orbit 4.3: a job for a line already sung (or another song) stops early instead of finishing a clip nobody sees
+            if n % 12 == 0 && stale() { cancelled = true; break }
+            let ok: Bool = autoreleasepool {   // every frame's temporaries freed at once (peak memory stays at one frame)
             var spins = 0
-            while !input.isReadyForMoreMediaData { usleep(2000); spins += 1; if spins > 2500 || w.status == .failed { break } }
-            guard w.status == .writing, let pool = adaptor.pixelBufferPool else { break }
+            while !input.isReadyForMoreMediaData { usleep(2000); spins += 1; if spins > 2500 || w.status == .failed { return false } }
+            guard w.status == .writing, let pool = adaptor.pixelBufferPool else { return false }
             var pb: CVPixelBuffer?
-            guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) == kCVReturnSuccess, let buf = pb else { break }
+            guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) == kCVReturnSuccess, let buf = pb else { return false }
             CVPixelBufferLockBaseAddress(buf, [])
             if let ctx = CGContext(data: CVPixelBufferGetBaseAddress(buf), width: W, height: H, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buf),
                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
@@ -93,11 +98,14 @@ enum LockMotion {
                 UIGraphicsPushContext(ctx)
                 draw(ctx, i, a, t: Double(n) / Double(fps), dur: dur)
                 UIGraphicsPopContext()
-                if n == 0, let cg = ctx.makeImage() { first = UIImage(cgImage: cg) }
+                if n == 0 { first = UIImage() }   // marker only: the real preview is drawn again below
             }
             CVPixelBufferUnlockBaseAddress(buf, [])
-            if !adaptor.append(buf, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: fps)) { break }
+            return adaptor.append(buf, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: fps))
+            }
+            if !ok { break }
         }
+        if cancelled { input.markAsFinished(); w.cancelWriting(); try? FileManager.default.removeItem(at: tmp); return nil }
         input.markAsFinished()
         let done = DispatchSemaphore(value: 0)
         w.finishWriting { done.signal() }
@@ -106,7 +114,7 @@ enum LockMotion {
         try? FileManager.default.removeItem(at: url)
         do { try FileManager.default.moveItem(at: tmp, to: url) } catch { try? FileManager.default.removeItem(at: tmp); return nil }
         // the preview must match frame 0 exactly, in the upright orientation: drawn again with UIKit
-        return preview(i, dur: dur, a) ?? first
+        return preview(i, dur: dur, a)
     }
 
     // MARK: - drawing one frame (UIKit coordinates, 600 x 800)

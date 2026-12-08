@@ -34,6 +34,7 @@
       ['jewel', 'Jewel case', 'Clear hinged case with the booklet inside'],
     ] },
     tilt: { group: 'Now playing', label: 'Tilt light', def: 'off', choices: [['off', 'Off', ''], ['on', 'On', 'Tilting the phone moves the light across the slab (never the slab)']] },
+    albumHero: { group: 'Interface', label: 'Album header', def: 'cover', choices: [['cover', 'Cover', 'The cover full-bleed with the title as poster type'], ['cd', 'CD', 'The disc slides out of its sleeve and spins']] },
     coverMotion: { group: 'Now playing', label: 'Moving covers', def: 'on', choices: [['on', 'On', 'Album and artist headers drift slowly with light passing over them'], ['off', 'Off', 'Still pictures']] },
     lyrics: { group: 'Lyrics', label: 'Lyrics style', def: 'auto', choices: [
       ['auto', 'Fits the song', 'A style matched to each song\'s mood'],
@@ -135,21 +136,35 @@
     f.k = known ? 1 : 0;
     return f;
   }
-  const sess = {};   // what this song got when it started: kept while the app runs (no change mid-song)
+  // What this song got when it started, kept while the app runs (no change mid-song). Orbit 4.3: the first few seconds
+  // are an exception: when the cover colour (or a sound reading) arrives within 6 s of the song's first look, the choice
+  // is refined once and the page restyles before anyone has settled on it (4.2 kept a colourless first guess forever).
+  const sess = {};
   function fit(t) {
     if (!t || !t.id) return { scene: 'pulsar', lyrics: 'reading', lockStyle: 'vinyl' };
-    if (sess[t.id]) return sess[t.id];
-    const f0 = fitNow(t); sess[t.id] = f0; return f0;
+    if (sess[t.id]) return sess[t.id].f;
+    sess[t.id] = { f: fitNow(t, true), at: Date.now() };
+    const ids = Object.keys(sess); if (ids.length > 300) delete sess[ids[0]];
+    return sess[t.id].f;
   }
-  function fitNow(t) {
+  function refine(t) {
+    const S = sess[t.id]; if (!S || Date.now() - S.at > 6000) return;
+    const f = fitNow(t, false), was = S.f;
+    if (FIT_KEYS.every(k => f[k] === was[k])) return;
+    S.f = f;
+    FIT_KEYS.forEach(k => { if (prefs[k] === 'auto' && f[k] !== was[k]) listeners.forEach(fn => fn(k, 'auto')); });
+  }
+  function fitNow(t, ask) {
     const old = fits[t.id];
     if (old && (old.k || !(window.OrbitSlabs && window.OrbitSlabs.record && (window.OrbitSlabs.record(t) || {}).measured))) return old;
-    // the cover colour (async, once): a later look at this song uses it
-    if (!hues.has(t.id) && typeof tintOf === 'function') tintOf(t.art).then(c => { const v = hsl(c); if (v) hues.set(t.id, v); }).catch(() => {});
+    // the cover colour (async, once): refines this song's choice if it arrives early, and every later look uses it
+    if (ask && !hues.has(t.id) && typeof tintOf === 'function') tintOf(t.art).then(c => { const v = hsl(c); if (v) { hues.set(t.id, v); refine(t); } }).catch(() => {});
     const f = decide(t);
     if (hues.has(t.id) || f.k) { fits[t.id] = f; const ids = Object.keys(fits); if (ids.length > 600) delete fits[ids[0]]; ls.set(FIT_LS, JSON.stringify(fits)); }
     return f;
   }
+  // the next song's choice, worked out ahead (app.js prefetchNext): its colour is read before it starts
+  function prepare(t) { if (t && t.id && !hues.has(t.id) && typeof tintOf === 'function') tintOf(t.art).then(c => { const v = hsl(c); if (v) hues.set(t.id, v); }).catch(() => {}); }
 
   const listeners = new Set();
   const rm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -169,6 +184,7 @@
       return v === 'auto' && FIT_KEYS.includes(k) ? fit(typeof current === 'function' ? current() : null)[k] : v;
     },
     fit: t => fit(t),
+    prepare: t => prepare(t),
     raw: k => prefs[k],
     set(k, v) {
       if (k === 'look') return api.look(v);
@@ -206,7 +222,7 @@
         }, 'float tall');
     },
     customise() {
-      const keys = ['look', 'scene', 'object', 'lyrics', 'lockStyle', 'coverMotion'];
+      const keys = ['look', 'scene', 'object', 'lyrics', 'lockStyle', 'coverMotion', 'albumHero'];
       sheet(`<div class="sheet-title">Customise<small>Every choice applies at once and is kept. ${safe ? 'Safe mode is on: GPU effects paused.' : ''}</small></div>`,
         [...keys.map(k => [`${OPTIONS[k].label}: ${api.labelOf(k)}`, k]), ['', '', 'sep'], ['More in Settings', '*']], k => {
           if (k === '*') { closePlayer(); switchTab('library'); go('settings'); return; }

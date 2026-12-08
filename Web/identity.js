@@ -1,0 +1,82 @@
+'use strict';
+// Orbit 4.3: artist and album identity (the Chroma-style "every artist gets their own name" treatment).
+// One resolved identity per artist, used by the artist page, the album page and anything else that shows the name:
+//   { name, label (accessible name), treatment 0-2 (poster type), logo: { src, w, h, tone } | null, colour }
+// Order of trust:
+//   1. phone-config.json "artists" overrides (from the PC's app.config.js): { "<name>": { logo: url | false,
+//      treatment: 0-2, colour: "#hex" } }. A logo: false turns a bad logo off for good.
+//   2. The artist's real logo from TheAudioDB, only after it passes a check: it must be a transparent wordmark (a real
+//      share of see-through pixels), with visible ink, not a filled box. It is cropped to its ink, keeps its own colour
+//      (no blanket white filter, the reason 4.1's logos were white boxes), and only a near-black logo is lifted to light
+//      so it reads over a dark photo.
+//   3. Otherwise the poster-type name (app.js axName), its treatment picked per artist.
+// Checks are cached (orbit.logo.v1: yes/no per logo address), the cropped picture per session.
+(function () {
+  const LS = 'orbit.logo.v1';
+  let verdicts = {}; try { verdicts = JSON.parse(localStorage.getItem(LS) || '{}') || {}; } catch { verdicts = {}; }
+  const saveV = () => { try { const k = Object.keys(verdicts); if (k.length > 600) k.slice(0, 200).forEach(x => delete verdicts[x]); localStorage.setItem(LS, JSON.stringify(verdicts)); } catch { /* full */ } };
+  const norm = s => (window.OrbitMeta ? window.OrbitMeta.norm(s) : String(s || '').toLowerCase().trim());
+  let config = {};
+  const configP = fetch('phone-config.json').then(r => r.json()).then(c => { config = (c && c.artists) || {}; }).catch(() => {});
+  const override = name => { const n = norm(name); for (const k of Object.keys(config)) if (norm(k) === n) return config[k] || {}; return {}; };
+
+  const crops = new Map();   // logo url -> Promise<{src,w,h,tone}|null>
+  function loadImage(url) {
+    return fetch(`net?r=${encodeURIComponent(JSON.stringify({ url: url.split('#')[0], method: 'GET', headers: {}, timeout: 15 }))}`)
+      .then(r => (r.ok ? r.blob() : Promise.reject(new Error('no picture'))))
+      .then(b => new Promise((res, rej) => { const u = URL.createObjectURL(b), im = new Image(); im.onload = () => { res(im); setTimeout(() => URL.revokeObjectURL(u), 1000); }; im.onerror = () => { URL.revokeObjectURL(u); rej(new Error('bad picture')); }; im.src = u; }));
+  }
+  // The check and the crop. Returns null for anything that isn't a clean transparent wordmark.
+  function inspect(im) {
+    const W = Math.min(640, im.naturalWidth || 0), H = Math.round((im.naturalHeight || 0) * (W / Math.max(1, im.naturalWidth)));
+    if (W < 40 || H < 12) return null;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0, W, H);
+    const d = g.getImageData(0, 0, W, H).data;
+    let clear = 0, ink = 0, lum = 0, x0 = W, y0 = H, x1 = -1, y1 = -1;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4, a = d[i + 3];
+      if (a < 24) { clear++; continue; }
+      if (a > 120) { ink++; lum += (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    const n = W * H;
+    if (clear / n < 0.18 || ink / n < 0.02 || x1 < 0) return null;       // opaque (a box) or empty
+    const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+    if (bw < W * 0.2 || bh < 8) return null;
+    if (ink / (bw * bh) > 0.92) return null;                                // a solid rectangle inside transparency
+    const out = document.createElement('canvas'); out.width = bw; out.height = bh;
+    out.getContext('2d').drawImage(c, x0, y0, bw, bh, 0, 0, bw, bh);
+    const mean = lum / Math.max(1, ink);
+    return { src: out.toDataURL('image/png'), w: bw, h: bh, tone: mean < 0.22 ? 'dark' : mean > 0.8 ? 'light' : 'colour' };
+  }
+  function checkLogo(url) {
+    if (!url || verdicts[url] === 0) return Promise.resolve(null);
+    if (!crops.has(url)) crops.set(url, loadImage(url).then(inspect).catch(() => null).then(v => { verdicts[url] = v ? 1 : 0; saveV(); return v; }));
+    return crops.get(url);
+  }
+  function treatmentOf(name) {
+    let h = 2166136261; for (const c of String(name)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); }
+    const words = String(name).trim().split(/\s+/).filter(Boolean);
+    return words.length > 1 ? (h >>> 0) % 3 : [0, 2][(h >>> 0) % 2];
+  }
+  // Instant part (no network): what to draw right away.
+  function base(name) {
+    const o = override(name);
+    return { name, label: name, treatment: o.treatment != null ? +o.treatment : treatmentOf(name), colour: o.colour || null, logo: null };
+  }
+  // Full identity: waits for the config and the logo check (TheAudioDB info is passed in when the caller has it).
+  async function artist(name, info) {
+    await configP;
+    const id = base(name), o = override(name);
+    if (o.logo === false) return id;
+    const url = typeof o.logo === 'string' ? o.logo : info && info.logo;
+    if (url) id.logo = await checkLogo(url);
+    return id;
+  }
+  // The logo as an element, in the size the page wants: the width it fills, its height capped.
+  function logoHTML(logo, label, maxW = 300, maxH = 110) {
+    const k = Math.min(maxW / logo.w, maxH / logo.h, 2.4);
+    return `<img class="ax-logo-img tone-${logo.tone}" alt="${String(label).replace(/"/g, '&quot;')}" src="${logo.src}" width="${Math.round(logo.w * k)}" height="${Math.round(logo.h * k)}" decoding="async">`;
+  }
+  window.OrbitIdentity = { artist, base, logoHTML, checkLogo, treatmentOf, override, ready: configP };
+})();

@@ -128,7 +128,7 @@ void main(){
       gl = cv.getContext('webgl2', { antialias: false, alpha: false, premultipliedAlpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
       if (!gl) { failed = true; return false; }
       cv.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; progs = {}; }, false);
-      cv.addEventListener('webglcontextrestored', () => { lost = false; init(); coverKey = ''; }, false);
+      cv.addEventListener('webglcontextrestored', () => { lost = false; init(); coverKey = ''; coverDone = ''; }, false);
       init();
     }
     player.prepend(cv);
@@ -185,13 +185,19 @@ void main(){
     // lift very dark covers a little so the scenes never go fully black
     return cs.map(c => { const l = lum(c); return l < .06 ? c.map(v => v + (.06 - l)) : c; });
   }
+  // Orbit 4.3: keyed by the song AND its artwork address, so a better cover arriving later (meta.js swaps YouTube's
+  // thumbnail for the album's own) re-reads the texture and palette; only marked done once the picture has loaded, so a
+  // failed fetch is tried again on the next frame that asks instead of leaving the previous song's colours.
+  let coverDone = '', coverTry = 0;
   function loadCover(tr) {
-    const key = tr ? tr.id : '';
-    if (key === coverKey) return; coverKey = key; coverFor = key;
+    const key = tr ? `${tr.id}|${tr.art || ''}` : '';
+    if (key === coverDone || (key === coverFor && Date.now() - coverTry < 4000)) return;
+    coverKey = key; coverFor = key; coverTry = Date.now();
     pal.seam = cssColour(getComputedStyle(document.documentElement).getPropertyValue('--seam').trim() || '#ff3b2a');
-    if (!tr) return;
+    if (!tr) { coverDone = key; return; }
     bitmapOf(tr.art).then(bm => {
       if (!bm || coverFor !== key || !gl) return;
+      coverDone = key;
       const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
       const side = Math.min(bm.width, bm.height);
       g.drawImage(bm, (bm.width - side) / 2, (bm.height - side) / 2, side, side, 0, 0, 16, 16);

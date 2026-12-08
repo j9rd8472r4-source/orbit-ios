@@ -148,6 +148,10 @@ final class Player: ObservableObject {
                 self.updateNowPlaying()
             }
         }
+        // Orbit 4.3: memory pressure drops every picture and clip that isn't on screen (the likeliest crash cause in 4.2)
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.trimMemory()
+        }
         // After a call or Siri, iOS may allow playback to resume: only if you were listening, and no video took over.
         NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             guard let self,
@@ -920,7 +924,11 @@ final class Player: ObservableObject {
 
     // The sharp cover, or the one YouTube listed if the sharp one doesn't exist (yt.js puts it after "#orig=").
     private func loadArtwork(_ track: Track) {
-        artwork = nil; coverImage = nil; artImage = nil; lockArtKey = ""; lockArtCache.removeAll()
+        // Orbit 4.3: a new generation per song: every late cover, picture, clip and shared file of an older one is dropped
+        artGen += 1; Player.shareGate.lock(); Player.shareGen = artGen; Player.shareGate.unlock()
+        artwork = nil; coverImage = nil; artImage = nil; lockArtKey = ""; lockArtCache.removeAll(); lockArtLine.removeAll()
+        resetMotion()
+        let gen = artGen
         if let old = NowPlaying.artFile { try? FileManager.default.removeItem(at: old) }   // no stale cover beside a new title
         guard let art = track.art else { return }
         let parts = art.components(separatedBy: "#orig=")
@@ -930,11 +938,11 @@ final class Player: ObservableObject {
             URLSession.shared.dataTask(with: urls[i]) { [weak self] data, response, _ in
                 guard let data, let image = UIImage(data: data), image.size.width > 120, (response as? HTTPURLResponse)?.statusCode ?? 200 < 400 else { return fetch(i + 1) }
                 DispatchQueue.main.async {
-                    guard let self, self.current?.id == track.id else { return }
+                    guard let self, self.current?.id == track.id, self.artGen == gen else { return }
                     self.coverImage = image; self.artImage = image
                     self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                     self.updateNowPlaying()
-                    self.shareCover(image, for: track.id)
+                    self.shareCover(image, for: track.id, gen: gen)
                     self.updateLockArt()
                 }
             }.resume()
@@ -960,14 +968,20 @@ final class Player: ObservableObject {
         WidgetCenter.shared.reloadAllTimelines()
     }
 
-    private func shareCover(_ image: UIImage, for id: String) {
+    private var artGen = 0
+    private static let shareQ = DispatchQueue(label: "orbit.sharecover", qos: .utility)
+    static let shareGate = NSLock()
+    static var shareGen = 0
+    private static func shareCurrent(_ gen: Int) -> Bool { shareGate.lock(); defer { shareGate.unlock() }; return shareGen == gen }
+    private func shareCover(_ image: UIImage, for id: String, gen: Int) {
         guard let file = NowPlaying.artFile else { return }
         let side: CGFloat = 600, scale = side / max(1, min(image.size.width, image.size.height))
         let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
         let small = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
             image.draw(in: CGRect(x: (side - size.width) / 2, y: (side - size.height) / 2, width: size.width, height: size.height))   // centre square crop
         }
-        DispatchQueue.global(qos: .utility).async {
+        Player.shareQ.async {
+            guard Player.shareCurrent(gen) else { return }   // the song changed meanwhile: never overwrite its cover
             try? small.jpegData(compressionQuality: 0.85)?.write(to: file, options: .atomic)
             // The Live Activity's copy: small (iOS won't draw large images there), one file per song, older ones removed.
             let tint = PlaybackActivity.tint(of: small)
@@ -979,7 +993,7 @@ final class Player: ObservableObject {
             }
             DispatchQueue.main.async { [weak self] in
                 WidgetCenter.shared.reloadAllTimelines()
-                guard let self, self.current?.id == id else { return }
+                guard let self, self.current?.id == id, self.artGen == gen else { return }
                 self.coverId = id
                 self.coverTint = tint
                 self.updateNowPlaying()
@@ -1031,49 +1045,70 @@ final class Player: ObservableObject {
         lockLines = lines.sorted { $0.t < $1.t }
         lockLinesFor = id
         lockLine = -1
-        if style != lockStyle { lockStyle = style; lockArtCache.removeAll(); lockArtKey = "" }
+        if style != lockStyle { lockStyle = style; lockArtCache.removeAll(); lockArtLine.removeAll(); lockArtKey = ""; motionClips.removeAll(); motionPending.removeAll() }
         if lines.isEmpty { refreshNowPlayingText(); updateLockArt() } else { lyricTick() }
     }
 
-    // Orbit Lab: the Lock Screen style's picture for the line being sung (LockArt.swift); the cover between lines
+    // Orbit 4.3: the Lock Screen style's picture for the line being sung (LockArt.swift).
+    // Stable composition: once a song has synced lyrics, blank lines and instrumental gaps keep the last picture instead of
+    // flipping back to the plain cover, and the intro (before the first line) shows the title in the same style. Songs
+    // without lyrics show the cover the whole time. At most 3 pictures (1000 px, ~4 MB each) are kept: the one showing and
+    // the next line's.
+    private var lockArtLine: [String: Int] = [:]
+    private func lockLyricsOn(_ t: Track) -> Bool { LockArt.styles.contains(lockStyle) && lockLinesFor == t.id && !lockLines.isEmpty }
     private func updateLockArt() {
         updateMotion()
         guard let t = current, video?.active != true else { return }
-        let text = LockArt.styles.contains(lockStyle) ? lockLyricText() : nil
-        guard let line = text, lockLinesFor == t.id else {
-            if lockArtKey != "" { lockArtKey = ""; if let c = coverImage { artImage = c; artwork = MPMediaItemArtwork(boundsSize: c.size) { _ in c }; updateNowPlaying() } }
+        guard lockLyricsOn(t) else {
+            if lockArtKey != "" { lockArtKey = ""; lockArtCache.removeAll(); lockArtLine.removeAll(); if let c = coverImage { showLockArt(c) } }
             return
         }
-        let key = "\(t.id)|\(lockStyle)|\(lockLine)"
+        var line: String, idx = lockLine
+        if let l = lockLyricText() { line = l }
+        else if lockLine < 0 { line = t.title; idx = -1 }   // intro: the title, same style
+        else if lockArtKey.hasPrefix("\(t.id)|\(lockStyle)|") { return }   // a gap: keep what is showing
+        else { line = t.title; idx = -1 }
+        let key = "\(t.id)|\(lockStyle)|\(idx)|\(coverId == t.id)"
         guard key != lockArtKey else { return }
         lockArtKey = key
-        if let img = lockArtCache[key] { return showLockArt(img) }
-        let prev = lockLine > 0 ? lockLines[lockLine - 1].text : nil, next = lockLine + 1 < lockLines.count ? lockLines[lockLine + 1].text : nil
-        let tint = UIColor(red: CGFloat((coverTint >> 16) & 255) / 255, green: CGFloat((coverTint >> 8) & 255) / 255, blue: CGFloat(coverTint & 255) / 255, alpha: 1)
-        let input = LockArt.Input(style: lockStyle, cover: coverImage, line: line, prev: prev, next: next, title: t.title, artist: t.artistLine, tint: tint)
+        if let img = lockArtCache[key] { trimLockArt(); return showLockArt(img) }
+        let prev = idx > 0 ? lockLines[idx - 1].text : nil, next = idx + 1 < lockLines.count ? lockLines[idx + 1].text : nil
+        let input = LockArt.Input(style: lockStyle, cover: coverImage, line: line, prev: prev, next: idx < 0 ? nil : next, title: t.title, artist: t.artistLine, tint: tintColor())
+        let gen = artGen
         DispatchQueue.global(qos: .userInitiated).async {
-            let img = LockArt.render(input)
+            let img = autoreleasepool { LockArt.render(input) }
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                if self.lockArtCache.count > 40 { self.lockArtCache.removeAll() }
-                self.lockArtCache[key] = img
-                if self.lockArtKey == key { self.showLockArt(img) }
+                guard let self, self.artGen == gen, self.lockArtKey == key else { return }   // a newer line or song: drop it
+                self.lockArtCache[key] = img; self.lockArtLine[key] = idx
+                self.trimLockArt()
+                self.showLockArt(img)
             }
         }
     }
-    // MARK: Orbit 4.2: moving Lock Screen artwork (LockMotion.swift, iOS 26)
-    // The line being sung as a short looping clip in the Lock Screen style, or the moving cover between lines. Clips are
-    // made one at a time off the main thread: the current line first, then the next two, so a line change usually finds
-    // its clip ready. Until it is, iOS shows the still picture (LockArt) as before.
+    private func trimLockArt() {
+        for (k, l) in lockArtLine where k != lockArtKey && (l < lockLine - 1 || lockArtLine.count > 3) {
+            lockArtCache[k] = nil; lockArtLine[k] = nil
+        }
+    }
+    private func tintColor() -> UIColor {
+        UIColor(red: CGFloat((coverTint >> 16) & 255) / 255, green: CGFloat((coverTint >> 8) & 255) / 255, blue: CGFloat(coverTint & 255) / 255, alpha: 1)
+    }
+
+    // MARK: Orbit 4.3: moving Lock Screen artwork (LockMotion.swift, iOS 26)
+    // Clips are made only once the song's own cover and colour are ready (no throwaway clips), one at a time off the main
+    // thread. The moving cover is made first, so there is always something moving; then the current line and the next one.
+    // What shows never drops back to nothing or to another composition while a replacement is being made: blank lines
+    // and gaps keep the clip that is showing. Memory is bounded: the clip showing, the cover loop and the next two lines,
+    // with older clips (and their files) removed as the song goes on, and everything but the showing clip on a memory warning.
     private let motionQ = DispatchQueue(label: "orbit.lockmotion", qos: .utility)
-    private var motionClips: [String: LockMotion.Clip] = [:]
+    private var motionClips: [String: (line: Int, clip: LockMotion.Clip)] = [:]
     private var motionPending = Set<String>()
     private var motionFor = ""
     private var motionWanted = ""
     private var animArt: Any?
     private var animKey = ""
     private let motionGate = NSLock()
-    private var motionLive = (song: "", line: -1)   // read by the clip queue to skip lines already sung
+    private var motionLive = (song: "", line: -1, gen: 0)   // read by the clip queue to skip and stop stale jobs
     private var motionAssets: (key: String, a: LockMotion.Assets)?
 
     private func motionOK() -> Bool {
@@ -1083,57 +1118,96 @@ final class Player: ObservableObject {
         return false
     }
     private func motionStyle() -> String { LockMotion.styles.contains(lockStyle) ? lockStyle : "vinyl" }
-    private func clipKey(_ id: String, _ style: String, _ line: Int) -> String { "\(id)_\(style)_\(line)_\(coverId == id ? "c" : "n")" }
+    private func clipKey(_ id: String, _ style: String, _ line: Int) -> String { "\(id)_\(style)_\(line)_g\(artGen)" }
+
+    // A new song (or a new cover for it): everything moving from the last one is dropped at once.
+    private func resetMotion() {
+        motionClips.removeAll(); motionPending.removeAll(); motionAssets = nil; motionFor = ""; motionWanted = ""
+        motionGate.lock(); motionLive = ("", -1, artGen); motionGate.unlock()
+        if !animKey.isEmpty || animArt != nil { animKey = ""; animArt = nil }
+    }
 
     private func updateMotion() {
         guard let t = current, video?.active != true, lockStyle != "off", motionOK() else { setAnim(nil, key: ""); return }
+        guard coverId == t.id, coverImage != nil else { return }   // wait for the cover: no clips of a blank backdrop
         if motionFor != t.id {
             motionFor = t.id; motionClips.removeAll(); motionPending.removeAll(); motionAssets = nil
             let keep = t.id.replacingOccurrences(of: "[^A-Za-z0-9_-]", with: "_", options: .regularExpression)
             motionQ.async { LockMotion.clear(keeping: keep) }
         }
         let style = motionStyle()
-        let line = style != "cover" && lockLinesFor == t.id && lockLyricText() != nil ? lockLine : -1
-        motionGate.lock(); motionLive = (t.id, line); motionGate.unlock()
+        let lyrics = style != "cover" && lockLinesFor == t.id && !lockLines.isEmpty
+        var line = -1
+        if lyrics {
+            if lockLyricText() != nil { line = lockLine }
+            else if lockLine >= 0, let shown = motionClips.first(where: { $0.key == animKey })?.value.line { line = shown }   // a gap: keep it
+        }
+        motionGate.lock(); motionLive = (t.id, max(line, lockLine), artGen); motionGate.unlock()
         let key = clipKey(t.id, style, line)
         motionWanted = key
-        if let c = motionClips[key] { setAnim(c, key: key) }
-        else if line >= 0, let c = motionClips[clipKey(t.id, style, -1)] { setAnim(c, key: clipKey(t.id, style, -1)) }   // the moving cover meanwhile
-        else { setAnim(nil, key: "") }
-        makeClip(line)
-        if line >= 0 { makeClip(line + 1); makeClip(line + 2) } else if style != "cover", lockLinesFor == t.id, !lockLines.isEmpty { makeClip(max(0, lockLine + 1)) }
+        if let c = motionClips[key] { setAnim(c.clip, key: key) }
+        else if animKey.isEmpty, let c = motionClips[clipKey(t.id, style, -1)] { setAnim(c.clip, key: clipKey(t.id, style, -1)) }
+        // otherwise: keep what is showing until the new clip is ready
+        if animKey.isEmpty { makeClip(-1) }
+        if line >= 0 { makeClip(line) }
+        if lyrics { makeClip(nextSung(after: max(line, lockLine))) }
         makeClip(-1)
+        trimMotion(current: max(line, lockLine))
+    }
+    private func nextSung(after i: Int) -> Int {
+        var j = i + 1
+        while j < lockLines.count, lockLines[j].text.trimmingCharacters(in: .whitespaces).isEmpty { j += 1 }
+        return j < lockLines.count ? j : -2
+    }
+    private func trimMotion(current: Int, hard: Bool = false) {
+        for (k, v) in motionClips where k != animKey && k != motionWanted && (hard || (v.line >= 0 && v.line < current)) {
+            motionClips[k] = nil
+            let url = v.clip.url
+            motionQ.async { try? FileManager.default.removeItem(at: url) }
+        }
+    }
+    // Called on a memory warning: only what is on screen stays.
+    func trimMemory() {
+        trimMotion(current: lockLine, hard: true)
+        for k in lockArtCache.keys where k != lockArtKey { lockArtCache[k] = nil; lockArtLine[k] = nil }
+        URLCache.shared.removeAllCachedResponses()
     }
 
     private func makeClip(_ line: Int) {
-        guard let t = current, line < lockLines.count || line == -1 else { return }
+        guard let t = current, line == -1 || (line >= 0 && line < lockLines.count) else { return }
         let style = motionStyle(), key = clipKey(t.id, style, line)
         guard motionClips[key] == nil, !motionPending.contains(key) else { return }
         if line >= 0 && (lockLinesFor != t.id || lockLines[line].text.trimmingCharacters(in: .whitespaces).isEmpty) { return }
+        guard motionPending.count < 3 else { return }   // a short queue: the next update asks again
         motionPending.insert(key)
-        let tint = UIColor(red: CGFloat((coverTint >> 16) & 255) / 255, green: CGFloat((coverTint >> 8) & 255) / 255, blue: CGFloat(coverTint & 255) / 255, alpha: 1)
+        let tint = tintColor()
         let text = line >= 0 ? lockLines[line].text : ""
         let prev = line > 0 ? lockLines[line - 1].text : nil, next = line >= 0 && line + 1 < lockLines.count ? lockLines[line + 1].text : nil
         let seconds = line < 0 ? 6 : (line + 1 < lockLines.count ? lockLines[line + 1].t - lockLines[line].t : 5)
         let input = LockArt.Input(style: line < 0 ? "cover" : style, cover: coverImage, line: text, prev: prev, next: next, title: t.title, artist: t.artistLine, tint: tint)
-        let akey = "\(t.id)|\(coverId == t.id)|\(coverTint)"
+        let akey = "\(t.id)|\(artGen)|\(coverTint)"
         var assets = motionAssets?.key == akey ? motionAssets?.a : nil
-        let id = t.id
+        let id = t.id, gen = artGen
+        let stale: () -> Bool = { [weak self] in
+            guard let self else { return true }
+            self.motionGate.lock(); let live = self.motionLive; self.motionGate.unlock()
+            return live.song != id || live.gen != gen || (line >= 0 && line < live.line)
+        }
         motionQ.async { [weak self] in
             guard let self else { return }
-            self.motionGate.lock(); let live = self.motionLive; self.motionGate.unlock()
-            if live.song != id || (line >= 0 && line < live.line) {   // already sung, or another song: skip
-                DispatchQueue.main.async { self.motionPending.remove(key) }
-                return
-            }
-            if assets == nil { assets = LockMotion.assets(cover: input.cover, tint: tint) }
-            let clip = LockMotion.make(input, seconds: seconds, assets: assets!, name: key)
+            if stale() { DispatchQueue.main.async { self.motionPending.remove(key) }; return }
+            if assets == nil { assets = autoreleasepool { LockMotion.assets(cover: input.cover, tint: tint) } }
+            let clip = LockMotion.make(input, seconds: seconds, assets: assets!, name: key, stale: stale)
             DispatchQueue.main.async {
                 self.motionPending.remove(key)
+                guard self.artGen == gen, self.motionFor == id, let clip else {
+                    if let clip { try? FileManager.default.removeItem(at: clip.url) }
+                    return
+                }
                 if self.motionAssets?.key != akey, let a = assets { self.motionAssets = (akey, a) }
-                guard self.motionFor == id, let clip else { return }
-                self.motionClips[key] = clip
-                if self.motionWanted == key || (self.animKey.isEmpty && line == -1) { self.setAnim(clip, key: key) }
+                self.motionClips[key] = (line, clip)
+                if self.motionWanted == key || self.animKey.isEmpty { self.setAnim(clip, key: key) }
+                self.updateMotion()   // queue the next one
             }
         }
     }

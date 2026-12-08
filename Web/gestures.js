@@ -62,7 +62,9 @@
       }
       g = null;
       const p = e.touches[0], ctx = r.begin(e, p.clientX, p.clientY);
-      if (ctx) g = { ctx, x: p.clientX, y: p.clientY, dx: 0, dy: 0, on: false, s: [[e.timeStamp, p.clientX, p.clientY]] };
+      // 4.3: remember the scroller under the finger, so a soft recognizer can step aside once the page scrolls
+      const sc = r.soft && e.target.closest ? e.target.closest('.screen, .np-list, .sheet-card') : null;
+      if (ctx) g = { ctx, x: p.clientX, y: p.clientY, dx: 0, dy: 0, on: false, sc, st: sc ? sc.scrollTop : 0, s: [[e.timeStamp, p.clientX, p.clientY]] };
     }, { passive: true });
     el.addEventListener('touchmove', e => {
       if (!g) return;
@@ -84,11 +86,18 @@
       }
       const p = e.touches[0], dx = p.clientX - g.x, dy = p.clientY - g.y;
       if (!g.on) {
-        if (Math.hypot(dx, dy) < AXIS) return;
-        if (!r.accept(g.ctx, Math.abs(dx) > Math.abs(dy) ? 'x' : 'y', dx, dy)) { g = null; return; }
+        // 4.3 arbitration: a soft recognizer (song-row swipes) needs a clearly sideways start (further, and at least 2:1),
+        // and never claims once the page under it has begun to scroll. Vertical scrolling always wins a diagonal.
+        if (Math.hypot(dx, dy) < (r.min || AXIS)) return;
+        const scrolled = g.sc && Math.abs(g.sc.scrollTop - g.st) > 2;
+        const axis = Math.abs(dx) > Math.abs(dy) * (r.ratio || 1) ? 'x' : Math.abs(dy) > Math.abs(dx) ? 'y' : '';
+        if (scrolled || !axis || !r.accept(g.ctx, axis, dx, dy)) { g = null; return; }
         g.on = true; owner = g; cancelHold();
+      } else if (r.soft && (Math.abs(dy) > 26 && Math.abs(dy) > Math.abs(dx) * 0.8 || (g.sc && Math.abs(g.sc.scrollTop - g.st) > 14))) {
+        // the finger turned vertical (or the page scrolled): give the touch back to scrolling and undo the swipe
+        r.end(g.ctx, 0, 0, 0, 0); owner = null; g = null; return;
       }
-      if (e.cancelable) e.preventDefault();
+      if (e.cancelable && !r.soft) e.preventDefault();
       g.s.push([e.timeStamp, p.clientX, p.clientY]);
       while (g.s.length > 2 && e.timeStamp - g.s[0][0] > 100) g.s.shift();
       g.dx = dx; g.dy = dy;
@@ -105,7 +114,8 @@
       g = null;
     };
     el.addEventListener('touchend', up, { passive: true });
-    el.addEventListener('touchcancel', up, { passive: true });
+    // 4.3: a cancelled touch (a call, a system gesture, Control Centre) rolls back: it never completes an action
+    el.addEventListener('touchcancel', () => { if (g && g.on) { r.end(g.ctx, 0, 0, 0, 0); dragEnded = Date.now(); } if (owner === g) owner = null; g = null; }, { passive: true });
   }
 
   // ------------------------------------------------------------ hold for a menu
@@ -503,9 +513,10 @@
       left: { label: liked.has(t.id) ? 'Unlike' : 'Like', run: () => toggleLike(t) } };
   }
   recognizer(document, {
+    soft: true, min: 16, ratio: 2,
     begin(e, x) {
       const row = e.target.closest('.trow');
-      if (x < EDGE || !row || e.target.closest('[data-grip]')) return null;
+      if (x < EDGE || !row || e.target.closest('[data-grip], .row-scroll, .more, input, .np-ctl')) return null;
       if (row.closest('.np-list') && row.dataset.qi == null) return null;   // the song playing now stays put
       return { row };
     },
