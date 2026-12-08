@@ -119,6 +119,7 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     // and the site's own writes are ignored (script part 7). Only sent when something changed; the picture is a
     // 640 px JPEG data URL, re-encoded only when the picture itself changes.
     private var metaKey = "", metaImage: ObjectIdentifier?, metaImageURL = ""
+    func forceMeta() { metaKey = "" }
     func setMeta(title: String, artist: String, album: String, image: UIImage?, playing: Bool, position: Double, duration: Double) {
         guard web != nil else { return }
         if let image, ObjectIdentifier(image) != metaImage {
@@ -423,7 +424,7 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
           return 'api';
         },
         play() { wantPlay = true; const v = video(); if (v) v.play().catch(e => report('error', { message: 'play: ' + e.name })); },
-        pause() { wantPlay = false; const v = video(); if (v) v.pause(); },
+        pause() { wantPlay = false; const v = video(); if (v) v.pause(); try { if (navigator.mediaSession) navigator.mediaSession.playbackState = 'paused'; } catch (e) {} },
         seek(s) { const v = video(); if (v && isFinite(s)) v.currentTime = s; },
         keepGoing() { const v = video(); if (v && wantPlay && v.paused && !v.ended) v.play().catch(() => {}); }
       };
@@ -465,6 +466,9 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
           if (!navigator.mediaSession) return;
           navigator.mediaSession.setActionHandler('nexttrack', () => post({ remote: 'next' }));
           navigator.mediaSession.setActionHandler('previoustrack', () => post({ remote: 'previous' }));
+          navigator.mediaSession.setActionHandler('play', () => post({ remote: 'play' }));
+          navigator.mediaSession.setActionHandler('pause', () => post({ remote: 'pause' }));
+          try { navigator.mediaSession.setActionHandler('stop', () => post({ remote: 'pause' })); } catch (e) {}
           navigator.mediaSession.setActionHandler('seekforward', null);
           navigator.mediaSession.setActionHandler('seekbackward', null);
         } catch (e) {}
@@ -475,6 +479,10 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         navigator.mediaSession.setActionHandler = (a, h) => {
           if (a === 'nexttrack') return set(a, () => post({ remote: 'next' }));
           if (a === 'previoustrack') return set(a, () => post({ remote: 'previous' }));
+          // Orbit 4.4: play / pause / stop from the Lock Screen go to Orbit (it keeps the song on the Lock Screen)
+          if (a === 'play') return set(a, () => post({ remote: 'play' }));
+          if (a === 'pause') return set(a, () => post({ remote: 'pause' }));
+          if (a === 'stop') return set(a, () => post({ remote: 'pause' }));
           // Orbit 4.2: a song's controls, not a video's: never the site's ±10 s skip buttons
           if (a === 'seekforward' || a === 'seekbackward' || a === 'skipad') { try { set(a, null); } catch (e) {} return; }
           return set(a, h);

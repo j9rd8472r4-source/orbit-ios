@@ -155,7 +155,7 @@
     for (let i = D.history.length - 1; i >= 0 && out.length < n; i--) { const t = D.history[i].t; if (!seen.has(t.id)) { seen.add(t.id); out.push(t); } }
     return out;
   }
-  const lyrics = createLyrics({ cache: { get: k => cacheGet(k), set: cacheSet }, fetcher: (u, o) => net(u, { headers: o.headers, timeout: 8 }) });
+  const lyrics = createLyrics({ cache: { get: k => cacheGet(k), set: cacheSet }, fetcher: (u, o) => net(u, { headers: o.headers, timeout: o.timeout || 10 }) });
 
   // ---- audio: the song's own AAC link from YouTube, reused until shortly before it expires
   const streams = new Map();

@@ -418,9 +418,9 @@ function build() {
   const seam = new THREE.Mesh(new THREE.BoxGeometry(W - GAP, H - GAP, GAP), seamM); seam.position.y = H / 2; slab.add(seam);
   const glowM = new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
   halo = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 2.1), glowM); halo.position.set(0, H / 2, -D / 2 - 0.03); halo.visible = false;   // 3.0.2: no glow behind the slab (it read as a light patch above it)
-  pool = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 0.8), glowM.clone()); pool.rotation.x = -Math.PI / 2; pool.position.y = 0.003; scene.add(pool);
+  pool = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 0.8), glowM.clone()); pool.rotation.x = -Math.PI / 2; pool.position.y = 0.003; pool.visible = false; scene.add(pool);   // 4.4: no light pool or shadow under the slab (Nozza: it read as a floating shadow)
   // Orbit Lab: a soft contact shadow where the object meets the floor (weight; under the seam's light pool)
-  contact = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 0.32), new THREE.MeshBasicMaterial({ map: shadowMap(), transparent: true, depthWrite: false, opacity: 0.85 })); contact.rotation.x = -Math.PI / 2; contact.position.y = 0.0015; scene.add(contact);
+  contact = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 0.32), new THREE.MeshBasicMaterial({ map: shadowMap(), transparent: true, depthWrite: false, opacity: 0.85 })); contact.rotation.x = -Math.PI / 2; contact.position.y = 0.0015; contact.visible = false; scene.add(contact);
   const front = D / 2 + 0.0005;
   const lip = new THREE.Mesh(new THREE.PlaneGeometry(A + 0.008, A + 0.008), new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.4 })); lip.position.set(0, AY, front + 0.0002); slab.add(lip);
   artMat = new THREE.MeshPhysicalMaterial({ color: 0x1a1a1c, roughness: 0.5, clearcoat: 0.35, clearcoatRoughness: 0.25 });

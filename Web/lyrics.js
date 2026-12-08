@@ -68,12 +68,18 @@
   const ST = {};
   ST.reading = {
     mount(el, M, o) {
-      el.innerHTML = `<div class="rd"><div class="rd-in">${M.lines.map((l, i) => `<div class="rd-l" data-i="${i}"><p class="rd-en">${wordsHTML(l.words)}</p>${l.bv ? `<p class="rd-bv">${wordsHTML(l.bv.words)}</p>` : ''}</div>`).join('')}<div class="rd-gap">${countdownHTML()}</div></div></div>`;
+      // Orbit 4.4: extras under each line (translation, romanised), furigana over kanji, a Genius mark, right to left
+      const x = o.x || {}, X = window.OrbitLyricExtras;
+      const en = (l, i) => { const r = X && x.fur ? X.rubyText(l.text, x.fur) : null; return r ? `<span class="w ru" style="--p:0">${r}</span>` : wordsHTML(l.words); };
+      const extra = i => `${x.rom && x.rom[i] ? `<p class="rd-rom">${esc(x.rom[i])}</p>` : ''}${x.tr && x.tr[i] && x.tr[i] !== M.lines[i].text ? `<p class="rd-tr">${esc(x.tr[i])}</p>` : ''}`;
+      const gn = i => x.gen && x.gen.notes && x.gen.notes[i] ? `<button class="rd-gn" data-gn="${i}" aria-label="Genius note">G</button>` : '';
+      el.innerHTML = `<div class="rd"><div class="rd-in">${M.lines.map((l, i) => `<div class="rd-l" data-i="${i}" dir="auto"><p class="rd-en">${en(l, i)}${gn(i)}</p>${extra(i)}${l.bv ? `<p class="rd-bv">${wordsHTML(l.bv.words)}</p>` : ''}</div>`).join('')}<div class="rd-gap">${countdownHTML()}</div></div></div>`;
       this.L = [...el.querySelectorAll('.rd-l')]; this.W = this.L.map(n => [...n.querySelectorAll('.rd-en .w')]); this.B = this.L.map(n => [...n.querySelectorAll('.rd-bv .w')]);
       this.in = el.querySelector('.rd-in'); this.gap = el.querySelector('.rd-gap'); this.el = el; this.y = null; this.cur = -9;
     },
     frame(t, M, o) {
       const g = gapInfo(M, t), cur = Math.max(0, g.i), box = this.el.clientHeight;
+      if (!box) { this.y = null; return; }   // 4.4: not laid out yet (first open): wait instead of placing lines at 0
       const lo = Math.max(0, cur - 7), hi = Math.min(this.L.length - 1, cur + 7);
       const full = cur !== this.cur; this.cur = cur;
       for (let i = full ? 0 : lo; i <= (full ? this.L.length - 1 : hi); i++) {
@@ -81,19 +87,23 @@
         n.classList.toggle('on', on);
         n.style.opacity = on ? 1 : clamp(0.55 - Math.abs(d) * 0.12, 0.12);
         n.style.filter = o.rm || i === cur || Math.abs(d) > 7 ? 'none' : `blur(${Math.min(3, Math.abs(d) * 0.7)}px)`;
-        const ws = this.W[i]; l.words.forEach((w, j) => { if (!ws[j]) return; const p = i === g.i ? wp(w, t) : i < g.i ? 1 : 0; ws[j].style.setProperty('--p', p.toFixed(3)); ws[j].classList.toggle('s', p > 0); });
+        const ws = this.W[i];
+        if (ws.length === 1 && ws[0].classList.contains('ru')) { const p = i === g.i ? clamp((t - l.t) / Math.max(0.3, l.sungEnd - l.t)) : i < g.i ? 1 : 0; ws[0].style.setProperty('--p', p.toFixed(3)); ws[0].classList.toggle('s', p > 0); }
+        else l.words.forEach((w, j) => { if (!ws[j]) return; const p = i === g.i ? wp(w, t) : i < g.i ? 1 : 0; ws[j].style.setProperty('--p', p.toFixed(3)); ws[j].classList.toggle('s', p > 0); });
         if (l.bv) { const bvEl = n.querySelector('.rd-bv'), show = (t >= l.bv.t - 0.3 && t < l.bv.end + 1.5) || i < g.i; bvEl.classList.toggle('show', show); l.bv.words.forEach((w, j) => this.B[i][j] && this.B[i][j].style.setProperty('--p', wp(w, t).toFixed(3))); }
       }
       const showGap = g.inGap || g.before; this.gap.style.display = showGap ? 'block' : 'none';
       if (showGap) { const ref = this.L[g.before ? 0 : cur]; this.gap.style.top = (g.before ? ref.offsetTop - 44 : ref.offsetTop + ref.offsetHeight + 4) + 'px'; setCountdown(this.gap, g); }
-      const tgt = this.L[cur].offsetTop - box * 0.36; if (this.y == null) this.y = tgt; this.y += (tgt - this.y) * (o.rm ? 1 : 0.14); this.in.style.transform = `translate3d(0,${-this.y.toFixed(1)}px,0)`;
+      const tgt = this.L[cur].offsetTop - box * 0.28; if (this.y == null) this.y = tgt; this.y += (tgt - this.y) * (o.rm ? 1 : 0.14); this.in.style.transform = `translate3d(0,${-this.y.toFixed(1)}px,0)`;
     },
     tap(e, M) { const l = e.target.closest('.rd-l'); return l ? M.lines[+l.dataset.i].t : null; },
   };
+  // Orbit 4.4: six styles, plain to big and bold. Bold (reading) is the default; Plain, Big, Serif (gold), Neon and
+  // Chrome are skins of the same full-screen layout. The older looks stay in the code for saved choices.
   // Lab round 2: word by word (Chroma-style layout: the cover blurred behind, left-aligned lines, the sung line sharp)
   // and eight type treatments on the same layout. Each skin is only CSS (lab.css .sk-*); Split-flap also clacks the
   // line in. All original code.
-  const SKINS = ['neon', 'inferno', 'hologram', 'chrome', 'blueprint', 'flap', 'frost', 'gold'];
+  const SKINS = ['plain', 'big', 'neon', 'inferno', 'hologram', 'chrome', 'blueprint', 'flap', 'frost', 'gold'];
   for (const k of SKINS) ST[k] = Object.assign(Object.create(ST.reading), { skin: k });
 
   ST.projection = {
@@ -174,9 +184,10 @@
   const kick = () => { if (!raf && cur) raf = requestAnimationFrame(loop); };
   document.addEventListener('visibilitychange', kick);
 
-  function toolbar(o, style) {
-    const name = (window.OrbitLab.OPTIONS.lyrics.choices.find(c => c[0] === style) || [0, style])[1];
-    return `<div class="lyx-bar"><button class="lyx-style" data-lyx="style">${esc(name)}</button><span class="lyx-off"><button data-lyx="minus" aria-label="Lyrics earlier">−</button><b class="lyx-offv">${o.off >= 0 ? '+' : ''}${o.off.toFixed(2)} s</b><button data-lyx="plus" aria-label="Lyrics later">+</button></span></div>`;
+  // Orbit 4.4: two round buttons over the bottom corners (the offset buttons are gone): style on the left, extras on the right
+  function toolbar(style, list) {
+    const X = window.OrbitLyricExtras, on = list && X && X.any();
+    return `<div class="lyx-bar"><button class="lyx-btn" data-lyx="style" aria-label="Lyrics style"><b>Aa</b></button>${list ? `<button class="lyx-btn${on ? ' on' : ''}" data-lyx="extras" aria-label="Translate and more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h9M8.5 3v2M6 5c.6 3 2.6 5.6 5 7M11 5c-.7 3.5-3 6.4-6.5 8"/><path d="m12.5 21 4-10 4 10M14 17.5h5"/></svg></button>` : ''}</div>`;
   }
   // the blurred cover behind word-by-word lyrics (the whole player, under the controls); null removes it
   function coverBg(track) {
@@ -188,8 +199,46 @@
     if (!bg) { bg = document.createElement('div'); bg.className = 'np-lyrbg'; bg.setAttribute('aria-hidden', 'true'); bg.innerHTML = '<img alt=""><img alt="">'; const top = pl.querySelector(':scope > .np-top'); pl.insertBefore(bg, top || pl.firstChild); }
     const ims = bg.querySelectorAll('img'); if (ims[0].getAttribute('src') !== art) { ims[0].src = art; ims[1].src = art; }
   }
+  const STYLES = [['reading', 'Bold'], ['plain', 'Plain'], ['big', 'Big'], ['gold', 'Serif'], ['neon', 'Neon'], ['chrome', 'Chrome']];
+  // Orbit 4.4: the style sheet: six live samples in a grid (tap one, it applies at once), then the extras as switches.
+  function styleSheet(what) {
+    const el = $('#sheet'), L = window.OrbitLab, X = window.OrbitLyricExtras, cur = L.get('lyrics');
+    const sw = (k, label, sub, on) => `<button class="lx-row" data-x="${k}"><span><b>${label}</b><small>${sub}</small></span><i class="lx-sw${on ? ' on' : ''}"></i></button>`;
+    const draw = () => {
+      const p = X.prefs();
+      el.innerHTML = `<div class="sheet-card lx-card"><i class="sheet-grab" aria-hidden="true"></i>
+        ${what === 'extras' ? '' : `<div class="lx-h">Style</div><div class="lx-grid">${STYLES.map(([id, n]) => `<button class="lx-tile lxs-${id}${id === cur ? ' on' : ''}" data-s="${id}"><span class="lx-aa">Aa</span><small>${n}</small></button>`).join('')}</div>`}
+        <div class="lx-h">Extras</div>
+        ${sw('tr', 'Translate', esc(X.langName(p.lang)), p.tr)}
+        ${p.tr ? `<button class="lx-row sub" data-x="lang"><span><b>Language</b></span><em>${esc(X.langName(p.lang))}</em></button>` : ''}
+        ${sw('rom', 'Romanised', 'Latin letters under other scripts', p.rom)}
+        ${sw('fur', 'Furigana', 'Readings over kanji (approximate)', p.fur)}
+        ${sw('gen', 'Genius', X.token() ? 'Tap G on a line for its note' : 'Needs your Genius token', p.gen)}
+        <button class="sheet-cancel" data-close>Done</button></div>`;
+    };
+    draw(); el.hidden = false; buzz('soft'); sheetSeq++; const mine = sheetSeq;
+    requestAnimationFrame(() => el.classList.add('open'));
+    const close = () => { el.classList.remove('open'); setTimeout(() => { if (sheetSeq === mine) el.hidden = true; }, 200); };
+    const refresh = () => { const p = $('#player'); if (p && npView === 'lyrics') { p.dataset.track = ''; drawPlayer(); } };
+    el.onclick = async e => {
+      const s0 = e.target.closest('[data-s]'), x = e.target.closest('[data-x]');
+      if (s0) { buzz('selection'); L.set('lyrics', s0.dataset.s); return close(); }
+      if (x) {
+        const k = x.dataset.x, p = X.prefs(); buzz('selection');
+        if (k === 'lang') { close(); return setTimeout(() => sheet('<div class="sheet-title">Translate to</div>', X.LANGS.map(([c, n]) => [n, c, c === p.lang ? 'checked' : '']), c => { if (c) { X.set('lang', c); refresh(); } }, 'float tall'), 220); }
+        if (k === 'gen' && !p.gen && !X.token()) {
+          close();
+          const v = await ask('Genius access token (genius.com/api-clients)', '', { caps: 'none', action: 'Save' });
+          if (v) { X.setToken(v); X.set('gen', true); refresh(); toast('Genius notes on'); }
+          return;
+        }
+        X.set(k, !p[k]); draw(); refresh(); return;
+      }
+      if (e.target.closest('[data-close]') || e.target === el) close();
+    };
+  }
   const api = {
-    coverBg,
+    coverBg, styleSheet,
     // true when it took over the lyrics box (app.js then skips its own list)
     mount(box, track, ly) {
       const L = window.OrbitLab, style = L ? L.get('lyrics') : 'classic';
@@ -197,22 +246,30 @@
       const M = build(ly, track.duration || P.duration);
       if (!M.lines.length) { cur = null; return false; }
       box.classList.add('theatre');
-      const o = { off: offOf(track.id), rm: L.motion() === 'still' };
+      const o = { off: offOf(track.id), rm: L.motion() === 'still', x: null };
       const S = Object.create(ST[style]), list = style === 'reading' || !!S.skin;
-      box.innerHTML = `<div class="lyx lyx-${list ? 'reading' : style}${S.skin ? ' sk-' + S.skin : ''}${o.rm ? ' rm' : ''}"></div>${toolbar(o, style)}`;
+      box.innerHTML = `<div class="lyx lyx-${list ? 'reading' : style}${S.skin ? ' sk-' + S.skin : ''}${o.rm ? ' rm' : ''}"></div>${toolbar(style, list)}`;
       const el = box.querySelector('.lyx');
-      coverBg(list ? track : null);
+      coverBg(track);
       S.mount(el, M, o);
       cur = { el, box, S, M, o, trackId: track.id };
+      const X = window.OrbitLyricExtras;
+      if (list && X && X.any()) X.forSong(track, M.lines.map(l => l.text), x => {
+        if (!cur || cur.el !== el || !el.isConnected) return;
+        o.x = x; const keep = S.y; S.mount(el, M, o); S.y = keep;
+      });
       box.onclick = e => {
         const b = e.target.closest('[data-lyx]');
         if (b) {
           e.stopPropagation();
           const k = b.dataset.lyx;
-          if (k === 'style') return L.pick('lyrics');
-          o.off = Math.round((o.off + (k === 'plus' ? 0.25 : -0.25)) * 100) / 100; setOff(track.id, o.off); buzz('selection');
-          const v = box.querySelector('.lyx-offv'); if (v) v.textContent = `${o.off >= 0 ? '+' : ''}${o.off.toFixed(2)} s`;
-          return;
+          return styleSheet(k);
+        }
+        const gnb = e.target.closest('[data-gn]');
+        if (gnb && o.x && o.x.gen) {
+          e.stopPropagation(); const n = o.x.gen.notes[+gnb.dataset.gn]; if (!n) return;
+          buzz('light');
+          return sheet(`<div class="sheet-title lx-note"><small class="lx-gk">Genius</small>${esc(n.frag)}<small>${esc(n.body.length > 900 ? n.body.slice(0, 900) + '…' : n.body)}</small></div>`, [['Close', '']], () => {}, 'float tall');
         }
         const at = S.tap && S.tap(e, M);
         if (at != null) { e.stopPropagation(); send('seek', { seconds: Math.max(0, at - o.off - 0.05) }); buzz('light'); }

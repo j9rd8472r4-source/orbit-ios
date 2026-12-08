@@ -12,7 +12,7 @@
 //   3. Otherwise the poster-type name (app.js axName), its treatment picked per artist.
 // Checks are cached (orbit.logo.v1: yes/no per logo address), the cropped picture per session.
 (function () {
-  const LS = 'orbit.logo.v1';
+  const LS = 'orbit.logo.v2';   // 4.4: v2 (boxed logos are keyed out now, so old rejections are retried)
   let verdicts = {}; try { verdicts = JSON.parse(localStorage.getItem(LS) || '{}') || {}; } catch { verdicts = {}; }
   const saveV = () => { try { const k = Object.keys(verdicts); if (k.length > 600) k.slice(0, 200).forEach(x => delete verdicts[x]); localStorage.setItem(LS, JSON.stringify(verdicts)); } catch { /* full */ } };
   const norm = s => (window.OrbitMeta ? window.OrbitMeta.norm(s) : String(s || '').toLowerCase().trim());
@@ -32,7 +32,35 @@
     if (W < 40 || H < 12) return null;
     const c = document.createElement('canvas'); c.width = W; c.height = H;
     const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0, W, H);
-    const d = g.getImageData(0, 0, W, H).data;
+    const img0 = g.getImageData(0, 0, W, H), d = img0.data;
+    // Orbit 4.4: logos that come on a box (a dark or tinted rectangle, opaque or see-through) have it keyed out: the
+    // border's colour is taken as the background and flood-filled away from the edges, softly at the boundary.
+    {
+      const edge = []; const at = (x, y) => (y * W + x) * 4;
+      for (let x = 0; x < W; x += 2) edge.push(at(x, 0), at(x, H - 1));
+      for (let y = 0; y < H; y += 2) edge.push(at(0, y), at(W - 1, y));
+      const solid = edge.filter(i => d[i + 3] >= 24);
+      if (solid.length > edge.length * 0.6) {
+        const med = k => { const v = solid.map(i => d[i + k]).sort((x, y) => x - y); return v[v.length >> 1]; };
+        const bg = [med(0), med(1), med(2), med(3)];
+        const dist = i => Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) + Math.abs(d[i + 3] - bg[3]) * 0.6;
+        const near = solid.filter(i => dist(i) < 60).length;
+        if (near > solid.length * 0.7) {
+          const seen = new Uint8Array(W * H), stack = [];
+          for (let x = 0; x < W; x++) stack.push(x, (H - 1) * W + x);
+          for (let y = 0; y < H; y++) stack.push(y * W, y * W + W - 1);
+          while (stack.length) {
+            const p = stack.pop(); if (seen[p]) continue; seen[p] = 1;
+            const i = p * 4, dd = d[i + 3] < 24 ? 0 : dist(i);
+            if (dd >= 90) continue;
+            d[i + 3] = dd < 45 ? 0 : Math.round(d[i + 3] * (dd - 45) / 45);
+            const x = p % W, y = (p / W) | 0;
+            if (x > 0) stack.push(p - 1); if (x < W - 1) stack.push(p + 1); if (y > 0) stack.push(p - W); if (y < H - 1) stack.push(p + W);
+          }
+          g.putImageData(img0, 0, 0);
+        }
+      }
+    }
     let clear = 0, ink = 0, lum = 0, x0 = W, y0 = H, x1 = -1, y1 = -1;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const i = (y * W + x) * 4, a = d[i + 3];

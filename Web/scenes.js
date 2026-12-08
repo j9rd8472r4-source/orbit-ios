@@ -281,7 +281,7 @@ void main(){
   };
   // a scene that failed to compile falls back to Pulsar for the rest of the session (and says so once)
   let told = false;
-  function failOver(id) { if (!told && typeof toast === 'function') { told = true; toast(`That background isn't supported here, showing Pulsar`); } broken.add(id); }
+  function failOver(id) { if (!told && typeof toast === 'function') { told = true; toast(`That background isn't supported here`); } broken.add(id); }
   if (window.OrbitLab) window.OrbitLab.on(k => { if (k === 'scene' || k === 'motion') { drawnKey = ''; if (stillEl) stillEl.hidden = true; } });
   window.OrbitScenes = api;
 })();
