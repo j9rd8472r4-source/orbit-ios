@@ -265,6 +265,8 @@ void main(){
       fillBands(pulse.energy || 0, beat);
       return draw(id, pulse.energy || 0) || (failOver(id), false);
     },
+    // Orbit 4.2: compile this song's scene ahead (while Now playing is closed), so opening it doesn't stall
+    warm() { try { if (mode() !== 'gl' || !ensure()) return; const id = want(); if (id) prog(id); } catch { /* compiled on open */ } },
     tilt(x, y) { ptr = [x, y]; },
     ms: () => ms,
     // for diagnostics and tests

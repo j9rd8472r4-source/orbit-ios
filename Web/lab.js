@@ -9,7 +9,7 @@
 // before that (WebKit killed it for memory, or a crash in a renderer), the next launch starts with the GPU effects off
 // (scene, extra lights, tilt) and says so, with a button to turn them back on. Nothing else is touched.
 (function () {
-  const KEY = 'orbit.lab.v2', BOOT = 'orbit.lab.boot';
+  const KEY = 'orbit.lab.v3', BOOT = 'orbit.lab.boot';
   const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private */ } } };
 
   // [id, label, sub]
@@ -18,7 +18,8 @@
   // Motion (always full), lyric typeface, and the Foil/Ransom/old split-flap/Classic lyric styles. Glass dock only.
   const OPTIONS = {
     look: { group: 'Look', label: 'Look', sub: 'Sets the background, object and lyrics together. Change any part after.', choices: [] },   // filled from LOOKS
-    scene: { group: 'Now playing', label: 'Background', def: 'pulsar', choices: [
+    scene: { group: 'Now playing', label: 'Background', def: 'auto', choices: [
+      ['auto', 'Fits the song', 'Picked from the song\'s sound and cover (with the lyrics and Lock Screen)'],
       ['pulsar', 'Pulsar waves', 'The ridges you kept from 3.0, on the beat'],
       ['pigment', 'Pigment field', 'The cover, blurred and slowly stirred'],
       ['dye', 'Liquid dye', 'Marbled ink in the cover colours; a ring drops on each bar'],
@@ -34,7 +35,8 @@
     ] },
     tilt: { group: 'Now playing', label: 'Tilt light', def: 'off', choices: [['off', 'Off', ''], ['on', 'On', 'Tilting the phone moves the light across the slab (never the slab)']] },
     coverMotion: { group: 'Now playing', label: 'Moving covers', def: 'on', choices: [['on', 'On', 'Album and artist headers drift slowly with light passing over them'], ['off', 'Off', 'Still pictures']] },
-    lyrics: { group: 'Lyrics', label: 'Lyrics style', def: 'reading', choices: [
+    lyrics: { group: 'Lyrics', label: 'Lyrics style', def: 'auto', choices: [
+      ['auto', 'Fits the song', 'A style matched to each song\'s mood'],
       ['reading', 'Word by word', 'The cover blurred behind; each word fills as it is sung'],
       ['neon', 'Neon sign', 'Glass tubes that flicker on as each word lights'],
       ['inferno', 'Inferno', 'Lines catch fire as they are sung'],
@@ -49,18 +51,19 @@
       ['giant', 'One giant word', 'Only the word being sung, as big as it fits'],
       ['tele', 'Teletype log', 'Typed as sung, with timestamps and timing details'],
     ] },
-    lockStyle: { group: 'Lock Screen', label: 'Lock Screen style', def: 'vinyl', choices: [
-      ['vinyl', 'Vinyl', 'The cover on a record, the line in serif italics'],
-      ['poster', 'Poster', 'The line as a huge condensed poster in the cover colour'],
+    lockStyle: { group: 'Lock Screen', label: 'Lock Screen style', def: 'auto', choices: [
+      ['auto', 'Fits the song', 'Moving full-screen lyrics in a style matched to the song'],
+      ['vinyl', 'Vinyl', 'The record spins; the line appears in serif italics'],
+      ['neon', 'Neon', 'Each word flickers on as a neon tube'],
+      ['poster', 'Poster', 'Words slam in, huge and condensed, on the cover colour'],
       ['messages', 'Messages', 'Lines arrive as chat bubbles'],
       ['polaroid', 'Polaroid', 'The cover as a pinned instant photo, the line handwritten'],
       ['stickers', 'Stickers', 'Cut-out word stickers over the cover'],
       ['bold', 'Bold', 'The cover blurred, the line big and bold'],
       ['plain', 'Plain', 'The cover blurred, the line plain'],
-      ['cover', 'Cover only', 'Just the album cover; the line under the title'],
+      ['cover', 'Moving cover', 'The cover floats in light; the line under the title'],
       ['off', 'No lyrics', 'Cover and artist, as before'],
     ] },
-    beatHaptics: { group: 'Feel', label: 'Beat haptics', def: 'on', choices: [['on', 'On', 'A soft tap on each bar while Now playing is open. Only when the tempo was measured'], ['off', 'Off', '']] },
     dockHide: { group: 'Interface', label: 'Dock on scroll', def: 'hide', choices: [['hide', 'Hides while you scroll down', 'Comes back when you scroll up or stop near the top'], ['stay', 'Always shown', '']] },
     homeTint: { group: 'Interface', label: 'Home colour', def: 'song', choices: [['song', 'Follows the song', 'Home\'s top glows in the playing song\'s colour'], ['off', 'Plain', '']] },
     nightstand: { group: 'Interface', label: 'Nightstand', def: 'off', choices: [['off', 'Only when I open it', ''], ['auto', 'After 5 minutes untouched', 'Now playing turns into a dim clock while a song plays']] },
@@ -68,7 +71,8 @@
   };
   // Looks: one tap for a whole direction. Each is only a set of the options above.
   const LOOKS = [
-    ['riot', 'Orbit Lab (default)', 'Pulsar, the Monolith, word-by-word lyrics', { scene: 'pulsar', object: 'monolith', lyrics: 'reading' }],
+    ['riot', 'Orbit (default)', 'Everything fits each song', { scene: 'auto', object: 'monolith', lyrics: 'auto', lockStyle: 'auto' }],
+    ['classic', 'Pulsar', 'Pulsar waves, word-by-word lyrics', { scene: 'pulsar', object: 'monolith', lyrics: 'reading' }],
     ['studio', 'Studio', 'Pigment field, Chrome lyrics', { scene: 'pigment', object: 'monolith', lyrics: 'chrome' }],
     ['theatre', 'Theatre', 'Beam in haze, Projection lyrics', { scene: 'haze', object: 'monolith', lyrics: 'projection' }],
     ['neon', 'Neon', 'Liquid dye, Neon sign lyrics', { scene: 'dye', object: 'monolith', lyrics: 'neon' }],
@@ -81,15 +85,71 @@
 
   const defaults = () => Object.fromEntries(Object.entries(OPTIONS).filter(([k]) => k !== 'look').map(([k, o]) => [k, o.def]));
   let prefs = defaults();
-  try { const saved = JSON.parse(ls.get(KEY) || 'null'); if (saved && saved.v === 2) for (const k in prefs) if (OPTIONS[k].choices.some(c => c[0] === saved.p[k])) prefs[k] = saved.p[k]; if (saved && saved.look) prefs.look = saved.look; } catch { /* defaults */ }
+  try { const saved = JSON.parse(ls.get(KEY) || 'null'); if (saved && saved.v === 3) for (const k in prefs) if (OPTIONS[k].choices.some(c => c[0] === saved.p[k])) prefs[k] = saved.p[k]; if (saved && saved.look) prefs.look = saved.look; } catch { /* defaults */ }
   if (!prefs.look) prefs.look = 'riot';
-  const save = () => { const { look, ...p } = prefs; ls.set(KEY, JSON.stringify({ v: 2, p, look })); };
+  const save = () => { const { look, ...p } = prefs; ls.set(KEY, JSON.stringify({ v: 3, p, look })); };
 
   // safe mode
   const boots = +(ls.get(BOOT) || 0);
   let safe = boots >= 2;
   ls.set(BOOT, String(boots + 1));
   setTimeout(() => ls.set(BOOT, '0'), 25000);
+
+  // ---- Orbit 4.2: "Fits the song". Background, lyrics style and Lock Screen style chosen together from the song's
+  // measured sound (VibeAnalyzer: energy, bass, punch, brightness, tempo, mood tags) and its cover colour, so they suit
+  // each other and the song. Decided once per song and kept (orbit.fit.v1), so a song always looks the same; a song
+  // first decided without a sound reading is decided again once one exists.
+  const FIT_KEYS = ['scene', 'lyrics', 'lockStyle'];
+  const FIT_LS = 'orbit.fit.v1';
+  let fits = {}; try { fits = JSON.parse(ls.get(FIT_LS) || '{}') || {}; } catch { fits = {}; }
+  const hues = new Map();
+  const hash = x => { let h = 2166136261; for (const c of String(x)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+  const hsl = c => {
+    const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c || ''); if (!m) return null;
+    const [r, g, b] = [m[1], m[2], m[3]].map(v => v / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2;
+    let h = 0; if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return { h: (h * 60 + 360) % 360, s: d ? d / (1 - Math.abs(2 * l - 1)) : 0, l };
+  };
+  function decide(t) {
+    const S = window.OrbitSlabs, r = S && S.record ? S.record(t) : null, m = (r && r.measured) || {};
+    const tags = ((r && r.tags) || []).filter(x => x.probability >= 0.6).map(x => String(x.id).toLowerCase());
+    const c = hues.get(t.id) || { h: hash(t.id) % 360, s: 0.5, l: 0.45 };
+    const known = typeof m.energy === 'number';
+    const e = known ? m.energy : 0.5, bass = m.bass || 0, punch = m.punch || 0, bright = m.brightness || 0.5;
+    const bpm = (m.tempoConfidence || 0) >= 0.4 ? m.tempoBpm : 0;
+    const warm = c.h < 50 || c.h >= 330, cool = c.h >= 170 && c.h < 290, dark = c.l < 0.28, vivid = c.s > 0.55;
+    const has = (...k) => k.some(x => tags.some(tg => tg.includes(x)));
+    const pick = (a, b) => (hash(t.id) % 2 ? a : b);
+    let f;
+    if (has('aggress', 'angry', 'hype') || (e >= 0.72 && (bass >= 0.6 || punch >= 0.65)) || bpm >= 138)
+      f = { scene: warm ? 'caustics' : 'pulsar', lyrics: warm ? 'inferno' : pick('neon', 'hologram'), lockStyle: pick('stickers', 'poster') };
+    else if (has('dark', 'tense', 'sinister') || dark)
+      f = { scene: 'haze', lyrics: pick('projection', 'depth'), lockStyle: 'neon' };
+    else if (has('dream', 'ambient', 'calm', 'chill') || (known && e <= 0.38) || (cool && !vivid))
+      f = { scene: cool ? 'nebula' : 'pigment', lyrics: cool ? pick('frost', 'hologram') : 'reading', lockStyle: pick('vinyl', 'polaroid') };
+    else if (has('sad', 'melanchol', 'nostalg') || (warm && e <= 0.5 && !vivid))
+      f = { scene: 'pigment', lyrics: pick('gold', 'reading'), lockStyle: pick('vinyl', 'messages') };
+    else if (has('happy', 'party', 'dance') || (vivid && (e >= 0.55 || bright >= 0.62)))
+      f = { scene: pick('dye', 'pulsar'), lyrics: pick('chrome', 'neon'), lockStyle: 'poster' };
+    else f = { scene: pick('pigment', 'dye'), lyrics: pick('reading', 'blueprint'), lockStyle: pick('plain', 'messages') };
+    f.k = known ? 1 : 0;
+    return f;
+  }
+  const sess = {};   // what this song got when it started: kept while the app runs (no change mid-song)
+  function fit(t) {
+    if (!t || !t.id) return { scene: 'pulsar', lyrics: 'reading', lockStyle: 'vinyl' };
+    if (sess[t.id]) return sess[t.id];
+    const f0 = fitNow(t); sess[t.id] = f0; return f0;
+  }
+  function fitNow(t) {
+    const old = fits[t.id];
+    if (old && (old.k || !(window.OrbitSlabs && window.OrbitSlabs.record && (window.OrbitSlabs.record(t) || {}).measured))) return old;
+    // the cover colour (async, once): a later look at this song uses it
+    if (!hues.has(t.id) && typeof tintOf === 'function') tintOf(t.art).then(c => { const v = hsl(c); if (v) hues.set(t.id, v); }).catch(() => {});
+    const f = decide(t);
+    if (hues.has(t.id) || f.k) { fits[t.id] = f; const ids = Object.keys(fits); if (ids.length > 600) delete fits[ids[0]]; ls.set(FIT_LS, JSON.stringify(fits)); }
+    return f;
+  }
 
   const listeners = new Set();
   const rm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -103,7 +163,12 @@
   }
   const api = {
     OPTIONS, LOOKS,
-    get: k => (safe && GPU.includes(k) ? (k === 'scene' ? 'pulsar' : 'off') : prefs[k]),
+    get: k => {
+      if (safe && GPU.includes(k)) return k === 'scene' ? 'pulsar' : 'off';
+      const v = prefs[k];
+      return v === 'auto' && FIT_KEYS.includes(k) ? fit(typeof current === 'function' ? current() : null)[k] : v;
+    },
+    fit: t => fit(t),
     raw: k => prefs[k],
     set(k, v) {
       if (k === 'look') return api.look(v);
@@ -125,7 +190,11 @@
     get safe() { return safe; },
     leaveSafe() { safe = false; ls.set(BOOT, '0'); apply(); GPU.forEach(k => listeners.forEach(f => f(k, prefs[k]))); },
     reset() { prefs = defaults(); prefs.look = 'riot'; save(); apply(); Object.keys(prefs).forEach(k => listeners.forEach(f => f(k, prefs[k]))); },
-    labelOf: k => { const c = OPTIONS[k] && (k === 'look' ? null : OPTIONS[k].choices.find(x => x[0] === api.get(k))); return k === 'look' ? api.lookName() : c ? c[1] : ''; },
+    labelOf: k => {
+      if (k === 'look') return api.lookName();
+      const c = OPTIONS[k] && OPTIONS[k].choices.find(x => x[0] === api.get(k));
+      return prefs[k] === 'auto' && FIT_KEYS.includes(k) ? `Fits the song${c ? ` (now: ${c[1]})` : ''}` : c ? c[1] : '';
+    },
     // ---- the Customise sheets (Settings › Lab and Now playing's ⋯ › Customise)
     pick(k, after) {
       const o = OPTIONS[k]; if (!o) return;
@@ -138,8 +207,8 @@
     },
     customise() {
       const keys = ['look', 'scene', 'object', 'lyrics', 'lockStyle', 'coverMotion'];
-      sheet(`<div class="sheet-title">Customise<small>Orbit Lab: every choice applies at once and is kept. ${safe ? 'Safe mode is on: GPU effects paused.' : ''}</small></div>`,
-        [...keys.map(k => [`${OPTIONS[k].label}: ${api.labelOf(k)}`, k]), ['', '', 'sep'], ['More in Settings › Lab', '*']], k => {
+      sheet(`<div class="sheet-title">Customise<small>Every choice applies at once and is kept. ${safe ? 'Safe mode is on: GPU effects paused.' : ''}</small></div>`,
+        [...keys.map(k => [`${OPTIONS[k].label}: ${api.labelOf(k)}`, k]), ['', '', 'sep'], ['More in Settings', '*']], k => {
           if (k === '*') { closePlayer(); switchTab('library'); go('settings'); return; }
           if (k) api.pick(k, () => api.customise());
         }, 'float tall');
@@ -149,13 +218,13 @@
       const groups = {};
       for (const [k, o] of Object.entries(OPTIONS)) (groups[o.group] = groups[o.group] || []).push(k);
       const row = k => `<button class="set-row" data-lab="${k}"><span><b>${esc(OPTIONS[k].label)}</b><small>${esc(api.labelOf(k))}</small></span><i class="chev">${icon('back')}</i></button>`;
-      return `${safe ? `<div class="lab-safe"><b>Safe mode</b><span>Orbit Lab restarted twice quickly, so the shader background and tilt are paused.</span><button data-lab-safe>Turn effects back on</button></div>` : ''}`
-        + Object.entries(groups).map(([g, ks]) => `<section class="set-sec"><h2 class="grp">${g === 'Look' ? 'Lab' : esc(g)}</h2><div class="set-card">${ks.map(row).join('')}${g === 'Diagnostics' ? '<button class="set-row" data-lab-reset><span><b>Reset Lab settings</b><small>Back to the defaults. Your library is not touched</small></span></button>' : ''}</div></section>`).join('');
+      return `${safe ? `<div class="lab-safe"><b>Safe mode</b><span>Orbit restarted twice quickly, so the shader background and tilt are paused.</span><button data-lab-safe>Turn effects back on</button></div>` : ''}`
+        + Object.entries(groups).map(([g, ks]) => `<section class="set-sec"><h2 class="grp">${g === 'Look' ? 'Look' : esc(g)}</h2><div class="set-card">${ks.map(row).join('')}${g === 'Diagnostics' ? '<button class="set-row" data-lab-reset><span><b>Reset look settings</b><small>Back to the defaults. Your library is not touched</small></span></button>' : ''}</div></section>`).join('');
     },
     bindSettings(body, redraw) {
       body.querySelectorAll('[data-lab]').forEach(b => { b.onclick = () => api.pick(b.dataset.lab, v => { if (v) redraw(); }); });
       const s = body.querySelector('[data-lab-safe]'); if (s) s.onclick = () => { api.leaveSafe(); toast('Effects back on'); redraw(); };
-      const r = body.querySelector('[data-lab-reset]'); if (r) r.onclick = async () => { if (await confirmBox('Reset Lab settings?', 'Every Lab option goes back to its default.', 'Reset')) { api.reset(); toast('Lab settings reset'); redraw(); } };
+      const r = body.querySelector('[data-lab-reset]'); if (r) r.onclick = async () => { if (await confirmBox('Reset look settings?', 'Every look option goes back to its default.', 'Reset')) { api.reset(); toast('Look settings reset'); redraw(); } };
     },
   };
   window.OrbitLab = api;
