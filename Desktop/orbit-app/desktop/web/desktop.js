@@ -372,6 +372,7 @@
       <p class="desk-status">${status}</p>
       <div class="desk-code"><small>Pairing code</small><b>${esc(p.code)}</b><button class="btn" data-copy="${esc(String(p.code).replace(/-/g, ''))}">Copy</button></div>
       <div class="desk-addr"><small>PC address</small>${lan.length ? lan.map(a => `<b>${esc(a.address)}</b>`).join('') : '<em>No network right now</em>'}${ts.length ? `<span class="ts">Tailscale (works away from home): ${ts.map(a => `<b>${esc(a.address)}</b>`).join(' ')}</span>` : ''}</div>
+      ${lan[0] ? `<div class="desk-code"><small>One-step link (paste into the phone's address box)</small><b class="small">${esc(p.code)} @ ${esc(lan[0].address)}:${esc(String(p.port || 47800))}</b><button class="btn" data-copy="${esc(p.code)} @ ${esc(lan[0].address)}:${esc(String(p.port || 47800))}" data-copy-what="Link line">Copy</button></div>` : ''}
       <ol class="desk-steps"><li>Phone on the same Wi-Fi as this PC (or Tailscale on both).</li><li>Orbit on the phone › Settings › <b>Your PC</b> › <b>Link a PC</b>.</li><li>Type the address and the code above. Allow Local Network if iOS asks.</li></ol>
       <p class="desk-p">Linking copies this PC's playlists, liked songs and plays to the phone, then keeps both in sync.</p>
       <div class="desk-btns">
@@ -383,7 +384,7 @@
     </div>`;
   }
   function wirePair(root, redraw) {
-    root.querySelectorAll('[data-copy]').forEach(b => { b.onclick = () => { D.copy(b.dataset.copy); toastSoon('Code copied'); }; });
+    root.querySelectorAll('[data-copy]').forEach(b => { b.onclick = () => { D.copy(b.dataset.copy); toastSoon((b.dataset.copyWhat || 'Code') + ' copied'); }; });
     root.querySelectorAll('[data-pair-act]').forEach(b => { b.onclick = async () => {
       const a = b.dataset.pairAct;
       if (a === 'newCode' && !window.confirm('Make a new pairing code? Linked phones stop syncing until you type it on them.')) return;

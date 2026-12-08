@@ -51,3 +51,4 @@ html.desktop ::-webkit-scrollbar { width: 10px; height: 10px; }
 html.desktop ::-webkit-scrollbar-thumb { background: #ffffff22; border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
 html.desktop ::-webkit-scrollbar-track { background: transparent; }
 html.desktop button { cursor: pointer; }
+.desk-code b.small { font-size: 17px; letter-spacing: .04em; }
