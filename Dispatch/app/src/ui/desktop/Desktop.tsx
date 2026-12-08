@@ -102,7 +102,8 @@ export function Desktop({ ctx, onDemoToggle }: { ctx: AppContext; onDemoToggle: 
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  if (!accounts.length) return <div class="desktop welcome-wrap"><Welcome ctx={ctx} onDemo={() => onDemoToggle(true)} onAdded={() => undefined} /></div>;
+  if (!accounts.length && section === 'settings') return <div class="desktop welcome-wrap settings-only"><button class="link" onClick={() => setSection('mail')}>‹ Back</button><Settings ctx={ctx} onDemoToggle={onDemoToggle} /></div>;
+  if (!accounts.length) return <div class="desktop welcome-wrap"><Welcome ctx={ctx} onDemo={() => onDemoToggle(true)} onAdded={() => undefined} onSettings={() => setSection('settings')} /></div>;
 
   const groups = grouped(list);
   const title = q ? `Results for "${q}"` : view.folderId ? ctx.store.folder(view.accountId!, view.folderId)?.name : view.role === 'inbox' ? 'Inbox' : view.role === 'starred' ? 'Flagged' : view.role ?? 'Mail';

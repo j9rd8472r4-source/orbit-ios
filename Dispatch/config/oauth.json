@@ -1,4 +1,9 @@
 {
-  "microsoft": { "clientId": "", "tenant": "common" },
-  "google": { "clientId": "" }
+  "microsoft": {
+    "clientId": "",
+    "tenant": "common"
+  },
+  "google": {
+    "clientId": "577446698144-voopme7dc9pm6og78posqmc9q59n6ost.apps.googleusercontent.com"
+  }
 }

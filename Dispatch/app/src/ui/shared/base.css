@@ -113,3 +113,4 @@ input, select { font: inherit; color: inherit; }
 
 .setting-card { padding: 16px; border: 1px solid var(--divider); border-radius: 12px; margin: 8px 0; max-width: 520px; }
 .sheet-pad { padding: 8px 16px 16px; }
+.settings-only { flex-direction: column; align-items: stretch; justify-content: flex-start; overflow: auto; padding: 16px; }

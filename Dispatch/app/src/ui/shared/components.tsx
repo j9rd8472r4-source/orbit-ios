@@ -297,7 +297,7 @@ export function EmailAccountForm({ ctx, initialEmail, onDone, onCancel }: { ctx:
 
 // ---------------- first run ----------------
 
-export function Welcome({ ctx, onDemo, onAdded }: { ctx?: AppContext; onDemo: () => void; onAdded: () => void }) {
+export function Welcome({ ctx, onDemo, onAdded, onSettings }: { ctx?: AppContext; onDemo: () => void; onAdded: () => void; onSettings?: () => void }) {
   const [busy, setBusy] = useState<string>();
   const [err, setErr] = useState<string>();
   const [other, setOther] = useState(false);
@@ -317,11 +317,11 @@ export function Welcome({ ctx, onDemo, onAdded }: { ctx?: AppContext; onDemo: ()
       <button class="big-btn" disabled={!!busy || !configured('microsoft') || ctx?.host.kind === 'web'} onClick={() => add('microsoft')}><span class="prov ms">M</span> {busy === 'microsoft' ? 'Waiting for sign-in…' : 'Add Outlook.com / Microsoft account'}</button>
       <button class="big-btn" disabled={!!busy || !configured('google') || ctx?.host.kind === 'web'} onClick={() => add('google')}><span class="prov g">G</span> {busy === 'google' ? 'Waiting for sign-in…' : 'Add Gmail / Google account'}</button>
       <button class="big-btn" disabled={!!busy || ctx?.host.kind === 'web'} onClick={() => setOther(true)}><span class="prov ic">@</span> Add iCloud / other email</button>
-      {(!configured('microsoft') || !configured('google')) && <p class="small muted">Microsoft and Google sign-in turn on once Dispatch's app registrations are added. iCloud and other email work now.</p>}
+      {(!configured('microsoft') || !configured('google')) && <p class="small muted">Sign-in for an unconfigured provider turns on once its app registration is added. iCloud and other email always work.</p>}
       {ctx?.host.kind === 'web' && <p class="small muted">This is the browser preview: sign-in works in the Windows and iPhone apps.</p>}
       {err && <div class="notice error">{err}</div>}
       <button class="big-btn ghost" onClick={onDemo}>Explore the demo mailbox</button>
-      <p class="tiny muted">Version {ctx?.host.version}</p>
+      <p class="tiny muted">Version {ctx?.host.version}{onSettings && <> · <button class="link" onClick={onSettings}>Settings</button></>}</p>
     </div>
   );
 }

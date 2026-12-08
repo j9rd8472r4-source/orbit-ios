@@ -31,7 +31,8 @@ export async function boot(demo: boolean): Promise<AppContext> {
   const local = JSON.parse(localStorage.getItem('dispatch.oauth') ?? '{}') as OAuthClientConfig;
   const oauth: OAuthClientConfig = {
     microsoft: local.microsoft?.clientId ? local.microsoft : (bundledOAuth as OAuthClientConfig).microsoft,
-    google: local.google?.clientId ? local.google : (bundledOAuth as OAuthClientConfig).google,
+    // A locally entered client ID overrides the built-in one; the Google desktop "secret" is only ever entered locally.
+    google: local.google?.clientId ? local.google : { ...(bundledOAuth as OAuthClientConfig).google!, ...(local.google?.clientSecret ? { clientSecret: local.google.clientSecret } : {}) },
   };
   if (host.kind === 'ios' && window.__DISPATCH_IOS__?.googleClientId) oauth.google = { clientId: window.__DISPATCH_IOS__.googleClientId };
   if (host.kind === 'ios' && window.__DISPATCH_IOS__?.microsoftClientId) oauth.microsoft = { clientId: window.__DISPATCH_IOS__.microsoftClientId };
@@ -63,6 +64,7 @@ export async function boot(demo: boolean): Promise<AppContext> {
 
 /** Full sign-in: PKCE, system browser, code exchange, token into the OS credential store, account row, first sync. */
 export async function signIn(ctx: AppContext, provider: 'microsoft' | 'google', readOnly = false): Promise<Account> {
+  if (provider === 'google' && ctx.host.kind === 'windows' && !ctx.oauth.google?.clientSecret) throw new Error('Google sign-in on Windows needs the Google desktop client secret: paste it in Settings › Advanced: app registrations, then Save and restart.');
   const { verifier, challenge } = await pkce();
   const state = randomId();
   const scopes = (readOnly ? READONLY_SCOPES : SCOPES)[provider];

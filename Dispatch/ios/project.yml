@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.2.0"
-    CURRENT_PROJECT_VERSION: "2000"
+    MARKETING_VERSION: "0.3.0"
+    CURRENT_PROJECT_VERSION: "3000"
 targets:
   Dispatch:
     type: application
@@ -30,8 +30,8 @@ targets:
       path: Config/Info.plist
       properties:
         CFBundleDisplayName: Dispatch
-        CFBundleShortVersionString: "0.2.0"
-        CFBundleVersion: "2000"
+        CFBundleShortVersionString: "0.3.0"
+        CFBundleVersion: "3000"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIUserInterfaceStyle: Dark
@@ -39,6 +39,6 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         # Public OAuth client IDs (not secrets). Empty until the app registrations exist; see docs/SETUP-ACCOUNTS.md.
         DispatchMicrosoftClientID: ""
-        DispatchGoogleClientID: ""
+        DispatchGoogleClientID: "577446698144-1g58iu0lk6vik4bfs92957nlkgsjnr3f.apps.googleusercontent.com"
         NSPhotoLibraryUsageDescription: Attach photos to messages.
         NSCameraUsageDescription: Take a photo to attach to a message.

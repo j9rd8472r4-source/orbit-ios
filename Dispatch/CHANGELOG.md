@@ -3,6 +3,14 @@
 Versions follow `Dispatch/VERSION`. Each version is a GitHub release `dispatch-v<version>` with the Windows builds
 (ARM64 and x64, installer and portable), the unsigned iPhone IPA and `SHA256SUMS.txt`.
 
+## 0.3.0
+Google sign-in built in.
+- Dispatch's Google app registration (project "Dispatch Mail", Testing mode) is built into the Windows app and the
+  iPhone app, so "Add Gmail / Google account" works. On Windows the Google desktop client secret is entered once in
+  Settings (kept on the PC, never in the code); Dispatch says so if it's missing.
+- Settings is reachable from the welcome screen (no need to open the demo mailbox first).
+- Microsoft sign-in still waits on an Azure directory for the app registration.
+
 ## 0.2.0
 iCloud and most other email providers (IMAP + SMTP).
 - "Add iCloud / other email" on both platforms: email address plus app-specific password. Servers are filled in
