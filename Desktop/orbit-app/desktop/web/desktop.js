@@ -367,7 +367,7 @@
     const lan = addr.filter(a => !a.tailscale), ts = addr.filter(a => a.tailscale);
     const status = !p.access ? '<span class="dot off"></span>iPhone access is off: the phone can\'t link or sync.'
       : p.on ? `<span class="dot on"></span>Ready. ${p.lastPhone ? `Your phone last ${p.lastPhone.what === 'sync' ? 'synced' : 'checked in'} ${ago(p.lastPhone.at)} (${esc(p.lastPhone.from)}).` : 'No phone has connected since Orbit started.'}`
-      : `<span class="dot bad"></span>The link isn't running${p.error ? `: ${esc(p.error)}` : ''}. Orbit tries again every 20 s.`;
+      : `<span class="dot bad"></span>The link isn't running${p.error ? `: ${esc(String(p.error).replace(/\.$/, ''))}` : ''}. Orbit tries again every 20 s.`;
     return `<div class="desk-pairing">
       <p class="desk-status">${status}</p>
       <div class="desk-code"><small>Pairing code</small><b>${esc(p.code)}</b><button class="btn" data-copy="${esc(String(p.code).replace(/-/g, ''))}">Copy</button></div>
