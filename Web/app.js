@@ -11,8 +11,8 @@
 // Hard block on zoom: pinches never scale the page (belt and braces with the native pinch being off).
 document.addEventListener('gesturestart', e => e.preventDefault(), { passive: false });
 document.addEventListener('gesturechange', e => e.preventDefault(), { passive: false });
-// Not in the player: cancelling a two-finger touch there makes WebKit fail the app's native slab pinch (WebShell.swift).
-document.addEventListener('touchmove', e => { if (e.touches.length > 1 && !(e.target.closest && e.target.closest('#player'))) e.preventDefault(); }, { passive: false });
+// Orbit 4.4: no document-wide touchmove listener any more (a non-passive one makes every scroll wait for the page).
+// Pinch zoom is off natively (WebShell) and by touch-action: pan-y on the page.
 
 const params = new URLSearchParams(location.search);
 const NATIVE = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.orbit);
@@ -27,6 +27,8 @@ const clock = s => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s
 // Orbit 4.2: list and card pictures use a 300 px copy of an album cover (a 1200 px cover decoded for a 44 px row made
 // scrolling stutter); the big headers (eager) keep the full size.
 const smallArt = u => String(u || '').replace(/\/1200x1200bb\./, '/300x300bb.');
+// Orbit 4.4: the biggest version of a picture the host serves (Google and Apple size their pictures in the URL)
+const bigArt = u => String(u || '').replace(/=w\d+-h\d+[^/?#]*$/, '=w1200-h1200-l90-rj').replace(/=s\d+[^/?#]*$/, '=s1200').replace(/\/(\d{2,4})x(\d{2,4})(bb|cc|sr)?\.(jpg|png|webp)$/, '/1200x1200$3.$4');
 const img = (url, cls = '', eager = false) => (safeImg(url) ? `<img src="${esc(eager ? safeImg(url) : smallArt(safeImg(url)))}" alt="" loading="${eager ? 'eager' : 'lazy'}" decoding="async" class="${cls}">` : `<div class="noimg ${cls}"></div>`);
 const plural = (n, one, many = `${one}s`) => `${Number(n).toLocaleString()} ${n === 1 ? one : many}`;
 const duration = ms => { const m = Math.round(ms / 60000); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
@@ -171,7 +173,7 @@ function setPlayer(patch) {
         const nn = P.queue[P.index + 1]; if (!nn || nn.id !== n.id) return;
         const u = safeImg(nn.art); if (u) { const im = new Image(); im.decoding = 'async'; im.src = u; }
         if (window.OrbitLab && window.OrbitLab.prepare) window.OrbitLab.prepare(nn);
-        if (!lyricsCache.has(nn.id)) call('lyrics', nn).then(ly => { lyricsCache.set(nn.id, ly); }).catch(() => {});
+        ensureLyrics(nn).catch(() => {});
       }, 1500);
     }
   }
@@ -216,6 +218,8 @@ const MONO_METALS = ['ti', 'an', 'si'];
 function monoMini(t, w = 84, extra = '') {
   let h = 2166136261; for (const c of String((t && (t.id || t.title)) || '')) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); }
   const metal = MONO_METALS[(h >>> 0) % 3], art = t && safeImg(t.art);
+  // 4.4: with the Artwork cover (the default) these are plain rounded covers; the metal frames only go with the Monolith
+  if (!window.OrbitLab || window.OrbitLab.get('object') !== 'monolith') return `<span class="mono flatart" style="--w:${w}px"${extra}>${art ? `<img src="${esc(art)}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
   return `<span class="mono m-${metal}" style="--w:${w}px" data-tint-art="${esc(art)}"${extra}><span class="mono-cv">${art ? `<img src="${esc(art)}" alt="" loading="lazy" decoding="async">` : ''}</span><span class="mono-pw">${'<i></i>'.repeat(12)}</span></span>`;
 }
 // Paint the seams of the mini slabs under root from their own covers.
@@ -314,7 +318,7 @@ async function toggleLike(t) {
   const was = liked.has(t.id);
   buzz(was ? 'light' : 'success');
   was ? liked.delete(t.id) : liked.add(t.id); drawPlayer();
-  try { (await call('toggleLike', t)) ? liked.add(t.id) : liked.delete(t.id); toast(liked.has(t.id) ? 'Added to Liked songs' : 'Removed from Liked songs'); }
+  try { (await call('toggleLike', t)) ? liked.add(t.id) : liked.delete(t.id); if (!$('#player').classList.contains('open')) toast(liked.has(t.id) ? 'Added to Liked songs' : 'Removed from Liked songs'); }   // 4.4: in Now playing the filled heart says it (the toast covered the controls)
   catch (e) { was ? liked.add(t.id) : liked.delete(t.id); toast(e.message); }
   drawPlayer();
 }
@@ -340,7 +344,7 @@ const fromRef = ref => { const [k, i] = String(ref).split(':'); const l = lists.
 // Orbit 3.0 options: hl (highlight the typed text in the title), rank (a chart's rank, display type), plays (a map of
 // your plays: "You: N plays" under the title from 10 plays), len (the length in mono on the right).
 const trow = (t, list, i, opts = {}) => `<div class="trow${opts.grip || opts.qi != null ? ' has-grip' : ''}${opts.number || opts.rank ? ' numbered' : ''}" data-id="${esc(t.id)}"${opts.qi != null ? ` data-qi="${opts.qi}"` : ''}>
-  <button class="trow-main" data-play="${list}:${i}">${opts.rank ? `<span class="num rank">${i + 1}</span>` : opts.number ? `<span class="num">${i + 1}</span>` : img(t.art, 'art')}
+  <button class="trow-main" data-play="${list}:${i}">${opts.ranked ? `<span class="rk">${i + 1}</span>${img(t.art, 'art')}` : opts.rank ? `<span class="num rank">${i + 1}</span>` : opts.number ? `<span class="num">${i + 1}</span>` : img(t.art, 'art')}
     <span class="meta"><span class="t">${opts.hl ? hl(t.title, opts.hl) : esc(t.title)}${t.explicit ? ' <b class="e">E</b>' : ''}</span><span class="s">${offlineIds.has(t.id) ? `<i class="dl-mark" aria-label="Downloaded">${icon('downloaded')}</i>` : ''}${opts.plays && opts.plays[t.id] >= 10 ? `You: ${plural(opts.plays[t.id], 'play')}` : opts.plays && opts.mine && opts.plays[t.id] ? `You: ${opts.plays[t.id]}` : esc(artistLine(t))}</span></span>
     ${opts.len && t.duration ? `<span class="len">${clock(t.duration)}</span>` : '<span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>'}</button>
   ${opts.qi != null ? `<button class="more" data-remove="${opts.qi}" aria-label="Remove from queue">${icon('close')}</button>` : `<button class="more" data-menu="${list}:${i}" aria-label="More">${icon('more')}</button>`}
@@ -502,43 +506,33 @@ function hideHeaderOnScroll(screen, header) {
     });
   }, { passive: true });
 }
-// Pull down at the top of a screen: only its content moves (the title and buttons stay put), by at most MAX px,
-// with the refresh mark in the gap. Let go past AT to refresh; a half pull eased back off does nothing.
+// Pull down at the top of a screen to refresh. Orbit 4.4: done with iOS's own bounce (the screen's scrollTop goes below
+// 0 while you pull), read from passive scroll events. 4.3 and earlier used a non-passive touchmove listener with
+// preventDefault, which made iOS wait for the page on every finger move of every scroll on Home and Library: when the
+// page was busy the scroll stalled and you had to lift your finger. Let go past AT px to refresh.
 function pullToRefresh(screen, area, onRefresh) {
-  const MAX = 74, AT = 58;
+  const AT = 70;
   const mark = document.createElement('div');
   mark.className = 'pull'; mark.innerHTML = `<i>${icon('refresh')}</i>`;
-  area.before(mark);
-  let y0 = null, d = 0, busy = false;
-  const set = (px, anim) => {
-    area.style.transition = mark.style.transition = anim ? '' : 'none';
-    area.style.transform = px ? `translateY(${px}px)` : '';
-    mark.style.setProperty('--p', Math.min(1, px / AT).toFixed(3));
-    mark.classList.toggle('ready', px >= AT);
+  screen.prepend(mark);
+  let busy = false, armed = false, touching = false, raf = 0;
+  const paint = () => {
+    raf = 0;
+    const p = Math.max(0, -screen.scrollTop);
+    mark.style.setProperty('--p', busy ? '1' : Math.min(1, p / AT).toFixed(3));
+    const ready = p >= AT;
+    if (ready !== armed) { armed = ready; mark.classList.toggle('ready', ready); if (ready && touching) buzz('light'); }
   };
-  screen.addEventListener('touchstart', e => {
-    y0 = !busy && screen.scrollTop <= 0 ? e.touches[0].clientY : null; d = 0;
-  }, { passive: true });
-  screen.addEventListener('touchmove', e => {
-    if (y0 == null) return;
-    const dy = e.touches[0].clientY - y0;
-    if (!d && dy < -4) { y0 = null; return; }   // scrolling the feed, not pulling
-    if (!d && dy <= 0) return;                    // finger jitter before it goes anywhere
-    if (e.cancelable) e.preventDefault();         // no rubber band: the header stays where it is
-    const was = d;
-    d = Math.min(MAX, Math.max(0, dy) * 0.42);
-    if (was < AT && d >= AT && NATIVE) send('haptic', { style: 'light' });
-    set(d, false);
-  }, { passive: false });
+  screen.addEventListener('scroll', () => { if (!raf && (screen.scrollTop < 0 || armed)) raf = requestAnimationFrame(paint); }, { passive: true });
+  screen.addEventListener('touchstart', () => { touching = true; }, { passive: true });
   const end = async () => {
-    if (y0 == null) return;
-    y0 = null;
-    if (d < AT) { set(0, true); return; }
-    busy = true; mark.classList.add('busy'); set(AT, true);
-    try { await onRefresh(); } finally { busy = false; mark.classList.remove('busy'); set(0, true); }
+    touching = false;
+    if (busy || !armed || screen.scrollTop > -AT + 4) return;
+    busy = true; mark.classList.add('busy'); paint();
+    try { await onRefresh(); } finally { busy = false; armed = false; mark.classList.remove('busy', 'ready'); mark.style.setProperty('--p', '0'); }
   };
   screen.addEventListener('touchend', end, { passive: true });
-  screen.addEventListener('touchcancel', () => { if (y0 == null) return; y0 = null; d = 0; set(0, true); }, { passive: true });   // 4.3: cancelled = undone, never a refresh
+  screen.addEventListener('touchcancel', () => { touching = false; }, { passive: true });   // a cancelled pull never refreshes
 }
 function push(screen, destination = tab) {
   const el = document.createElement('section');
@@ -1025,9 +1019,8 @@ function axName(name, force) {
   let n = 0;
   const letters = w => [...w].map(ch => (ch === ' ' ? '<i class="sp">&nbsp;</i>' : `<i style="--i:${n++}">${esc(ch)}</i>`)).join('');
   const mega = w => `<span class="axw" data-text="${esc(w)}">${letters(w)}</span>`;
-  const inner = style === 1
-    ? `<em class="axs">${esc(words.slice(0, -1).join(' '))}</em>${mega(words[words.length - 1])}`
-    : (words.length > 3 ? [words.slice(0, Math.ceil(words.length / 2)).join(' '), words.slice(Math.ceil(words.length / 2)).join(' ')] : words).map(mega).join('');
+  // Orbit 4.4: three clean name styles (heavy caps, editorial serif, tight lowercase), no outlines, echoes or script
+  const inner = (words.length > 3 ? [words.slice(0, Math.ceil(words.length / 2)).join(' '), words.slice(Math.ceil(words.length / 2)).join(' ')] : words).map(mega).join('');
   return `<h1 class="ax-name axn-${style}" aria-label="${esc(name)}">${inner}</h1>`;
 }
 // each line of the name is sized to fill the width (short names get very big, long ones still fit)
@@ -1093,11 +1086,11 @@ function ArtistScreen(id) {
     const k = reg(songs, { from: ['artist', a.name] });
     const moving = !window.OrbitLab || window.OrbitLab.get('coverMotion') !== 'off';
     const ident = window.OrbitIdentity ? window.OrbitIdentity.base(a.name || '') : { treatment: null };
-    body.innerHTML = `<div class="ax-hero${moving ? ' moving' : ''}"><div class="ax-photo">${img(a.art, '', true)}</div><div class="ax-fade"></div><div class="ax-veil"></div>
+    body.innerHTML = `<div class="ax-hero${moving ? ' moving' : ''}"><div class="ax-photo">${img(bigArt(a.art), '', true)}</div><div class="ax-fade"></div><div class="ax-veil"></div>
         <div class="ax-id">${axName(a.name || '', ident.treatment)}<p class="ax-sub">${mine >= 1 ? `You: ${plural(mine, 'play')}` : ''}</p>
         <div class="ax-acts"><button class="ax-round" data-ax-info aria-label="About">i</button><button class="ax-play" data-play="${k}:0" aria-label="Play">${icon('play')}</button><button class="ax-round" data-shuffle="${k}" aria-label="Shuffle">${icon('shuffle')}</button><button class="ax-round" data-radio="${reg(songs.slice(0, 1))}:0" aria-label="Radio">${icon('live')}</button></div></div></div>
       ${liked.length ? `<button class="ax-liked" data-ax-liked><span class="ax-heart">${icon('heartOn')}</span><span><b>You liked</b><small>${plural(liked.length, 'song')} · ${esc(a.name)}</small></span><i class="chev">${icon('back')}</i></button>` : ''}
-      <h2 class="sh">Popular</h2><div class="ax-pop">${tlist(songs.slice(0, 10), { from: ['artist', a.name] }, { plays: counts, mine: true })}</div>
+      <h2 class="sh">Popular</h2><div class="ax-pop">${tlist(songs.slice(0, 10), { from: ['artist', a.name] }, { plays: counts, mine: true, ranked: true })}</div>
       <button class="ax-disco" data-ax-disco><span><b>Discography</b><small>Every album, EP and single, newest first</small></span><i class="chev">${icon('back')}</i></button>
       ${shelf('Albums and singles', (a.albums || []).map(x => card(x.title, x.year || '', x.art, `data-go="album" data-arg="${esc(x.id)}"`)).join(''))}`;
     const hero = $('.ax-hero', body);
@@ -1106,6 +1099,10 @@ function ArtistScreen(id) {
     else tintOf(tintArt).then(c => { if (c && hero.isConnected) { const h = seamHex(c); hero.style.setProperty('--c', h); pageColour(body, h); } });
     fitAxName(hero);
     heroScroll(body, hero, { photo: '.ax-photo', name: '.ax-name' });
+    // Orbit 4.4: never a blurry stretched photo. A picture under 700 px wide is shown at its own size, framed, over a
+    // blurred copy of itself; a sharper one (TheAudioDB's wide photo) replaces it when it arrives.
+    const sharpen = im => { const ph = im.closest('.ax-photo'); if (!ph) return; const lo = (im.naturalWidth || 0) < 700 * Math.min(2, devicePixelRatio || 1) / 2; ph.classList.toggle('lowres', lo); if (lo) ph.style.setProperty('--ph', `url("${im.currentSrc || im.src}")`); };
+    { const im0 = $('.ax-photo img', hero); if (im0) { if (im0.complete && im0.naturalWidth) sharpen(im0); else im0.addEventListener('load', () => sharpen(im0), { once: true }); im0.addEventListener('error', () => { if (im0.src !== safeImg(a.art)) im0.src = safeImg(a.art); }, { once: true }); } }
     $('[data-ax-disco]', body).onclick = () => push(DiscographyScreen(a));
     const lk = $('[data-ax-liked]', body); if (lk) lk.onclick = () => push(ListScreen(`Liked · ${a.name}`, async () => liked, 'liked'));
     let info = {};
@@ -1114,7 +1111,7 @@ function ArtistScreen(id) {
     if (window.OrbitMeta && a.name) window.OrbitMeta.artistInfo(a.name).then(v => {
       info = v || {}; if (!hero.isConnected) return;
       const pic = info.wide || info.fan;
-      if (pic) { const im = new Image(); im.decoding = 'async'; im.className = 'ax-new'; im.onload = () => { const ph = $('.ax-photo', hero); if (!ph || !hero.isConnected) return; ph.append(im); requestAnimationFrame(() => im.classList.add('in')); setTimeout(() => { [...ph.children].forEach(c => { if (c !== im) c.remove(); }); }, 700); }; im.src = pic; }
+      if (pic) { const im = new Image(); im.decoding = 'async'; im.className = 'ax-new'; im.onload = () => { const ph = $('.ax-photo', hero); if (!ph || !hero.isConnected) return; if (im.naturalWidth < 500) return; ph.append(im); sharpen(im); requestAnimationFrame(() => im.classList.add('in')); setTimeout(() => { [...ph.children].forEach(c => { if (c !== im) c.remove(); }); }, 700); }; im.src = pic; }
       const sub = $('.ax-sub', hero); if (sub && info.genre) sub.textContent = [mine >= 1 ? `You: ${plural(mine, 'play')}` : '', info.genre].filter(Boolean).join(' · ');
       // the artist's real wordmark, once it passes the transparency check: it cross-fades over the poster-type name
       if (window.OrbitIdentity) window.OrbitIdentity.artist(a.name, info).then(idn => {
@@ -1393,29 +1390,37 @@ async function importSpotifyPlaylist(p, step = '') {
 // Settings (the gear in Library): Spotify, Now playing, your PC, about.
 // Orbit 3.0 Settings (Riot A, grouped): PLAYER, LIBRARY, DOWNLOADS, YOUR PC, ABOUT. Lime group labels over rounded
 // cards; lime switches. (No app icon picker: alternate icons don't ship in this release.)
-const APP_VERSION = '4.3.0';
+const APP_VERSION = '4.4.0';
+// Orbit 4.4: Settings, rebuilt. One card per subject, each row a coloured icon, a short name and its value on the right
+// (no paragraphs); switches where it is on/off. Everything that was experimental is gone or folded in.
 function SettingsScreen(body, setTitle) {
   setTitle('Settings');
-  const row = (attr, label, sub = '', cls = '') => `<button class="set-row ${cls}" ${attr}><span><b>${esc(label)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span><i class="chev">${icon('back')}</i></button>`;
-  const sw = (key, on, label, sub) => `<button class="set-row" data-sw="${key}" role="switch" aria-checked="${on}"><span><b>${esc(label)}</b><small>${esc(sub)}</small></span><i class="switch${on ? ' on' : ''}" aria-hidden="true"></i></button>`;
-  const grp = (label, inner) => `<section class="set-sec"><h2 class="grp">${esc(label)}</h2><div class="set-card">${inner}</div></section>`;
+  const TILE = { scene: ['grid', '#7a5cff'], object: ['disc', '#ff7a1a'], lyrics: ['mic', '#ff2d55'], lockStyle: ['music', '#30b0c7'], albumHero: ['disc', '#5856d6'], coverMotion: ['wave', '#34c759'], homeTint: ['home', '#ff9500'], dockHide: ['list', '#8e8e93'], nightstand: ['bulb', '#ffcc00'] };
+  const tile = (n, c) => `<i class="set-ic" style="--ic:${c}">${icon(n)}</i>`;
+  const row = (attr, ic, label, value = '', cls = '') => `<button class="set-row val ${cls}" ${attr}>${ic ? tile(...ic) : ''}<span><b>${esc(label)}</b></span>${value ? `<em>${esc(value)}</em>` : ''}<i class="chev">${icon('back')}</i></button>`;
+  const sw = (key, on, ic, label) => `<button class="set-row val" data-sw="${key}" role="switch" aria-checked="${on}">${tile(...ic)}<span><b>${esc(label)}</b></span><i class="switch${on ? ' on' : ''}" aria-hidden="true"></i></button>`;
+  const grp = (label, inner, foot = '') => inner ? `<section class="set-sec"><h2 class="grp">${esc(label)}</h2><div class="set-card">${inner}</div>${foot ? `<p class="set-foot">${esc(foot)}</p>` : ''}</section>` : '';
   const mb = n => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`);
+  const L = window.OrbitLab;
+  const labRows = g => (L ? Object.keys(L.OPTIONS).filter(k => L.OPTIONS[k].group === g).map(k => row(`data-lab="${k}"`, TILE[k] || ['gear', '#8e8e93'], L.OPTIONS[k].label, L.labelOf(k))).join('') : '');
   const draw = async () => {
     const [sp, off, pc] = await Promise.all([NATIVE ? call('spotifyStatus').catch(() => ({ signedIn: false })) : null, call('offlineState').catch(() => ({ ids: [], bytes: 0 })), call('pcStatus')]);
     const T = window.OrbitSlabs ? window.OrbitSlabs.tune : { auto: true, glow: 1 };
+    const mono = L && L.get('object') === 'monolith', X = window.OrbitLyricExtras;
     body.innerHTML = `<h1 class="set-title">Settings</h1>
-      ${window.OrbitLab ? window.OrbitLab.settingsHtml() : ''}
-      ${grp('Player', sw('glow', (T.glow == null ? 1 : T.glow) > 0, 'Beat light', "The slab's seam and pillars react to the music")
-        + sw('auto', T.auto !== false, 'Automatic slab metal', "Each song gets its metal, nudged by its measured sound. A metal you pick always wins.")
-        + sw('pop', popLyricsOn(), 'Pop-up lyrics', 'The line being sung, over the slab'))}
-      ${grp('Library', (sp && sp.signedIn ? row('data-sp="all"', 'Import from Spotify', `Signed in as ${sp.name || 'you'}. Everything: playlists update, nothing doubles.`)
-          + row('data-sp="pick"', 'Choose what to import…') + row('data-sp="out"', 'Sign out of Spotify', '', 'danger')
-          : row('data-sp="in"', 'Import from Spotify', sp ? 'Sign in once; each song is matched on YouTube Music' : 'Works in the iPhone app'))
-          + (sp ? row('data-sp="link"', 'Import from a Spotify link', 'Any public playlist or album. No sign-in.') : ''))}
-      ${grp('Downloads', `<div class="set-row static"><span><b>Storage</b><small>${plural(off.ids.length, 'song')} on this phone</small></span><em class="mono-n">${mb(off.bytes || 0)}</em></div>
+      ${L ? L.safeHtml() : ''}
+      ${grp('Now playing', labRows('Now playing') + sw('pop', popLyricsOn(), ['mic', '#ff375f'], 'Pop-up lyrics')
+        + (mono ? sw('glow', (T.glow == null ? 1 : T.glow) > 0, ['bulb', '#ff9f0a'], 'Beat light') + sw('auto', T.auto !== false, ['swap', '#64d2ff'], 'Automatic metal') : ''))}
+      ${grp('Lyrics', X ? row('data-genius', ['link', '#ffd60a'], 'Genius', X.token() ? 'Connected' : 'Add token') + row('data-lyx-lang', ['news', '#0a84ff'], 'Translate to', X.langName(X.prefs().lang)) : '')}
+      ${grp('Pages', labRows('Pages'))}
+      ${grp('Library', (sp && sp.signedIn ? row('data-sp="all"', ['download', '#1db954'], 'Import from Spotify', sp.name || '')
+          + row('data-sp="pick"', ['list', '#1db954'], 'Choose what to import') + row('data-sp="out"', ['close', '#ff453a'], 'Sign out of Spotify', '', 'danger')
+          : row('data-sp="in"', ['download', '#1db954'], 'Import from Spotify', sp ? 'Sign in' : 'iPhone only'))
+          + (sp ? row('data-sp="link"', ['link', '#1db954'], 'Import a Spotify link') : ''))}
+      ${grp('Downloads', `<div class="set-row val static">${tile('downloaded', '#30d158')}<span><b>On this phone</b></span><em>${plural(off.ids.length, 'song')} · ${mb(off.bytes || 0)}</em></div>
         <div class="store-bar"><i style="width:${Math.min(100, Math.max(off.bytes ? 2 : 0, (off.bytes || 0) / 4e9 * 100))}%"></i></div>`)}
       ${grp('Your PC', `<div class="set-pc">${pcPanel(pc)}</div>`)}
-      ${grp('About', `<div class="set-row static"><span><b>Version</b></span><em class="mono-n">${APP_VERSION}</em></div>${row('data-timings', 'Playback timings', 'How long songs took to start, measured on this phone')}`)}
+      ${grp('About', `<div class="set-row val static">${tile('music', '#ff3b2a')}<span><b>Orbit</b></span><em>${APP_VERSION}</em></div>${L ? `<button class="set-row val danger" data-lab-reset>${tile('refresh', '#ff453a')}<span><b>Reset appearance</b></span></button>` : ''}`)}
 `;
     body.querySelectorAll('[data-sw]').forEach(b => { b.onclick = () => {
       const k = b.dataset.sw, on = b.getAttribute('aria-checked') !== 'true';
@@ -1433,9 +1438,18 @@ function SettingsScreen(body, setTitle) {
       if (k === 'pick') spotifyImport();
       if (k === 'out') { await call('spotifySignOut').catch(() => {}); toast('Signed out of Spotify'); draw(); }
     }; });
+    const gb = $('[data-genius]', body);
+    if (gb) gb.onclick = () => {
+      if (X.token()) return sheet('<div class="sheet-title">Genius</div>', [['Change token', 'change'], ['Disconnect', 'off', 'danger']], async k => {
+        if (k === 'off') { X.setToken(''); X.set('gen', false); toast('Genius disconnected'); draw(); }
+        if (k === 'change') { const v = await ask('Genius access token', '', { caps: 'none' }); if (v) { X.setToken(v); draw(); } }
+      }, 'float');
+      ask('Genius access token (genius.com/api-clients)', '', { caps: 'none' }).then(v => { if (v) { X.setToken(v); X.set('gen', true); toast('Genius notes on'); draw(); } });
+    };
+    const lb = $('[data-lyx-lang]', body);
+    if (lb) lb.onclick = () => sheet('<div class="sheet-title">Translate to</div>', X.LANGS.map(([c, n]) => [n, c, c === X.prefs().lang ? 'checked' : '']), c => { if (c) { X.set('lang', c); draw(); } }, 'float tall opts');
     pcActions(body, draw);
-    if (window.OrbitLab) window.OrbitLab.bindSettings(body, draw);
-    $('[data-timings]', body).onclick = () => (NATIVE ? send('playbackTimings') : toast('Measured in the iPhone app'));
+    if (L) L.bindSettings(body, draw);
   };
   load(body, draw);
 }
@@ -1668,10 +1682,10 @@ function songMenu(ref) {
   const goAlbum = t.albumId ? [mi('Go to album', 'album', 'disc')] : [];
   const M = window.OrbitMonolith;
   const items = r.ctx.player
-    ? [mi('Customise look…', 'labCustom', 'hanger'), mi(window.labSleepLabel ? window.labSleepLabel() : 'Sleep timer…', 'labSleep', 'clock'), mi('Nightstand', 'labNight', 'bulb'), SEP,
+    ? [mi('Appearance…', 'labCustom', 'hanger'), mi(window.labSleepLabel ? window.labSleepLabel() : 'Sleep timer…', 'labSleep', 'clock'), mi('Nightstand', 'labNight', 'bulb'), SEP,
       mi('Add to queue', 'queue', 'queue'), mi('Add to playlist…', 'addto', 'plus'), SEP, ...goArtist, ...goAlbum, SEP,
       mi(popLyricsOn() ? 'Turn off pop-up lyrics' : 'Turn on pop-up lyrics', 'pop', 'mic'),
-      ...(M && M.ok() ? [mi('Next metal', 'slabNext', 'swap'), ...(M.isManual(t) ? [mi('Automatic metal', 'slabAuto', 'refresh')] : []), mi(M.showingBack() ? 'Turn the slab to the front' : 'Turn the slab around', 'flip', 'flipIcon')] : [])]
+      ...(M && M.ok() && window.OrbitLab && window.OrbitLab.get('object') === 'monolith' ? [mi('Next metal', 'slabNext', 'swap'), ...(M.isManual(t) ? [mi('Automatic metal', 'slabAuto', 'refresh')] : []), mi(M.showingBack() ? 'Turn the slab to the front' : 'Turn the slab around', 'flip', 'flipIcon')] : [])]
     : [mi('Play next', 'next', 'playNext'), mi('Add to queue', 'queue', 'queue'), mi('Start radio', 'radio', 'live'), SEP,
       mi('Add to playlist', 'addto', 'plus'), ...(goArtist.length || goAlbum.length ? [SEP, ...goArtist, ...goAlbum] : []), SEP,
       ...(r.ctx.playlistId ? [mi('Remove from this playlist', 'remove', 'trash', 'danger')] : []),
@@ -1778,7 +1792,7 @@ function sheet(headHtml, items, onPick, cls = '') {
   // Orbit 3.0: style 'sep' is a divider line between groups (never two in a row, none at the ends); 'cancel' in cls adds the
   // full-width pill Cancel (the Sort by sheet), otherwise a tap outside closes it.
   const rows = items.filter((x, i, a) => !(x[2] === 'sep' && (i === 0 || i === a.length - 1 || a[i - 1][2] === 'sep')));
-  el.innerHTML = `<div class="sheet-card ${cls}"><i class="sheet-grab" aria-hidden="true"></i>${headHtml}${rows.map(([label, key, style, art]) => (style === 'sep' ? '<i class="sheet-sep" aria-hidden="true"></i>' : `<button class="sheet-item ${style || ''}" data-key="${esc(key)}">${art ? `<span class="si-art">${art}</span>` : ''}<span class="si-l">${esc(label)}</span>${/checked/.test(style || '') ? `<span class="si-tick">${icon('tick')}</span>` : ''}</button>`)).join('')}${/cancel/.test(cls) ? '<button class="sheet-cancel" data-key="">Cancel</button>' : ''}</div>`;
+  el.innerHTML = `<div class="sheet-card ${cls}"><i class="sheet-grab" aria-hidden="true"></i>${headHtml}${rows.map(([label, key, style, art]) => (style === 'sep' ? '<i class="sheet-sep" aria-hidden="true"></i>' : `<button class="sheet-item ${style || ''}" data-key="${esc(key)}">${art ? `<span class="si-art">${art}</span>` : ''}<span class="si-l">${label.includes('\n') ? `${esc(label.split('\n')[0])}<small>${esc(label.split('\n').slice(1).join(' '))}</small>` : esc(label)}</span>${/checked/.test(style || '') ? `<span class="si-tick">${icon('tick')}</span>` : ''}</button>`)).join('')}${/cancel/.test(cls) ? '<button class="sheet-cancel" data-key="">Cancel</button>' : ''}</div>`;
   el.hidden = false;
   buzz('soft');
   requestAnimationFrame(() => el.classList.add('open'));
@@ -1855,6 +1869,26 @@ let npView = 'art', seeking = false, lyricsLines = [], lyricsLine = -2;
 let lyricsRequest = 0, lyricsScrollPending = 0, lyricsLastScrollAt = -Infinity;
 const lyricsCache = new Map();   // track id -> lyrics (or null when there are none)
 { const set = lyricsCache.set.bind(lyricsCache); lyricsCache.set = (k, v) => { if (!lyricsCache.has(k) && lyricsCache.size >= 80) lyricsCache.delete(lyricsCache.keys().next().value); return set(k, v); }; }   // 4.3: bounded
+// Orbit 4.4: one lyrics lookup per song, shared by the Lyrics button, the karaoke view, pop-up lyrics, the Lock Screen and
+// next-song prep. It starts when the song does; a failed lookup tries again once after 4 s; when it lands, whatever is
+// showing for that song (the karaoke view's "Finding" state, the pop-up line) updates by itself. Before, each asked on
+// its own and a slow first answer left karaoke and pop-up lyrics empty until the view was opened a second time.
+const lyricsJobs = new Map();
+function ensureLyrics(t) {
+  if (!t || !t.id) return Promise.resolve(null);
+  if (lyricsCache.has(t.id)) return Promise.resolve(lyricsCache.get(t.id));
+  if (lyricsJobs.has(t.id)) return lyricsJobs.get(t.id);
+  const attempt = n => call('lyrics', t).catch(e => n ? new Promise(r => setTimeout(r, 4000)).then(() => attempt(n - 1)) : Promise.reject(e));
+  const job = attempt(1).then(ly => { lyricsCache.set(t.id, ly); lyricsLanded(t); return ly; });
+  lyricsJobs.set(t.id, job); job.finally(() => lyricsJobs.delete(t.id)).catch(() => {});
+  return job;
+}
+function lyricsLanded(t) {
+  if (!current() || current().id !== t.id) return;
+  const box = $('.np-lyrics');
+  if (npView === 'lyrics' && box && !box.querySelector('.ly, .lyx')) loadLyrics(t);
+  if (window.stageSync) window.stageSync();
+}
 // Orbit 4.2: the slide starts at once (it runs on the compositor), and the player's own update waits until the slide
 // is under way, so a tap on the mini player answers in the same frame instead of after the drawing work.
 function openPlayer() {
@@ -1879,7 +1913,7 @@ function drawPlayer(force) {
     // Orbit 3.0 (Riot, Now playing A refitted): a column. The top bar; the slab area takes the free space (flex: 1) with the
     // Monolith centred in it; the title, seek bar, controls and the utility row are pinned to the bottom. Idle and the
     // Lyrics view swap the bottom block for a compact strip (title, prev/pause/next, a thin seek line).
-    el.innerHTML = `<div class="np-top"><button data-cmd="close" aria-label="Close">${icon('down')}</button><span class="np-label"><small class="np-from-k"></small><b class="np-from"></b></span><button data-cmd="np-more" aria-label="More">${icon('more')}</button></div>
+    el.innerHTML = `<div class="np-top"><button data-cmd="close" aria-label="Close">${icon('down')}</button><span class="np-label"><small class="np-from-k"></small><b class="np-from"></b></span><span class="np-head"><img class="nph-art" alt=""><span><b class="nph-t"></b><small class="nph-a np-a"></small></span></span><button data-cmd="np-more" aria-label="More">${icon('more')}</button></div>
       <div class="np-stage"></div>
       <div class="np-bottom">
         <div class="np-info"><span><b class="np-t"></b><span class="np-a"></span></span><button class="np-like" data-cmd="like" aria-label="Like"></button></div>
@@ -1888,20 +1922,37 @@ function drawPlayer(force) {
         <div class="np-ctl"><button data-cmd="shuffle" class="np-shuffle" aria-label="Shuffle">${icon('shuffle')}</button><button data-cmd="previous" aria-label="Previous">${icon('prev')}</button>
           <button data-cmd="toggle" class="np-play" aria-label="Play or pause"></button><button data-cmd="next" aria-label="Next">${icon('next')}</button><button data-cmd="repeat" class="np-repeat" aria-label="Repeat"></button></div>
       </div>
-      <div class="np-strip"><span class="nps-m"><b class="nps-t"></b><small class="nps-a"></small></span>
+      <div class="np-strip"><span class="nps-m"><b class="nps-t"></b><small class="nps-a np-a"></small></span>
         <span class="nps-c"><button data-cmd="previous" aria-label="Previous">${icon('prev')}</button><button data-cmd="toggle" class="nps-play" aria-label="Play or pause"></button><button data-cmd="next" aria-label="Next">${icon('next')}</button></span>
-        <i class="nps-line"><b></b></i></div>
+        <i class="nps-line" role="slider" aria-label="Position"><b></b></i></div>
       <div class="np-views"><button data-view="lyrics" aria-label="Lyrics">${icon('mic')}</button><button data-cmd="airplay" aria-label="AirPlay">${icon('airplay')}</button>
-          <button class="slab-switch" data-cmd="slab-switch" aria-label="Next metal">NEXT METAL</button><button data-view="queue" aria-label="Queue">${icon('queue')}</button></div>`;
+          <button data-view="queue" aria-label="Queue">${icon('queue')}</button></div>`;
     const seek = $('.np-seek', el);
     // the slab takes the card size that fits the free space (small phones shrink the slab, never the controls)
     const fit = () => {
       const st = $('.np-stage', el); if (!st) return;
       const h = st.clientHeight, w = st.clientWidth;
-      if (h && w) el.style.setProperty('--np-card-size', `${Math.round(Math.max(120, Math.min(w - 44, 330, h / 1.5)))}px`);
+      if (h && w) el.style.setProperty('--np-card-size', `${Math.round(Math.max(120, Math.min(w - 44, 330, h / 1.5)))}px`); if (h && w) el.style.setProperty('--np-flat-size', `${Math.round(Math.max(140, Math.min(w - 40, 400, h - 24)))}px`);
       if (window.OrbitMonolith) window.OrbitMonolith.layout();
     };
     if (window.ResizeObserver) new ResizeObserver(fit).observe($('.np-stage', el));
+    // Orbit 4.4: the compact strip's progress line scrubs too (Lyrics view and idle): touch it, drag, let go to jump there
+    const line = $('.nps-line', el);
+    const scrubAt = e => { const r = line.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width))); };
+    line.addEventListener('pointerdown', e => {
+      if (!P.duration) return;
+      e.preventDefault(); e.stopPropagation(); try { line.setPointerCapture(e.pointerId); } catch { /* old WebKit */ }
+      seeking = true; line.classList.add('drag'); buzz('selection');
+      const show = f => { $('.nps-line b', el).style.width = `${f * 100}%`; $('.np-pos', el).textContent = clock(f * P.duration); };
+      show(scrubAt(e));
+      const move = ev => show(scrubAt(ev));
+      const up = ev => {
+        line.removeEventListener('pointermove', move); line.removeEventListener('pointerup', up); line.removeEventListener('pointercancel', up);
+        line.classList.remove('drag'); seeking = false;
+        if (ev.type === 'pointerup') { const seconds = scrubAt(ev) * P.duration; send('seek', { seconds }); buzz('rigid'); if (npView === 'lyrics') { lyricsLine = -2; lightLyric(seconds, true); } }
+      };
+      line.addEventListener('pointermove', move); line.addEventListener('pointerup', up); line.addEventListener('pointercancel', up);
+    });
     addEventListener('resize', fit);
     // Orbit 4.2 haptics: a tick every tenth of the song while scrubbing, a firmer one where you let go
     let seekTick = -1;
@@ -1920,13 +1971,13 @@ function drawPlayer(force) {
     el.dataset.track = key;
     el.style.setProperty('--art', safeImg(t.art) ? `url("${safeImg(t.art)}")` : 'none');
     $('.np-t', el).textContent = t.title;
-    $('.nps-t', el).textContent = t.title; $('.nps-a', el).textContent = artistLine(t);
+    $('.nps-t', el).textContent = t.title; $('.nph-t', el).textContent = t.title; { const hi = $('.nph-art', el), u = safeImg(t.art); if (u && hi.getAttribute('src') !== u) hi.src = u; }
     const from = playingFrom && playingFrom.id === t.id ? playingFrom : playingFrom && P.queue.some(x => x.id === playingFrom.id) ? playingFrom : null;
     $('.np-from-k', el).textContent = from ? `Playing from ${from.kind}` : 'Now playing';
     $('.np-from', el).textContent = from ? from.name : '';
     if (window.stageMeta) window.stageMeta();
     // Orbit 2.1: each artist's name is its own button: a tap opens that artist, not always the first one.
-    $('.np-a', el).innerHTML = (t.artists || []).filter(a => a && a.name).map(a => (a.id ? `<button class="np-an" data-artist-id="${esc(a.id)}">${esc(a.name)}</button>` : `<span class="np-an">${esc(a.name)}</span>`)).join('<span class="np-sep">, </span>');
+    el.querySelectorAll('.np-a').forEach(n => { n.innerHTML = (t.artists || []).filter(a => a && a.name).map(a => (a.id ? `<button class="np-an" data-artist-id="${esc(a.id)}">${esc(a.name)}</button>` : `<span class="np-an">${esc(a.name)}</span>`)).join('<span class="np-sep">, </span>'); });
     lyricsButton(t);
     const stage = $('.np-stage', el);
     if (npView !== 'lyrics' && window.OrbitLyrics) window.OrbitLyrics.coverBg(null);
@@ -1954,7 +2005,7 @@ function drawPlayer(force) {
       stage.innerHTML = `<div class="np-art"></div>
         <button class="np-uncover" data-cmd="uncover">${icon('music')}<span>Show cover</span></button>`;
       const art = $('.np-art', stage);
-      if (!(window.OrbitMonolith && window.OrbitMonolith.attach(art, t))) art.innerHTML = `<div class="np-flat">${img(t.art, '', true)}</div>`;
+      if (!(window.OrbitMonolith && window.OrbitMonolith.attach(art, t))) art.innerHTML = `<div class="np-flat">${img(bigArt(t.art), '', true)}</div>`;
       if (seamFor === t.id) tintOf(t.art).then(c => window.OrbitMonolith && window.OrbitMonolith.setColour(c));
     }
     tintOf(t.art).then(c => { if (current() && current().id === t.id) el.style.setProperty('--tint', c || ''); });
@@ -1963,8 +2014,9 @@ function drawPlayer(force) {
   $('.np-like', el).innerHTML = icon(liked.has(t.id) ? 'heartOn' : 'heart');
   $('.np-like', el).classList.toggle('on', liked.has(t.id));
   $('.np-play', el).innerHTML = icon(P.playing ? 'pause' : 'play');
+  el.classList.toggle('playing', !!P.playing);
   $('.nps-play', el).innerHTML = icon(P.playing ? 'pause' : 'play');
-  $('.nps-line b', el).style.width = `${P.duration ? Math.min(100, P.position / P.duration * 100) : 0}%`;
+  if (!seeking) $('.nps-line b', el).style.width = `${P.duration ? Math.min(100, P.position / P.duration * 100) : 0}%`;
   $('.np-shuffle', el).classList.toggle('on', P.shuffle);
   $('.np-repeat', el).innerHTML = icon(P.repeat === 'one' ? 'repeat1' : 'repeat');
   $('.np-repeat', el).classList.toggle('on', P.repeat !== 'off');
@@ -1986,7 +2038,7 @@ async function lyricsButton(t) {
   const b = $('#player [data-view="lyrics"]'); if (!b) return;
   b.hidden = false;
   let ly = lyricsCache.get(t.id);
-  if (ly === undefined) { b.classList.add('pending'); try { ly = await call('lyrics', t); lyricsCache.set(t.id, ly); } catch { ly = null; } }
+  if (ly === undefined) { b.classList.add('pending'); try { ly = await ensureLyrics(t); } catch { ly = null; } }
   if (!current() || current().id !== t.id) return;
   const has = !!(ly && ((ly.synced && ly.synced.length) || (ly.plain && ly.plain.some(Boolean))));
   b.classList.remove('pending'); b.classList.toggle('none', !has);
@@ -2015,7 +2067,7 @@ async function loadLyrics(t) {
   if (lyricsCache.has(t.id)) ly = lyricsCache.get(t.id);
   else {
     const b0 = $('.np-lyrics'); if (b0 && !b0.querySelector('.ly, .lyx')) b0.innerHTML = lyStateLoading;
-    try { ly = await call('lyrics', t); lyricsCache.set(t.id, ly); } catch { failed = true; }
+    try { ly = await ensureLyrics(t); } catch { failed = true; }
   }
   // View and track may have changed while the network request was running.
   // An older response must never overwrite lyrics for the current song.

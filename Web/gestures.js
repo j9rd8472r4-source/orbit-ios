@@ -66,6 +66,10 @@
       const sc = r.soft && e.target.closest ? e.target.closest('.screen, .np-list, .sheet-card') : null;
       if (ctx) g = { ctx, x: p.clientX, y: p.clientY, dx: 0, dy: 0, on: false, sc, st: sc ? sc.scrollTop : 0, s: [[e.timeStamp, p.clientX, p.clientY]] };
     }, { passive: true });
+    // Orbit 4.4: on the document (back swipe, row swipes) the touchmove listener is passive. A non-passive one there
+    // made iOS hold every scroll on every page until the page answered, which is the scroll that stops mid-finger.
+    // The player and mini player keep their own non-passive listeners (they don't scroll).
+    const passive = el === document;
     el.addEventListener('touchmove', e => {
       if (!g) return;
       if (owner && owner !== g) { g = null; return; }                       // another recognizer has this touch
@@ -97,12 +101,12 @@
         // the finger turned vertical (or the page scrolled): give the touch back to scrolling and undo the swipe
         r.end(g.ctx, 0, 0, 0, 0); owner = null; g = null; return;
       }
-      if (e.cancelable && !r.soft) e.preventDefault();
+      if (e.cancelable && !r.soft && !passive) e.preventDefault();
       g.s.push([e.timeStamp, p.clientX, p.clientY]);
       while (g.s.length > 2 && e.timeStamp - g.s[0][0] > 100) g.s.shift();
       g.dx = dx; g.dy = dy;
       r.move(g.ctx, dx, dy);
-    }, { passive: false });
+    }, { passive });
     const up = e => {
       if (!g) return;
       if (g.on) {
@@ -376,8 +380,7 @@
     const now = Date.now(), second = now - lastTap < 240;
     lastTap = second ? 0 : now;
     if (!second) return;
-    if (window.coverIsHidden && window.coverIsHidden()) { window.coverShown(true); haptic(); }
-    else if (e.target.closest('.np-art')) { spin.flip(); haptic(); }
+    if (window.coverIsHidden && window.coverIsHidden()) { window.coverShown(true); haptic(); }   // 4.4: no double-tap flip (a single tap toggles compact view at once)
   });
 
   recognizer(player, {
@@ -463,11 +466,16 @@
 
   // ------------------------------------------------------------ back: the screen follows the finger from the left edge
   let backTimer = 0, backFinish = null;   // the last swipe's settle, finished at once if a new swipe starts first
+  // Orbit 4.4: swipe right from anywhere on a page goes back (not only from the edge), except where a sideways swipe
+  // means something else: song rows (queue/like), shelves that scroll sideways, chips, sliders, inputs. From the very
+  // edge it always goes back. While it is held, the page can't scroll under the finger.
   recognizer(document, {
+    soft: true, min: 16, ratio: 1.8,   // soft: never claims a touch once the page under it has begun to scroll
     begin(e, x) {
       if (backFinish) { clearTimeout(backTimer); const f = backFinish; backFinish = null; f(); }
       const s = stacks[tab];
-      if (x > EDGE || s.length < 2 || openNow() || !$('#sheet').hidden) return null;
+      if (s.length < 2 || openNow() || !$('#sheet').hidden || !e.target.closest || !e.target.closest('#screens')) return null;
+      if (x > EDGE && e.target.closest('.trow, .row-scroll, .chips, input, textarea, [data-grip], .gwall, .dx-chips, .crop-frame')) return null;
       const top = s[s.length - 1];
       return { top, under: s[s.length - 2] };
     },
@@ -475,6 +483,7 @@
     move(c, dx) {
       const w = innerWidth, d = Math.max(0, dx), u = c.under.el;
       if (!c.shown) {
+        c.top.el.style.overflowY = 'hidden';
         c.shown = true;
         u.hidden = false;
         if (c.under.y != null) u.scrollTop = c.under.y;
@@ -492,6 +501,7 @@
       glide(u, done ? 'translateX(0)' : 'translateX(-28%)', vx, `, filter ${dur(vx)}ms`);
       u.style.filter = done ? 'brightness(1)' : 'brightness(.6)';
       backFinish = () => {
+        c.top.el.style.overflowY = '';
         for (const el of [c.top.el, u]) { el.style.transition = el.style.transform = el.style.filter = ''; el.classList.remove('swiping', 'swipe-under'); }
         if (done) { haptic(); back(); } else u.hidden = true;
       };
@@ -582,12 +592,11 @@
     haptic('medium');
     requestAnimationFrame(autoScroll);
   }, { passive: true });
-  document.addEventListener('touchmove', e => {
+  document.addEventListener('touchmove', e => {   // passive: the handle has touch-action: none, so nothing scrolls under it
     if (!ro) return;
-    if (e.cancelable) e.preventDefault();
     ro.y = e.touches[0].clientY;
     layoutReorder();
-  }, { passive: false });
+  }, { passive: true });
   const drop = () => {
     if (!ro) return;
     const { row, rows, grip, from, slot } = ro;

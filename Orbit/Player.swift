@@ -164,7 +164,19 @@ final class Player: ObservableObject {
         }
         registerRemoteCommands()
         ytm?.onState = { [weak self] s in self?.ytmState(s) }
-        ytm?.onRemote = { [weak self] r in r == "next" ? self?.next() : self?.previous() }
+        // Orbit 4.4: play and pause from the Lock Screen come here too (they went to the site's own handlers, which treated a
+        // pause like a video closing, so iOS dropped the whole Now Playing card). Now they are Orbit's own pause and play.
+        ytm?.onRemote = { [weak self] r in
+            guard let self else { return }
+            switch r {
+            case "next": self.next()
+            case "previous": self.previous()
+            case "pause", "stop": self.pause()
+            case "play": self.resume()
+            case "toggle": self.toggle()
+            default: break
+            }
+        }
         // The Live Activity's buttons (OrbitActivity.swift); like the page's play button, music starting ends a video.
         OrbitRemote.handler = { [weak self] command in
             guard let self else { return }
@@ -287,6 +299,20 @@ final class Player: ObservableObject {
         if isLoading { isPlaying = false }
         if let ytm = liveYTM { ytm.pause(); if !isLoading { isPlaying = false } } else { av.pause() }
         updateNowPlaying()
+        holdNowPlaying()
+    }
+    // Orbit 4.4: a paused song stays on the Lock Screen, like Spotify. The audio session stays active and Orbit's Now
+    // Playing info (rate 0, the position where it stopped) is put back a moment after the pause, in case WebKit's media
+    // session for the hidden player cleared it.
+    private func holdNowPlaying() {
+        try? AVAudioSession.sharedInstance().setActive(true)
+        for delay in [0.35, 1.5, 4.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, !self.isPlaying, !self.wantPlay, self.current != nil, self.video?.active != true else { return }
+                self.ytm?.forceMeta()
+                self.updateNowPlaying()
+            }
+        }
     }
 
     func resume() {

@@ -366,3 +366,73 @@ html[data-motion="still"] *, html[data-motion="still"] *::before, html[data-moti
 @keyframes lyEq { 0%, 100% { height: 5px; } 50% { height: 26px; } }
 #player [data-view="lyrics"].none { opacity: .45; }
 #player [data-view="lyrics"].pending { opacity: .7; }
+
+/* 4.4 pull to refresh: a mark fixed under the status bar, filled by the bounce distance */
+.pull { position: fixed; left: 0; right: 0; top: calc(var(--sat) + 8px); height: 0; z-index: 6; pointer-events: none; opacity: min(1, calc(var(--p) * 1.6)); }
+.pull i { top: 0; transform: rotate(calc(var(--p) * 270deg)); }
+
+/* ---------------------------------------------------------------- Orbit 4.4: full-screen lyrics, six styles, extras */
+.lyx { --lyf: -apple-system, "SF Pro Display", system-ui, "Helvetica Neue", sans-serif; }
+.lyx .rd { -webkit-mask-image: linear-gradient(transparent, #000 7%, #000 82%, transparent 98%); mask-image: linear-gradient(transparent, #000 7%, #000 82%, transparent 98%); }
+.lyx .rd-in { padding: 0 26px 60vh; }
+.lyx .rd-l { padding: 10px 0; text-align: start; }
+.lyx-reading .rd-en, .lyx .rd-en { font: 800 clamp(26px, 8.3cqw, 35px)/1.13 var(--lyf); letter-spacing: -.022em; }
+.lyx .rd .w { background: linear-gradient(90deg, #fff calc(var(--p) * 100%), #ffffff5c calc(var(--p) * 100%)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.lyx .rd-l.on .rd-en .w { background-image: linear-gradient(90deg, #fff calc(var(--p) * 100%), #ffffff5c calc(var(--p) * 100%)); }
+.lyx .rd-l.on .rd-en { filter: drop-shadow(0 0 18px #ffffff30); }
+.lyx .rd-bv { font: italic 600 clamp(17px, 5cqw, 21px)/1.2 var(--lyf); margin: 4px 0 0; }
+.lyx .rd-tr, .lyx .rd-rom { margin: 5px 0 0; font: 600 clamp(15px, 4.4cqw, 18px)/1.25 var(--lyf); color: #ffffffb3; letter-spacing: -.005em; }
+.lyx .rd-rom { color: #ffffff8c; font-style: italic; }
+.lyx .rd-l:not(.on) .rd-tr, .lyx .rd-l:not(.on) .rd-rom { color: #ffffff70; }
+.lyx ruby { ruby-position: over; }
+.lyx rt { font-size: .4em; font-weight: 700; letter-spacing: 0; line-height: 1; padding-bottom: 2px; }
+.lyx .rd-gn { display: inline-grid; place-items: center; width: 22px; height: 22px; margin: 0 0 0 8px; vertical-align: .32em; border-radius: 6px; background: #ffff64; color: #111; font: 900 13px/1 var(--lyf); border: 0; -webkit-text-fill-color: #111; }
+/* Plain */
+.lyx.sk-plain .rd-en { font: 600 clamp(22px, 6.8cqw, 28px)/1.24 var(--lyf); letter-spacing: -.01em; }
+.lyx.sk-plain .rd .w { color: #ffffff66; }
+.lyx.sk-plain .rd .w.s { color: #fff; }
+.lyx.sk-plain .rd-l.on .rd-en { filter: none; }
+/* Big */
+.lyx.sk-big .rd-en { font: 900 clamp(38px, 12cqw, 54px)/.98 var(--lyf); letter-spacing: -.04em; }
+.lyx.sk-big .rd .w { color: #ffffff4a; }
+.lyx.sk-big .rd .w.s { color: #fff; }
+.lyx.sk-big .rd-l { padding: 14px 0; }
+/* Serif (gold) */
+.lyx.sk-gold .rd-en { font: 400 clamp(32px, 10cqw, 46px)/1.04 var(--serif); }
+/* the style sheet */
+.lx-card { padding-bottom: 6px; }
+.lx-h { padding: 8px 20px 10px; font: 700 13px var(--lyf, -apple-system, system-ui); color: #ffffff80; letter-spacing: .02em; }
+.lx-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 0 14px 10px; }
+.lx-tile { height: 86px; border-radius: 14px; background: #ffffff0f; border: 1.5px solid transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: #fff; }
+.lx-tile.on { border-color: #fff; background: #ffffff1c; }
+.lx-tile small { font: 600 12px -apple-system, system-ui, sans-serif; color: #ffffffb0; }
+.lx-aa { font: 800 30px/1 -apple-system, "SF Pro Display", system-ui, sans-serif; letter-spacing: -.03em; }
+.lxs-plain .lx-aa { font-weight: 500; }
+.lxs-big .lx-aa { font-weight: 900; font-size: 38px; letter-spacing: -.06em; }
+.lxs-gold .lx-aa { font: 400 36px/1 var(--serif); background: linear-gradient(100deg, #b8862a, #fff1c4 45%, #e0a93a 60%, #9b6416); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.lxs-neon .lx-aa { font-weight: 500; color: #fff3fb; text-shadow: 0 0 4px #fff, 0 0 10px #ff4fd0, 0 0 20px #ff2bc2; }
+.lxs-chrome .lx-aa { font: 400 30px var(--df); background: linear-gradient(176deg, #fff, #9aa1ab 48%, #f4f7fb 56%, #6b717b); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.lx-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 20px; min-height: 54px; text-align: left; color: #fff; background: none; border: 0; }
+.lx-row > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lx-row b { font: 600 16px -apple-system, system-ui, sans-serif; }
+.lx-row small { font: 400 13px -apple-system, system-ui, sans-serif; color: #ffffff85; }
+.lx-row.sub { min-height: 44px; padding-left: 34px; }
+.lx-row em { font: 500 15px -apple-system, system-ui, sans-serif; font-style: normal; color: #ffffffa0; }
+.lx-sw { flex: none; width: 50px; height: 30px; border-radius: 99px; background: #ffffff26; position: relative; transition: background .2s; }
+.lx-sw::after { content: ''; position: absolute; left: 2px; top: 2px; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px #0004; transition: transform .2s cubic-bezier(.3, 1.3, .5, 1); }
+.lx-sw.on { background: #34c759; }
+.lx-sw.on::after { transform: translateX(20px); }
+.lx-note small { white-space: pre-wrap; line-height: 1.45; margin-top: 10px; display: block; }
+.lx-note .lx-gk { display: inline-block; margin: 0 0 8px; padding: 2px 8px; border-radius: 6px; background: #ffff64; color: #111; font: 800 12px -apple-system, system-ui; }
+/* Orbit 4.4: artist names, three clean styles; solid white with one soft shadow (no echoes, outlines or script) */
+.ax-name .axw::before, .ax-name .axw::after { content: none !important; display: none !important; }
+.ax-name .axw i { background: none !important; -webkit-background-clip: border-box !important; background-clip: border-box !important; color: #fff !important; -webkit-text-fill-color: #fff; }
+.ax-name { filter: drop-shadow(0 4px 24px #0007); }
+.axn-1 .axw { font: 400 100px/.9 var(--serif); text-transform: none; letter-spacing: -.02em; }
+.axn-2 .axw { font: 800 100px/.88 -apple-system, "SF Pro Display", system-ui, sans-serif; text-transform: lowercase; letter-spacing: -.06em; }
+/* Orbit 4.4: a small artist photo is framed over its own blur instead of being stretched */
+.ax-photo.lowres { background: var(--ph) center / cover no-repeat; }
+.ax-photo.lowres::before { content: ''; position: absolute; inset: -40px; background: inherit; filter: blur(34px) saturate(1.3) brightness(.7); }
+.ax-photo.lowres img { position: absolute; left: 50%; top: calc(var(--sat, 47px) + 40px); width: min(62vw, 300px) !important; height: auto !important; aspect-ratio: 1; object-fit: cover; transform: translateX(-50%); border-radius: 50%; box-shadow: 0 20px 50px #0009; }
+.ax-hero.moving .ax-photo.lowres img { animation: none; }
+.ax-photo.lowres { overflow: hidden; }
