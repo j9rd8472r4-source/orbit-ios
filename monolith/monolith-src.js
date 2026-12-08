@@ -372,6 +372,7 @@ async function lookFacts(track) {
 // ------------------------------------------------------------------ the scene
 let pivot, turnX = 0, turnY = 0, turnMoving = false, contact = null;
 let renderer = null, scene, camera, slab, mats = {}, seamM, halo, pool, artMat, backMat, pilMat, pillars, pilTex, glowTex;
+let compiled = false;
 let canvas = null, host = null, track = null, material = 'titanium', coverTex = null, backTex = null, cssW = 0, cssH = 0, card = 0;
 let raf = 0, last = 0, t = 0, pilAt = 0, fade = 1, tiltMoving = false;
 let base = seamBase(null), baseFrom = base, baseTo = base, baseK = 1, seamSt = { hue: null }, flash = 0, lastBeatN = -1, seamHex = '#ff3b2a';
@@ -645,6 +646,8 @@ const API = {
     host = el; el.appendChild(canvas); cssW = cssH = 0;
     if (tr && (!track || track.id !== tr.id || (tr.art && trackArt !== tr.art))) this.setTrack(tr);   // Lab: a found album cover replaces a thumbnail
     requestAnimationFrame(layout); kick();
+    // Orbit 4.2: shaders compiled now (the player is usually still closed: prebuilt), not in the first frame of opening it
+    if (!compiled) { compiled = true; setTimeout(() => { try { renderer.compile(scene, camera); } catch { /* compiled at first draw instead */ } }, 0); }
     return true;
   },
   setTrack(tr) {

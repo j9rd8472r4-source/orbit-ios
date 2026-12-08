@@ -291,7 +291,7 @@ enum LockMotion {
         // brick hint
         UIColor(white: 1, alpha: 0.025).setStroke(); g.setLineWidth(1)
         for (row, y) in stride(from: CGFloat(0), to: CGFloat(H), by: 34).enumerated() {
-            g.move(to: CGPoint(x: 0, y: y)); g.addLine(to: CGPoint(x: W, y: y))
+            g.move(to: CGPoint(x: 0, y: y)); g.addLine(to: CGPoint(x: CGFloat(W), y: y))
             for x in stride(from: row % 2 == 0 ? CGFloat(0) : 40, to: CGFloat(W), by: 80) { g.move(to: CGPoint(x: x, y: y)); g.addLine(to: CGPoint(x: x, y: y + 34)) }
         }
         g.strokePath()

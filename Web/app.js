@@ -147,7 +147,7 @@ function setPlayer(patch) {
   const t = current();
   if (t && t.id !== prebuiltFor && !$('#player').classList.contains('open')) {
     prebuiltFor = t.id;
-    setTimeout(() => { if (current() && current().id === t.id && !$('#player').classList.contains('open')) drawPlayer(true); }, 300);
+    setTimeout(() => { if (current() && current().id === t.id && !$('#player').classList.contains('open')) { drawPlayer(true); if (window.OrbitScenes && window.OrbitScenes.warm) setTimeout(() => window.OrbitScenes.warm(), 120); } }, 300);
   }
   if (t && t.id !== prefetchedFor) {   // the next songs' liner notes (awards) are looked up while this one plays
     prefetchedFor = t.id;
@@ -1704,7 +1704,20 @@ const setPopLyrics = on => { try { localStorage.setItem('popLyrics', on ? 'on' :
 let npView = 'art', seeking = false, lyricsLines = [], lyricsLine = -2;
 let lyricsRequest = 0, lyricsScrollPending = 0, lyricsLastScrollAt = -Infinity;
 const lyricsCache = new Map();   // track id -> lyrics (or null when there are none)
-function openPlayer() { if (!current()) return; buzz('light'); $('#player').classList.add('open'); drawPlayer(true); if (window.stageIdle) window.stageIdle(); if (window.OrbitMonolith) requestAnimationFrame(() => { window.OrbitMonolith.layout(); window.OrbitMonolith.kick(); }); }
+// Orbit 4.2: the slide starts at once (it runs on the compositor), and the player's own update waits until the slide
+// is under way, so a tap on the mini player answers in the same frame instead of after the drawing work.
+function openPlayer() {
+  if (!current()) return;
+  buzz('soft');
+  const el = $('#player'), mini = $('#mini');
+  if (mini) { mini.classList.add('tapped'); setTimeout(() => mini.classList.remove('tapped'), 220); }
+  el.classList.add('open');
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (!el.classList.contains('open')) return;
+    drawPlayer(true); if (window.stageIdle) window.stageIdle();
+    if (window.OrbitMonolith) requestAnimationFrame(() => { window.OrbitMonolith.layout(); window.OrbitMonolith.kick(); });
+  }));
+}
 function closePlayer() { $('#player').classList.remove('open'); if (window.stageIdle) window.stageIdle(); }
 function drawPlayer(force) {
   const el = $('#player'), t = current();
@@ -1739,6 +1752,10 @@ function drawPlayer(force) {
     };
     if (window.ResizeObserver) new ResizeObserver(fit).observe($('.np-stage', el));
     addEventListener('resize', fit);
+    // Orbit 4.2 haptics: a tick every tenth of the song while scrubbing, a firmer one where you let go
+    let seekTick = -1;
+    seek.addEventListener('input', () => { const k = Math.floor(seek.value / 100); if (seekTick >= 0 && k !== seekTick) buzz('selection'); seekTick = k; });
+    seek.addEventListener('change', () => { seekTick = -1; buzz('rigid'); });
     seek.oninput = () => { seeking = true; seek.style.setProperty('--p', `${seek.value / 10}%`); $('.np-pos', el).textContent = clock(seek.value / 1000 * P.duration); };
     seek.onchange = () => { seeking = false; const seconds = seek.value / 1000 * P.duration; send('seek', { seconds }); if (npView === 'lyrics') { lyricsLine = -2; lightLyric(seconds, true); } };
     el.addEventListener('click', e => { const v = e.target.closest('[data-view]'); if (v) { npView = npView === v.dataset.view ? 'art' : v.dataset.view; el.dataset.track = ''; drawPlayer(); if (window.stageIdle) window.stageIdle(); } });

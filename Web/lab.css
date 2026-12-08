@@ -259,3 +259,8 @@ html[data-motion="still"] *, html[data-motion="still"] *::before, html[data-moti
 .dialog-msg { margin: 10px 2px 0; font: 600 13px/1.35 var(--tf, system-ui); color: var(--ink2, #bbb); }
 .dialog-msg.bad { color: #ff7a6b; }
 .dialog.busy .btn.primary { opacity: .55; }
+
+/* Orbit 4.2: the player slides on its own compositor layer, and the mini player answers the tap at once */
+#player { will-change: transform; contain: layout paint; }
+#mini { transition: transform .16s cubic-bezier(.2, .8, .2, 1); }
+#mini.tapped { transform: scale(.97); }
