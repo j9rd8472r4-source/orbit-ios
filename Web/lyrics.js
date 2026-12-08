@@ -141,7 +141,7 @@
     },
     tap(e, M) { const l = e.target.closest('.dp-l'); return l ? M.lines[+l.dataset.i].t : null; },
   };
-  const RF = ['"Archivo Black"', '"Instrument Serif"', '"Permanent Marker"', '"Space Grotesk"', '"JetBrains Mono"'], RB = [['#f6f2ea', '#16141c'], ['#c8ff2e', '#16141c'], ['#ff2e88', '#fff'], ['#16141c', '#f6f2ea'], ['#3d5cff', '#fff'], ['#efe1c2', '#16141c']];
+  const RF = ["'Archivo Black'", "'Instrument Serif'", "'Permanent Marker'", "'Space Grotesk'", "'JetBrains Mono'"], RB = [['#f6f2ea', '#16141c'], ['#c8ff2e', '#16141c'], ['#ff2e88', '#fff'], ['#16141c', '#f6f2ea'], ['#3d5cff', '#fff'], ['#efe1c2', '#16141c']];
   const hsh = s => { let h = 7; for (const c of s) h = h * 31 + c.charCodeAt(0) | 0; return Math.abs(h); };
   ST.riot = {
     mount(el) { el.innerHTML = `<div class="ri"><div class="ri-prev"></div><div class="ri-line"></div><div class="ri-bv"></div><div class="ri-gap">${countdownHTML()}</div></div>`; this.el = el; this.cur = -2; this.line = el.querySelector('.ri-line'); this.prev = el.querySelector('.ri-prev'); this.bv = el.querySelector('.ri-bv'); this.gap = el.querySelector('.ri-gap'); },
