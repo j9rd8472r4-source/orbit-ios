@@ -1433,11 +1433,13 @@ function pullToRefresh(screen, area, onRefresh) {
   const canPull = () => !busy && screen.scrollTop <= 0 && !document.documentElement.classList.contains('watching');
   let lastY = null, fingers = 0;
   screen.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1) { cancelPull(); return; }
     fingers = e.touches.length;
     lastY = e.touches[0].clientY;
     y0 = canPull() ? lastY : null; d = 0;
   }, { passive: true });
   screen.addEventListener('touchmove', e => {
+    if (e.touches.length !== 1) { cancelPull(); return; }
     const y = e.touches[0].clientY, down = lastY != null && y > lastY;
     lastY = y;
     if (y0 == null) {
@@ -1478,9 +1480,10 @@ function pullToRefresh(screen, area, onRefresh) {
     busy = true; mark.classList.add('busy'); set(AT, true);
     try { await onRefresh(); } finally { busy = false; mark.classList.remove('busy'); set(0, true); }
   };
-  const lift = e => { fingers = e.touches.length; if (!fingers) lastY = null; end(); };
+  const cancelPull = () => { fingers = 0; lastY = y0 = null; d = 0; if (!busy) set(0, true); };
+  const lift = e => { fingers = e.touches.length; if (!fingers) { lastY = null; end().catch(e => toast(e.message)); } };
   screen.addEventListener('touchend', lift, { passive: true });
-  screen.addEventListener('touchcancel', lift, { passive: true });
+  screen.addEventListener('touchcancel', cancelPull, { passive: true });
 }
 
 // Home › Subs, laid out like YouTube's: your channels in a row (a dot on those with uploads you haven't seen) and All,
@@ -2403,7 +2406,16 @@ function WatchScreen(v) {
   };
 }
 
-async function toggleSub(ch, btn) {
+const subscriptionJobs = new Map();
+function toggleSub(ch, btn) {
+  if (subscriptionJobs.has(ch.id)) return subscriptionJobs.get(ch.id);
+  const job = performToggleSub(ch, btn);
+  subscriptionJobs.set(ch.id, job);
+  const clear = () => { if (subscriptionJobs.get(ch.id) === job) subscriptionJobs.delete(ch.id); };
+  job.then(clear, clear);
+  return job;
+}
+async function performToggleSub(ch, btn) {
   // what the button shows is the truth (signed in it comes from YouTube); a failure says why instead of doing nothing
   const on = btn ? /Subscribed/.test(btn.textContent) : (await call('subs')).some(s => s.id === ch.id);
   if (on && !(await confirmBox(`Unsubscribe from ${ch.name}?`, 'Their new videos stop showing in your feed.', 'Unsubscribe'))) return;
@@ -2599,14 +2611,17 @@ function VChannelScreen(id) {
 // 3.1 (Nozza): a list that keeps loading as you scroll, one page (one request) at a time and only near its end, so a
 // channel's videos go all the way back to its first upload and search results don't run out. Returns a stop function.
 function scrollPager(scroller, near, loadMore) {
-  let busy = false;
+  let busy = false, stopped = false, frame = 0;
   const h = async () => {
-    if (busy || !scroller.isConnected || scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - near) return;
+    frame = 0;
+    if (busy || stopped || !scroller.isConnected || scroller.hidden || scroller.closest('[hidden]') || scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - near) return;
     busy = true;
-    try { await loadMore(); } finally { busy = false; }
+    try { await loadMore(); } catch { stop(); } finally { busy = false; }
   };
-  scroller.addEventListener('scroll', h, { passive: true });
-  return () => scroller.removeEventListener('scroll', h);
+  const schedule = () => { if (!stopped && !busy && !frame) frame = requestAnimationFrame(h); };
+  const stop = () => { stopped = true; cancelAnimationFrame(frame); frame = 0; scroller.removeEventListener('scroll', schedule); };
+  scroller.addEventListener('scroll', schedule, { passive: true });
+  return stop;
 }
 
 // A public playlist (from a channel): its videos, Play all plays them in order.

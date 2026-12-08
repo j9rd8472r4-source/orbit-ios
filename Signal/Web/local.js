@@ -105,7 +105,26 @@
   const yt = window.OrbitYT.createYT({ net });
   const videoYT = window.OrbitYT.createYT({ net, playerVisitorOnly: true, visitorStore: { get: () => D.vPlayerVisitor || '', set: v => { if (D.vPlayerVisitor !== v) { D.vPlayerVisitor = v || ''; save(); } } } });
   // Signal only: native code reads WebKit's signed-in cookies. The page gets data, never cookies or auth headers.
-  async function signed(kind, id = "", extra = null) {
+  const signedReads = new Map();
+  function signed(kind, id = "", extra = null) {
+    // Share only identical reads in this account generation. Mutations must remain distinct.
+    if (!['status', 'page', 'pageMore', 'next', 'subs'].includes(kind)) return sendSignedRequest(kind, id, extra);
+    const generation = accountGeneration;
+    const key = JSON.stringify([generation, kind, id, extra]);
+    let job = signedReads.get(key);
+    if (!job) {
+      job = sendSignedRequest(kind, id, extra).then(data => {
+        if (generation !== accountGeneration) throw new DOMException('Account changed.', 'AbortError');
+        return JSON.stringify(data);
+      });
+      signedReads.set(key, job);
+      const clear = () => { if (signedReads.get(key) === job) signedReads.delete(key); };
+      job.then(clear, clear);
+    }
+    // Parsers may annotate their result: give each reader its own object.
+    return job.then(data => JSON.parse(data));
+  }
+  async function sendSignedRequest(kind, id = "", extra = null) {
     const counted = kind !== 'status' ? countRequest('signed', kind === 'next' ? (extra?.continuation ? 'Comments / next page' : 'Watch page') : kind === 'page' ? ({ FEplaylist_aggregation: 'Playlists', FEhistory: 'History', FEwhat_to_watch: 'Home', FEsubscriptions: 'Subscriptions' }[id] || 'Browse') : kind === 'subs' ? 'Subscriptions' : 'Other account activity') : null, key = `signed|${kind}|${id}|${extra ? JSON.stringify(extra).slice(0, 4000) : ''}`;
     requestSeen(key, counted);
     let r;
