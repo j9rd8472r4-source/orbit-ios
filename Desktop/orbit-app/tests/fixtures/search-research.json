@@ -1,0 +1,601 @@
+{
+ "source": "Invented material for this package (ORBIT_Search_and_Discovery_Research, 22 Nov 2026)",
+ "catalog": [
+  {
+   "recording": "r01",
+   "title": "Night Tram",
+   "artist": "Asha Vale",
+   "version": "studio",
+   "aliases": [
+    "After Midnight Tram"
+   ]
+  },
+  {
+   "recording": "r02",
+   "title": "Night Tram",
+   "artist": "Asha Vale",
+   "version": "live",
+   "aliases": []
+  },
+  {
+   "recording": "r03",
+   "title": "Night Tram",
+   "artist": "Milo Hart",
+   "version": "cover",
+   "aliases": []
+  },
+  {
+   "recording": "r04",
+   "title": "Night Tram",
+   "artist": "Asha Vale",
+   "version": "remaster",
+   "aliases": []
+  },
+  {
+   "recording": "r05",
+   "title": "Night Tram",
+   "artist": "Tessa Bloom",
+   "version": "studio",
+   "aliases": []
+  },
+  {
+   "recording": "r06",
+   "title": "Glass Harbor",
+   "artist": "Coral Signal",
+   "version": "studio",
+   "aliases": [
+    "Glass Harbour"
+   ]
+  },
+  {
+   "recording": "r07",
+   "title": "Glass Harbor",
+   "artist": "Coral Signal",
+   "version": "clean",
+   "aliases": []
+  },
+  {
+   "recording": "r08",
+   "title": "Live and Let Rain",
+   "artist": "Neon Kites",
+   "version": "studio",
+   "aliases": []
+  },
+  {
+   "recording": "r09",
+   "title": "Café Satellite",
+   "artist": "Léon Mare",
+   "version": "studio",
+   "aliases": [
+    "Cafe Satellite",
+    "Leon Mare"
+   ]
+  },
+  {
+   "recording": "r10",
+   "title": "ใจกลางเมือง",
+   "artist": "ดาวล้อมวง",
+   "version": "studio",
+   "aliases": [
+    "jai klang mueang",
+    "dao lom wong"
+   ]
+  },
+  {
+   "recording": "r11",
+   "title": "星の窓",
+   "artist": "中村アヤ",
+   "version": "studio",
+   "aliases": [
+    "Hoshi no Mado",
+    "Nakamura Aya"
+   ]
+  },
+  {
+   "recording": "r12",
+   "title": "After the Last Tide",
+   "artist": "The Harbour Lights",
+   "version": "studio",
+   "aliases": [
+    "THL"
+   ]
+  },
+  {
+   "recording": "r13",
+   "title": "Echo Under Snow",
+   "artist": "Asha Vale",
+   "version": "studio",
+   "aliases": []
+  },
+  {
+   "recording": "r14",
+   "title": "Mirror Circuit",
+   "artist": "Lumen District",
+   "version": "studio",
+   "aliases": [
+    "LumenDistrict"
+   ]
+  },
+  {
+   "recording": "r15",
+   "title": "Mirror Circuit",
+   "artist": "Lumen District",
+   "version": "remix",
+   "aliases": []
+  },
+  {
+   "recording": "r16",
+   "title": "Night Tram",
+   "artist": "Asha Vale",
+   "version": "instrumental",
+   "aliases": []
+  },
+  {
+   "recording": "r17",
+   "title": "Copper Skylight",
+   "artist": "Vera Noon",
+   "version": "studio",
+   "aliases": []
+  },
+  {
+   "recording": "r18",
+   "title": "Tonight By The Pier",
+   "artist": "Milo Hart",
+   "version": "studio",
+   "aliases": []
+  },
+  {
+   "recording": "r19",
+   "title": "Night Shift",
+   "artist": "Asha Vail",
+   "version": "studio",
+   "aliases": []
+  },
+  {
+   "recording": "r01",
+   "title": "Night Tram",
+   "artist": "Asha Vale",
+   "version": "studio",
+   "aliases": [
+    "After Midnight Tram"
+   ]
+  },
+  {
+   "recording": "r01",
+   "title": "Night Tram",
+   "artist": "Asha Vale",
+   "version": "studio",
+   "aliases": [
+    "After Midnight Tram"
+   ]
+  }
+ ],
+ "typo": [
+  {
+   "id": "adjacent-typo",
+   "query": "nigth tram asha vale",
+   "primary": "r01",
+   "mode": "submit"
+  },
+  {
+   "id": "artist-typo",
+   "query": "asha vle night tram",
+   "primary": "r01",
+   "mode": "submit"
+  },
+  {
+   "id": "two-edits",
+   "query": "glass harobr corall signal",
+   "primary": "r06",
+   "mode": "submit"
+  },
+  {
+   "id": "prefix-title",
+   "query": "after the last ti",
+   "primary": "r12",
+   "mode": "submit"
+  },
+  {
+   "id": "word-order",
+   "query": "asha night vale tram",
+   "primary": "r01",
+   "mode": "submit"
+  },
+  {
+   "id": "spacing",
+   "query": "lumen district mirrorcircuit",
+   "primary": "r14",
+   "mode": "submit"
+  },
+  {
+   "id": "nickname",
+   "query": "after midnight tram asha vale",
+   "primary": "r01",
+   "mode": "submit"
+  },
+  {
+   "id": "acronym",
+   "query": "thl after the last tide",
+   "primary": "r12",
+   "mode": "submit"
+  },
+  {
+   "id": "diacritic",
+   "query": "cafe satellite leon mare",
+   "primary": "r09",
+   "mode": "submit"
+  },
+  {
+   "id": "combining",
+   "query": "Café Satellite",
+   "primary": "r09",
+   "mode": "submit"
+  },
+  {
+   "id": "fullwidth",
+   "query": "ＮＩＧＨＴ ＴＲＡＭ Asha Vale",
+   "primary": "r01",
+   "mode": "submit"
+  },
+  {
+   "id": "thai-native",
+   "query": "ใจกลางเมือง ดาวล้อมวง",
+   "primary": "r10",
+   "mode": "submit"
+  },
+  {
+   "id": "thai-romanized",
+   "query": "jai klang mueang dao lom wong",
+   "primary": "r10",
+   "mode": "submit"
+  },
+  {
+   "id": "mixed-script",
+   "query": "星の窓 Nakamura Aya",
+   "primary": "r11",
+   "mode": "submit"
+  },
+  {
+   "id": "jp-spaced",
+   "query": "星 の 窓",
+   "primary": "r11",
+   "mode": "submit"
+  },
+  {
+   "id": "phonetic",
+   "query": "neit tram asha vale",
+   "primary": "r01",
+   "mode": "submit",
+   "required_feature": "phonetic-expansion",
+   "fixture_aliases": [
+    "neit=night"
+   ]
+  },
+  {
+   "id": "live-literal",
+   "query": "live and let rain neon kites",
+   "primary": "r08",
+   "mode": "submit"
+  },
+  {
+   "id": "locale-folded",
+   "query": "glass harbour coral signal",
+   "primary": "r06",
+   "mode": "submit"
+  },
+  {
+   "id": "noise",
+   "query": "\" AND - ()",
+   "primary": null,
+   "mode": "submit",
+   "allow_suggestions": true
+  },
+  {
+   "id": "long-tail-neighbor",
+   "query": "night shift asha vail",
+   "primary": "r19",
+   "mode": "submit"
+  },
+  {
+   "id": "one-char",
+   "query": "n",
+   "primary": null,
+   "max_remote_calls": 0,
+   "mode": "typing"
+  }
+ ],
+ "recording": [
+  {
+   "id": "preferred-studio",
+   "query": "asha vale night tram",
+   "top": "r01",
+   "keep_separate": [
+    "r02",
+    "r03",
+    "r04",
+    "r16"
+   ]
+  },
+  {
+   "id": "explicit-live",
+   "query": "asha vale night tram live",
+   "top": "r02",
+   "exclude_primary": [
+    "r01",
+    "r03"
+   ]
+  },
+  {
+   "id": "cover",
+   "query": "night tram milo hart",
+   "top": "r03"
+  },
+  {
+   "id": "collision",
+   "query": "night tram tessa bloom",
+   "top": "r05"
+  },
+  {
+   "id": "remix",
+   "query": "mirror circuit lumen district remix",
+   "top": "r15"
+  },
+  {
+   "id": "instrumental",
+   "query": "night tram asha vale instrumental",
+   "top": "r16"
+  },
+  {
+   "id": "cross-provider",
+   "query": "night tram asha vale",
+   "top": "r01",
+   "grouped_assets": [
+    "a-nt-studio",
+    "b-nt-reupload",
+    "a-nt-album"
+   ],
+   "asset_preference": "a-nt-studio"
+  },
+  {
+   "id": "feedback",
+   "query": "night tram asha vale",
+   "event": {
+    "action": "selectedReplacement",
+    "rejected": "r02",
+    "selected": "r01"
+   },
+   "top": "r01"
+  },
+  {
+   "id": "ignore-incompatible-feedback",
+   "query": "night tram asha vale live",
+   "event": {
+    "action": "rejectedCandidate",
+    "query_scope": "night tram asha vale",
+    "rejected": "r02"
+   },
+   "top": "r02"
+  },
+  {
+   "id": "feedback-undo",
+   "query": "night tram asha vale",
+   "event": {
+    "action": "undo",
+    "target_event": "evt-1"
+   },
+   "expected_penalty": 0,
+   "top": "r01"
+  }
+ ],
+ "ranking": [
+  {
+   "id": "exact-over-popularity",
+   "feature_order": [
+    "T",
+    "V",
+    "P",
+    "G",
+    "F",
+    "M",
+    "W"
+   ],
+   "candidates": [
+    {
+     "id": "r01",
+     "grade": 3,
+     "x": [
+      1,
+      0.95,
+      0.3,
+      0.2,
+      0,
+      1,
+      0
+     ],
+     "score": 0.8665
+    },
+    {
+     "id": "r03",
+     "grade": 1,
+     "x": [
+      0.7,
+      0.3,
+      0.9,
+      1,
+      0,
+      1,
+      0
+     ],
+     "score": 0.607
+    },
+    {
+     "id": "r02",
+     "grade": 3,
+     "x": [
+      1,
+      0.55,
+      0.9,
+      0.8,
+      0,
+      1,
+      0
+     ],
+     "score": 0.8325
+    }
+   ],
+   "order": [
+    "r01",
+    "r02",
+    "r03"
+   ]
+  },
+  {
+   "id": "wrong-feedback-suppression",
+   "candidates": [
+    {
+     "id": "r02",
+     "grade": 3,
+     "x": [
+      1,
+      0.55,
+      0.9,
+      0.8,
+      0,
+      1,
+      0.75
+     ],
+     "score": 0.6825
+    },
+    {
+     "id": "r01",
+     "grade": 3,
+     "x": [
+      1,
+      0.95,
+      0.3,
+      0.2,
+      0,
+      1,
+      0
+     ],
+     "score": 0.8665
+    }
+   ],
+   "order": [
+    "r01",
+    "r02"
+   ]
+  },
+  {
+   "id": "grade-dominates-familiarity",
+   "candidates": [
+    {
+     "id": "r01",
+     "grade": 3,
+     "x": [
+      0.8,
+      0.5,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "score": 0.581
+    },
+    {
+     "id": "r19",
+     "grade": 1,
+     "x": [
+      0.9,
+      0.95,
+      1,
+      1,
+      1,
+      1,
+      0
+     ],
+     "score": 0.9305
+    }
+   ],
+   "order": [
+    "r01",
+    "r19"
+   ]
+  },
+  {
+   "id": "playability-hard-gate",
+   "candidates": [
+    {
+     "id": "r04",
+     "grade": 3,
+     "eligible": false,
+     "x": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0
+     ],
+     "score": 1
+    },
+    {
+     "id": "r01",
+     "grade": 2,
+     "x": [
+      1,
+      0.95,
+      0.3,
+      0.2,
+      0,
+      1,
+      0
+     ],
+     "score": 0.8665
+    }
+   ],
+   "order": [
+    "r01"
+   ]
+  },
+  {
+   "id": "stable-tie",
+   "candidates": [
+    {
+     "id": "r13",
+     "grade": 2,
+     "x": [
+      0.75,
+      0.5,
+      0,
+      0.5,
+      0,
+      1,
+      0
+     ],
+     "score": 0.6025
+    },
+    {
+     "id": "r17",
+     "grade": 2,
+     "x": [
+      0.75,
+      0.5,
+      0,
+      0.5,
+      0,
+      1,
+      0
+     ],
+     "score": 0.6025
+    }
+   ],
+   "order": [
+    "r13",
+    "r17"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,439 @@
+'use strict';
+// Orbit desktop 4.0: the iPhone app's native side, in the page. Loaded before every other script of the shared screens
+// (desktop/shell.js puts it first in index.html), so they find what the iPhone app gives them:
+//  - window.webkit.messageHandlers.orbit (the page's commands), window.orbitSaved (the library), window.orbitEngine
+//  - the player (a port of ios/Orbit/Player.swift, hidden YouTube Music path): queue, attempts, recovery budget, autoplay,
+//    history, sleep timer; the sound comes from the hidden YouTube Music window (desktop/ytm.js)
+//  - the link to this PC's library (orbit.db, which the phone syncs with): linked once like a phone, synced every minute
+//  - Settings › Your PC becomes "Pair your iPhone": the code and address to type on the phone, always visible
+(function () {
+  const D = window.orbitDesktop;
+  if (!D) return;
+  const info = D.info();
+  window.orbitEngine = 'ytm';
+  window.orbitDevice = 'desktop';
+  window.orbitDesktopApp = true;
+  window.APP_INFO = { version: info.version || '4.0.0', build: info.build || '' };
+  try { window.orbitSaved = JSON.parse(D.library()); } catch { window.orbitSaved = null; }
+  document.documentElement.classList.add('desktop');
+
+  const LINK = '127.0.0.1:47801';
+  const call = (name, args = []) => window.orbitLocal.call(name, args);
+  const js = v => JSON.parse(JSON.stringify(v));
+  const now = () => Date.now();
+
+  // ---------------------------------------------------------------- the player (Player.swift, YouTube Music path)
+  const P = {
+    queue: [], index: -1, playing: false, loading: false, position: 0, duration: 0, shuffle: false, repeat: 'off', error: '',
+    attempt: 0, endCycle: 0, endedKey: '', wantPlay: true, queueSession: 0, pendingRadio: null, radioSeeds: new Set(),
+    recovered: false, terminal: false, progressAt: 0, attemptStart: 0, ids: new Map(), quietUntil: 0, ytmId: '',
+    historyId: null, historyPending: null, listened: 0, lastTick: null, loadStarted: 0, watch: 0, warmTimer: 0,
+    stopAfterSong: false, sleepTimer: 0, timings: [], timingAttempt: -1, timingStart: 0,
+  };
+  try { P.timings = JSON.parse(localStorage.getItem('orbit.desk.timings') || '[]'); } catch { P.timings = []; }
+  const ytm = (cmd, a, b) => D.ytm(cmd, a, b);
+  const current = () => P.queue[P.index] || null;
+  const upNext = () => (P.index >= 0 ? P.queue.slice(P.index + 1) : []);
+
+  let sentQueue = '\u0000', pushTimer = 0;
+  function push() {
+    if (pushTimer) return;
+    pushTimer = setTimeout(() => {
+      pushTimer = 0;
+      const ids = P.queue.map(t => t.id).join(',');
+      const s = { index: P.index, playing: P.playing, loading: P.loading, position: Number.isFinite(P.position) ? P.position : 0,
+        duration: Number.isFinite(P.duration) ? P.duration : 0, shuffle: P.shuffle, repeat: P.repeat, error: P.error || '' };
+      if (ids !== sentQueue) s.queue = js(P.queue);
+      sentQueue = ids;
+      if (window.orbitState) window.orbitState(s);
+      nowPlaying();
+    }, 60);
+  }
+  // The song in Windows' media flyout and on the keyboard's media keys (the hidden page's media session).
+  let metaFor = '';
+  function nowPlaying() {
+    const t = current();
+    if (!t || metaFor === t.id) return;
+    metaFor = t.id;
+    ytm('meta', { title: t.title, artist: (t.artists || []).map(a => a && a.name).filter(Boolean).join(', '), album: t.album || '', art: String(t.art || '').split('#')[0] });
+    document.title = `${t.title} · Orbit`;
+  }
+
+  const shuffled = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  function shuffleUpcoming() { if (P.index >= 0 && P.index + 1 < P.queue.length) P.queue = [...P.queue.slice(0, P.index + 1), ...shuffled(P.queue.slice(P.index + 1))]; }
+
+  function play(tracks, i = 0) {
+    if (!Array.isArray(tracks) || !tracks[i]) return;
+    P.queue = tracks.slice(0, 5000); P.index = i; P.queueSession++; P.pendingRadio = null;
+    if (P.shuffle) shuffleUpcoming();
+    load();
+  }
+  function playNext(t) { if (P.index < 0) return play([t]); P.queue.splice(P.index + 1, 0, t); scheduleWarm(500); push(); }
+  function addToQueue(t) { if (P.index < 0) return play([t]); P.queue.push(t); scheduleWarm(500); push(); }
+  function jump(i) { if (P.queue[i]) { P.index = i; load(); } }
+  function move(from, to) {
+    const c = P.index;
+    if (!(from > c && to > c && P.queue[from] && P.queue[to] && from !== to)) return;
+    P.queue.splice(to, 0, P.queue.splice(from, 1)[0]); scheduleWarm(500); push();
+  }
+  function remove(i) { if (i > P.index && P.queue[i]) { P.queue.splice(i, 1); scheduleWarm(500); push(); } }
+  async function startRadio(seed) {
+    play([seed]);
+    const session = P.queueSession;
+    const more = await call('radio', [seed.id]).catch(() => []);
+    if (P.queueSession !== session) return;
+    const known = new Set(P.queue.map(t => t.id)), fresh = (more || []).filter(t => !known.has(t.id));
+    if (fresh.length) { P.queue.push(...fresh); scheduleWarm(500); push(); }
+  }
+  function toggleShuffle() { P.shuffle = !P.shuffle; if (P.shuffle) shuffleUpcoming(); scheduleWarm(500); push(); }
+  function cycleRepeat() { P.repeat = { off: 'all', all: 'one', one: 'off' }[P.repeat]; scheduleWarm(500); push(); }
+
+  function pause() {
+    P.wantPlay = false;
+    ytm('pause');
+    if (P.loading || !P.loading) P.playing = false;
+    push();
+  }
+  function resume() {
+    if (!current()) return;
+    P.wantPlay = true;
+    if (P.terminal && !P.loading) return load();   // the song failed for good: Play tries it afresh
+    P.playing = true;
+    ytm('play');
+    push();
+  }
+  function toggle() {
+    if (!current()) return;
+    if (P.loading) return P.wantPlay ? pause() : resume();
+    return P.playing ? pause() : resume();
+  }
+  function next() { advance(false); }
+  function previous() {
+    if (P.position > 3 || P.index <= 0) return seek(0);
+    P.index--; load();
+  }
+  function seek(s) {
+    s = Math.max(0, +s || 0);
+    ytm('seek', s); P.quietUntil = now() + 1500;
+    P.position = s; P.lastTick = null; push();
+  }
+  function advance(auto) {
+    if (P.index < 0) return;
+    if (P.index + 1 < P.queue.length) { P.index++; load(); }
+    else if (P.repeat === 'all' && P.queue.length) { P.index = 0; load(); }
+    else autoplay(auto);
+  }
+  function trackEnded(my) {
+    if (my !== P.attempt) return;
+    const key = `${P.attempt}.${P.endCycle}`;
+    if (P.endedKey === key) return;
+    P.endedKey = key;
+    if (P.repeat === 'one' && P.stopAfterSong) { P.stopAfterSong = false; return pause(); }
+    if (P.repeat === 'one') {
+      P.endCycle++; finishHistory(); P.historyPending = current(); P.loadStarted = now();
+      seek(0); if (P.wantPlay) ytm('play');
+    } else if (P.stopAfterSong) { P.stopAfterSong = false; advance(true); pause(); }
+    else advance(true);
+  }
+  // End of the queue: similar songs, like Spotify (marked "autoplay" so the queue shows where your list ended).
+  async function autoplay() {
+    const seed = current();
+    if (!seed) return;
+    const session = P.queueSession;
+    const take = (more, from) => {
+      if (P.queueSession !== session || !current() || current().id !== seed.id) return true;
+      const known = new Set(P.queue.map(t => t.id)), fresh = (more || []).filter(t => !known.has(t.id));
+      if (!fresh.length) return false;
+      P.radioSeeds.add(from); P.pendingRadio = null;
+      P.queue.push(...fresh.map(t => ({ ...t, source: 'autoplay' })));
+      P.index++; load();
+      return true;
+    };
+    const pr = P.pendingRadio;
+    if (pr && pr.seed === seed.id && pr.session === session && take(pr.tracks, seed.id)) return;
+    const seeds = [seed, ...P.queue.slice().reverse().filter(t => t.id !== seed.id).slice(0, 4)].filter(t => !P.radioSeeds.has(t.id));
+    for (const s of seeds) { const more = await call('radio', [s.id]).catch(() => []); if (take(more, s.id)) return; }
+  }
+  async function prepareRadio() {
+    const seed = current();
+    if (!seed || P.repeat !== 'off' || upNext().length || P.radioSeeds.has(seed.id) || (P.pendingRadio && P.pendingRadio.seed === seed.id && P.pendingRadio.session === P.queueSession)) return;
+    const session = P.queueSession;
+    const more = await call('radio', [seed.id]).catch(() => []);
+    if (P.queueSession !== session || !current() || current().id !== seed.id) return;
+    const known = new Set(P.queue.map(t => t.id)), fresh = (more || []).filter(t => !known.has(t.id));
+    if (fresh.length) { P.pendingRadio = { seed: seed.id, session, tracks: fresh }; scheduleWarm(500); }
+  }
+  // The next song's verified recording (official audio, uncensored, lyrics video) is found while this one plays.
+  function scheduleWarm(ms) { clearTimeout(P.warmTimer); P.warmTimer = setTimeout(warmNext, ms); }
+  function nextUp() {
+    const u = upNext()[0]; if (u) return u;
+    if (P.repeat === 'all' && P.queue.length > 1) return P.queue[0];
+    const pr = P.pendingRadio; if (pr && pr.session === P.queueSession && current() && pr.seed === current().id) return pr.tracks[0];
+    return null;
+  }
+  async function warmNext() {
+    if (!current() || P.loading) return;
+    if (!upNext().length && P.repeat === 'off') prepareRadio();
+    const n = nextUp();
+    if (!n || P.ids.has(n.id)) return;
+    const found = await call('recordingFor', [n]).catch(() => null);
+    if (typeof found === 'string' && /^[A-Za-z0-9_-]{11}$/.test(found)) { if (P.ids.size > 300) P.ids.clear(); P.ids.set(n.id, found); }
+  }
+
+  function load() {
+    const t = current();
+    if (!t) return;
+    const my = ++P.attempt;
+    P.endCycle = 0;
+    finishTiming('replaced'); finishHistory(); P.historyPending = null;
+    P.wantPlay = true; P.loading = true; P.playing = true; P.error = ''; P.position = 0; P.duration = t.duration || 0; P.loadStarted = now();
+    push();
+    beginTiming(my, t, 'ytm');
+    P.recovered = false; P.terminal = false; P.attemptStart = now(); P.progressAt = now(); P.quietUntil = now() + 1500;
+    watchdog(my);
+    const known = P.ids.get(t.id);
+    if (known) { P.ytmId = known; return ytm('load', known); }
+    P.ytmId = t.id;
+    Promise.race([call('recordingFor', [t]).catch(() => null), new Promise(r => setTimeout(() => r(null), 2500))]).then(found => {
+      if (P.attempt !== my || P.terminal) return;
+      const ok = typeof found === 'string' && /^[A-Za-z0-9_-]{11}$/.test(found) ? found : null;
+      if (ok) P.ids.set(t.id, ok);
+      P.ytmId = ok || t.id; P.progressAt = now();
+      ytm('load', P.ytmId);
+    });
+  }
+  // Every 2 s while starting: 10 s with no sign of progress = the one recovery, or the end; 25 s after the tap = the end.
+  function watchdog(my) {
+    clearTimeout(P.watch);
+    P.watch = setTimeout(() => {
+      if (P.attempt !== my || !P.loading || P.terminal) return;
+      if (!P.wantPlay) { P.progressAt = now(); P.attemptStart += 2000; return watchdog(my); }
+      if (now() - P.attemptStart > 25000 || now() - P.progressAt > 10000) return fail("YouTube Music didn't start this song.", my);
+      watchdog(my);
+    }, 2000);
+  }
+  function fail(message, my) {
+    const t = current();
+    if (my !== P.attempt || P.terminal || !t) return;
+    const failedIndex = P.index;
+    if (!P.recovered && now() - P.attemptStart < 20000) {
+      P.recovered = true;
+      finishTiming('retried'); beginTiming(my, t, 'ytm-retry');
+      P.ids.delete(t.id); P.ytmId = t.id; P.progressAt = now(); P.quietUntil = now() + 1500;
+      ytm('reload', t.id);
+      return watchdog(my);
+    }
+    P.terminal = true; clearTimeout(P.watch); ytm('stop');
+    finishTiming('failed');
+    P.loading = false; P.playing = false; P.error = message; push();
+    setTimeout(() => { if (P.attempt === my && P.index === failedIndex && P.index + 1 < P.queue.length) { P.index++; load(); } }, 2000);
+  }
+  function onYtm(s) {
+    const t = current();
+    if (!t) { if (!s.paused && !s.ad) ytm('pause'); return; }
+    const my = P.attempt;
+    if (s.event === 'error') {
+      if (String(s.message || '').startsWith('play:')) return;
+      if (!s.id || s.id === P.ytmId) fail(s.message || "YouTube Music couldn't play this song.", my);
+      return;
+    }
+    if (P.loading && (s.event === 'accepted' || s.event === 'loadedmetadata' || s.event === 'waiting' || (s.id === P.ytmId && s.d > 0))) P.progressAt = now();
+    if (s.event === 'accepted') return;
+    if (s.id !== P.ytmId) { if (!s.paused && !s.ad && !P.loading) ytm('pause'); return; }   // the site's own autoplay: Orbit picks the next song
+    if (s.ad) return;
+    if (s.d > 0 && Number.isFinite(s.d)) P.duration = s.d;
+    const quiet = now() < P.quietUntil;
+    if (P.loading) {
+      if (!s.paused && s.t > 0) {
+        clearTimeout(P.watch);
+        P.loading = false; P.playing = true;
+        markTiming(my, x => { x.readyMs = msSince(); }); markPlaying(my);
+        P.historyPending = t; P.position = s.t;
+        if (!P.wantPlay) { ytm('pause'); P.playing = false; }
+        push(); scheduleWarm(3000);
+      } else if (s.paused && s.d > 0 && !quiet) {
+        if (P.wantPlay) ytm('play');
+        else { clearTimeout(P.watch); P.loading = false; P.playing = false; P.historyPending = t; push(); }
+      }
+      return;
+    }
+    if ((s.ended || s.event === 'ended') && !quiet) return trackEnded(my);
+    if (s.event === 'playing') P.wantPlay = true; else if (s.event === 'pause' && !s.ended) P.wantPlay = false;
+    const playing = !s.paused, tt = s.t;
+    if (P.playing && P.lastTick != null && tt > P.lastTick && tt - P.lastTick < 2) P.listened += tt - P.lastTick;
+    P.lastTick = tt; P.position = tt;
+    if (P.historyPending && P.historyPending.id === t.id && playing && tt > 0.3) { const h = P.historyPending; P.historyPending = null; startHistory(h); }
+    P.playing = playing;
+    push();
+  }
+  D.onYtmState(onYtm);
+  D.onYtmRemote(r => { if (r === 'next') next(); else if (r === 'previous') previous(); else if (r === 'play') resume(); else if (r === 'pause') pause(); });
+
+  // History: the desktop's own plays, in local.js (synced to orbit.db with device 'desktop', so the phone's stats see them).
+  function startHistory(t) {
+    const ms = now() - P.loadStarted;
+    P.listened = 0; P.lastTick = null;
+    call('addHistory', [t, ms]).then(id => { P.historyId = id; }).catch(() => {});
+  }
+  function finishHistory() {
+    if (P.historyId == null) return;
+    call('setListened', [P.historyId, Math.round(P.listened * 1000)]).catch(() => {});
+    P.historyId = null;
+  }
+
+  // Start timings (Settings › Playback timings)
+  const msSince = () => Math.round(performance.now() - P.timingStart);
+  const saveTimings = () => { try { localStorage.setItem('orbit.desk.timings', JSON.stringify(P.timings.slice(-80))); } catch { /* ignore */ } };
+  function beginTiming(my, t, via) { P.timingAttempt = my; P.timingStart = performance.now(); P.timings.push({ at: now(), id: t.id, title: t.title, via, outcome: 'pending' }); if (P.timings.length > 80) P.timings.splice(0, P.timings.length - 80); }
+  function markTiming(my, f) { if (my === P.timingAttempt && P.timings.length) f(P.timings[P.timings.length - 1]); }
+  function markPlaying(my) { const last = P.timings[P.timings.length - 1]; if (my !== P.timingAttempt || !last || last.outcome !== 'pending') return; last.playingMs = msSince(); last.outcome = 'playing'; saveTimings(); }
+  function finishTiming(outcome) { const last = P.timings[P.timings.length - 1]; if (last && last.outcome === 'pending') { last.outcome = outcome; saveTimings(); } }
+
+  function setSleep(minutes, endOfSong) {
+    clearTimeout(P.sleepTimer);
+    P.stopAfterSong = !!endOfSong;
+    if (Number.isFinite(+minutes) && +minutes > 0) P.sleepTimer = setTimeout(() => pause(), +minutes * 60000);
+  }
+
+  // Volume: the phone has buttons for it; here the keyboard (Up/Down) and the bar's control.
+  let volume = Math.max(0, Math.min(1, +(localStorage.getItem('orbit.desk.volume') ?? 0.8)));
+  function setVolume(v) { volume = Math.max(0, Math.min(1, v)); localStorage.setItem('orbit.desk.volume', String(volume)); ytm('volume', volume); drawBar(); }
+  setTimeout(() => ytm('volume', volume), 0);
+
+  // ---------------------------------------------------------------- the page's commands (WebShell.swift's switch)
+  const handlers = {
+    ready() { sentQueue = '\u0000'; push(); if (window.orbitOffline) window.orbitOffline({ ids: [], bytes: 0 }); },
+    shown() { setTimeout(() => ytm('prepare'), 1200); },
+    save(d) { D.save(d.data); },
+    play(d) { play(d.tracks, d.index || 0); },
+    toggle, next, previous,
+    seek(d) { seek(d.seconds); },
+    jump(d) { jump(d.index); },
+    remove(d) { remove(d.index); },
+    move(d) { move(d.from, d.to); },
+    playNext(d) { if (d.track) playNext(d.track); },
+    addToQueue(d) { if (d.track) addToQueue(d.track); },
+    radio(d) { if (d.track) startRadio(d.track); },
+    shuffle: toggleShuffle,
+    repeat: cycleRepeat,
+    sleep(d) { setSleep(d.minutes, d.endOfSong); },
+    open(d) { D.open(d.url); },
+    copyText(d) { D.copy(d.text); },
+    playbackTimings() { if (window.orbitPlaybackTimings) window.orbitPlaybackTimings(js(P.timings)); },
+    async pickCover(d) { const data = await D.pickImage(); if (data && window.orbitCoverPicked) window.orbitCoverPicked({ id: d.id, data }); },
+    async sharePoster(d) { const f = await D.savePng(d.png, `orbit-stats-${new Date().toISOString().slice(0, 10)}.png`); if (f) toastSoon('Poster saved'); },
+    offline() {}, haptic() {}, airplay() {}, lockLyrics() {},
+  };
+  window.webkit = { messageHandlers: { orbit: { postMessage(m) {
+    if (!m || typeof m.cmd !== 'string' || !Object.hasOwn(handlers, m.cmd)) return;
+    try { const r = handlers[m.cmd](m); if (r && r.catch) r.catch(() => {}); } catch (e) { console.warn('orbit', m.cmd, e); }
+  } } } };
+  window.orbitDesktopPlayer = { P, toggle, next, previous, seek, setVolume, get volume() { return volume; } };
+
+  function toastSoon(msg) { const el = document.getElementById('toast'); if (!el) return; el.textContent = msg; el.hidden = false; setTimeout(() => { el.hidden = true; }, 2600); }
+
+  // ---------------------------------------------------------------- the link to this PC's library
+  let pairing = null;
+  async function ensureLinked() {
+    pairing = await D.pairing().catch(() => null);
+    if (!pairing || !window.orbitLocal) return;
+    const st = await call('pcStatus').catch(() => null);
+    const code = String(pairing.code || '').replace(/[^A-Z0-9]/gi, '');
+    if (!st || !st.linked || st.host !== LINK || /code has changed/i.test(st.error || '')) {
+      await call('linkPc', [LINK, code]).catch(e => console.warn('desktop link:', e.message));
+      window.dispatchEvent(new Event('orbit-synced'));
+    }
+  }
+  const syncNow = () => call('syncNow').then(st => { if (st && /code has changed/i.test(st.problem || '')) ensureLinked(); }).catch(() => {});
+  setInterval(syncNow, 60000);
+  window.addEventListener('focus', () => syncNow());
+
+  // ---------------------------------------------------------------- the desktop bar and "Pair your iPhone"
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ago = ms => { const s = Math.round((now() - ms) / 1000); return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`; };
+  function drawBar() {
+    const bar = document.getElementById('desk-bar');
+    if (!bar) return;
+    const code = pairing && pairing.code ? pairing.code : '…';
+    const live = pairing && pairing.access && pairing.on;
+    bar.innerHTML = `<button class="desk-pair${live ? ' on' : ''}" data-desk-pair title="Pair your iPhone"><i></i><span>Pair phone</span><b>${esc(code)}</b></button>
+      <label class="desk-vol" title="Volume (Up/Down)"><svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/></svg><input type="range" min="0" max="100" value="${Math.round(volume * 100)}" data-desk-vol></label>`;
+    bar.querySelector('[data-desk-pair]').onclick = openPairSheet;
+    bar.querySelector('[data-desk-vol]').oninput = e => { volume = e.target.value / 100; localStorage.setItem('orbit.desk.volume', String(volume)); ytm('volume', volume); };
+  }
+  function pairHtml(p) {
+    if (!p) return '<p class="desk-p">Looking for the link…</p>';
+    const addr = p.addresses || [];
+    const lan = addr.filter(a => !a.tailscale), ts = addr.filter(a => a.tailscale);
+    const status = !p.access ? '<span class="dot off"></span>iPhone access is off: the phone can\'t link or sync.'
+      : p.on ? `<span class="dot on"></span>Ready. ${p.lastPhone ? `Your phone last ${p.lastPhone.what === 'sync' ? 'synced' : 'checked in'} ${ago(p.lastPhone.at)} (${esc(p.lastPhone.from)}).` : 'No phone has connected since Orbit started.'}`
+      : `<span class="dot bad"></span>The link isn't running${p.error ? `: ${esc(p.error)}` : ''}. Orbit tries again every 20 s.`;
+    return `<div class="desk-pairing">
+      <p class="desk-status">${status}</p>
+      <div class="desk-code"><small>Pairing code</small><b>${esc(p.code)}</b><button class="btn" data-copy="${esc(String(p.code).replace(/-/g, ''))}">Copy</button></div>
+      <div class="desk-addr"><small>PC address</small>${lan.length ? lan.map(a => `<b>${esc(a.address)}</b>`).join('') : '<em>No network right now</em>'}${ts.length ? `<span class="ts">Tailscale (works away from home): ${ts.map(a => `<b>${esc(a.address)}</b>`).join(' ')}</span>` : ''}</div>
+      <ol class="desk-steps"><li>Phone on the same Wi-Fi as this PC (or Tailscale on both).</li><li>Orbit on the phone › Settings › <b>Your PC</b> › <b>Link a PC</b>.</li><li>Type the address and the code above. Allow Local Network if iOS asks.</li></ol>
+      <p class="desk-p">Linking copies this PC's playlists, liked songs and plays to the phone, then keeps both in sync.</p>
+      <div class="desk-btns">
+        <button class="btn" data-pair-act="access">${p.access ? 'Turn iPhone access off' : 'Turn iPhone access on'}</button>
+        <button class="btn" data-pair-act="restart">Restart link</button>
+        <button class="btn danger" data-pair-act="newCode">New code</button>
+      </div>
+      <p class="desk-p dim">New code disconnects every linked phone until you type the new one. Your library stays on both.</p>
+    </div>`;
+  }
+  function wirePair(root, redraw) {
+    root.querySelectorAll('[data-copy]').forEach(b => { b.onclick = () => { D.copy(b.dataset.copy); toastSoon('Code copied'); }; });
+    root.querySelectorAll('[data-pair-act]').forEach(b => { b.onclick = async () => {
+      const a = b.dataset.pairAct;
+      if (a === 'newCode' && !window.confirm('Make a new pairing code? Linked phones stop syncing until you type it on them.')) return;
+      pairing = await D.pairingAction(a, a === 'access' ? !(pairing && pairing.access) : false);
+      if (a === 'newCode') ensureLinked();
+      drawBar(); redraw();
+    }; });
+  }
+  function openPairSheet() {
+    let el = document.getElementById('desk-sheet');
+    if (!el) { el = document.createElement('div'); el.id = 'desk-sheet'; document.body.append(el); }
+    const draw = () => {
+      el.innerHTML = `<div class="desk-card" role="dialog" aria-label="Pair your iPhone"><button class="desk-x" aria-label="Close">×</button><h2>Pair your iPhone</h2>${pairHtml(pairing)}</div>`;
+      el.querySelector('.desk-x').onclick = () => { el.hidden = true; };
+      wirePair(el, draw);
+    };
+    el.onclick = e => { if (e.target === el) el.hidden = true; };
+    el.hidden = false;
+    draw();
+    D.pairing().then(p => { pairing = p; if (!el.hidden) draw(); drawBar(); });
+  }
+  // Settings › Your PC: on the desktop, this is the pairing screen (the window's own link is internal).
+  function patchSettings() {
+    document.querySelectorAll('.set-pc:not([data-desk])').forEach(box => {
+      box.dataset.desk = '1';
+      const grp = box.closest('.set-grp, section, .grp');
+      const title = grp && grp.querySelector('h2, h3, .grp-title');
+      if (title && /your pc/i.test(title.textContent)) title.textContent = 'Pair your iPhone';
+      const draw = () => { box.innerHTML = pairHtml(pairing); wirePair(box, draw); };
+      draw();
+    });
+    document.querySelectorAll('.set-note').forEach(n => { if (/installs next to Orbit/.test(n.textContent)) n.textContent = 'Orbit for Windows: the same Orbit as on your phone, with this PC\'s library.'; });
+  }
+  D.onPairing(p => { pairing = p; drawBar(); document.querySelectorAll('.set-pc[data-desk]').forEach(b => { b.innerHTML = pairHtml(p); wirePair(b, () => { b.innerHTML = pairHtml(pairing); }); }); });
+
+  // Keyboard: Space play/pause, Ctrl+Left/Right previous/next, Up/Down volume, Esc closes the pairing card.
+  document.addEventListener('keydown', e => {
+    if (e.target && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))) return;
+    if (e.code === 'Space') { e.preventDefault(); toggle(); }
+    else if (e.ctrlKey && e.key === 'ArrowRight') next();
+    else if (e.ctrlKey && e.key === 'ArrowLeft') previous();
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setVolume(volume + 0.05); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); setVolume(volume - 0.05); }
+    else if (e.key === 'Escape') { const s = document.getElementById('desk-sheet'); if (s) s.hidden = true; }
+  });
+
+  document.addEventListener('DOMContentLoaded', () => {
+    document.body.insertAdjacentHTML('afterbegin', '<div id="desk-drag"></div><div id="desk-bar"></div>');
+    drawBar();
+    new MutationObserver(() => patchSettings()).observe(document.body, { childList: true, subtree: true });
+    setTimeout(() => ensureLinked().then(() => { drawBar(); syncNow(); }), 600);
+  });
+})();
