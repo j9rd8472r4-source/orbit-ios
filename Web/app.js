@@ -1040,8 +1040,9 @@ function heroScroll(body, hero, parts) {
     H = H || ph.offsetHeight || 420;
     const y = scr.scrollTop;
     if (y <= 0) ph.style.transform = y < 0 ? `translate3d(0,${y.toFixed(1)}px,0) scale(${(1 - y / H).toFixed(3)})` : '';
-    else if (y < H * 1.2) ph.style.transform = `translate3d(0,${(y * 0.45).toFixed(1)}px,0)`;
-    if (veil) { const o = Math.max(0, Math.min(1, y / (H * 0.8))); veil.style.opacity = o.toFixed(3); }
+    else ph.style.transform = `translate3d(0,${(Math.min(y, H) * 0.18).toFixed(1)}px,0)`;
+    ph.style.opacity = String(1 - Math.max(0, Math.min(1, y / H)));
+    if (veil) veil.style.opacity = '0';
   };
   const on = () => { if (!raf && !gone) raf = requestAnimationFrame(paint); };
   const resize = () => { H = 0; on(); };
@@ -1974,7 +1975,7 @@ function openPlayer() {
   el.classList.add('open');
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (!el.classList.contains('open')) return;
-    drawPlayer(true); if (window.stageIdle) window.stageIdle();
+    drawPlayer(); if (window.stageIdle) window.stageIdle();
     if (window.OrbitMonolith) requestAnimationFrame(() => { window.OrbitMonolith.layout(); window.OrbitMonolith.kick(); });
   }));
 }

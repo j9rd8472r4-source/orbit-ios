@@ -4,6 +4,7 @@ import AVKit
 import Combine
 import Network
 import Darwin
+import NaturalLanguage
 
 // The app's screens are web pages bundled inside the app (Web/, copied from orbit-app/phone by ios/sync-web.js) and shown
 // full screen here, so Orbit works anywhere, with no PC. The same pages run in the desktop's iPhone preview.
@@ -226,6 +227,19 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         switch cmd {
         case "ready": sentQueue = "\u{0}"; pushState(); sendNet(); sendOffline(); sendSyncLog()
         #if !SIGNAL && !VIDEOS
+        case "lyricsLanguage":
+            guard let id = body["id"] as? String, let text = body["text"] as? String else { return }
+            let sample = String(text.prefix(6000))
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let recognizer = NLLanguageRecognizer()
+                recognizer.processString(sample)
+                let lang = recognizer.dominantLanguage?.rawValue ?? ""
+                guard let data = try? JSONSerialization.data(withJSONObject: ["id": id, "language": lang]),
+                      let json = String(data: data, encoding: .utf8) else { return }
+                DispatchQueue.main.async {
+                    self?.web?.evaluateJavaScript("window.orbitLyricsLanguage && window.orbitLyricsLanguage(\(json))", completionHandler: nil)
+                }
+            }
         case "shown":
             LaunchSplash.shared.pageShown()   // the first screen is drawn: the launch screen can go
             // then the hidden player's shell gets ready, silently, once the launch hand-off is over (a Play tap before

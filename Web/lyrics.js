@@ -194,6 +194,11 @@
   };
 
   // ---------------------------------------------------------------- the mount, the clock and the loop
+  window.orbitLyricsLanguage = result => {
+    if (!cur || cur.trackId !== result.id || !cur.box.isConnected) return;
+    const button = cur.box.querySelector('[data-lyx="extras"]');
+    if (button) button.hidden = !result.language || result.language === 'en';
+  };
   let cur = null;   // { el, box, S, M, o, trackId }
   let raf = 0;
   function songTime() { return (typeof songClock === 'function' ? songClock() : (P.position || 0)); }
@@ -211,7 +216,7 @@
   // Orbit 4.4: two round buttons over the bottom corners (the offset buttons are gone): style on the left, extras on the right
   function toolbar(style, list) {
     const X = window.OrbitLyricExtras, on = list && X && X.any();
-    return `<div class="lyx-bar"><button class="lyx-btn" data-lyx="style" aria-label="Lyrics style"><b>Aa</b></button>${list ? `<button class="lyx-btn${on ? ' on' : ''}" data-lyx="extras" aria-label="Translate and more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h9M8.5 3v2M6 5c.6 3 2.6 5.6 5 7M11 5c-.7 3.5-3 6.4-6.5 8"/><path d="m12.5 21 4-10 4 10M14 17.5h5"/></svg></button>` : ''}</div>`;
+    return `<div class="lyx-bar">${list ? `<button class="lyx-btn${on ? ' on' : ''}" data-lyx="extras" aria-label="Translate lyrics" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h9M8.5 3v2M6 5c.6 3 2.6 5.6 5 7M11 5c-.7 3.5-3 6.4-6.5 8"/><path d="m12.5 21 4-10 4 10M14 17.5h5"/></svg></button>` : ''}</div>`;
   }
   // the blurred cover behind word-by-word lyrics (the whole player, under the controls); null removes it
   function coverBg(track) {
@@ -277,6 +282,7 @@
       coverBg(track);
       S.mount(el, M, o);
       cur = { el, box, S, M, o, trackId: track.id };
+      if (NATIVE && list) send('lyricsLanguage', { id: track.id, text: M.lines.map(l => l.text).join('\n') });
       const X = window.OrbitLyricExtras;
       if (list && X && X.any()) X.forSong(track, M.lines.map(l => l.text), x => {
         if (!cur || cur.el !== el || !el.isConnected) return;

@@ -187,7 +187,7 @@ enum LockArt {
         UIColor(white: 1, alpha: 0.55).setFill()   // tape
         g.saveGState(); g.translateBy(x: 0, y: card.minY + 4); g.rotate(by: 0.06); g.fill(CGRect(x: -90, y: -24, width: 180, height: 46)); g.restoreGState()
         let hand = font("PermanentMarker-Regular", 46, fallback: .medium, italic: true)
-        text(i.line, font: hand, color: UIColor(white: 0.12, alpha: 1), in: CGRect(x: card.minX + 40, y: card.minY + card.width - 10, width: card.width - 80, height: 150), align: .center, lineHeight: 0.95)
+        text(i.line, font: hand, color: UIColor(white: 0.12, alpha: 1), in: CGRect(x: card.minX + 40, y: card.minY + card.width - 20, width: card.width - 80, height: card.height - card.width), align: .center, lineHeight: 0.95)
         g.restoreGState()
     }
 

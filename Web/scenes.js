@@ -190,6 +190,7 @@ void main(){
   // failed fetch is tried again on the next frame that asks instead of leaving the previous song's colours.
   // Orbit 4.5 (audit #7): a new song never keeps the last song's colours while its own cover loads (a neutral dark
   // look until then), and only one request per cover is ever in flight.
+  const preparedCovers = new Map(); // At most twelve 128 px textures and palettes.
   let coverDone = '', coverTry = 0, coverBusy = '', coverSong = '';
   function loadCover(tr) {
     const key = tr ? `${tr.id}|${tr.art || ''}` : '';
@@ -197,6 +198,16 @@ void main(){
     coverKey = key; coverFor = key; coverTry = Date.now();
     pal.seam = cssColour(getComputedStyle(document.documentElement).getPropertyValue('--seam').trim() || '#ff3b2a');
     if (!tr) { coverDone = key; return; }
+    const saved = preparedCovers.get(key);
+    if (saved && gl) {
+      preparedCovers.delete(key); preparedCovers.set(key, saved);
+      coverSong = tr.id; coverDone = key; pal.c = saved.colours;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, saved.canvas);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      drawnKey = ''; return;
+    }
     if (tr.id !== coverSong && gl) {
       coverSong = tr.id;
       pal.c = [[0.16, 0.16, 0.18], [0.1, 0.1, 0.12], [0.24, 0.24, 0.27], [0.07, 0.07, 0.08]].slice(0, (pal.c && pal.c.length) || 4);
@@ -207,7 +218,8 @@ void main(){
     coverBusy = key;
     bitmapOf(tr.art).then(bm => {
       if (coverBusy === key) coverBusy = '';
-      if (!bm || coverFor !== key || !gl) return;
+      if (!bm) return;
+      if (coverFor !== key || !gl) { bm.close?.(); return; }
       coverDone = key;
       const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
       const side = Math.min(bm.width, bm.height);
@@ -215,6 +227,8 @@ void main(){
       pal.c = palette(g);
       g.filter = 'blur(6px)'; g.drawImage(bm, (bm.width - side) / 2, (bm.height - side) / 2, side, side, -10, -10, 148, 148); g.filter = 'none';
       bm.close && bm.close();
+      preparedCovers.set(key, { canvas:c, colours:pal.c });
+      if (preparedCovers.size > 12) preparedCovers.delete(preparedCovers.keys().next().value);
       gl.bindTexture(gl.TEXTURE_2D, tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
       gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       drawnKey = '';

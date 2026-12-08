@@ -16,3 +16,26 @@ html, body { touch-action: manipulation; }
 
 .grid-cards .card > img, .grid-cards .card > .noimg { width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; }
 .grid-cards .card { min-width: 0; }
+
+/* Phone collection grid with bounded covers and readable labels. */
+.lib-list.grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:18px 12px; }
+.lib-list.grid .lib { min-width:0; }
+.lib-list.grid .lib-art { width:100%; max-width:120px; aspect-ratio:1; }
+.lib-list.grid .lib-t b { display:block; font-size:13px; line-height:1.25; }
+.lib-list.grid .lib-t small { display:block; font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lib-list.grid .lib-art svg { width:26px; height:26px; }
+.lyx-bar { justify-content:flex-end; }
+#player .np-flat { top:calc(50% + 16px); width:min(var(--np-flat-size,340px),calc(100cqh - 44px),calc(100cqw - 40px)); }
+#player.has-pop { --pop-room:76px; }
+#player .np-pop { bottom:6px; font-size:clamp(16px,4.5vw,21px); }
+#player .np-pop .pp-n { font-size:12px; }
+.ar-hero, .al-hero { overflow:clip; }
+.ar-photo, .al-art { will-change:transform,opacity; }
+.screen[hidden] .ar-photo img, .screen[hidden] .al-art img,
+.screen[hidden] .al-light::before { animation-play-state:paused; }
+.home-feed .shelf { margin-top:22px; }
+.home-feed .row-scroll { gap:14px; }
+.home-feed .card { width:clamp(120px,34vw,156px); }
+.home-feed .card > img, .home-feed .card > .noimg { width:100%; height:auto; aspect-ratio:1; }
+.hero-card .hc-t { font-size:clamp(25px,7vw,34px); line-height:1.05; }
+@media(max-width:350px) { .lib-list.grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
