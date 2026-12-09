@@ -654,7 +654,7 @@
   // 2.25: members-only videos YouTube told us about when one was opened (its reason says "members"/"Join this channel"):
   // marked on every card from then on, even where YouTube's list had no badge.
   const knownMembers = id => !!(D.vMembers && D.vMembers[id]);
-  const vslim = v => ({ id: String(v.id), title: String(v.title || '').slice(0, 300), channel: String(v.channel || ''), channelId: v.channelId || null, channelArt: v.channelArt || null, art: v.art || null, duration: v.duration ?? null, views: v.views || '', ago: v.ago || '', live: !!v.live, members: !!v.members || knownMembers(v.id) });
+  const vslim = v => ({ id: String(v.id), title: String(v.title || '').slice(0, 300), channel: String(v.channel || ''), channelId: v.channelId || null, channelArt: v.channelArt || null, art: v.art || null, duration: v.duration ?? null, views: v.views || '', ago: v.ago || '', live: !!v.live, members: !!v.members || knownMembers(v.id), soon: v.soon ? String(v.soon).slice(0, 80) : '' });
   const agoText = ms => { const m = (Date.now() - ms) / 60000; return !ms ? '' : m < 60 ? `${Math.max(1, Math.round(m))} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : m < 2 * 1440 ? 'yesterday' : m < 30 * 1440 ? `${Math.round(m / 1440)} days ago` : m < 365 * 1440 ? `${Math.round(m / 43200)} mo ago` : `${Math.round(m / 525600)} y ago`; };
   const watchedOf = id => D.watched.find(w => w.v.id === id);
   // Where to start: where you stopped, unless that was the very start or the end.
@@ -731,7 +731,9 @@
     const done = new Set(D.watched.filter(finished).map(w => w.v.id));
     return Object.values(I).filter(e => e && e.v && now - e.at < INV_TTL && !exclude.has(e.v.id) && !done.has(e.v.id))
       .map(e => ({ e, src: e.rank + (e.src === 'related' && !counted.has(e.anchor) ? 8 : 0) + Math.floor((now - e.at) / 864e5) * 4 }))
-      .sort((a, b) => a.src - b.src).slice(0, 120).map(({ e, src }) => ({ ...e.v, src }));
+      // 3.19: only leftovers that were near the top of their list pad Home (was any 120): weak ones made the end of Home
+      // feel worse and worse; the end now loads fresh pages instead (vHomeMore)
+      .filter(x => x.src < 16).sort((a, b) => a.src - b.src).slice(0, 60).map(({ e, src }) => ({ ...e.v, src }));
   }
   const withPool = list => { const have = new Set((list || []).map(v => v && v.id)); return [...(list || []), ...poolCandidates(have)]; };
   // Cards you really saw on Home (half on screen for 0.75 s) are remembered for a day, whether or not learning is paused
@@ -807,6 +809,17 @@
     if (c && Date.now() - c.at < 30 * 60e3) return Promise.resolve(c.data);
     return remember(`vfeed:${id}`, 15 * 60e3, () => yt.vfeed(id).then(list => { cacheSet(`vfeed:${id}`, (list || []).slice(0, 6)); return list; }));
   };
+  // 3.19: signed out, Home used to stop after one batch, padded at the bottom with older leftovers, so the further you
+  // scrolled the weaker it got. Now its end loads more like YouTube's: the Up next of the next video you watched (finished
+  // ones first). One page load per ~15 cards, and none when that watch page is still kept on the phone (6 hours).
+  const GUEST_MORE_MAX = 8;
+  const guestSeeds = () => {
+    const list = (D.watched || []).slice(0, 80);
+    const ids = [...new Set([...list.filter(finished), ...list].map(w => w.v.id))];
+    return ids.slice(2);   // Home's own batch already used the latest two
+  };
+  const guestSeed = n => guestSeeds()[n] || null;
+  const guestMore = n => (window.VIDEO_ONLY && !signedHome && n < GUEST_MORE_MAX && guestSeed(n) ? `guest:${n}` : null);
   async function buildVideoHome() {
     const epoch = recommendationEpoch;
     const keep = (D.watched || []).slice(0, 300);
@@ -1083,6 +1096,19 @@
     }),
     // 2.31: one page of a live stream's chat (only while its panel is open; video.js waits as long as YouTube asks, 6 s at least)
     vLiveChat: token => yt.vlivechat(String(token || '')),
+    // 3.19: chatting with your account. The chat is followed signed out (vLiveChat); this page is asked once, when you
+    // start typing, for the chat box (signed out or not allowed: why). Sending is one request per message, like YouTube.
+    async vLiveChatBox(token) {
+      if (!await accountForAction()) return { signedIn: false };
+      const r = window.OrbitYT.liveChat(await signed('chatPage', '', { continuation: String(token || '') }));
+      return { signedIn: true, sendParams: r.sendParams, restricted: r.restricted, more: r.more };
+    },
+    async vLiveChatSend(params, text) {
+      const t = String(text || '').trim().slice(0, 200);
+      if (!t || !params) throw new Error("YouTube didn't offer a chat box here.");
+      const r = window.OrbitYT.liveChat(await signed('chatSend', '', { params: String(params), text: t }));
+      return { messages: r.messages };
+    },
     // Your account's actions (Signal, signed in). Each throws with YouTube's reason if it fails.
     async vRate(id, rating) { if (!await accountForAction()) throw new Error('Sign in to YouTube to like videos.'); await signed('rate', String(id), { rating }); dropWatch(x => x === String(id));
       if (T) {
@@ -1446,6 +1472,16 @@
     setVFx(map) { const out = {}; for (const [k, v] of Object.entries(map || {})) if (/^[a-z]{2,6}$/.test(k) && /^[a-z]{2,12}$/.test(v)) out[k] = v; D.vFx = out; save(); return Object.assign({}, out); },
     async vHomeMore(token) {
       const epoch = recommendationEpoch;
+      // 3.19: signed out, the end of Home brings the Up next of another video you watched (see guestMore)
+      if (/^guest:\d+$/.test(String(token || ''))) {
+        const n = +String(token).slice(6), id = guestSeed(n);
+        if (!id) return { videos: [], more: null };
+        const w = await calls.vWatch(id).catch(() => null);
+        if (epoch !== recommendationEpoch || !w) return { videos: [], more: guestMore(n + 1) };
+        const done = new Set(D.watched.filter(finished).map(x => x.v.id));
+        const list = keepOut((w.related || []).filter(v => v && !v.short && !v.live && !done.has(v.id)).slice(0, 20));
+        return { videos: T ? rankHome(list, undefined, true) : list, more: guestMore(n + 1) };
+      }
       if (!token || !await account() || epoch !== recommendationEpoch) return { videos: [], more: null };
       const j = await signed('pageMore', '', { continuation: String(token) });
       if (epoch !== recommendationEpoch) return { videos: [], more: null };
@@ -1456,7 +1492,14 @@
       if (!signal() || !signedHome || !await account()) return null;
       return signedHome.value.partial ? homeExtras(false) : homeOut(signedHome.value);
     },
-    vHomeCached: () => { if (signal()) return homeOut(signedHome?.value || (cacheGet('signal:home') || {}).data); const h = (cacheGet('vHome') || {}).data; return h ? homeOut({ ...h, ...liveParts(), forYou: T ? rankHome(withPool(h.forYou || [])) : h.forYou }) : null; },
+    // 3.19: signed out, Signal's Home is the guest one (vHome). This used to look only for the signed-in copy, find none and
+    // return nothing, so every launch and refresh signed out drew the grey loading cards before the feed.
+    vHomeCached: () => {
+      const signedCopy = signal() ? signedHome?.value || (D.vAcct?.name !== '' ? (cacheGet('signal:home') || {}).data : null) : null;
+      if (signedCopy) return homeOut(signedCopy);
+      const h = (cacheGet('vHome') || {}).data;
+      return h ? homeOut({ ...h, ...liveParts(), forYou: T ? rankHome(withPool(h.forYou || [])) : h.forYou, more: guestMore(0) }) : null;
+    },
     vHomeImpression(id, epoch) {
       if (epoch !== recommendationEpoch || !/^[\w-]{11}$/.test(id)) return;
       homeImpressions.delete(id);
@@ -1511,10 +1554,10 @@
       }
       if (epoch !== recommendationEpoch) return null;
       const c = cacheGet('vHome');
-      if (!force && c && Date.now() - c.at < HOME_KEEP_MS) return homeOut({ ...c.data, ...liveParts(), forYou: T ? rankHome(withPool(c.data.forYou || [])) : c.data.forYou });
+      if (!force && c && Date.now() - c.at < HOME_KEEP_MS) return homeOut({ ...c.data, ...liveParts(), forYou: T ? rankHome(withPool(c.data.forYou || [])) : c.data.forYou, more: guestMore(0) });
       if (!vHomeInflight) vHomeInflight = buildVideoHome().finally(() => { vHomeInflight = null; });
       const h = await vHomeInflight;
-      return epoch === recommendationEpoch ? homeOut({ ...h, forYou: T ? rankHome(withPool(h.forYou)) : h.forYou }) : null;
+      return epoch === recommendationEpoch ? homeOut({ ...h, forYou: T ? rankHome(withPool(h.forYou)) : h.forYou, more: guestMore(0) }) : null;
     },
 
     // ---- the optional PC link

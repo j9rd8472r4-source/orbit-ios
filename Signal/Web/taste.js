@@ -214,7 +214,7 @@
   // working); after this many videos nobody chose, it waits for you
   const AUTOPLAY_RUN = 12;
   function mayAutoplay(v, ctx, inARow) {
-    if (!v || !v.id || v.live || v.short || inARow >= AUTOPLAY_RUN) return false;
+    if (!v || !v.id || v.live || v.short || v.members || v.soon || inARow >= AUTOPLAY_RUN) return false;   // 3.19: never a video that can't be watched (members only, not out yet)
     if (ctx.profile.disliked.includes(v.id) || quitTwice(ctx.profile, creatorOf(v), ctx.now)) return false;
     const done = ctx.finished && ctx.finished.get(v.id);
     return !(done && ctx.now - done < FINISHED_TTL);

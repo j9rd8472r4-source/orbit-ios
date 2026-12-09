@@ -102,6 +102,18 @@ enum GoogleSignIn {
     }
 
 
+    // 3.19 live chat with your account: a page of the chat as you see it (it carries the chat box's params when you may
+    // chat), and sending a message. Read-only following stays signed out; these two are asked only when you chat.
+    static func liveChat(_ continuation: String) async throws -> Data {
+        guard isToken(continuation) else { throw BackendError.message("Invalid request.") }
+        return try await request("live_chat/get_live_chat", ["continuation": continuation])
+    }
+    static func sendLiveChat(params: String, text: String) async throws -> Data {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isToken(params), !t.isEmpty, t.count <= 200 else { throw BackendError.message("Invalid message.") }
+        return try await request("live_chat/send_message", ["params": params, "richMessage": ["textSegments": [["text": t]]], "clientMessageId": UUID().uuidString])
+    }
+
     // The next page of a feed (Home, subscriptions …): its continuation token from the page before.
     static func pageMore(_ token: String) async throws -> Data {
         guard isToken(token) else { throw BackendError.message("Invalid request.") }

@@ -2473,3 +2473,26 @@ html.video-only .vsignal-card.vsignal-card { border-bottom-left-radius: 10px; bo
   border-radius: 1px;
   background: var(--accent);
 }
+
+/* 3.19: Super Thanks comments (YouTube's amount pill in the tier's colour, under the name) */
+.vc-thanks { display: inline-flex; align-items: center; gap: 4px; margin: 4px 0 2px; padding: 2px 9px 2px 7px; border-radius: 999px; background: #1e88e5; color: #fff; font: 600 12px var(--sys, system-ui); width: fit-content; }
+.vc-thanks svg { width: 13px; height: 13px; }
+.vc-main > .vc-thanks { display: flex; }
+/* 3.19: scheduled releases (premieres, upcoming streams): marked on the picture like Members only */
+.vsoon { position: absolute; left: 8px; bottom: 8px; z-index: 1; display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px 3px 6px; border-radius: 7px; background: rgba(0, 0, 0, .78); color: #fff; font: 600 11.5px var(--sys, system-ui); letter-spacing: .01em; max-width: calc(100% - 16px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vsoon svg { width: 12px; height: 12px; color: #ffcc00; flex: none; }
+.previewing .vthumb > .vsoon { opacity: 0; }
+.vthumb > .vmembers + .vsoon { left: 8px; }
+/* 3.19: playlists in search results */
+.vsr-playlists { display: grid; gap: 2px; margin: 4px 0 10px; }
+/* 3.19: live chat like YouTube's: roles, members, Super Chat colours, the chat box */
+.vlc-role { display: inline-flex; align-items: center; margin-right: 4px; padding: 0 5px; border-radius: 4px; font: 700 10.5px var(--sys, system-ui); font-style: normal; vertical-align: 1px; }
+.vlc-role.owner { background: #ffd600; color: #0f0f0f; }
+.vlc-role.mod { background: #5e84f1; color: #fff; }
+.vlc-role.member { padding: 0; color: #2ba640; }
+.vlc-role svg { width: 12px; height: 12px; }
+.vlc-msg.paid[style] { color: #0f0f0f; }
+.vlc-msg.paid[style] b, .vlc-msg.paid[style] em { color: inherit; }
+.vlc-msg.member { padding: 8px; border-radius: var(--r-m, 12px); background: color-mix(in srgb, #2ba640 22%, transparent); }
+.vlc-msg.failed { opacity: .45; }
+.vlc-retry button { margin-left: 6px; color: var(--accent); font-weight: 600; }

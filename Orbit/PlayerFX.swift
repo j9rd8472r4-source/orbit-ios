@@ -186,6 +186,7 @@ final class PlayerFXView: UIView {
     func control(_ key: String, style: String, rect r: CGRect, size: CGFloat, on: Bool) {
         run("PFX.ctl('\(key)','\(style)',\(Self.n(r.midX)),\(Self.n(r.midY)),\(Self.n(size)),\(on))")
     }
+    func controlKill() { run("PFX.ctlKill&&PFX.ctlKill()") }
     func seek(style: String, dir: Int, total: Int, first: Bool) { run("PFX.seek('\(style)',\(dir),\(total),\(first))") }
     func speed(style: String, on: Bool) { run(on ? "PFX.spdOn('\(style)')" : "PFX.spdOff()") }
     // the sponsor chip: right edge and centre in this view's points

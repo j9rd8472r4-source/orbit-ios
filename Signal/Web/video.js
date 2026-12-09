@@ -96,7 +96,7 @@ const vtime = s => (s == null ? '' : s >= 3600 ? `${Math.floor(s / 3600)}:${Stri
 const membersKnown = new Set();
 if (window.VIDEO_ONLY) call('vMembersKnown').then(l => (l || []).forEach(id => membersKnown.add(id))).catch(() => {});
 const badge = v => (v.members || membersKnown.has(v.id) ? `<span class="vmembers">${icon('star')}Members only</span>` : '')
-  + (v.live ? '<span class="vbadge live">LIVE</span>' : v.duration ? `<span class="vbadge">${vtime(v.duration)}</span>` : '');
+  + (v.soon ? `<span class="vsoon">${icon('clock')}${esc(v.soon)}</span>` : v.live ? '<span class="vbadge live">LIVE</span>' : v.duration ? `<span class="vbadge">${vtime(v.duration)}</span>` : '');
 const bar = v => (v.pos && v.dur ? `<i class="vbar" style="--p:${Math.min(100, Math.round(v.pos / v.dur * 100))}%"></i>` : '');
 // The channel's initial under its picture: if the picture can't load (app.js removes it), the initial is still there.
 const avatarImg = (u, name) => `<span class="vav">${esc((typeof name === 'string' ? name : '?').trim().charAt(0).toUpperCase())}${safeImg(u) ? `<img src="${esc(safeImg(u))}" alt="" loading="lazy">` : ''}</span>`;
@@ -119,6 +119,9 @@ let vrowOwn = false;   // on a channel's own page the rows leave out its name, l
 const vrow = (v, ref) => `<div class="vrow" role="button" data-video="${ref}" data-vid="${esc(v.id)}"><div class="vthumb">${img(videoArt(v))}${badge(v)}${bar(v)}</div>
   <span class="vtext"><b>${vtitle(v)}</b>${v.channel && !vrowOwn ? `<small>${esc(v.channel)}</small>` : ''}<small>${esc([v.views, v.ago].filter(Boolean).join(' · '))}</small></span><button class="more" data-vmenu="${ref}" aria-label="More">${icon('more')}</button></div>`;
 const vsmall = (v, ref) => `<button class="vsmall" data-video="${ref}" data-vid="${esc(v.id)}"><div class="vthumb">${img(videoArt(v))}${badge(v)}${bar(v)}</div><span class="ct">${vtitle(v)}</span><span class="cs">${esc(v.channel)}</span></button>`;
+// 3.19: a Super Thanks comment, like YouTube's: the bought amount on a pill in the tier's colour, under the name
+const RGBA = /^rgba\(\d{1,3},\d{1,3},\d{1,3},[01](?:\.\d+)?\)$/;
+const thanksChip = t => t && t.amount ? `<span class="vc-thanks" style="${RGBA.test(t.bg || '') ? `background:${t.bg};` : ''}${RGBA.test(t.fg || '') ? `color:${t.fg};` : ''}">${icon('heart')}<b>${esc(t.amount)}</b></span>` : '';
 // Draws a list and warms the first streams, so the likeliest taps start at once.
 function vlist(videos, kind = vcard, warmStreams = true) {
   if (!videos || !videos.length) return '';
@@ -142,7 +145,7 @@ const commentStore = new Map();
 const commentHtml = (c, reply = false) => {
   commentStore.set(c.id, c);
   return `<div class="vc ${reply ? 'reply' : ''}" data-cid="${esc(c.id)}">${avatarImg(c.art, c.author)}<div class="vc-main">
-    <small class="vc-meta">${esc(c.author)}${c.creator ? ' <b class="vcreator">Creator</b>' : ''} · ${esc(c.ago)}</small><p>${linkify(c.body)}</p>
+    <small class="vc-meta">${esc(c.author)}${c.creator ? ' <b class="vcreator">Creator</b>' : ''} · ${esc(c.ago)}</small>${thanksChip(c.thanks)}<p>${linkify(c.body)}</p>
     <div class="vc-acts"><button class="${c.liked ? 'on' : ''}" data-cact="like" aria-label="Like">${icon('thumbup')}<span>${esc(c.likes)}</span></button><button class="${c.disliked ? 'on' : ''}" data-cact="dislike" aria-label="Dislike">${icon('thumbdown')}</button><button data-cact="reply" aria-label="Reply">${icon('comment')}</button></div>
     ${c.replies && c.repliesToken ? `<button class="vc-more" data-creplies>${icon('down')}<span>${c.replies} ${c.replies === 1 ? 'reply' : 'replies'}</span></button>` : ''}<div class="vc-thread"></div></div></div>`;
 };
@@ -249,40 +252,94 @@ function closePanel() {
 }
 
 // 2.31 live chat, like YouTube's "Live chat" under a stream: newest at the bottom, following along unless you scroll up.
-// It asks YouTube only while this panel is open and Signal is on screen, as often as YouTube says (never under 6 s).
+// 3.19: it asks YouTube in batches, as often as YouTube's own answer says (6–30 s), and only while this panel is open,
+// Signal is on screen and the video is playing; each batch drips in over the wait, like YouTube's. A failed batch waits
+// longer each time (15 s, 30 s, 1 min, 2 min), then stops with Try again. Followed signed out, from the same connection
+// and visitor id as the rest of Signal; chatting goes through your account (one request when you start typing for the
+// chat box, then one per message), and signed out the box asks you to sign in, like YouTube.
 function showLiveChat(w) {
-  let token = w.liveChat, timer = 0, stop = false, busy = false;
+  let token = w.liveChat, timer = 0, stop = false, busy = false, fails = 0, drip = [], dripTimer = 0, box = null, boxAsked = null;
   const seen = new Set();
-  const body = openPanel('Live chat', `<div class="vlive-chat"><div class="vlc-list">${skeleton('comments')}</div></div>`, `<div class="vlc-note">${icon('info')}<span>Chatting needs YouTube. Messages show here as they come.</span></div>`);
-  const panel = $('#vpanel'), list = $('.vlc-list', body), box = $('.vlive-chat', body);
+  const body = openPanel('Live chat', `<div class="vlive-chat"><div class="vlc-list">${skeleton('comments')}</div></div>`,
+    `<form class="vc-compose vlc-compose" autocomplete="off"><input placeholder="Chat…" maxlength="200" enterkeyhint="send"><button>Send</button></form>`);
+  const panel = $('#vpanel'), list = $('.vlc-list', body), wrap = $('.vlive-chat', body), input = $('.vlc-compose input', panel), form = $('.vlc-compose', panel);
   const open = () => !stop && panel && panel.classList.contains('open') && !panel.hidden && body.isConnected;
-  const line = m => `<div class="vlc-msg${m.paid ? ' paid' : ''}">${avatarImg(m.art, m.author)}<p><b>${esc(m.author)}</b>${m.paid ? `<em>${esc(m.paid)}</em>` : ''} ${esc(m.text)}</p></div>`;
+  const playingThis = () => !VS || VS.v.id !== w.id || VS.playing !== false;
+  const roleTag = m => m.role === 'owner' ? '<i class="vlc-role owner">Owner</i>' : m.role === 'mod' ? '<i class="vlc-role mod">Mod</i>' : m.role === 'member' ? `<i class="vlc-role member">${icon('star')}</i>` : '';
+  const line = m => `<div class="vlc-msg${m.paid ? ' paid' : ''}${m.member ? ' member' : ''}"${m.paid && /^rgba\(\d{1,3},\d{1,3},\d{1,3},[01](?:\.\d+)?\)$/.test(m.color || '') ? ` style="background:${m.color}"` : ''}>${avatarImg(m.art, m.author)}<p><b>${esc(m.author)}</b>${roleTag(m)}${m.paid ? `<em>${esc(m.paid)}</em>` : ''}${m.member ? `<em>${esc(m.member)}</em>` : ''} ${esc(m.text)}</p></div>`;
+  const atEnd = () => body.scrollTop + body.clientHeight >= body.scrollHeight - 40;
+  const add = msgs => {
+    if (!msgs.length) return;
+    const follow = atEnd();
+    if (list.querySelector('.skel, .skeleton, .hint')) list.innerHTML = '';
+    list.insertAdjacentHTML('beforeend', msgs.map(line).join(''));
+    while (list.children.length > 150) list.firstElementChild.remove();
+    if (follow) body.scrollTop = body.scrollHeight;
+  };
+  // one batch, spread over the wait before the next (at most 4 lines at a time, at least 120 ms apart)
+  const dripOver = (msgs, ms) => {
+    drip.push(...msgs);
+    clearTimeout(dripTimer);
+    const step = Math.max(120, Math.min(1200, ms / Math.max(1, drip.length)));
+    const per = Math.min(4, Math.max(1, Math.ceil(drip.length * step / Math.max(1, ms))));
+    const next = () => { if (!open()) { drip = []; return; } add(drip.splice(0, per)); if (drip.length) dripTimer = setTimeout(next, step); };
+    next();
+  };
+  const schedule = ms => { clearTimeout(timer); timer = setTimeout(tick, ms); };
   const tick = async () => {
     if (!open()) { stop = true; return; }
-    if (document.hidden) { timer = setTimeout(tick, 4000); return; }
+    // nothing is asked while Signal is away or the video is paused: checked again shortly (no request)
+    if (document.hidden || !playingThis()) return schedule(2000);
     if (busy || !token) return;
     busy = true;
     try {
       const r = await call('vLiveChat', token);
       if (!open()) { stop = true; return; }
-      const atEnd = body.scrollTop + body.clientHeight >= body.scrollHeight - 40;
-      if (list.querySelector('.skel, .skeleton')) list.innerHTML = '';
-      const fresh = (r.messages || []).filter(m => !seen.has(m.id || `${m.author}${m.text}`) && seen.add(m.id || `${m.author}${m.text}`));
-      if (fresh.length) list.insertAdjacentHTML('beforeend', fresh.map(line).join(''));
-      while (list.children.length > 150) list.firstElementChild.remove();
+      fails = 0;
+      const fresh = (r.messages || []).filter(m => { const k = m.id || `${m.author}${m.text}`; return !seen.has(k) && seen.add(k); });
+      const wait = Math.min(30000, Math.max(6000, r.waitMs || 0));
+      if (list.querySelector('.skel, .skeleton')) { list.innerHTML = ''; add(fresh); body.scrollTop = body.scrollHeight; }
+      else dripOver(fresh, wait);
       if (!list.children.length) list.innerHTML = '<p class="hint">No messages yet.</p>';
-      if (atEnd || fresh.length === list.children.length) body.scrollTop = body.scrollHeight;
       token = r.more;
-      if (!token || r.ended) { list.insertAdjacentHTML('beforeend', '<p class="hint">The chat has ended.</p>'); return; }
-      timer = setTimeout(tick, Math.min(30000, Math.max(6000, r.waitMs || 0)));
+      if (!token || r.ended) { list.insertAdjacentHTML('beforeend', '<p class="hint">The chat has ended.</p>'); form.hidden = true; return; }
+      schedule(wait);
     } catch (e) {
-      list.innerHTML = `<p class="hint">${esc(e.message || "Couldn't load the chat.")}</p>`;
+      fails++;
+      if (fails > 4) {
+        list.insertAdjacentHTML('beforeend', `<p class="hint vlc-retry">${esc(e.message || "Couldn't load the chat.")} <button data-vlcretry>Try again</button></p>`);
+        const b = $('[data-vlcretry]', list); if (b) b.onclick = () => { b.parentElement.remove(); fails = 0; tick(); };
+      } else schedule([15e3, 30e3, 60e3, 120e3][fails - 1]);
     } finally { busy = false; }
   };
-  const watch = new MutationObserver(() => { if (!open()) { stop = true; clearTimeout(timer); watch.disconnect(); } });
+  // the chat box: signed out, it asks you to sign in; signed in, YouTube's own chat box params (asked once)
+  const chatBox = () => boxAsked || (boxAsked = call('vLiveChatBox', token || w.liveChat).then(b => { box = b; return b; }, e => { boxAsked = null; throw e; }));
+  input.addEventListener('focus', () => { chatBox().then(b => {
+    if (!b.signedIn) { input.blur(); signInPrompt('Sign in to chat'); }
+    else if (!b.sendParams) { input.blur(); toast(b.restricted || "You can't chat in this stream."); }
+  }).catch(e => toast(e.message)); });
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const text = input.value.trim(); if (!text) return;
+    let b;
+    try { b = await chatBox(); } catch (err) { return toast(err.message); }
+    if (!b.signedIn) return signInPrompt('Sign in to chat');
+    if (!b.sendParams) return toast(b.restricted || "You can't chat in this stream.");
+    input.value = ''; buzz('medium');
+    const mine = { id: `mine-${Date.now()}`, author: 'You', text, art: null };
+    seen.add(mine.id); add([mine]); body.scrollTop = body.scrollHeight;
+    try {
+      const r = await call('vLiveChatSend', b.sendParams, text);
+      (r.messages || []).forEach(m => seen.add(m.id || `${m.author}${m.text}`));   // YouTube's copy arrives in a batch: not twice
+    } catch (err) {
+      const row = list.lastElementChild; if (row) row.classList.add('failed');
+      toast(err.message || "Your message wasn't sent.");
+    }
+  };
+  const watch = new MutationObserver(() => { if (!open()) { stop = true; clearTimeout(timer); clearTimeout(dripTimer); watch.disconnect(); } });
   watch.observe(panel, { attributes: true, attributeFilter: ['class', 'hidden'] });
   tick();
-  if (box) box.dataset.on = '1';
+  if (wrap) wrap.dataset.on = '1';
 }
 
 // opts (a channel post's comments): { fetch: token => page, title } — the same panel, threads and sorts as a video's
@@ -785,7 +842,8 @@ async function playNextVideo(automatic = false) {
   playVideo(next, { replace: true, auto: automatic });
 }
 async function firstAutoplayable(list, inARow) {
-  for (const v of list.slice(0, 8)) if (await call('vMayAutoplay', v, inARow).catch(() => false)) return v;
+  // 3.19: members-only and scheduled videos are skipped (they can't be watched; their lookup would only be refused)
+  for (const v of list.filter(v => v && !v.members && !membersKnown.has(v.id) && !v.soon).slice(0, 8)) if (await call('vMayAutoplay', v, inARow).catch(() => false)) return v;
   return null;
 }
 // 2.41: leaving the app (screen off, another app) while a video plays: the page will be asleep when it ends, so the next
@@ -810,6 +868,15 @@ async function prepareAutoNext() {
   current.autoNext = { v: next, generation };
   send('videoNextUp', { forId: current.v.id, video: { id: next.id, title: ORIG.get(next.id) || next.title, channel: next.channel, art: (next.art || '').split('#')[0] }, generation, url: r.url, start: r.start, live: r.live });
 }
+// 3.19: the app asks (75 s before the end, and right after it started the next video by itself with the app away) and
+// waits for the answer, which keeps this page awake while it works. prepare = false: only catch up (watch page, Up next).
+window.orbitPrepareNext = async (id, prepare = true) => {
+  const until = Date.now() + 20e3;
+  while (Date.now() < until && !(VS && VS.v.id === id && (VS.queue.length || (VS.related && VS.related.length)))) await new Promise(r => setTimeout(r, 400));
+  if (!prepare || !VS || VS.v.id !== id) return false;
+  await prepareAutoNext().catch(() => {});
+  return !!(VS && VS.autoNext);
+};
 // From the app: progress | ended | next | previous | minimise | expand | closed | error
 window.orbitVideo = e => {
   if (!e) return;
@@ -826,6 +893,7 @@ window.orbitVideo = e => {
     return;
   }
   if (e.id && e.position != null) call('vProgress', e.id, e.position, e.duration).catch(() => {});
+  if (VS && VS.v.id === e.id && typeof e.playing === 'boolean') VS.playing = e.playing;   // 3.19: live chat follows only while it plays
   // the player stopped: always heard, even from an older start of this video (else its box stays black, "playing").
   // 2.28: except while YouTube's player has the video: opening it closes Signal's player first (a retry after Signal's
   // player failed or was refused, same video), and that close used to drop the new YouTube player, leaving a black box.
@@ -840,6 +908,8 @@ window.orbitVideo = e => {
     return;
   }
   if (e.event === 'away' && VS && VS.v.id === e.id) { prepareAutoNext().catch(() => {}); return; }
+  // 3.19: leaving the app: whether picture in picture could start (Diagnostics), to find out why it sometimes doesn't
+  if (e.event === 'pipLeave') { call('vLogEvent', 'pipLeave', { id: e.id, possible: !!e.possible, mode: String(e.mode || ''), stashed: !!e.stashed, playing: !!e.playing }).catch(() => {}); return; }
   // 3.10: the app sent one of YouTube's watch reports (counted per video in Diagnostics), or fell back to mobile data for a whole video
   if (['reqReports', 'reportsAccepted', 'reportsFailed', 'cellAll'].includes(e.event)) { call('vNativeCount', e.event).catch(() => {}); return; }
   if (e.generation != null && VS?.generation !== e.generation) return;
@@ -1256,17 +1326,31 @@ function VideoScreen(body) {
       ${h && h.latest.length ? `<h2 class="sh">Latest from subscriptions</h2>${vlist(h.latest.slice(0, 20))}` : ''}
       ${h && h.forYou.length ? `<h2 class="sh">For you</h2>${vlist(h.forYou)}` : ''}`;
   };
-  const refreshFeed = (home, searches) => {
+  // 3.19: the new cards' first pictures are fetched and decoded before the feed changes (at most 1.2 s), so a refresh
+  // swaps finished cards in place instead of flashing grey boxes that fill in one by one. Same pictures, fetched sooner.
+  const warmPictures = (root, have) => {
+    const urls = [...root.querySelectorAll('.vcard[data-vid]')].filter(c => !have.has(c.dataset.vid)).slice(0, 6)
+      .map(c => c.querySelector('.vthumb img')?.getAttribute('src')).filter(Boolean);
+    if (!urls.length) return Promise.resolve();
+    const one = u => new Promise(res => { const im = new Image(); im.decoding = 'async'; im.onload = () => (im.decode ? im.decode().catch(() => {}) : Promise.resolve()).then(res); im.onerror = res; im.src = u; });
+    return Promise.race([Promise.all(urls.map(one)), new Promise(res => setTimeout(res, 1200))]);
+  };
+  const refreshFeed = async (home, searches) => {
     const scroller = body.closest('.screen');
+    let draft = null;
+    if (window.VIDEO_ONLY && homeFilter === 'Home') {
+      draft = document.createElement('template');
+      // Build in an inert tree, so WebKit only sees the final DOM changes.
+      draw(home, searches, draft);
+      await warmPictures(draft.content, new Set([...out.querySelectorAll('.vcard[data-vid]')].map(c => c.dataset.vid)));
+      if (!body.isConnected || homeFilter !== 'Home') return;
+    }
     const cards = [...out.querySelectorAll('.vcard[data-vid]')];
     const top = scroller?.getBoundingClientRect().top ?? 0;
     const anchor = cards.find(card => card.getBoundingClientRect().bottom > top);
     const offset = anchor?.getBoundingClientRect().top;
     stopPreview();
-    if (window.VIDEO_ONLY && homeFilter === 'Home') {
-      const draft = document.createElement('template');
-      // Build in an inert tree, so WebKit only sees the final DOM changes.
-      draw(home, searches, draft);
+    if (draft) {
       const prior = new Map(cards.map(card => [card.dataset.vid, card]));
       const refSelector = '[data-video], [data-vref], [data-vshort]';
       const refs = node => [...node.querySelectorAll(refSelector)].flatMap(el =>
@@ -1317,7 +1401,8 @@ function VideoScreen(body) {
     try {
       const h = await call('vHomeRefresh', !!force);
       if (current()) {
-        if (quiet || cached) refreshFeed(h, searches); else draw(h, searches);
+        if (quiet || cached) await refreshFeed(h, searches); else draw(h, searches);
+        if (!current()) return;
         observeCards(); schedulePreview();
         homePainted();
       }
@@ -2217,18 +2302,24 @@ function VResultsScreen(q) {
       setTitle(q);
       if (stopPager) { stopPager(); stopPager = null; }
       const r0 = await call(fresh ? 'vSearchAgain' : 'vSearch', q);
-      const r = { ...r0, videos: [...r0.videos], shorts: [...r0.shorts] };   // pages added below don't touch the kept copy
+      const r = { ...r0, videos: [...r0.videos], shorts: [...r0.shorts], playlists: [...(r0.playlists || [])] };   // pages added below don't touch the kept copy
+      // 3.19: playlists, like YouTube's results (they came with the same answer; opening one is its one page load)
+      const plTile = p => `<button class="ch-playlist" data-go="vplist" data-arg="${esc(p.id)}"><span class="ch-pl-art">${img(p.art)}<em>${icon('queue')}${esc((p.count || '').replace(/\s*videos?$/i, ''))}</em></span>
+          <span class="vtext"><b>${esc(p.title)}</b><small>${esc([p.by, 'Playlist'].filter(Boolean).join(' · '))}</small></span></button>`;
+      const plList = list => list.length ? `<div class="vsr-playlists">${list.map(plTile).join('')}</div>` : '';
       let chipNow = 'all';
       const watched = new Set(r.watched || []);
       const hits = r.channels.length ? `<div class="vchan-hits">${r.channels.map(c => `<button class="vchan-hit" data-go="vchannel" data-arg="${esc(c.id)}">${avatarImg(c.art, c.name)}<span><b>${esc(c.name)}</b><small>${esc(c.subs)}</small></span>${icon('back')}</button>`).join('')}</div>` : '';
       // 2.38: All, Videos, Shorts, Unwatched always (Shorts even when none came back); Live only when something is live
-      const CHIPS = [['all', 'All'], ['videos', 'Videos'], ['shorts', 'Shorts'], ['unwatched', 'Unwatched'], ...(r.videos.some(v => v.live) ? [['live', 'Live']] : [])];
+      const CHIPS = [['all', 'All'], ['videos', 'Videos'], ['shorts', 'Shorts'], ...(r.playlists.length ? [['playlists', 'Playlists']] : []), ['unwatched', 'Unwatched'], ...(r.videos.some(v => v.live) ? [['live', 'Live']] : [])];
       const feed = chip => {
         if (chip === 'shorts') return r.shorts.length ? `<div class="vshorts-grid">${shortsRail(r.shorts, 'vsearch-rail vsearch-all-shorts')}</div>` : '<p class="hint">No Shorts for this search.</p>';
         if (chip === 'videos') return vlist(r.videos.filter(v => !v.live)) || '<p class="hint">No videos found.</p>';
         if (chip === 'unwatched') return vlist(r.videos.filter(v => !watched.has(v.id))) || '<p class="hint">You\'ve watched all of these.</p>';
         if (chip === 'live') return vlist(r.videos.filter(v => v.live)) || '<p class="hint">Nothing live.</p>';
-        return `${hits}${vlist(r.videos.slice(0, 3))}${shortsRail(r.shorts, 'vsearch-rail')}${vlist(r.videos.slice(3)) || (r.videos.length ? '' : '<p class="hint">No videos found.</p>')}`;
+        if (chip === 'playlists') return plList(r.playlists) || '<p class="hint">No playlists for this search.</p>';
+        // All: like YouTube's, the first playlists sit among the top results (after the third video), the rest further down
+        return `${hits}${vlist(r.videos.slice(0, 3))}${plList(r.playlists.slice(0, 2))}${shortsRail(r.shorts, 'vsearch-rail')}${vlist(r.videos.slice(3, 10))}${plList(r.playlists.slice(2))}${vlist(r.videos.slice(10)) || (r.videos.length ? '' : '<p class="hint">No videos found.</p>')}`;
       };
       body.innerHTML = `<h1 class="title left vq">${esc(q)}</h1>
         ${window.VIDEO_ONLY ? `<div class="vtopics vsr-chips">${CHIPS.map(([k, n], i) => `<button class="${i ? '' : 'on'}" data-vsr="${k}">${n}</button>`).join('')}</div>` : ''}
@@ -2253,18 +2344,20 @@ function VResultsScreen(q) {
       if (window.VIDEO_ONLY && vq) { vq.setAttribute('role', 'button'); vq.onclick = () => openSearch(q); }
       // 3.1 (Nozza): more results as you near the end, one page per request (a failed page stops it)
       let more = r0.more;
-      const seen = new Set(r.videos.map(v => v.id)), seenS = new Set(r.shorts.map(v => v.id));
+      const seen = new Set(r.videos.map(v => v.id)), seenS = new Set(r.shorts.map(v => v.id)), seenP = new Set(r.playlists.map(p => p.id));
       const keep = { all: () => true, videos: v => !v.live, unwatched: v => !watched.has(v.id), live: v => v.live };
       if (more && screen) stopPager = scrollPager(screen, 900, async () => {
         const feedEl = $('.vfeed', body);
-        if (!more || !feedEl || chipNow === 'shorts') return;
+        if (!more || !feedEl || chipNow === 'shorts' || chipNow === 'playlists') return;
         const p = await call('vSearchMore', more).catch(() => null);
         more = p ? p.more : null;
         if (!p || !feedEl.isConnected) return;
         const fresh = p.videos.filter(v => v && !seen.has(v.id) && seen.add(v.id));
         r.videos.push(...fresh);
         r.shorts.push(...(p.shorts || []).filter(v => v && !seenS.has(v.id) && seenS.add(v.id)));
-        feedEl.insertAdjacentHTML('beforeend', vlist(fresh.filter(keep[chipNow] || keep.all)));
+        const freshP = (p.playlists || []).filter(x => x && !seenP.has(x.id) && seenP.add(x.id));
+        r.playlists.push(...freshP);
+        feedEl.insertAdjacentHTML('beforeend', vlist(fresh.filter(keep[chipNow] || keep.all)) + (chipNow === 'all' ? plList(freshP) : ''));
       });
     });
     const done = draw();
