@@ -227,6 +227,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         }
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             self?.reattachPicture()
+            // 3.20: nothing played while away (the app may have been suspended): the mobile-data handoff's local address
+            // is opened afresh before the next video uses it (CellProxy.refresh)
+            if let self, !(self.active && self.playing) { CellProxy.shared.refresh() }
         }
         // 3.19: after a call, Siri or an alarm, the video carries on if it was playing and iOS says it may (music already did)
         NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
@@ -351,7 +354,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         let newStream = parsedHints != nil || url != currentURL || self.info?.id != info.id
         let hints = parsedHints ?? (newStream ? nil : currentHints)
         if newStream { watch.begin(hints, start: live ? 0 : start) }
-        if self.info?.id != info.id { nearEndAsked = false }
+        if self.info?.id != info.id { nearEndAsked = false; startupRebuilt = false }
         currentHints = hints
         mediaRoute?.cancel()
         mediaRoute = nil
@@ -465,6 +468,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         av.replaceCurrentItem(with: item)
         av.defaultRate = speed
         lastStart = pendingStart
+        watchStartup()
         // resuming part-way: wait for the seek instead of downloading the opening seconds first
         // A start waits until both the picture and the sound have data (playImmediately started the picture first, and the
         // sound, a separate track in YouTube's streams, stayed silent for seconds until a seek re-synced it)
@@ -608,7 +612,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         switch command {
         case .play: if !refreshIfStale() { av.play() }
         case .pause: pausePlayback()
-        case .toggle: if playing { pausePlayback() } else if !refreshIfStale() { av.play() }
+        case .toggle: if playing { pausePlayback(); startupToken += 1 } else if !refreshIfStale() { av.play() }
         case .next: report("next")
         case .previous: seek(to: .zero)
         case .seek(let s): seek(to: CMTime(seconds: s, preferredTimescale: 600))
@@ -1492,6 +1496,41 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     // The page shows the problem with what to do about it (Web/video.js showProblem): Try again, or Open on YouTube.
     private func mediaForbidden(_ item: AVPlayerItem) -> Bool {
         item.errorLog()?.events.last?.errorStatusCode == 403
+    }
+
+    // 3.20: a start that doesn't get going is put right by the player itself, with the address it already has (no new
+    // lookup): at 6 s a ready video that never began is told to play; one going through the mobile-data handoff that
+    // hasn't shown a picture starts again over the normal connection; at 11 s anything still stuck starts again once
+    // from the plain address. (It used to sit until the page gave up at 12 s: "This video isn't starting", tap again.)
+    private var startupToken = 0, startupRebuilt = false
+    private func watchStartup() {
+        startupToken += 1
+        let token = startupToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.checkStartup(token, step: 1) }
+    }
+    private func checkStartup(_ token: Int, step: Int) {
+        guard token == startupToken, active, !startedReported, unavailable == nil, !scrubbing, !lookupPreparing,
+              let item = av.currentItem, let url = currentURL, let info else { return }
+        if step == 1, item.status == .readyToPlay, av.timeControlStatus == .paused {
+            startWhenReady = false; pendingStart = 0
+            av.rate = speed
+            report("startNudge")
+        } else if step == 1, mediaRoute != nil, !startupRebuilt {
+            startupRebuilt = true
+            report("routeFallback")
+            airPlayOverride = true
+            play(info, url: url, start: max(lastStart, position), live: isLive)
+            airPlayOverride = false
+            return
+        } else if step == 2, !startupRebuilt {
+            startupRebuilt = true
+            report("routeFallback")
+            airPlayOverride = true
+            play(info, url: url, start: max(lastStart, position), live: isLive)
+            airPlayOverride = false
+            return
+        }
+        if step == 1 { DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.checkStartup(token, step: 2) } }
     }
 
     private func retryNormalStartup(_ item: AVPlayerItem) -> Bool {

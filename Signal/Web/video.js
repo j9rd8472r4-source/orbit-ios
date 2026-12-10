@@ -913,7 +913,8 @@ window.orbitVideo = e => {
   // 3.10: the app sent one of YouTube's watch reports (counted per video in Diagnostics), or fell back to mobile data for a whole video
   if (['reqReports', 'reportsAccepted', 'reportsFailed', 'cellAll'].includes(e.event)) { call('vNativeCount', e.event).catch(() => {}); return; }
   if (e.generation != null && VS?.generation !== e.generation) return;
-  if (VS && VS.v.id === e.id && ['playerReady', 'bufferProgress'].includes(e.event)) {
+  if (VS && VS.v.id === e.id && ['playerReady', 'bufferProgress', 'startNudge'].includes(e.event)) {
+    if (e.event === 'startNudge') call('vLogEvent', 'startNudge', { id: e.id, attempt: e.generation }).catch(() => {});
     VS.lastStartupProgress = performance.now();
     if (e.event === 'playerReady') call('vLogEvent', 'playerReady', { id: e.id, attempt: e.generation }).catch(() => {});
   }
@@ -1972,6 +1973,9 @@ const LOG_TEXT = {
   launch: e => `App opened${e.version ? ` (${e.version})` : ''}`, net: e => (e.split != null ? (e.split ? 'Wi-Fi and mobile data both on: lookups and opening seconds use mobile data' : 'Lookups use the current connection') : `Connection: ${netName(e.from)} → ${netName(e.to)}`),
   cellAll: () => 'A Wi-Fi part was refused: playing this video fully over mobile data',
   routeFallback: () => 'Video startup failed through the network handoff. Retrying on the normal connection.',
+  lookupOther: e => `Refused on ${netName(e.from)}: asked again over ${netName(e.to)} (no wait)`,
+  startNudge: () => 'Ready but not playing: started it',
+  pipLeave: e => `Left the app: picture in picture ${e.possible ? 'possible' : 'not possible'} (${e.mode}${e.stashed ? ', tucked away' : ''}${e.playing ? ', playing' : ''})`,
   homeRefresh: () => 'Home refresh started', homeDrawn: () => 'Home feed drawn',
   loaderDrawn: e => `Custom loader drawn after ${e.ms} ms`,
   playFeedback: e => `Play feedback after ${e.ms} ms`, homeFrameGap: e => `Home scroll frame gap of ${e.ms} ms`,

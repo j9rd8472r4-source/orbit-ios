@@ -469,7 +469,17 @@
   // the wait after one belong to mobile data, whatever the phone streams the video over.
   let splitNet = false;
   let lookupKind = '';
-  const holdNet = () => lookupKind || (splitNet ? 'cell' : netKind);
+  // 3.20: a refusal holds only the network it came over. With Wi-Fi and mobile data both up, a held mobile data sends the
+  // lookups over Wi-Fi (and the reverse) until its wait is over; only when every network is held does Signal wait.
+  const holdActive = h => !!h && Date.now() - h.at < REFUSAL_HOLD * 2 ** Math.max(0, Math.min(2, (h.n || 1) - 1));
+  const netHeld = net => ['signal', 'youtubeWifi'].includes(playerMode()) && holdActive((D.vNetworkHolds || {})[net]);
+  const lookupNets = () => (splitNet ? ['cell', 'wifi'] : [netKind || 'other']);
+  const holdNet = () => {
+    const preferred = lookupKind || (splitNet ? 'cell' : netKind);
+    if (!splitNet || !netHeld(preferred)) return preferred;
+    return lookupNets().find(n => !netHeld(n)) || preferred;
+  };
+  const syncHold = () => { const h = (D.vNetworkHolds || {})[holdNet()] || null; if (D.vRefused !== h) { D.vRefused = h; save(); } };
   window.orbitNet = e => {
     const kind = String((e && e.kind) || '');
     const split = !!(e && e.split);
@@ -542,9 +552,10 @@
     D.vRefusals = [...(Array.isArray(D.vRefusals) ? D.vRefusals : []).filter(r => r && Date.now() - r.at < REFUSAL_WINDOW), { at: Date.now(), net }].slice(-10);
     const hold = { at: Date.now(), net, n };
     (D.vNetworkHolds ||= {})[net] = hold;
-    // 3.10: only the connection the next lookup will use is held (a refused Wi-Fi fallback doesn't stop mobile data)
-    if (net === holdNet()) D.vRefused = hold;
+    // 3.10: only the connection the next lookup will use is held (a refused Wi-Fi fallback doesn't stop mobile data).
+    // 3.20: with both up, the next lookup moves to the other one (holdNet), so the hold shown is that one's (usually none)
     save();
+    syncHold();
     logEv('hold', { n, net, minutes: Math.round(holdMs() / 60e3) });
   };
   // What a failed stream request means, and what the page offers for it (video.js showProblem). Only a refusal (the bot
@@ -573,11 +584,12 @@
     if (s.tracking && s.tracking.watchtime) parts.push(`wt=${encodeURIComponent(s.tracking.watchtime)}`);
     return parts.length ? `${String(s.url).split('#')[0]}#${parts.join('&')}` : s.url;
   }
-  async function resolveVideo(id, source, attempt) {
+  async function resolveVideo(id, source, attempt, other = false) {
     const epoch = videoNetworkEpoch, requestNet = netKind, t0 = Date.now();
     bump('videoLookups');
     try {
-      const s = await videoYT.vstream(id, splitNet, phase => logEv(phase, { id, attempt }), {
+      // 3.20: over mobile data unless it's held (then over Wi-Fi), see holdNet
+      const s = await videoYT.vstream(id, splitNet && holdNet() === 'cell', phase => logEv(phase, { id, attempt }), {
         priority: source === 'Play' ? 0 : 1,
         shouldSend: source === 'Play' ? () => foregroundVideoId === id : undefined,
       });
@@ -596,7 +608,15 @@
       const used = e.route || requestNet;
       p.raw = String(e.message || '').slice(0, 300);   // YouTube's own words
       logEv('lookup', { id, attempt, recentRequests: [1, 5, 60].map(m => (D.vRequestTimes || []).filter(t => t > Date.now() - m * 60000).length), ok: false, ms: Date.now() - t0, kind: p.kind, msg: p.raw, source, route: used || undefined, routeEstimated: e.routeEstimated || !e.route });
-      if (p.kind === 'refused') { netSeen('refused', used); refused(epoch, used); }
+      if (p.kind === 'refused') {
+        netSeen('refused', used); refused(epoch, used);
+        // 3.20: refused on one network with the other one up and not held: the same lookup goes over the other one at
+        // once, so the video still plays and nothing is shown (one extra lookup, only after a refusal)
+        if (!other && splitNet && epoch === videoNetworkEpoch && used && holdNet() !== used && !netHeld(holdNet())) {
+          logEv('lookupOther', { id, from: used, to: holdNet() });
+          return resolveVideo(id, source, attempt, true);
+        }
+      }
       else if (p.kind === 'rateLimited') {
         const raw = String(e.retryAfter ?? '').trim();
         const seconds = /^\d+$/.test(raw);
@@ -1260,7 +1280,10 @@
         logEv('play', { id: v.id, ok: false, kind: e.kind, msg: e.raw || e.message });
         return e;
       };
-      if (!why && holding()) { if (!how.continued) bump('heldOpens'); throw fail(problem('held', 'held')); }
+      // 3.20: the wait applies only when every network is held, and never to a video whose stream is already on the
+      // phone (it needs no request)
+      syncHold();
+      if (!why && holding() && !fresh('v:' + v.id)) { if (!how.continued) bump('heldOpens'); throw fail(problem('held', 'held')); }
       if (!why) try { s = await videoStream(v.id, how.auto ? 'Autoplay' : 'Play', how.attempt); } catch (e) {
         if (/members|join this channel/i.test(e.raw || e.message || '')) { D.vMembers = Object.fromEntries([...Object.entries(D.vMembers || {}), [v.id, Date.now()]].slice(-300)); save(); e.members = true; e.kind = 'members'; e.message = 'Members only. Join the channel on YouTube to watch it.'; }
         if (!['refused', 'missingFormat', 'rateLimited'].includes(e.kind)) bump(e.kind);   // (those were counted at the lookup)
@@ -1281,7 +1304,8 @@
     // cache as a play, so if you come back first and autoplay plays it, no second lookup is made
     async vAutoStream(v) {
       v = vslim(v);
-      if (playerMode() === 'youtube' || wifiEmbed() || holding()) return null;
+      syncHold();
+      if (playerMode() === 'youtube' || wifiEmbed() || (holding() && !fresh('v:' + v.id))) return null;
       const s = await videoStream(v.id, 'Autoplay');
       return { url: s.url, start: s.live ? 0 : resumeAt(watchedOf(v.id)), live: !!s.live };
     },
