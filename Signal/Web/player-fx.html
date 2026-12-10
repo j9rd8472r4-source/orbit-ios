@@ -149,7 +149,9 @@ html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
     });
   }
 
-  window.PFX = { size, ctl, seek, spdOn, spdOff, sbCount, sbSkip, sbEnd: () => end(), bufOn, bufOff, bufKill };
+  // 3.19: the player changed shape (full screen, mini, a new screen): control animations still running end at once
+  function ctlKill() { while (ctlL.firstChild) ctlL.firstChild.remove(); }
+  window.PFX = { size, ctl, ctlKill, seek, spdOn, spdOff, sbCount, sbSkip, sbEnd: () => end(), bufOn, bufOff, bufKill };
   post({ t: 'ready' });
 })();
 </script>

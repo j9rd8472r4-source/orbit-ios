@@ -157,6 +157,13 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
             self.showTime()
             self.confirmFirstFrame()
             if Date().timeIntervalSince(self.lastReport) >= 5 { self.report("progress") }
+            // 3.19: 75 s before the end, autoplay's next video is got ready (the one lookup autoplay makes anyway, earlier),
+            // so it's there when the video ends with the app away, and the chain carries on video after video
+            if !self.nearEndAsked, self.autoplay, !self.isLive, self.mode != .short, self.unavailable == nil, self.startedReported,
+               self.duration > 30, self.duration - self.position < 75, self.nextUp?.forId != self.info?.id {
+                self.nearEndAsked = true
+                self.askNextReady()
+            }
             if !self.seeking && !self.scrubbing && !self.chasing {
                 self.watch.tick(position: self.position, duration: self.duration, playing: self.av.timeControlStatus == .playing)
             }
@@ -195,6 +202,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.pip?.canStartPictureInPictureAutomaticallyFromInline = self.mayAutoPip   // leaving the app: now it may
+            self.playingAsLeft = self.active && self.playing && self.unavailable == nil
+            self.report("pipLeave", extra: ["possible": self.pip?.isPictureInPicturePossible ?? false, "mode": "\(self.mode)", "stashed": self.stashedRight != nil, "playing": self.playingAsLeft])
             // 2.41: going away (screen off, another app) while a video plays with autoplay on: the page gets the next video
             // ready now, while it can still run (one stream lookup, the same one autoplay makes anyway, then reused)
             if self.active, self.autoplay, !self.isLive, self.mode != .short, self.unavailable == nil, self.playing,
@@ -205,9 +214,37 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             if self.mayAutoPip { self.pip?.canStartPictureInPictureAutomaticallyFromInline = true }
+            // 3.19: away without picture in picture (screen locked, PiP not started): iOS pauses a video that is still
+            // drawing into a picture nobody can see (Apple QA1668), so the sound stopped. Once PiP has had its chance, the
+            // picture is unhooked and the sound carries on; it's hooked up again as you come back.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self, UIApplication.shared.applicationState == .background, self.active,
+                      !self.pipOn, self.pip?.isPictureInPictureActive != true, self.mode != .short else { return }
+                self.view.surface.playerLayer.player = nil
+                self.detachedAway = true
+                if self.playingAsLeft, self.av.timeControlStatus == .paused, self.av.currentItem != nil { self.av.rate = self.speed }
+            }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.reattachPicture()
+            // 3.20: nothing played while away (the app may have been suspended): the mobile-data handoff's local address
+            // is opened afresh before the next video uses it (CellProxy.refresh)
+            if let self, !(self.active && self.playing) { CellProxy.shared.refresh() }
+        }
+        // 3.19: after a call, Siri or an alarm, the video carries on if it was playing and iOS says it may (music already did)
+        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            guard let self, let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            if type == .began { self.playingAtInterruption = self.active && (self.playing || self.playingAsLeft); return }
+            let opts = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt).map { AVAudioSession.InterruptionOptions(rawValue: $0) } ?? []
+            guard self.playingAtInterruption, opts.contains(.shouldResume), self.active, self.av.currentItem != nil else { return }
+            self.playingAtInterruption = false
+            try? AVAudioSession.sharedInstance().setActive(true)
+            self.av.rate = self.speed
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.pip?.canStartPictureInPictureAutomaticallyFromInline = false   // back in the app: never by itself here
+            self?.reattachPicture()
+            self?.updateAutoPip()   // back in the app: only the mini player may go into PiP by itself (3.19)
             self?.clearStalePip()
             guard let self, self.pipOn, let pip = self.pip, pip.isPictureInPictureActive else { return }
             self.returning = true
@@ -215,8 +252,29 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         }
     }
     private var returning = false
+    private var playingAsLeft = false, detachedAway = false, playingAtInterruption = false, nearEndAsked = false
+    // 3.19: asks the page to get autoplay's next video ready and waits for its answer. Waiting (callAsyncJavaScript) keeps
+    // the page awake while it works, even with the app away, where it used to be asleep, so autoplay stopped after one.
+    private func askNextReady(prepare: Bool = true) {
+        guard let web, let id = info?.id else { return }
+        web.callAsyncJavaScript("return window.orbitPrepareNext ? await window.orbitPrepareNext(id, prepare) : false", arguments: ["id": id, "prepare": prepare], in: nil, in: .page) { _ in }
+    }
+    private func reattachPicture() {
+        guard detachedAway else { return }
+        detachedAway = false
+        view.surface.playerLayer.player = av
+    }
     // picture in picture may start by itself as you leave: a video of the player's own, not a Short, not tucked away
     private var mayAutoPip: Bool { active && mode != .short && unavailable == nil && stashedRight == nil }
+    // 3.19: iOS decides whether a swipe home starts PiP from this flag as the gesture begins, which can be before the app
+    // hears it's leaving; set only then, the mini player (browsing Home with the video small) often didn't go along.
+    // The mini player now keeps it on while you're in the app: it can't go full screen, which is what made iOS start PiP
+    // inside the app by itself. On the watch page it stays off in the app, as before.
+    private func updateAutoPip() {
+        guard UIApplication.shared.applicationState == .active else { return }
+        let want = mode == .mini && fullController == nil && mayAutoPip
+        if pip?.canStartPictureInPictureAutomaticallyFromInline != want { pip?.canStartPictureInPictureAutomaticallyFromInline = want }
+    }
     // "PiP on" with no PiP window: the flag is cleared and the video goes back into its place
     private func clearStalePip() {
         guard pipOn, pip?.isPictureInPictureActive != true, !restoring else { return }
@@ -296,6 +354,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         let newStream = parsedHints != nil || url != currentURL || self.info?.id != info.id
         let hints = parsedHints ?? (newStream ? nil : currentHints)
         if newStream { watch.begin(hints, start: live ? 0 : start) }
+        if self.info?.id != info.id { nearEndAsked = false; startupRebuilt = false }
         currentHints = hints
         mediaRoute?.cancel()
         mediaRoute = nil
@@ -357,6 +416,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
                 self.nextUp = nil
                 self.play(n.info, url: n.url, start: n.start, live: n.live)
                 self.report("autoNext", extra: ["from": from])
+                // 3.19: wake the page now so it catches up (its watch page, Up next) while the new video plays; the next
+                // one is then got ready 75 s before this one ends (above)
+                self.askNextReady(prepare: false)
                 return
             }
             self.view.showControls(true)
@@ -406,6 +468,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         av.replaceCurrentItem(with: item)
         av.defaultRate = speed
         lastStart = pendingStart
+        watchStartup()
         // resuming part-way: wait for the seek instead of downloading the opening seconds first
         // A start waits until both the picture and the sound have data (playImmediately started the picture first, and the
         // sound, a separate track in YouTube's streams, stayed silent for seconds until a seek re-synced it)
@@ -425,7 +488,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     private func confirmFirstFrame() {
         guard !lookupPreparing, !startedReported, active, !seeking, !startWhenReady, pendingStart == 0,
               av.currentItem?.status == .readyToPlay, av.timeControlStatus == .playing,
-              view.surface.playerLayer.isReadyForDisplay else { return }
+              view.surface.playerLayer.isReadyForDisplay || detachedAway else { return }   // (3.19: away, nothing draws: sound is enough)
         startedReported = true
         startupBufferObserver = nil
         view.showStartupPoster(false)
@@ -549,7 +612,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         switch command {
         case .play: if !refreshIfStale() { av.play() }
         case .pause: pausePlayback()
-        case .toggle: if playing { pausePlayback() } else if !refreshIfStale() { av.play() }
+        case .toggle: if playing { pausePlayback(); startupToken += 1 } else if !refreshIfStale() { av.play() }
         case .next: report("next")
         case .previous: seek(to: .zero)
         case .seek(let s): seek(to: CMTime(seconds: s, preferredTimescale: 600))
@@ -561,6 +624,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
 
     private func layout(animated: Bool) {
         guard let web else { return }
+        defer { updateAutoPip() }
         let b = web.bounds, landscape = b.width > b.height
         // Sideways is only for a video on its watch page (or the old full-screen pages).
         allowLandscape(!rotateVideo && active && (mode == .watch || !pageKnowsLayout))
@@ -688,6 +752,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         }
         fullController = fc
         phoneFull = true
+        #if SIGNAL
+        view.quietDuringTurn()
+        #endif
         layout(animated: false)   // the video moves into it
         host.present(fc, animated: false) {
             OrbitAppDelegate.allowLandscape(true)
@@ -707,6 +774,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     }
     private func finishFull() {
         guard let fc = fullController else { return }
+        #if SIGNAL
+        view.quietDuringTurn()
+        #endif
         fullController = nil
         phoneFull = false
         // 2.40 (Nozza, like YouTube's): where the video is on the glass right now (pulled down and shrunk, sideways), so it
@@ -1415,7 +1485,7 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     private func report(_ event: String, message: String? = nil, extra: [String: Any] = [:]) {
         guard let info else { return }
         lastReport = Date()
-        var e: [String: Any] = ["event": event, "id": info.id, "position": position, "duration": duration]
+        var e: [String: Any] = ["event": event, "id": info.id, "position": position, "duration": duration, "playing": playing]
         if let generation = info.generation { e["generation"] = generation }
         if let message { e["message"] = message }
         e.merge(extra) { _, new in new }
@@ -1426,6 +1496,41 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     // The page shows the problem with what to do about it (Web/video.js showProblem): Try again, or Open on YouTube.
     private func mediaForbidden(_ item: AVPlayerItem) -> Bool {
         item.errorLog()?.events.last?.errorStatusCode == 403
+    }
+
+    // 3.20: a start that doesn't get going is put right by the player itself, with the address it already has (no new
+    // lookup): at 6 s a ready video that never began is told to play; one going through the mobile-data handoff that
+    // hasn't shown a picture starts again over the normal connection; at 11 s anything still stuck starts again once
+    // from the plain address. (It used to sit until the page gave up at 12 s: "This video isn't starting", tap again.)
+    private var startupToken = 0, startupRebuilt = false
+    private func watchStartup() {
+        startupToken += 1
+        let token = startupToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.checkStartup(token, step: 1) }
+    }
+    private func checkStartup(_ token: Int, step: Int) {
+        guard token == startupToken, active, !startedReported, unavailable == nil, !scrubbing, !lookupPreparing,
+              let item = av.currentItem, let url = currentURL, let info else { return }
+        if step == 1, item.status == .readyToPlay, av.timeControlStatus == .paused {
+            startWhenReady = false; pendingStart = 0
+            av.rate = speed
+            report("startNudge")
+        } else if step == 1, mediaRoute != nil, !startupRebuilt {
+            startupRebuilt = true
+            report("routeFallback")
+            airPlayOverride = true
+            play(info, url: url, start: max(lastStart, position), live: isLive)
+            airPlayOverride = false
+            return
+        } else if step == 2, !startupRebuilt {
+            startupRebuilt = true
+            report("routeFallback")
+            airPlayOverride = true
+            play(info, url: url, start: max(lastStart, position), live: isLive)
+            airPlayOverride = false
+            return
+        }
+        if step == 1 { DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.checkStartup(token, step: 2) } }
     }
 
     private func retryNormalStartup(_ item: AVPlayerItem) -> Bool {
@@ -2191,10 +2296,31 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         if b.alpha != a { UIView.performWithoutAnimation { b.alpha = a } }
     }
 
+    // 3.19: turning to / from full screen, the controls step out for the turn and fade back in after it (they were
+    // carried through the rotation at their old place, hovering over the changing screen)
+    func quietDuringTurn() {
+        cancelControlFX()
+        UIView.performWithoutAnimation { chrome.alpha = 0 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.42) { [weak self] in
+            guard let self else { return }
+            UIView.animate(withDuration: 0.18) { self.chrome.alpha = self.shown ? 1 : 0 }
+        }
+    }
+
+    // 3.19: every running tap effect ends now and the real glyphs come back (full screen, mini, closing, a new video)
+    func cancelControlFX() {
+        guard !fxHidden.isEmpty else { return }
+        fxHidden.removeAll()
+        fx.controlKill()
+        for b in [prev, playPause, nextButton, autoplay, cc, fullButton] { refreshGlyph(b) }
+    }
+
     // a control's tap animation (touch-down): its new icon animates over it while the native glyph steps aside
     private func controlFX(_ b: UIButton, _ key: String, _ pref: String) {
         let s = PlayerFXPrefs.style(pref)
-        guard s != "none", fx.ready, !fx.isHidden, shown, !b.isHidden else { return }
+        // 3.19: Full screen never animates (Nozza's pick): the screen changes under it at once, so any effect was left
+        // behind as a ghost where the button had been
+        guard key != "fs", s != "none", fx.ready, !fx.isHidden, shown, !b.isHidden else { return }
         if key == "play", atEnd || bufferShown { return }   // the replay arrow and the loader have their own look
         let on: Bool
         switch key {
@@ -2722,6 +2848,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     #endif
 
     private func styleChanged() {
+        #if SIGNAL
+        cancelControlFX()   // 3.19: a shape change ends running tap effects (they finished where the button had been)
+        #endif
         let mini = style == .mini, short = style == .short, full = style == .full
         if !full { more.isHidden = true; more.transform = .identity; liftVideo(0) }
         pinch.isEnabled = mini

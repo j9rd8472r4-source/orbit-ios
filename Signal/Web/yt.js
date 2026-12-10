@@ -120,13 +120,27 @@
   // "Members first" ones are members-only for now too. The card says so before you tap it.
   const MEMBERS = /MEMBERS_ONLY|Members only|Members first/i;
   // 2.25: the badge's style or label anywhere in the item (some lists put it in other places: inline badges, overlays)
-  const MEMBERS_ANY = /BADGE_STYLE_TYPE_MEMBERS_ONLY|MEMBERS_ONLY|"(?:label|text|content|badgeText|simpleText)":"Members (?:only|first)"/i;
+  // 3.19: YouTube's newer cards name the badge style BADGE_MEMBERS_ONLY / BADGE_COMMERCE and may label it just "Members"
+  const MEMBERS_ANY = /BADGE_STYLE_TYPE_MEMBERS_ONLY|MEMBERS_ONLY|BADGE_MEMBERS|"(?:label|text|content|badgeText|simpleText|accessibilityLabel|title)":"Members(?: only| first)?"|"isMembersOnly":true/i;
+  // 3.19: scheduled releases (premieres and upcoming streams). YouTube marks them with an UPCOMING overlay / badge and a
+  // "Premieres …" or "Scheduled for …" line; `upcomingEventData` carries the start time. Returns the line to show, or ''.
+  const UPCOMING_ANY = /UPCOMING|"upcomingEventData"|"(?:text|content|simpleText|label)":"(?:Premieres|Scheduled for|Upcoming|Waiting for)\b/i;
+  const upcomingOf = (o, lines = []) => {
+    const json = JSON.stringify(o || {});
+    if (!UPCOMING_ANY.test(json)) return '';
+    const start = +(all(o, 'upcomingEventData')[0] || {}).startTime;
+    const line = lines.find(t => /^(?:Premieres|Scheduled for|Upcoming)\b/i.test(t || ''))
+      || (json.match(/"(?:text|content|simpleText)":"((?:Premieres|Scheduled for) [^"]{1,60})"/i) || [])[1];
+    if (line) return line;
+    if (start > 0) { const d = new Date(start * 1000); return `Scheduled for ${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`; }
+    return 'Upcoming';
+  };
   function fromRenderer(v) {
     if (!v || !VIDEO_ID.test(v.videoId || '') || isShort(v)) return null;
     const run = ((v.longBylineText || v.ownerText || v.shortBylineText || {}).runs || [])[0] || {}, ch = ((run.navigationEndpoint || {}).browseEndpoint || {}).browseId;
     const badges = JSON.stringify(v.badges || []) + JSON.stringify(v.thumbnailOverlays || []);
     return { id: v.videoId, title: text(v.title), channel: run.text || '', channelId: CHANNEL_ID.test(ch || '') ? ch : null, channelArt: avatar(v.channelThumbnailSupportedRenderers || v.channelThumbnail),
-      art: frame(v.videoId, v.thumbnail), duration: secs(text(v.lengthText)), views: text(v.shortViewCountText) || text(v.viewCountText), ago: text(v.publishedTimeText), live: /LIVE/.test(badges) && !v.lengthText, members: MEMBERS.test(badges) || MEMBERS_ANY.test(JSON.stringify(v)) };
+      art: frame(v.videoId, v.thumbnail), duration: secs(text(v.lengthText)), views: text(v.shortViewCountText) || text(v.viewCountText), ago: text(v.publishedTimeText), live: /LIVE/.test(badges) && !v.lengthText && !/UPCOMING/.test(badges), members: MEMBERS.test(badges) || MEMBERS_ANY.test(JSON.stringify(v)), soon: v.lengthText ? '' : upcomingOf(v, [text(v.publishedTimeText), text(v.viewCountText)]) };
   }
   function fromLockup(l) {
     if (!l || l.contentType !== 'LOCKUP_CONTENT_TYPE_VIDEO' || !VIDEO_ID.test(l.contentId || '')) return null;
@@ -136,8 +150,9 @@
     const badge = all(l.contentImage || {}, 'thumbnailBadgeViewModel').map(b => b.text).filter(Boolean);
     const dur = badge.map(secs).find(x => x != null);
     return { id: l.contentId, title: (m.title || {}).content || '', channel: rows.length > 1 ? rows[0][0] || '' : '', channelId: ch || null, channelArt: avatar(m.image),
-      art: frame(l.contentId, l.contentImage), duration: dur ?? null, views: flat.find(t => /views?$|watching|^[\d.,]+[KMB]?$/.test(t)) || '', ago: flat.find(t => /ago$|^Streamed|^Premiere/.test(t)) || '', live: badge.some(b => /LIVE/i.test(b)),
-      members: MEMBERS.test(JSON.stringify([all(l, 'badgeViewModel'), all(l, 'thumbnailBadgeViewModel'), all(l, 'metadataBadgeRenderer')])) || MEMBERS_ANY.test(JSON.stringify(l)) };
+      art: frame(l.contentId, l.contentImage), duration: dur ?? null, views: flat.find(t => /views?$|watching|^[\d.,]+[KMB]?$/.test(t)) || '', ago: flat.find(t => /ago$|^Streamed|^Premiered/.test(t)) || '', live: badge.some(b => /LIVE/i.test(b)) && !badge.some(b => /UPCOMING/i.test(b)),
+      members: MEMBERS.test(JSON.stringify([all(l, 'badgeViewModel'), all(l, 'thumbnailBadgeViewModel'), all(l, 'metadataBadgeRenderer')])) || MEMBERS_ANY.test(JSON.stringify(l)),
+      soon: dur != null ? '' : upcomingOf(l, flat) };
   }
   const channelShelves = contents => {
     const shelves = [];
@@ -168,15 +183,32 @@
   // Each comment's own tokens sit in other entities (by key): like / dislike and their undo, reply, and its replies page.
   // Signed out, YouTube sends sign-in prompts instead, so those come back null.
   const cmdAction = o => (all(o || {}, 'performCommentActionEndpoint')[0] || {}).action || null;
+  // 3.19: a Super Thanks comment's amount chip, as YouTube colours it ("$5.00" on the tier's colour). The chip rides with
+  // the comment (older shape: pdgCommentChipRenderer; newer: a chip in the comment's view model or entity payload).
+  const argb = n => { n = +n; if (!Number.isFinite(n) || n <= 0) return null; n >>>= 0; return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${(((n >>> 24) & 255) / 255 || 1).toFixed(2)})`; };
+  const superThanksOf = (...nodes) => {
+    for (const node of nodes) {
+      if (!node) continue;
+      const chip = all(node, 'pdgCommentChipRenderer')[0] || all(node, 'pdgCommentChip')[0] || all(node, 'superThanksChip')[0] || all(node, 'paidCommentChip')[0];
+      if (!chip || typeof chip !== 'object') continue;
+      const c = chip.pdgCommentChipRenderer || chip.chipRenderer || chip;
+      const amount = text(c.chipText) || text(c.text) || (c.chipText && c.chipText.content) || (c.text && c.text.content) || '';
+      if (!amount) continue;
+      const pal = c.chipColorPalette || c.colorPalette || {};
+      return { amount: String(amount).slice(0, 24), bg: argb(pal.backgroundColor), fg: argb(pal.foregroundTitleColor) };
+    }
+    return null;
+  };
   function commentsIn(j) {
     const ents = new Map();
     for (const m of all(j, 'mutations').flat()) if (m && m.entityKey && m.payload) ents.set(m.entityKey, m.payload);
     const vms = new Map(all(j, 'commentViewModel').map(x => (x && x.commentViewModel) || x).filter(x => x && x.commentId).map(x => [x.commentId, x]));
-    const replyPages = new Map();
+    const replyPages = new Map(), threads = new Map();
     for (const th of all(j, 'commentThreadRenderer')) {
       const vm = all(th, 'commentViewModel').map(x => (x && x.commentViewModel) || x).find(x => x && x.commentId);
       const tok = (all(th.replies || {}, 'continuationCommand')[0] || {}).token;
       if (vm && tok) replyPages.set(vm.commentId, tok);
+      if (vm) threads.set(vm.commentId, { ...th, replies: undefined });
     }
     return all(j, 'commentEntityPayload').map(p => {
       const pr = p.properties || {}, a = p.author || {}, t = p.toolbar || {}, vm = vms.get(pr.commentId) || {};
@@ -186,7 +218,8 @@
         ago: pr.publishedTime || '', likes: t.likeCountNotliked || '', replies: +(t.replyCount || 0) || 0, creator: !!a.isCreator, level: +pr.replyLevel || 0,
         liked: state.likeState === 'TOOLBAR_LIKE_STATE_LIKED', disliked: state.likeState === 'TOOLBAR_LIKE_STATE_DISLIKED',
         act: { like: cmdAction(surf.likeCommand), unlike: cmdAction(surf.unlikeCommand), dislike: cmdAction(surf.dislikeCommand), undislike: cmdAction(surf.undislikeCommand) },
-        replyParams: all(surf.replyCommand || {}, 'createReplyParams')[0] || null, repliesToken: replyPages.get(pr.commentId) || null };
+        replyParams: all(surf.replyCommand || {}, 'createReplyParams')[0] || null, repliesToken: replyPages.get(pr.commentId) || null,
+        thanks: superThanksOf(p, vm, threads.get(pr.commentId)) };
     }).filter(c => c.body);
   }
   // A page of comments (or replies): the header's count, Top / Newest and the "add a comment" params come with the first.
@@ -319,24 +352,47 @@
     return t && /^[\w%=-]{10,2000}$/.test(t) ? t : null;
   };
   const chatRuns = m => (m && m.runs ? m.runs.map(r => r.text != null ? r.text : r.emoji ? ((r.emoji.shortcuts || [])[0] && !r.emoji.isCustomEmoji ? (r.emoji.emojiId || r.emoji.shortcuts[0]) : (r.emoji.shortcuts || [''])[0]) : '').join('') : text(m)).slice(0, 500);
+  // 3.19: like YouTube's chat: Super Chats and Super Stickers in their tier colour, new members, the author's role
+  // (owner, moderator, member); with your account, the chat box's params (or why you can't chat here)
+  const chatItem = i => {
+    const m = i.liveChatTextMessageRenderer || i.liveChatPaidMessageRenderer || i.liveChatPaidStickerRenderer || i.liveChatMembershipItemRenderer;
+    if (!m) return null;
+    const pic = ((m.authorPhoto || {}).thumbnails || []).slice(-1)[0];
+    const badges = JSON.stringify(m.authorBadges || []);
+    const role = /OWNER/.test(badges) ? 'owner' : /MODERATOR/.test(badges) ? 'mod' : /[Mm]ember/.test(badges) ? 'member' : '';
+    const paid = i.liveChatPaidMessageRenderer || i.liveChatPaidStickerRenderer ? text(m.purchaseAmountText) : '';
+    const member = i.liveChatMembershipItemRenderer ? (text(m.headerSubtext) || text(m.headerPrimaryText) || 'New member') : '';
+    const sticker = i.liveChatPaidStickerRenderer ? (((m.sticker || {}).accessibility || {}).accessibilityData || {}).label || 'Super Sticker' : '';
+    return { id: String(m.id || ''), author: text(m.authorName), text: chatRuns(m.message) || (sticker ? `(${sticker})` : ''), art: pic && /^https:/.test(pic.url) ? pic.url : null,
+      paid, color: paid ? argb(m.bodyBackgroundColor || m.backgroundColor) : null, member, role, at: Math.round(+m.timestampUsec / 1000) || 0 };
+  };
   const liveChatOf = j => {
     const c = (j && j.continuationContents && j.continuationContents.liveChatContinuation) || {};
-    const messages = (c.actions || []).map(a => a && a.addChatItemAction && a.addChatItemAction.item).filter(Boolean).map(i => {
-      const m = i.liveChatTextMessageRenderer || i.liveChatPaidMessageRenderer;
-      if (!m) return null;
-      const pic = ((m.authorPhoto || {}).thumbnails || []).slice(-1)[0];
-      return { id: String(m.id || ''), author: text(m.authorName), text: chatRuns(m.message), art: pic && /^https:/.test(pic.url) ? pic.url : null,
-        paid: i.liveChatPaidMessageRenderer ? text(m.purchaseAmountText) : '', at: Math.round(+m.timestampUsec / 1000) || 0 };
-    }).filter(m => m && m.author && m.text);
+    const actions = (c.actions || []).concat((j && j.actions) || []);
+    const messages = actions.map(a => a && a.addChatItemAction && a.addChatItemAction.item).filter(Boolean).map(chatItem)
+      .filter(m => m && m.author && (m.text || m.paid || m.member));
     const next = (c.continuations || []).map(x => x.timedContinuationData || x.invalidationContinuationData || x.reloadContinuationData).find(x => x && x.continuation);
-    return { messages: messages.slice(-100), more: next && /^[\w%=-]{10,2000}$/.test(next.continuation) ? next.continuation : null, waitMs: next && +next.timeoutMs > 0 ? +next.timeoutMs : 0, ended: !next };
+    const send = all(j || {}, 'sendLiveChatMessageEndpoint')[0];
+    const restricted = all(j || {}, 'liveChatRestrictedParticipationRenderer')[0];
+    return { messages: messages.slice(-100), more: next && /^[\w%=-]{10,2000}$/.test(next.continuation) ? next.continuation : null, waitMs: next && +next.timeoutMs > 0 ? +next.timeoutMs : 0, ended: !next && !(j && j.actions),
+      sendParams: send && /^[\w%=+/-]{8,2000}$/.test(send.params || '') ? send.params : null, restricted: restricted ? text(restricted.message) : '' };
   };
   // A channel's playlist tile and community post.
   const playlistOf = l => {
     if (!l || l.contentType !== 'LOCKUP_CONTENT_TYPE_PLAYLIST' || !/^[A-Za-z0-9_-]{10,80}$/.test(l.contentId || '')) return null;
     const src = (all(l.contentImage || {}, 'sources')[0] || []).slice(-1)[0];
-    return { id: l.contentId, title: (((l.metadata || {}).lockupMetadataViewModel || {}).title || {}).content || '', count: all(l.contentImage || {}, 'thumbnailBadgeViewModel').map(b => b.text).find(Boolean) || '', art: src && /^https:/.test(src.url) ? src.url : null };
+    const m = (l.metadata || {}).lockupMetadataViewModel || {};
+    const parts = all(m, 'metadataParts').flat().map(p => ((p || {}).text || {}).content).filter(Boolean);
+    return { id: l.contentId, title: (m.title || {}).content || '', count: all(l.contentImage || {}, 'thumbnailBadgeViewModel').map(b => b.text).find(Boolean) || '', art: src && /^https:/.test(src.url) ? src.url : null,
+      by: parts.find(t => !/playlist|videos?$|^Updated|^View/i.test(t)) || '' };
   };
+  // 3.19: playlists in search results (YouTube's search answer has them; Signal used to keep only videos). Mixes (RD…)
+  // are left out: they're made per viewer and don't open as a playlist.
+  const playlistsIn = j => uniq(all(j, 'lockupViewModel').map(playlistOf).concat(all(j, 'playlistRenderer').map(p => {
+    if (!p || !/^[A-Za-z0-9_-]{10,80}$/.test(p.playlistId || '')) return null;
+    const pic = all(p.thumbnails || p.thumbnail || {}, 'thumbnails').flat().filter(t => t && /^https:/.test(t.url || '')).pop();
+    return { id: p.playlistId, title: text(p.title), count: text(p.videoCountText) || (p.videoCount ? `${p.videoCount} videos` : ''), art: pic ? pic.url : null, by: text(p.shortBylineText) || text(p.longBylineText) };
+  })).filter(p => p && p.title && !/^RD/.test(p.id)));
   const postOf = p => {
     const imgs = all(p.backstageAttachment || {}, 'thumbnails').map(l => (l || []).slice(-1)[0]).filter(x => x && /^https:/.test(x.url)).map(x => x.url);
     const v = all(p.backstageAttachment || {}, 'videoRenderer').map(fromRenderer).find(Boolean) || null;
@@ -563,13 +619,13 @@
       async vsearch(q, params) {
         const j = await vapi('search', /^[\w%=-]{2,40}$/.test(params || '') ? { query: String(q).slice(0, 200), params } : { query: String(q).slice(0, 200) });
         const channels = all(j, 'channelRenderer').map(c => ({ id: c.channelId, name: text(c.title), art: avatar(c.thumbnail), subs: text(c.videoCountText) || text(c.subscriberCountText) })).filter(c => CHANNEL_ID.test(c.id || ''));
-        return { channels: uniq(channels).slice(0, 4), videos: uniq(videosIn(j)), shorts: shortsIn(j).slice(0, 12), more: moreToken(j) };
+        return { channels: uniq(channels).slice(0, 4), videos: uniq(videosIn(j)), shorts: shortsIn(j).slice(0, 12), playlists: playlistsIn(j).slice(0, 12), more: moreToken(j) };
       },
       // 3.1: the next page of a search (the token from vsearch, then from the previous page): one request per page
       async vsearchMore(token) {
         if (!/^[\w%=-]{10,3000}$/.test(String(token || ''))) throw new Error('bad token');
         const j = await vapi('search', { continuation: String(token) });
-        return { videos: uniq(videosIn(j)), shorts: shortsIn(j), more: moreToken(j) };
+        return { videos: uniq(videosIn(j)), shorts: shortsIn(j), playlists: playlistsIn(j), more: moreToken(j) };
       },
       // The watch page: details, the channel, and what to watch next.
       async vwatch(id) {
@@ -706,6 +762,7 @@
     const expire = +(/\/expire\/(\d+)/.exec(sd.hlsManifestUrl) || [])[1] || Math.floor(Date.now() / 1000) + 3600;
     return { url: sd.hlsManifestUrl, expire, duration: +d.lengthSeconds || null, live: !!d.isLive, storyboard: storyboardOf(j), captions: captionsOf(j), routeEstimated: j.signalRouteEstimated, route: (j && j.signalRoute) || '', tracking: trackingOf(j) };
   }
-  const out = { createYT, newUploads, diversify, moreToken, streamOf, upgradeVideoThumbnail, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { channelShelves, trackingOf, captionsOf, liveChatOf, liveChatToken, sortsIn, descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, postOf, shortsIn } };
+  const liveChat = liveChatOf;
+  const out = { createYT, liveChat, newUploads, diversify, moreToken, streamOf, upgradeVideoThumbnail, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { channelShelves, trackingOf, captionsOf, liveChatOf, liveChatToken, sortsIn, descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, playlistsIn, postOf, shortsIn, superThanksOf, upcomingOf } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitYT = out;
 })(typeof window !== 'undefined' ? window : globalThis);

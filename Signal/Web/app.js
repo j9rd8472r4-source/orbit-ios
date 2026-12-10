@@ -389,6 +389,7 @@ function selectSignalTab(next, selector) {
   });
 }
 function show() {
+  try { window.SFX && window.SFX.clearAll && window.SFX.clearAll(); } catch {}
   for (const [k, stack] of Object.entries(stacks)) stack.forEach((s, i) => {
     const on = k === tab && i === stack.length - 1;
     if (!on && !s.el.hidden) s.y = s.el.scrollTop;   // remembered as it hides, put back as it shows

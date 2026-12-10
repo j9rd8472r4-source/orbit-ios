@@ -337,10 +337,24 @@ final class CellProxy {
     private var boundPort: UInt16 = 0
     var port: UInt16 { lock.lock(); defer { lock.unlock() }; return boundPort }
 
-    func start() {
+    // 3.20: back from another app with nothing playing, the local listener is opened afresh. While Signal was suspended
+    // iOS can take its listening socket away without telling it: the next video then started through a dead address,
+    // hung, and played only after a second tap. Same port when it can (a paused video's addresses keep working).
+    func refresh() {
+        queue.async {
+            let old = self.port
+            self.listener?.stateUpdateHandler = nil
+            self.listener?.cancel(); self.listener = nil
+            self.lock.lock(); self.boundPort = 0; self.lock.unlock()
+            self.start(preferring: old)
+        }
+    }
+
+    func start(preferring wanted: UInt16 = 0) {
         guard listener == nil else { return }
         let params = NWParameters.tcp
-        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
+        params.allowLocalEndpointReuse = true
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: wanted > 0 ? (NWEndpoint.Port(rawValue: wanted) ?? .any) : .any)
         params.acceptLocalOnly = true
         guard let l = try? NWListener(using: params) else { return }
         listener = l
@@ -351,7 +365,8 @@ final class CellProxy {
             case .failed:
                 self.lock.lock(); self.boundPort = 0; self.lock.unlock()
                 self.listener?.cancel(); self.listener = nil
-                self.queue.asyncAfter(deadline: .now() + 1) { self.start() }   // e.g. after the app was suspended
+                // e.g. after the app was suspended; a wanted port that's taken falls back to any port at once
+                self.queue.asyncAfter(deadline: .now() + (wanted > 0 ? 0 : 1)) { self.start() }
             default: break
             }
         }

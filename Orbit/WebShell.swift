@@ -722,6 +722,8 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
                     try await GoogleSignIn.changeSubscription(id, subscribe: kind == "subscribe")
                     data = Data("{}".utf8)
                 case "pageMore": data = try await GoogleSignIn.pageMore(fields["continuation"] as? String ?? "")
+                case "chatPage": data = try await GoogleSignIn.liveChat(fields["continuation"] as? String ?? "")
+                case "chatSend": data = try await GoogleSignIn.sendLiveChat(params: fields["params"] as? String ?? "", text: fields["text"] as? String ?? "")
                 default: throw BackendError.message("Unknown account request.")
                 }
                 self.reply(task, 200, "application/json", data)

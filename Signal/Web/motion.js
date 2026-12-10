@@ -275,6 +275,9 @@
 
   window.SFX = {
     DEFAULTS, prefs, signedIn: false,
+    // 3.19: the screen changed (a page opened or closed, a tab, full screen): effects still running end at once. They
+    // used to finish where the button had been, a ghost hovering for half a second over the next screen.
+    clearAll() { for (const s of [...activeEffects]) s.dispose(); },
     styleOf,
     set(p) {
       Object.keys(DEFAULTS).forEach(k => { prefs[k] = (p && typeof p[k] === 'string') ? p[k] : DEFAULTS[k]; });
