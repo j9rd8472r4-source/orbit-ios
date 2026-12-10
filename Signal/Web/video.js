@@ -258,9 +258,11 @@ function closePanel() {
 // and visitor id as the rest of Signal; chatting goes through your account (one request when you start typing for the
 // chat box, then one per message), and signed out the box asks you to sign in, like YouTube.
 function showLiveChat(w) {
-  let token = w.liveChat, timer = 0, stop = false, busy = false, fails = 0, drip = [], dripTimer = 0, box = null, boxAsked = null;
-  const seen = new Set();
-  const body = openPanel('Live chat', `<div class="vlive-chat"><div class="vlc-list">${skeleton('comments')}</div></div>`,
+  let token = w.liveChat, timer = 0, stop = false, busy = false, fails = 0, drip = [], dripTimer = 0, box = null, boxAsked = null, firstDone = false;
+  const seen = new Set(), openedAt = performance.now();
+  // 3.21: the placeholder sits in its own box, removed by the first answer (3.18–3.20 looked for classes the comments
+  // placeholder doesn't have, so it stayed and every message went in below it, out of sight)
+  const body = openPanel('Live chat', `<div class="vlive-chat"><div class="vlc-list"><div class="vlc-loading">${skeleton('comments')}</div></div></div>`,
     `<form class="vc-compose vlc-compose" autocomplete="off"><input placeholder="Chat…" maxlength="200" enterkeyhint="send"><button>Send</button></form>`);
   const panel = $('#vpanel'), list = $('.vlc-list', body), wrap = $('.vlive-chat', body), input = $('.vlc-compose input', panel), form = $('.vlc-compose', panel);
   const open = () => !stop && panel && panel.classList.contains('open') && !panel.hidden && body.isConnected;
@@ -268,10 +270,12 @@ function showLiveChat(w) {
   const roleTag = m => m.role === 'owner' ? '<i class="vlc-role owner">Owner</i>' : m.role === 'mod' ? '<i class="vlc-role mod">Mod</i>' : m.role === 'member' ? `<i class="vlc-role member">${icon('star')}</i>` : '';
   const line = m => `<div class="vlc-msg${m.paid ? ' paid' : ''}${m.member ? ' member' : ''}"${m.paid && /^rgba\(\d{1,3},\d{1,3},\d{1,3},[01](?:\.\d+)?\)$/.test(m.color || '') ? ` style="background:${m.color}"` : ''}>${avatarImg(m.art, m.author)}<p><b>${esc(m.author)}</b>${roleTag(m)}${m.paid ? `<em>${esc(m.paid)}</em>` : ''}${m.member ? `<em>${esc(m.member)}</em>` : ''} ${esc(m.text)}</p></div>`;
   const atEnd = () => body.scrollTop + body.clientHeight >= body.scrollHeight - 40;
+  const loading = () => !!list.querySelector('.vlc-loading');
+  const unload = () => { const l = list.querySelector('.vlc-loading'); if (l) l.remove(); list.querySelectorAll('.vlc-wait').forEach(x => x.remove()); };
   const add = msgs => {
     if (!msgs.length) return;
     const follow = atEnd();
-    if (list.querySelector('.skel, .skeleton, .hint')) list.innerHTML = '';
+    unload(); list.querySelectorAll('.hint:not(.vlc-retry)').forEach(x => x.remove());
     list.insertAdjacentHTML('beforeend', msgs.map(line).join(''));
     while (list.children.length > 150) list.firstElementChild.remove();
     if (follow) body.scrollTop = body.scrollHeight;
@@ -288,9 +292,11 @@ function showLiveChat(w) {
   const schedule = ms => { clearTimeout(timer); timer = setTimeout(tick, ms); };
   const tick = async () => {
     if (!open()) { stop = true; return; }
-    // nothing is asked while Signal is away or the video is paused: checked again shortly (no request)
-    if (document.hidden || !playingThis()) return schedule(2000);
-    if (busy || !token) return;
+    if (!token) { unload(); list.insertAdjacentHTML('beforeend', '<p class="hint">This stream has no chat to show.</p>'); call('vLogEvent', 'chatFail', { id: w.id, msg: 'no chat token' }).catch(() => {}); return; }
+    // after the first page, nothing is asked while Signal is away or the video is paused: checked again shortly (no
+    // request). The first page is always asked, so opening the chat on a paused stream still shows it.
+    if (firstDone && (document.hidden || !playingThis())) return schedule(2000);
+    if (busy) return;
     busy = true;
     try {
       const r = await call('vLiveChat', token);
@@ -298,15 +304,22 @@ function showLiveChat(w) {
       fails = 0;
       const fresh = (r.messages || []).filter(m => { const k = m.id || `${m.author}${m.text}`; return !seen.has(k) && seen.add(k); });
       const wait = Math.min(30000, Math.max(6000, r.waitMs || 0));
-      if (list.querySelector('.skel, .skeleton')) { list.innerHTML = ''; add(fresh); body.scrollTop = body.scrollHeight; }
+      if (!firstDone) call('vLogEvent', 'chatFirst', { id: w.id, n: fresh.length, ms: Math.round(performance.now() - openedAt), wait: r.waitMs || 0, ended: !!r.ended, next: !!r.more }).catch(() => {});
+      firstDone = true;
+      if (loading()) { unload(); add(fresh); body.scrollTop = body.scrollHeight; }
       else dripOver(fresh, wait);
+      unload();
       if (!list.children.length) list.innerHTML = '<p class="hint">No messages yet.</p>';
       token = r.more;
       if (!token || r.ended) { list.insertAdjacentHTML('beforeend', '<p class="hint">The chat has ended.</p>'); form.hidden = true; return; }
       schedule(wait);
     } catch (e) {
       fails++;
+      call('vLogEvent', 'chatFail', { id: w.id, msg: String((e && e.message) || e).slice(0, 160), fails }).catch(() => {});
+      // the first page failing: say so now, instead of a placeholder that never ends (asked again on its own)
+      if (loading()) { unload(); list.insertAdjacentHTML('beforeend', `<p class="hint vlc-wait">Couldn't load the chat yet (${esc((e && e.message) || 'no answer')}). Trying again…</p>`); }
       if (fails > 4) {
+        list.querySelectorAll('.vlc-wait').forEach(x => x.remove());
         list.insertAdjacentHTML('beforeend', `<p class="hint vlc-retry">${esc(e.message || "Couldn't load the chat.")} <button data-vlcretry>Try again</button></p>`);
         const b = $('[data-vlcretry]', list); if (b) b.onclick = () => { b.parentElement.remove(); fails = 0; tick(); };
       } else schedule([15e3, 30e3, 60e3, 120e3][fails - 1]);
@@ -1975,6 +1988,8 @@ const LOG_TEXT = {
   routeFallback: () => 'Video startup failed through the network handoff. Retrying on the normal connection.',
   lookupOther: e => `Refused on ${netName(e.from)}: asked again over ${netName(e.to)} (no wait)`,
   startNudge: () => 'Ready but not playing: started it',
+  chatFirst: e => `Live chat: first page in ${(e.ms / 1000).toFixed(1)} s, ${e.n} messages${e.ended ? ', ended' : ''}${e.next ? '' : ', no next page'}`,
+  chatFail: e => `Live chat failed${e.fails ? ` (${e.fails}×)` : ''}: ${e.msg}`,
   pipLeave: e => `Left the app: picture in picture ${e.possible ? 'possible' : 'not possible'} (${e.mode}${e.stashed ? ', tucked away' : ''}${e.playing ? ', playing' : ''})`,
   homeRefresh: () => 'Home refresh started', homeDrawn: () => 'Home feed drawn',
   loaderDrawn: e => `Custom loader drawn after ${e.ms} ms`,
