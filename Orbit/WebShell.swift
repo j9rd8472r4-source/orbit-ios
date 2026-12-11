@@ -458,12 +458,13 @@ final class Bridge: NSObject, WKScriptMessageHandler {
 
     private func pushState() {
         guard let web else { return }
-        let ids = player.queue.map { $0.id }.joined(separator: ",")
+        // A song's length can be corrected while it plays (Player.learnLength): that sends the queue again too.
+        let ids = player.queue.map { "\($0.id):\(Int((($0.duration ?? 0).isFinite ? $0.duration ?? 0 : 0).rounded()))" }.joined(separator: ",")
         let state = State(queue: ids == sentQueue ? nil : player.queue,
                           index: player.index ?? -1,
                           playing: player.isPlaying,
                           loading: player.isLoading,
-                          position: player.position.isFinite ? player.position : 0,
+                          position: player.livePosition.isFinite ? player.livePosition : 0,   // read now, not the last sample
                           duration: player.duration.isFinite ? player.duration : 0,
                           shuffle: player.shuffle,
                           repeat: player.repeatMode == .one ? "one" : player.repeatMode == .all ? "all" : "off",

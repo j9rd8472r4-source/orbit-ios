@@ -113,8 +113,8 @@
     if (player.classList.contains('has-pop') !== !!on) { player.classList.toggle('has-pop', !!on); if (window.OrbitMonolith) requestAnimationFrame(() => window.OrbitMonolith.layout()); }
     if (!on) { if (popLine !== -2) { box.classList.remove('show'); box.innerHTML = ''; popLine = -2; } return; }
     if (popFor !== tr.id || !popModel) { popFor = tr.id; popModel = window.OrbitLyrics.model(ly, tr.duration || P.duration); }
-    const M = popModel, pos = (typeof songClock === 'function' ? songClock() : P.position) || 0;
-    let i = -1; for (let k = 0; k < M.lines.length && M.lines[k].t <= pos + 0.15; k++) i = k;
+    const M = popModel, pos = (typeof lyricClock === 'function' ? lyricClock() : P.position) || 0;
+    let i = -1; for (let k = 0; k < M.lines.length && M.lines[k].t <= pos; k++) i = k;
     const ln = M.lines[i], live = ln && pos < ln.end + 1.2;
     const key = live ? i : -1;
     if (key === popLine) return;
