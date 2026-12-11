@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import UIKit
 
 // MARS, Orbit's AI DJ (4.9; the class keeps its 4.8 name). The page (Web/mars.js) plans an hour-long broadcast from your
 // own listening (Web/local.js tarsPlan) and writes his lines; this file carries them out, so a broadcast keeps going with
@@ -26,7 +27,26 @@ final class Tars: NSObject {
     private var ducked = false
     /// Orbit 4.9.1: he only beeps while his page is open (the page says so with tarsBeeps). Everywhere else his lines
     /// show silently, the music isn't ducked, and nothing breaks the flow.
-    var beepsOn = false { didSet { if !beepsOn { stopSound(); setDuck(false) } } }
+    /// 4.9.2: and only while his page is actually on screen: the app in the background, or the phone locked, is silent
+    /// even if his page was the last thing open.
+    var beepsOn = false { didSet { quietIfHidden() } }
+    private var appActive = UIApplication.shared.applicationState == .active
+    private var canBeep: Bool { beepsOn && appActive }
+    private func quietIfHidden() { if !canBeep { stopSound(); setDuck(false) } }
+
+    override init() {
+        super.init()
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.appActive = false; self?.quietIfHidden()
+        }
+        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.appActive = false; self?.quietIfHidden()
+        }
+        nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.appActive = true
+        }
+    }
     private var doneWork: DispatchWorkItem?
 
     private let engine = AVAudioEngine()
@@ -71,7 +91,7 @@ final class Tars: NSObject {
         seq += 1
         speakingText = text
         let (buffer, seconds) = Self.render(text, format: format)
-        if beepsOn {
+        if canBeep {
             setDuck(true)
             playBuffer(buffer)
         }

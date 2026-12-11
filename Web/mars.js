@@ -301,6 +301,8 @@
   const cells = v => `<span class="cells">${Array.from({ length: 10 }, (_, i) => `<i class="${v >= (i + 1) * 10 ? 'on' : v > i * 10 ? 'half' : ''}"></i>`).join('')}</span>`;
   const STEER_KEYS = [['switch', 'SWITCH IT UP', 'next leg'], ['more', 'MORE LIKE THIS', ''], ['new', 'SOMETHING NEW', ''], ['deep', 'DEEP CUTS', ''], ['home', 'THROWBACK', '']];
   function beeps(on) { if (NATIVE) send('tarsBeeps', { on }); }
+  // off the moment his screen isn't visible (app in the background, phone locked); back on when you return to it
+  document.addEventListener('visibilitychange', () => beeps(!document.hidden && isOpen()));
   function open() {
     if (!el) {
       el = document.createElement('section');
