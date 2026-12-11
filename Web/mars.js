@@ -36,76 +36,77 @@
   const words = n => (n === 1 ? 'one' : n === 2 ? 'two' : n === 3 ? 'three' : n === 4 ? 'four' : String(n));
   const daypart = h => (h < 5 ? 'late' : h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening');
 
-  // His voice: a cocky, competent radio host. Confident, a little smug, never mean, never inventing facts.
+  // His voice (4.9.2): sarcastic and edgy. Dry, smug, roasts your listening habits, never cruel, never crude, and
+  // never invents a fact: every number and reason comes from your own library.
   const L = {
     open: {
-      late: ['It\'s late. Good. Fewer distractions, better music.', 'Late shift. Lucky for you, I don\'t sleep.'],
-      morning: ['Morning. I\'ve already done the hard part.', 'Good morning. Your soundtrack\'s ready.'],
-      afternoon: ['Afternoon. Let\'s fix the rest of your day.', 'Good afternoon. I\'ve got this.'],
-      evening: ['Evening. Let\'s make it a good one.', 'Good evening. Settle in.'],
+      late: ['Oh good, you\'re awake. Bold choice. Let\'s make it worth it.', 'It\'s late. Normal people are asleep. You have me.'],
+      morning: ['Morning. I\'ve been up for hours. I don\'t sleep, so that\'s not a flex, just a fact.', 'Morning. Coffee\'s your job. Music\'s mine.'],
+      afternoon: ['Afternoon. Let\'s rescue whatever\'s left of your day.', 'Afternoon. You look like you need this. I can\'t see you. I just know.'],
+      evening: ['Evening. Put the phone down. Ironic, I know.', 'Evening. Let\'s pretend today went great.'],
     },
-    brief: ['About {minutes} minutes, {legCount} legs: {legNames}. Trust me on the order.', 'Here\'s the plan. {minutes} minutes, {legCount} legs: {legNames}. Zero filler.'],
+    brief: ['{minutes} minutes, {legCount} legs: {legNames}. Don\'t question the order.', 'Here\'s the plan. {minutes} minutes, {legCount} legs: {legNames}. Zero filler. You\'re welcome in advance.'],
     briefFirst: ['First up, {title}.', 'Opening with {title}, by {artist}.'],
     observe: {
-      low: ['Your library\'s in great shape. I barely had to touch it.', 'Good taste. I\'m mostly here to press play.'],
-      mid: ['{topArtist} is your most played. I made room for a few others.', '{weekPlays} plays this week. I\'ve been paying attention.'],
-      high: ['{topArtist}: {topArtistPlays} plays. I\'m not judging. I am counting.', '{weekTopCount} of your plays this week were {weekTopTitle}. We\'ll talk about that later.', 'You play the same songs a lot. Consider this a gentle intervention.'],
+      low: ['Your library\'s fine. Suspiciously fine.', 'Decent taste. I\'ll allow it.'],
+      mid: ['{topArtist} is your most played. Shocking. Truly.', '{weekPlays} plays this week. I counted. Of course I counted.'],
+      high: ['{topArtist}: {topArtistPlays} plays. That\'s not a favourite, that\'s a dependency.', '{weekTopCount} plays of {weekTopTitle} this week. Are you okay?', 'You play the same twelve songs on loop. This is an intervention.'],
     },
     quipBrief: {
-      mid: ['Sit back. I\'ve got the wheel.', 'Relax. This is what I\'m good at.'],
-      high: ['I ran the numbers. The numbers say I\'m great at this.', 'If anything goes wrong, blame the algorithm. I am the algorithm.', 'Hands off the skip button. I\'ve got this one.'],
+      mid: ['Sit back. Touch nothing.', 'Relax. I\'m better at this than you.'],
+      high: ['I ran the numbers. The numbers say I\'m a genius.', 'If it goes wrong, blame the algorithm. Spoiler: I am the algorithm.', 'Hands off the skip button. I can see you hovering.'],
     },
-    explore: ['Leg {no}. Explore. {count} {artists} you\'ve never played{seedPart}.', 'Changing course. Leg {no}: {count} {artists} that {are} new to you{seedPart}.'],
+    explore: ['Leg {no}. Explore. {count} {artists} you\'ve never played{seedPart}.', 'Leg {no}. Leaving your comfort zone: {count} {artists} that {are} new to you{seedPart}.'],
     exploreHonest: {
-      low: ['I think you\'ll like every one of them.', 'They\'ll fit right in.'],
-      mid: ['Give each one a minute before you decide.', 'One of these is going to stick. Maybe two.'],
-      high: ['You\'ll probably skip one. I\'d like to know which, for science.', 'Not all of them will land. That\'s what exploring is.'],
+      low: ['You\'ll like them. Probably.', 'They\'ll fit right in.'],
+      mid: ['Give each one a full minute. I know that\'s hard for you.', 'One of these will stick. Try to act surprised.'],
+      high: ['You\'ll skip at least one. I\'m keeping score.', 'Not all of them will land. Neither did your last three playlists.'],
     },
     quipExplore: {
-      mid: ['Consider it a controlled experiment.', 'Mildly uncharted territory.'],
-      high: ['New music incoming. Stay calm.', 'I left your comfort zone running in the background. Just in case.', 'I\'m a tour guide who\'s never been here either. Confidently.'],
+      mid: ['Consider it a controlled experiment. You\'re the rat.', 'New music. Try not to panic.'],
+      high: ['New artists incoming. Your comfort zone has been notified.', 'I\'d say brace yourself, but these are pretty chill. Unlike you.', 'Exploring. Mostly so you stop playing the same album.'],
     },
-    deep: ['Leg {no}. Deep. Songs you saved and never played. Starting with {title}.', 'Leg {no}. The back of the shelf: things you kept and then ghosted. First, {title}.'],
+    deep: ['Leg {no}. Deep. Songs you saved and never played. Starting with {title}.', 'Leg {no}. The graveyard of good intentions: things you saved and ghosted. First, {title}.'],
     deepHonest: {
-      low: ['You clearly saved these for the right moment.', 'You\'ve got a good eye for saving things.'],
-      mid: ['{why}.', 'You saved it. Now you get to hear it.'],
-      high: ['{why}. I\'m pressing play for you.', '{why}. Saving a song isn\'t the same as listening to it.'],
+      low: ['You saved these for a reason. Allegedly.', 'You do have a good eye for saving things.'],
+      mid: ['{why}.', 'You saved it. Now you actually have to listen to it.'],
+      high: ['{why}. Saving a song isn\'t listening to it. Common mistake.', '{why}. It\'s been waiting. Patiently. Unlike me.'],
     },
-    quipDeep: { mid: ['Think of it as clearing your inbox.', 'Dusting off the archive.'], high: ['Opening the time capsule. Contents unverified.', 'Archive retrieval in progress. I\'m very good at retrieval.'] },
-    home: ['Leg {no}. Home. Songs you used to play all the time. {title}, last played {ago} days ago.', 'Final leg. Home. Old favourites, starting with {title}. Last heard {ago} days ago.'],
-    quipHome: { mid: ['Welcome back.', 'Some things are worth coming back to.'], high: ['Nostalgia. The only time travel I\'m cleared for.', 'Bringing you home. No detours. Probably.'] },
+    quipDeep: { mid: ['Clearing your backlog. Someone had to.', 'Dusting off the archive. It\'s mostly dust.'], high: ['Opening the time capsule. No refunds.', 'Archive retrieval. I\'m extremely good at retrieval. You\'re extremely good at forgetting.'] },
+    home: ['Leg {no}. Home. Songs you used to play to death. {title}, last played {ago} days ago.', 'Final leg. Home. Old favourites, starting with {title}. Abandoned {ago} days ago.'],
+    quipHome: { mid: ['Welcome back. It missed you. I didn\'t.', 'Some things are worth coming back to.'], high: ['Nostalgia. Cheaper than therapy.', 'Bringing you home. Try not to cry on the screen.'] },
     spot: {
-      low: ['{title}. A classic, rightly.', '{title}. Excellent choice. Yours, technically.'],
-      mid: ['{title}. One of your most played.', '{title}. {n} plays and counting.'],
-      high: ['{title}. {n} plays. At this point it\'s less a song and more a habit.', '{title}. {n} plays. I know the words and I don\'t have lungs.'],
+      low: ['{title}. A classic. Fine.', '{title}. Great choice. Yours, technically.'],
+      mid: ['{title}. One of your most played. As if you didn\'t know.', '{title}. {n} plays and counting.'],
+      high: ['{title}. {n} plays. At this point it\'s a personality trait.', '{title}. {n} plays. I know every word and I don\'t even have a mouth.'],
     },
-    song: ['{title}, {artist}. {why}.', 'Now: {title}. {why}.', '{title}. {why}. You\'re welcome.'],
-    signoff: ['That\'s the broadcast. {minutes} minutes{newPart}. The music keeps going from here.', 'Broadcast complete{newPart}. I\'ll let the music take it from here.'],
-    signoffHonest: { low: ['Great listening.', 'You did great.'], mid: ['Good session. I\'ll remember what you skipped.', 'Solid hour. You\'re welcome.'], high: ['If you skipped any of the new ones, I noticed. No action required.', 'Your skips have been logged. Discreetly. Mostly.'] },
-    quipSign: { mid: ['MARS, standing by.'], high: ['MARS, standing by. Not that I have anywhere else to stand.', 'Standing by. Mostly what I do. I do it very well.'] },
-    ended: ['Ending the broadcast. The music stays.', 'Broadcast over. The queue\'s all yours again.'],
-    endedQuip: { mid: ['Standing by.'], high: ['I\'ll be right here. I\'m always right here.', 'Understood. Going back to being a very handsome rectangle.'] },
-    empty: ['I need something to work with. Play a few songs, like a few, and ask me again.'],
-    offline: ['Leg {no}. I couldn\'t reach the catalogue, so no new artists this time. Here\'s stuff you saved and never played instead.'],
+    song: ['{title}, {artist}. {why}.', 'Now: {title}. {why}.', '{title}. {why}. Don\'t skip it.'],
+    signoff: ['That\'s the broadcast. {minutes} minutes{newPart}. You can go back to your own picks. Good luck.', 'Broadcast complete{newPart}. The music keeps going. My genius doesn\'t, for now.'],
+    signoffHonest: { low: ['Great listening.', 'You did great. Mostly.'], mid: ['Not bad. I logged every skip.', 'Solid hour. You\'re welcome.'], high: ['You skipped the new stuff. I saw that. I see everything.', 'Your skips have been logged and will be used against you.'] },
+    quipSign: { mid: ['MARS, standing by.'], high: ['MARS, standing by. Not like I can sit.', 'Standing by. It\'s what I do. I\'m incredible at it.'] },
+    ended: ['Ending the broadcast. Fine. The music stays.', 'Broadcast over. The queue\'s all yours. Try not to ruin it.'],
+    endedQuip: { mid: ['Standing by.'], high: ['I\'ll be right here. Where else would I go.', 'Cool. Back to being a very handsome rectangle.'] },
+    empty: ['I can\'t DJ an empty library. Play some songs, like a few, then come back.'],
+    offline: ['Leg {no}. Couldn\'t reach the catalogue, so no new artists. Here\'s stuff you saved and ignored instead.'],
     steer: {
-      switch: ['Switching it up. Keep up.', 'New direction. You\'ll thank me.'],
-      more: ['More like {title}. Easy. Here\'s {next}.', 'You liked that? Say no more. {next}, coming up.'],
-      new: ['Something new, off the back of {title}. Starting with {next}.', 'Fresh names, picked by me, so carefully. First, {next}.'],
-      deep: ['Deep cuts. Songs you saved and never played. {next} first.', 'Raiding your saves. {next}, you kept it for a reason.'],
-      home: ['Throwback time. {next}, last played {ago} days ago.', 'Taking you back. {next}.'],
-      none: ['I\'ve got nothing new for that right now. Carrying on.'],
+      switch: ['Switching it up. Keep up.', 'New direction. You\'ll thank me. Eventually.'],
+      more: ['More like {title}. Predictable, but fine. Here\'s {next}.', 'You liked that? Shocking. {next}, coming up.'],
+      new: ['Something new, off the back of {title}. Starting with {next}. Be brave.', 'Fresh names, hand picked, by me, obviously. First, {next}.'],
+      deep: ['Deep cuts. Songs you saved and ghosted. {next} first.', 'Raiding your saves. {next}. You kept it for a reason. Probably.'],
+      home: ['Throwback. {next}, last played {ago} days ago. Rude.', 'Taking you back. {next}. Try to act cool.'],
+      none: ['Got nothing new for that. Even I have limits. Carrying on.'],
     },
     humourAck: {
-      0: ['Humour off. Facts only.'], low: ['Humour {v}. Dry, and rare.', 'Humour {v}. I\'ll keep the jokes to a minimum.'],
-      mid: ['Humour {v}. I\'ll pick my moments.', 'Humour {v}. Occasional remarks, carefully placed.'], high: ['Humour {v}. You\'ll be hearing more of my material.', 'Humour {v}. Good call. I\'ve been saving some things.'],
-      100: ['Maximum humour. Professionalism is now optional.', 'Humour all the way up. You asked for this.'],
+      0: ['Humour off. Facts only. Boring, but fine.'], low: ['Humour {v}. Dry, and rare.', 'Humour {v}. I\'ll hold back. It\'ll hurt.'],
+      mid: ['Humour {v}. I\'ll pick my moments.', 'Humour {v}. Occasional sarcasm, carefully placed.'], high: ['Humour {v}. Bad news for your ego.', 'Humour {v}. Finally. I\'ve been holding back.'],
+      100: ['Maximum humour. Nothing is safe. Least of all your playlists.', 'Humour all the way up. You did this to yourself.'],
     },
     honestyAck: {
-      0: ['Honesty off. Everything you play is wonderful.'], low: ['Honesty {v}. I\'ll be very diplomatic.', 'Honesty {v}. I\'ll round the corners off.'],
-      mid: ['Honesty {v}. Tactful, mostly.', 'Honesty {v}. I\'ll tell you, gently.'], high: ['Honesty {v}. I\'ll tell you what your listening says about you.', 'Honesty {v}. Fewer cushions.'],
-      100: ['Full honesty. You might not enjoy this.', 'Honesty all the way up. Brace yourself.'],
+      0: ['Honesty off. Everything you play is wonderful. Sure.'], low: ['Honesty {v}. I\'ll be very diplomatic. Painfully.', 'Honesty {v}. I\'ll sand the edges off.'],
+      mid: ['Honesty {v}. Tactful, mostly.', 'Honesty {v}. I\'ll tell you, gently.'], high: ['Honesty {v}. I\'ll tell you what your listening says about you. It\'s not great.', 'Honesty {v}. Cushions removed.'],
+      100: ['Full honesty. You might not survive this.', 'Honesty all the way up. Brace yourself.'],
     },
-    talkAck: { song: ['Every song, then. You won\'t get bored.'], leg: ['Once a leg. Quality over quantity.'], rare: ['Fine. I\'ll mostly let the music talk.'] },
+    talkAck: { song: ['Every song? Bold. You asked for it.'], leg: ['Once a leg. Quality over quantity.'], rare: ['Fine. I\'ll let the music talk. It\'s not as funny as me.'] },
   };
   const tierPick = (bank, v) => bank[lvl(v)] ? pick(bank[lvl(v)]) : '';
   const quip = (bank, chance) => { if (!joke(chance)) return ''; return S.humour >= 70 ? pick(bank.high || bank.mid) : S.humour >= 35 && bank.mid ? pick(bank.mid) : ''; };
@@ -290,12 +291,15 @@
     sheet(`<div class="mars-sh"><b>Steer MARS</b><small>He'll say a line and change course</small></div>`, STEER, k => steer(k), 'mars-steer');
   }
 
-  // ---------------------------------------------------------------- his page: his monitor, full screen
-  // The header button, the Home card and his pop-up all open straight onto his monitor: a page in Orbit's own style
-  // with his screen (the typing log) at the top and the broadcast under it. He only beeps while this page is open.
+  // ---------------------------------------------------------------- his page: the whole screen is his monitor
+  // The header button, the Home card and his pop-up all open straight onto his monitor. Everything on it is his
+  // terminal: his lines, what's playing, the controls, steering, the legs and his settings are all keys on his screen,
+  // so using it is talking to him. It fits one screen, no scrolling. He only beeps while it's open.
   let el = null;
   const isOpen = () => !!(el && el.classList.contains('open'));
   const wave = n => `<span class="mw ${T.speaking ? 'live' : ''}">${'<i></i>'.repeat(n)}</span>`;
+  const cells = v => `<span class="cells">${Array.from({ length: 10 }, (_, i) => `<i class="${v >= (i + 1) * 10 ? 'on' : v > i * 10 ? 'half' : ''}"></i>`).join('')}</span>`;
+  const STEER_KEYS = [['switch', 'SWITCH IT UP', 'next leg'], ['more', 'MORE LIKE THIS', ''], ['new', 'SOMETHING NEW', ''], ['deep', 'DEEP CUTS', ''], ['home', 'THROWBACK', '']];
   function beeps(on) { if (NATIVE) send('tarsBeeps', { on }); }
   function open() {
     if (!el) {
@@ -303,8 +307,7 @@
       el.id = 'tars'; el.setAttribute('aria-label', 'MARS');
       document.body.appendChild(el);
       el.addEventListener('click', onClick);
-      el.addEventListener('input', onInput);
-      el.addEventListener('change', onChange);
+      el.addEventListener('pointerdown', onDown);
     }
     el.hidden = false; built = '';
     draw(); beeps(true);
@@ -320,52 +323,40 @@
   function draw() {
     drawHeads(); drawCaption(); decorate();
     if (!el || el.hidden) return;
-    if (sliding) return;   // a settings slider is being dragged: leave the page alone
+    if (dragging) { const r = el.querySelector(`[data-set="${dragging}"]`); if (r) { r.querySelector('.cells').outerHTML = cells(S[dragging]); r.querySelector('.m-v').textContent = String(S[dragging]).padStart(3, '0'); r.setAttribute('aria-valuenow', S[dragging]); } return; }
     const legs = plan ? plan.legs : [], w = where(), c = current();
-    const live = T.onAir && w.li >= 0 && c;
+    const live = !!(T.onAir && w.li >= 0 && c);
     const status = planning ? 'PLANNING' : T.speaking ? 'TRANSMITTING' : T.onAir ? 'ON AIR' : 'STANDING BY';
-    const key = JSON.stringify([live, w.li, w.ii, c && c.id, planning, T.onAir, P.playing, legs.length, S.talk, log.length, T.speaking, T.seq]);
+    const key = JSON.stringify([live, w.li, w.ii, c && c.id, planning, T.onAir, P.playing, legs.length, S.talk, S.humour, S.honesty, log.length, log[log.length - 1], T.speaking, T.seq]);
     if (key === built) { tick(); return; }
     built = key;
-    const scroll = el.querySelector('.mp-scr'), top = scroll ? scroll.scrollTop : 0;
-    const past = log.slice(-3, T.speaking ? -1 : undefined).slice(-2);
-    const next = live ? legs.slice(w.li).flatMap((l, k) => l.items.slice(k === 0 ? w.ii + 1 : 0).map(x => ({ x, leg: l }))).slice(0, 3) : [];
-    el.innerHTML = `<div class="mp-top"><button class="icon-btn" data-close aria-label="Close">${icon('down')}</button>
-        <span class="np-label"><small>Your AI DJ</small><b>MARS</b></span><span style="width:42px"></span></div>
-      <div class="mp-scr">
-        <div class="mp-mon"><div class="mp-scrn">
-          <div class="mz-hd"><b>MARS://BROADCAST</b><span class="${T.onAir ? 'on' : ''}"><i></i>${status}</span></div>
-          ${wave(26)}
-          <div class="mz-log">${past.map(t => `<span class="ln dim">// ${esc(t)}</span>`).join('')}<span class="ln"><span class="p">&gt;</span> ${T.speaking ? '<span data-mars-type></span>' : esc(live ? '' : 'ready when you are.')}<span class="cur"></span></span></div>
-        </div></div>
-        ${live ? `<div class="mp-np">${img(c.art, 'mp-art')}<span class="mp-t"><small>Leg ${w.li + 1} of ${legs.length} · ${esc(w.leg.name)}</small><b>${esc(c.title)}</b><span>${esc(artistLine(c))}</span></span></div>
-          ${w.item && w.item.why ? `<p class="mp-why">${esc(w.item.why)}</p>` : ''}
-          <div class="mp-prog"><i data-prog></i></div><div class="mp-times"><span data-pos></span><span data-dur></span></div>
-          <div class="mp-ctl"><button data-cmd2="previous" aria-label="Previous">${icon('prev')}</button><button class="mp-play" data-cmd2="toggle" aria-label="${P.playing ? 'Pause' : 'Play'}">${icon(P.playing ? 'pause' : 'play')}</button><button data-cmd2="next" aria-label="Skip">${icon('next')}</button></div>
-          <h2 class="sh">Steer him</h2>
-          <div class="mp-steer">${STEER.map(([l, k]) => `<button data-steer-k="${k}" class="${k === 'switch' ? 'wide' : ''}"><b>${esc(l.split('\n')[0])}</b><small>${esc(l.split('\n')[1])}</small></button>`).join('')}</div>
-          <h2 class="sh">The plan</h2>
-          <div class="mp-legs">${legs.map((l, li) => `<div class="${li < w.li ? 'done' : li === w.li ? 'now' : ''}"><span class="n">${li + 1}</span><span><b>${esc(l.name)}</b><small>${esc(l.note || '')}</small></span><em>${li < w.li ? icon('check') : li === w.li ? 'Now' : ''}</em></div>`).join('')}</div>
-          ${next.length ? `<h2 class="sh">Up next</h2><div class="mp-next">${next.map(({ x }) => `<div>${img(x.t.art, 'mp-art s')}<span><b>${esc(x.t.title)}</b><small>${esc(artistOf(x.t))}${x.why ? ` · ${esc(why(x))}` : ''}</small></span></div>`).join('')}</div>` : ''}`
-        : `<div class="mp-pitch"><p>About an hour of your music in four legs: favourites, new finds, forgotten saves and throwbacks. He types a line between legs.</p>
-            <button class="btn primary" data-start ${planning ? 'disabled' : ''}>${icon('play')} ${planning ? 'Planning…' : 'Start a broadcast'}</button></div>`}
-        <h2 class="sh">His settings</h2>
-        <div class="mp-set">
-          ${[['humour', 'Humour'], ['honesty', 'Honesty']].map(([k, l]) => `<label class="mp-row"><span>${l}</span><input type="range" min="0" max="100" step="5" value="${S[k]}" data-set="${k}" style="--p:${S[k]}%" aria-label="${l}"><em data-v="${k}">${S[k]}%</em></label>`).join('')}
-          <div class="mp-row talk"><span>He talks</span><div class="chips wrap">${[['song', 'Every song'], ['leg', 'Every leg'], ['rare', 'Rarely']].map(([k, l]) => `<button class="chip ${S.talk === k ? 'on' : ''}" data-talk="${k}">${l}</button>`).join('')}</div></div>
-          <p class="mp-note">He only beeps while this page is open. Everywhere else his lines pop up silently.</p>
+    const past = log.slice(-4, T.speaking ? -1 : undefined).slice(-3);
+    el.innerHTML = `<div class="mb-top"><button data-close aria-label="Close">${icon('down')}<span>EXIT</span></button><span class="mb-led ${T.onAir ? 'on' : ''}"></span><span>MARS · OR-001</span></div>
+      <div class="ms ${live ? 'live' : ''}">
+        <div class="mz-hd"><b>MARS://BROADCAST</b><span class="${T.onAir ? 'on' : ''}"><i></i>${status}</span></div>
+        ${wave(30)}
+        <div class="mz-log"><div>${past.map(t => `<span class="ln dim">// ${esc(t)}</span>`).join('')}<span class="ln"><span class="p">&gt;</span> ${T.speaking ? '<span data-mars-type></span>' : esc(live ? 'listening.' : planning ? 'planning your hour...' : 'ready when you are.')}<span class="cur"></span></span></div></div>
+        ${live ? `<div class="ms-np"><small>NOW PLAYING · LEG ${w.li + 1}/${legs.length} · ${esc(w.leg.name.toUpperCase())}</small>
+            <b>${esc(c.title)}</b><span>${esc(artistLine(c))}</span>${w.item && w.item.why ? `<em><span class="p">&gt;</span> ${esc(why(w.item))}</em>` : ''}
+            <div class="ms-prog"><span class="bar"><i data-prog></i></span><span data-time></span></div></div>
+          <div class="ms-ctl"><button data-cmd2="previous" aria-label="Previous">${icon('prev')}</button><button class="hot" data-cmd2="toggle">${icon(P.playing ? 'pause' : 'play')}${P.playing ? 'PAUSE' : 'PLAY'}</button><button data-cmd2="next" aria-label="Skip">${icon('next')}</button></div>
+          <div class="ms-steer"><small>STEER &gt;</small>${STEER_KEYS.map(([k, l]) => `<button data-steer-k="${k}" class="${k === 'switch' ? 'hot' : ''}" ${planning ? 'disabled' : ''}>${l}</button>`).join('')}</div>
+          <div class="ms-legs">${legs.map((l, li) => `<span class="${li < w.li ? 'd' : li === w.li ? 'n' : ''}" style="${li === w.li ? `--f:${Math.round(((w.ii + (P.duration ? P.position / P.duration : 0)) / Math.max(1, w.leg.items.length)) * 100)}%` : ''}"><i></i>${li + 1} ${esc(l.name.toUpperCase())}</span>`).join('')}</div>`
+        : `<div class="ms-pitch"><p>&gt; about an hour of your music, four legs:<br>&nbsp; familiar · explore · deep · home</p>
+            <button class="hot big" data-start ${planning ? 'disabled' : ''}>${icon('play')}${planning ? 'PLANNING...' : 'START A BROADCAST'}</button></div>`}
+        <div class="ms-set">
+          ${[['humour', 'HUMOUR'], ['honesty', 'HONESTY']].map(([k, l]) => `<div class="m-row" data-set="${k}" role="slider" tabindex="0" aria-label="${l}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${S[k]}"><span class="m-l">${l}</span>${cells(S[k])}<span class="m-v">${String(S[k]).padStart(3, '0')}</span></div>`).join('')}
+          <div class="m-row talk"><span class="m-l">TALKS</span><span class="seg">${[['song', 'EVERY SONG'], ['leg', 'EVERY LEG'], ['rare', 'RARELY']].map(([k, l]) => `<button data-talk="${k}" class="${S.talk === k ? 'on' : ''}">${l}</button>`).join('')}</span></div>
         </div>
-        ${T.onAir ? `<div class="mp-end"><button class="btn" data-end>${icon('close')} End broadcast</button></div>` : ''}
-      </div>`;
-    const s2 = el.querySelector('.mp-scr'); if (s2) s2.scrollTop = top;
+      </div>
+      <div class="mb-bot">${T.onAir ? `<button data-end>${icon('close')}<span>END BROADCAST</span></button>` : '<span>BEEPS ON WHILE THIS SCREEN IS OPEN</span>'}<span class="mb-grill"><i></i><i></i><i></i><i></i></span></div>`;
     progress(); tick();
   }
   function progress() {
     if (!el || el.hidden) return;
     const f = P.duration ? Math.max(0, Math.min(1, P.position / P.duration)) : 0;
     const b = el.querySelector('[data-prog]'); if (b) b.style.width = `${f * 100}%`;
-    const a = el.querySelector('[data-pos]'), d = el.querySelector('[data-dur]');
-    if (a) a.textContent = clock(P.position); if (d) d.textContent = clock(P.duration);
+    const t = el.querySelector('[data-time]'); if (t) t.textContent = `${clock(P.position)} / ${clock(P.duration)}`;
   }
 
   function onClick(e) {
@@ -377,22 +368,30 @@
     else if (b.dataset.cmd2) { buzz('light'); send(b.dataset.cmd2); setTimeout(() => { built = ''; draw(); }, 250); }
     else if (b.dataset.talk) { S.talk = b.dataset.talk; saveS(); buzz('selection'); say(pick(L.talkAck[S.talk])); reword(); built = ''; draw(); }
   }
-  // humour / honesty: Orbit-style sliders, 0-100 in steps of 5; he answers when you let go
-  let sliding = null;
-  function onInput(e) {
-    const r = e.target.closest('[data-set]'); if (!r) return;
-    const k = r.dataset.set, v = Number(r.value);
-    if (!sliding) sliding = { k, before: S[k] };
-    if (v !== S[k]) { S[k] = v; if (NATIVE) send('haptic'); }
-    r.style.setProperty('--p', `${v}%`);
-    const lab = el.querySelector(`[data-v="${k}"]`); if (lab) lab.textContent = `${v}%`;
+  // drag (or tap) along a settings row: 0-100 in steps of 5; he answers when you let go
+  let dragging = null;
+  function onDown(e) {
+    const row = e.target.closest('[data-set]'); if (!row) return;
+    e.preventDefault();
+    const k = row.dataset.set;
+    const at = x => { const r = row.querySelector('.cells').getBoundingClientRect(); return Math.max(0, Math.min(100, Math.round(((x - r.left) / r.width) * 20) * 5)); };
+    const before = S[k];
+    dragging = k; row.classList.add('on'); row.setPointerCapture(e.pointerId);
+    const move = ev => { const v = at(ev.clientX); if (v !== S[k]) { S[k] = v; if (NATIVE) send('haptic'); draw(); } };
+    const up = () => {
+      row.removeEventListener('pointermove', move); row.removeEventListener('pointerup', up); row.removeEventListener('pointercancel', up);
+      dragging = null; saveS();
+      if (S[k] !== before) { say(ack(k === 'humour' ? L.humourAck : L.honestyAck, S[k])); reword(); }
+      built = ''; draw();
+    };
+    move(e);
+    row.addEventListener('pointermove', move); row.addEventListener('pointerup', up); row.addEventListener('pointercancel', up);
   }
-  function onChange(e) {
-    const r = e.target.closest('[data-set]'); if (!r) return;
-    const k = r.dataset.set, before = sliding && sliding.k === k ? sliding.before : null;
-    sliding = null; S[k] = Number(r.value); saveS();
-    if (S[k] !== before) { say(ack(k === 'humour' ? L.humourAck : L.honestyAck, S[k])); reword(); }
-  }
+  document.addEventListener('keydown', e => {
+    const row = e.target.closest && e.target.closest('#tars [data-set]'); if (!row) return;
+    const d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 5 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -5 : 0; if (!d) return;
+    const k = row.dataset.set; S[k] = Math.max(0, Math.min(100, S[k] + d)); saveS(); built = ''; draw(); e.preventDefault();
+  });
 
   // ---------------------------------------------------------------- Home: header button and card; the pop-up line
   function drawHeads() {

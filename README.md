@@ -12,7 +12,7 @@ A standalone music app: it works anywhere, with no PC. It searches and streams Y
 
 Screen changes now need a rebuild: `node ios/sync-web.js`, commit, push, then sideload the new `.ipa`. Try them in the laptop preview first.
 
-## MARS (Orbit 4.9.1)
+## MARS (Orbit 4.9.2)
 
 MARS is Orbit's AI DJ. Tune in from the MARS card on Home, or from his figure in the header, and he plans about an
 hour of your own music in four legs: familiar, explore, deep and home. Every pick comes with a reason.
@@ -20,9 +20,10 @@ hour of your own music in four legs: familiar, explore, deep and home. Every pic
 - **No voice.** His lines type out on his monitor, and as a silent Orbit-style banner over any other screen. Robot
   blips play only while his page is open (Orbit/Tars.swift makes them; the page turns them on and off with
   `tarsBeeps`), and only then does the music dip.
-- **His page.** The header figure, the Home card and his banner all open straight onto his monitor: his lines up top,
-  then now playing with back, pause and skip, steering, the legs, up next with reasons, humour and honesty sliders,
-  and how often he talks.
+- **His page.** The header figure, the Home card and his banner all open straight onto his monitor, which fills the
+  screen and fits without scrolling: his lines, now playing, back / pause / skip, steering, the legs, humour and
+  honesty, and how often he talks are all keys on his terminal.
+- **His voice.** Sarcastic and a bit edgy: he roasts your listening habits, but every fact comes from your library.
 - **MARS mode.** While he's on air the marks are quiet: the bottom bar shows "MARS · leg" and a thin progress line split
   into the legs; Now Playing says "Playing from MARS", gives his reason for the song, and the shuffle button (the legs
   play in order) becomes Steer.
