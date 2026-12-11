@@ -206,7 +206,7 @@
         const f = fmts.find(x => x.itag === 140 && x.url) || fmts.find(x => /^audio\/mp4/.test(x.mimeType || '') && x.url);
         if (!f) throw new Error('No AAC audio for this song.');
         const expire = +new URL(f.url).searchParams.get('expire') || Math.floor(Date.now() / 1000) + 3600;
-        return { url: f.url, expire, duration: Math.round(+f.approxDurationMs / 1000) || null };
+        return { url: f.url, expire, duration: +f.approxDurationMs > 0 ? Math.round(+f.approxDurationMs) / 1000 : null };   // this audio's own length (ms precise)
       },
     };
     return yt;
