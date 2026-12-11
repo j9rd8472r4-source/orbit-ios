@@ -196,7 +196,7 @@
     text = String(text || '').trim(); if (!text) return;
     lastLine = text;
     if (NATIVE) return send('tarsSay', { text });
-    previewBlips(text);
+    if (el && el.classList.contains('open')) previewBlips(text);   // 4.9.1: beeps only on his page (Tars.swift tarsEar)
     state({ speaking: true, text, seq: (T.seq || 0) + 1 });
     clearTimeout(say.t); say.t = setTimeout(() => { if (T.text === text) state({ speaking: false }); }, typeTimes(text).end * 1000 + 1600);
   }
@@ -310,9 +310,18 @@
     }
     el.hidden = false;
     draw();
+    // 4.9.1: straight into his monitor (no robot page in between); the beeps play only while it's open
+    const z = el.querySelector('.m-zoom');
+    zoomed = true; el.classList.add('zooming', 'zoomed'); z.style.clipPath = ''; z.hidden = false; drawZoom();
+    if (NATIVE) send('tarsEar', { on: true });
     requestAnimationFrame(() => { el.classList.add('open'); drawCaption(); });
   }
-  function close() { if (!el) return; el.classList.remove('open'); drawCaption(); setTimeout(() => { if (!el.classList.contains('open')) { el.hidden = true; zoomOut(true); } }, 260); }
+  function close() {
+    if (!el) return;
+    el.classList.remove('open'); drawCaption();
+    if (NATIVE) send('tarsEar', { on: false });
+    setTimeout(() => { if (!el.classList.contains('open')) { el.hidden = true; zoomOut(true); } }, 260);
+  }
 
   function zoomIn() {
     if (!el) open();
@@ -369,7 +378,7 @@
     const past = log.slice(-3, T.speaking ? -1 : undefined).slice(-2);
     const nowText = T.speaking ? '' : (live ? '' : 'ready when you are.');
     const next = live ? legs.slice(w.li).flatMap((l, k) => l.items.slice(k === 0 ? w.ii + 1 : 0).map(x => ({ x, leg: l }))).slice(0, 3) : [];
-    z.innerHTML = `<div class="mz-bez"><button data-back>‹ BACK OUT</button><span>MARS · OR-001</span></div>
+    z.innerHTML = `<div class="mz-bez"><button data-close aria-label="Close">${icon('down')}</button><span>MARS · OR-001</span></div>
       <div class="mz-scr">
         <div class="mz-hd"><b>MARS://BROADCAST</b><span class="${T.onAir ? 'on' : ''}"><i></i>${status}</span></div>
         ${wave(26)}
@@ -461,7 +470,7 @@
     e.stopPropagation(); e.preventDefault();
     if (t.matches('[data-mars-start]')) { startBroadcast(); }
     else if (t.matches('[data-mars-steer], .m-switch')) openSteer();
-    else if (t.matches('#mars-pop')) { open(); setTimeout(zoomIn, 300); }
+    else if (t.matches('#mars-pop')) open();
     else open();
   }, true);
 
@@ -471,7 +480,7 @@
     if (!cap) { cap = document.createElement('button'); cap.id = 'mars-pop'; cap.hidden = true; document.body.appendChild(cap); }
     const show = T.speaking && T.text && !(el && el.classList.contains('open') && zoomed);
     cap.hidden = !show;
-    if (show && capSeq !== T.seq) { capSeq = T.seq; cap.innerHTML = `<span class="p">MARS&gt;</span> <span data-mars-type></span><span class="cur"></span><small>TAP TO OPEN HIS MONITOR</small>`; tick(); }
+    if (show && capSeq !== T.seq) { capSeq = T.seq; cap.innerHTML = `<span class="mp-fig" aria-hidden="true">${ART.mini}</span><span class="mp-t"><b>MARS</b><span data-mars-type></span></span>`; tick(); }
   }
 
   // ---------------------------------------------------------------- MARS mode: the bottom bar and Now Playing in lime
@@ -507,9 +516,8 @@
         put('m-label', 'afterbegin', '.np-label', `<small>MARS BROADCAST</small><b>Leg ${w.li + 1} of ${legs.length} · ${esc(w.leg.name)}</b>`);
         put('m-why', 'afterend', '.np-info', w.item && w.item.why ? `<span class="p">&gt;</span> ${esc(why(w.item))}` : '');
         put('m-lbar', 'beforebegin', '.np-seekwrap', legs.map((l, li) => `<span class="${li < w.li ? 'd' : li === w.li ? 'n' : ''}">${esc(l.name.toUpperCase())}</span>`).join(''));
-        put('m-tag', 'afterbegin', '.np-stage', `<span><i></i>MARS PICK · ${esc(w.leg.name.toUpperCase())}</span><b>001</b>`);
-        if (!q('.m-switch')) { const v = q('.np-views'); if (v) v.insertAdjacentHTML('beforebegin', `<button class="m-switch" aria-label="Steer MARS">${icon('shuffle')} Switch it up</button>`); }
-      } else pl.querySelectorAll('.m-label, .m-why, .m-lbar, .m-tag, .m-switch').forEach(e => e.remove());
+        if (!q('.m-switch')) { const v = q('.np-views'); if (v) v.insertAdjacentHTML('afterbegin', `<button class="m-switch" aria-label="Steer MARS">${ART.mini}</button>`); }
+      } else pl.querySelectorAll('.m-label, .m-why, .m-lbar, .m-switch').forEach(e => e.remove());
     }
   }
 

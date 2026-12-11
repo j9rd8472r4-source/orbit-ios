@@ -274,6 +274,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "tarsEnd": tars.end(say: body["say"] as? String)
         case "tarsSay": if let text = body["text"] as? String { tars.say(text) }
         case "tarsHush": tars.stopSpeaking()
+        case "tarsEar": tars.setListening(body["on"] as? Bool ?? false)
         case "toggle": if !player.isPlaying { video.close() }; player.toggle()   // music starting ends a video
         case "next": player.next()
         case "previous": player.previous()

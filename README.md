@@ -14,6 +14,8 @@ Screen changes now need a rebuild: `node ios/sync-web.js`, commit, push, then si
 
 ## MARS (Orbit 4.9)
 
+4.9.1: the beeps play only while his monitor is open on screen (`tarsEar`); everywhere else his lines are silent and show as a pill just above the bottom bar, in the app's own type. The header button and the pop-up open straight into his monitor. Steering on Now Playing is his small figure in the row of player icons. Home's header colour now fills the area behind the clock on notched iPhones.
+
 MARS is Orbit's AI DJ. Tune in from the MARS card on Home, or from his figure in the header, and he plans about an
 hour of your own music in four legs: familiar, explore, deep and home. Every pick comes with a reason.
 

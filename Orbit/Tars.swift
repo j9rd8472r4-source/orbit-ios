@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import UIKit
 
 // MARS, Orbit's AI DJ (4.9; the class keeps its 4.8 name). The page (Web/mars.js) plans an hour-long broadcast from your
 // own listening (Web/local.js tarsPlan) and writes his lines; this file carries them out, so a broadcast keeps going with
@@ -61,6 +62,14 @@ final class Tars: NSObject {
     }
 
     // A line: blips now, the page types it. The newer line always wins.
+    // 4.9.1: the beeps only play while his page is open on screen (the page says so with tarsEar); everywhere else,
+    // and with the phone locked, his lines are silent text. The music is never ducked for a line nobody hears.
+    private var listening = false
+    func setListening(_ on: Bool) {
+        listening = on
+        if !on { stopSound(); setDuck(false) }
+    }
+
     func say(_ text: String) {
         let text = String(text.prefix(400)).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -68,8 +77,10 @@ final class Tars: NSObject {
         seq += 1
         speakingText = text
         let (buffer, seconds) = Self.render(text, format: format)
-        setDuck(true)
-        playBuffer(buffer)
+        if listening && UIApplication.shared.applicationState == .active {
+            setDuck(true)
+            playBuffer(buffer)
+        }
         let mine = seq
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.seq == mine else { return }

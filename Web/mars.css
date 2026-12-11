@@ -92,12 +92,14 @@
 .mcard.on { border-color: #3c4a1c; box-shadow: inset 0 0 0 1px #c8ff2e33; }
 .mcard .stk { position: absolute; right: 12px; top: 10px; font: 14px var(--hf); background: var(--a1); color: #0d0c11; padding: 2px 8px; transform: rotate(6deg); }
 
-/* ---------- his line over any screen */
-#mars-pop { position: fixed; left: 10px; right: 10px; top: calc(var(--sat) + 6px); z-index: 45; text-align: left; padding: 10px 12px; font: 500 12.5px/1.5 var(--mono); color: var(--a2);
-  background: repeating-linear-gradient(0deg, rgba(200, 255, 46, .025) 0 1px, transparent 1px 3px), #0a0b09; border: 1.5px solid #3c4a1c;
-  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); box-shadow: 0 12px 30px #000c; animation: mpop .25s cubic-bezier(.2, .8, .2, 1); }
-#mars-pop small { display: block; margin-top: 4px; color: #6f7c45; font-size: 10px; letter-spacing: .12em; }
-@keyframes mpop { from { transform: translateY(-12px); opacity: 0; } }
+/* ---------- his line over any screen (4.9.1: the app's own pill, like the bottom bar, just above it; plain type) */
+#mars-pop { position: fixed; left: 10px; right: 10px; bottom: calc(var(--dockpad) + 8px); z-index: 45; display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 6px 16px 6px 8px;
+  text-align: left; border-radius: var(--pill); background: var(--sf2); box-shadow: 0 8px 20px -8px #000, 0 0 0 1px #ffffff0d; color: var(--ink); animation: mpop .25s cubic-bezier(.2, .8, .2, 1); }
+#mars-pop .mp-fig { flex: none; width: 34px; } #mars-pop .mp-fig svg { width: 100%; height: auto; display: block; }
+#mars-pop .mp-t { min-width: 0; display: flex; flex-direction: column; font: 600 14px/1.3 var(--tf); }
+#mars-pop .mp-t b { font: 700 11px var(--tf); letter-spacing: .06em; color: var(--a2); }
+#mars-pop [data-mars-type] { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+@keyframes mpop { from { transform: translateY(12px); opacity: 0; } }
 
 /* ---------- MARS mode: the bottom bar */
 #pill.mars { box-shadow: 0 0 0 1.5px var(--a2), 0 0 22px rgba(200, 255, 46, .28); }
@@ -118,13 +120,12 @@
 #player .m-lbar span { flex: 1; font: 600 9px var(--mono); letter-spacing: .12em; color: #6c685e; border-top: 3px solid #2e2b36; padding-top: 5px; }
 #player .m-lbar span.d { color: #8a9a5a; border-color: #6f7c45; } #player .m-lbar span.n { color: var(--a2); border-color: var(--a2); }
 #player .np-stage { position: relative; }
-#player .m-tag { position: absolute; left: 0; right: 0; top: 6px; z-index: 4; display: flex; justify-content: center; align-items: center; gap: 10px; pointer-events: none; }
-#player .m-tag span { font: 600 10px var(--mono); letter-spacing: .14em; color: var(--a2); background: #0d0c11cc; padding: 4px 8px; border: 1px solid #3c4a1c; }
-#player .m-tag span i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--a1); margin-right: 6px; box-shadow: 0 0 6px var(--a1); }
-#player .m-tag b { font: 15px var(--hf); background: var(--a2); color: #0d0c11; padding: 0 8px; transform: rotate(5deg); }
-#player.mars .np-shuffle { visibility: hidden; }
-#player .m-switch { align-self: center; display: inline-flex; align-items: center; gap: 7px; margin: 2px auto 6px; background: var(--a2); color: var(--on-a2); font: 700 13px var(--tf); padding: 9px 16px; border-radius: 99px; }
-#player .m-switch svg { width: 15px; height: 15px; }
+/* steer: his small figure in the row of player icons (lyrics, AirPlay, queue) */
+#player .np-views .m-switch svg { width: 24px; height: auto; }
 
 /* the Steer sheet (app.js sheet) */
 .mars-sh { padding: 4px 18px 10px; } .mars-sh b { display: block; font: 22px var(--df); text-transform: uppercase; } .mars-sh small { font: 500 11px var(--mono); color: #8a9a5a; letter-spacing: .1em; }
+
+/* Home on notched iPhones: the header's colour runs up behind the clock while the page is at the top
+   (v45.css paints a strip of page colour there so content never scrolls under the clock; app.js home-top) */
+.screen.home-top:not(.enter)::before { background: transparent; }

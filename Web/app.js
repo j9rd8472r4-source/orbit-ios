@@ -594,6 +594,11 @@ function HomeScreen(body) {
       <div class="chips" id="home-chips">${[['all', 'All'], ['mixes', 'Mixes'], ['new', 'New to you'], ['offline', 'Offline']].map(([k, l]) => `<button class="chip ${homeFilter === k ? 'on' : ''}" data-filter="${k}">${l}</button>`).join('')}</div></div>
     ${window.marsCard ? window.marsCard() : ''}<div class="home-feed"></div><div class="home-offline" hidden></div>`;
   const feedEl = $('.home-feed', body), offEl = $('.home-offline', body);
+  { // 4.9.1: on notched iPhones the header's colour fills the top of the screen until the page scrolls (mars.css)
+    const scr = body.closest('.screen'), at = () => scr.classList.toggle('home-top', scr.scrollTop < 24);
+    if (scr && !scr.dataset.homeTop) { scr.dataset.homeTop = '1'; scr.addEventListener('scroll', at, { passive: true }); }
+    if (scr) at();
+  }
   if (window.tarsSync) setTimeout(window.tarsSync);
   $('#home-chips', body).onclick = e => {
     const c = e.target.closest('[data-filter]'); if (!c) return;
