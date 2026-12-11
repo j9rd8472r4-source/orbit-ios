@@ -188,9 +188,19 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     private func sendNet() { if !netKind.isEmpty { web?.evaluateJavaScript("window.orbitNet && window.orbitNet({ kind: '\(netKind)' })", completionHandler: nil) } }
     static let embedBase = URL(string: "https://\(Bundle.main.bundleIdentifier ?? "app.signal.videos")/")!
 
+    // TARS (Tars.swift): carries out the broadcast the page planned, and tells the page when he talks.
+    private let tars = Tars()
+
     init(player: Player) {
         self.player = player
         super.init()
+        tars.player = player
+        player.onSongAudible = { [weak self] track in self?.tars.songStarted(track) }
+        tars.onState = { [weak self] state in
+            guard let self, let data = try? JSONSerialization.data(withJSONObject: state),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            self.web?.evaluateJavaScript("window.orbitTars && window.orbitTars(\(json))", completionHandler: nil)
+        }
         player.onVibeReading = { [weak self] reading in
             guard let self, let data = try? JSONSerialization.data(withJSONObject: reading),
                   let json = String(data: data, encoding: .utf8) else { return }
@@ -225,7 +235,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         guard let body = message.body as? [String: Any], let cmd = body["cmd"] as? String else { return }
         let int = { (key: String) -> Int? in (body[key] as? NSNumber)?.intValue }
         switch cmd {
-        case "ready": sentQueue = "\u{0}"; pushState(); sendNet(); sendOffline(); sendSyncLog()
+        case "ready": sentQueue = "\u{0}"; pushState(); sendNet(); sendOffline(); sendSyncLog(); tars.push()
         #if !SIGNAL && !VIDEOS
         case "lyricsLandscape":
             if !video.active { OrbitAppDelegate.allowLandscape(body["on"] as? Bool ?? false) }
@@ -253,7 +263,17 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             Downloads.shared.update(want: decode([Track].self, body["want"]) ?? [], kept: body["kept"] as? [String],
                                     autoMB: (body["autoMB"] as? NSNumber)?.doubleValue, parallel: int("parallel"))
         case "save": if let data = body["data"] as? String { Library.save(data) }
-        case "play": if let tracks = decode([Track].self, body["tracks"]) { video.close(); player.play(tracks, at: int("index") ?? 0) }
+        case "play": if let tracks = decode([Track].self, body["tracks"]) { tars.queueReplaced(); video.close(); player.play(tracks, at: int("index") ?? 0) }
+        // TARS: a broadcast starts (its songs play from the first), its lines are reworded, it ends, a one-off line, quiet.
+        case "tarsStart":
+            if let tracks = decode([Track].self, body["tracks"]), !tracks.isEmpty {
+                tars.start(ids: tracks.map(\.id), lines: body["lines"] as? [String: String] ?? [:], signoff: body["signoff"] as? String)
+                video.close(); player.play(tracks, at: 0)
+            }
+        case "tarsUpdate": tars.update(lines: body["lines"] as? [String: String] ?? [:], signoff: body["signoff"] as? String)
+        case "tarsEnd": tars.end(say: body["say"] as? String)
+        case "tarsSay": if let text = body["text"] as? String { tars.say(text) }
+        case "tarsHush": tars.stopSpeaking()
         case "toggle": if !player.isPlaying { video.close() }; player.toggle()   // music starting ends a video
         case "next": player.next()
         case "previous": player.previous()
@@ -263,7 +283,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "move": if let from = int("from"), let to = int("to") { player.move(from: from, to: to) }   // dragging in the queue
         case "playNext": if let t = decode(Track.self, body["track"]) { player.playNext(t) }
         case "addToQueue": if let t = decode(Track.self, body["track"]) { player.addToQueue(t) }
-        case "radio": if let t = decode(Track.self, body["track"]) { video.close(); player.startRadio(t) }
+        case "radio": if let t = decode(Track.self, body["track"]) { tars.queueReplaced(); video.close(); player.startRadio(t) }
         // A video (Web/video.js): its HLS address from YouTube, and where to start (resume point).
         case "playVideo":
             guard let v = body["video"] as? [String: Any], let id = v["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil,

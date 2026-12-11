@@ -109,6 +109,11 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func play() { wantPlaying = true; run("window.__orbit && window.__orbit.play()") }
     func pause() { wantPlaying = false; run("window.__orbit && window.__orbit.pause()") }
     func seek(_ seconds: Double) { run("window.__orbit && window.__orbit.seek(\(seconds))") }
+    // TARS talking: the page's video plays quieter (0...1); its keep-alive loop holds this level instead of full volume.
+    func setVolume(_ level: Double) {
+        let v = min(1, max(0, level.isFinite ? level : 1))
+        run("window.__orbitVol = \(v); (function(){ const m = document.querySelector('video'); if (m) m.volume = \(v); })()")
+    }
     // Terminal failure or Orbit stopped: the page is told to pause and nothing is waiting any more.
     func stop() { pendingId = nil; wantPlaying = false; readyWait?.cancel(); run("window.__orbit && window.__orbit.pause()") }
 
@@ -459,7 +464,8 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         adWas = ad;
         if (v && !ad) {
           if (v.muted) v.muted = false;
-          if (v.volume < 1) v.volume = 1;
+          const want = typeof window.__orbitVol === 'number' ? window.__orbitVol : 1;   // TARS ducks the music (setVolume)
+          if (Math.abs(v.volume - want) > 0.01) v.volume = want;
         }
         if (!readySent) { const p = player(); if (p && typeof p.loadVideoById === 'function') { readySent = true; post({ event: 'ready' }); } }
         if (++n % 2 === 0 && v) report('tick');

@@ -66,6 +66,25 @@ final class Player: ObservableObject {
     // Audio analysis is optional and asynchronous. It reads a completed locally
     // cached file independently of the player. No network or playback delay.
     var onVibeReading: (([String: Any]) -> Void)?
+    var onSongAudible: ((Track) -> Void)?
+
+    // TARS talking: the music dips under his voice and comes back (a short ramp, never a jump). Both players follow:
+    // AVPlayer's volume, and the hidden YouTube Music page's (HiddenYTM.setVolume).
+    private var duckTimer: Timer?
+    private var duckLevel: Float = 1
+    func duck(_ on: Bool) {
+        duckTimer?.invalidate()
+        let from = duckLevel, to: Float = on ? 0.25 : 1, steps = 12
+        var n = 0
+        duckTimer = Timer.scheduledTimer(withTimeInterval: (on ? 0.25 : 0.6) / Double(steps), repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }
+            n += 1
+            self.duckLevel = from + (to - from) * Float(n) / Float(steps)
+            self.av.volume = self.duckLevel
+            self.ytm?.setVolume(Double(self.duckLevel))
+            if n >= steps { timer.invalidate() }
+        }
+    }
     private var vibeCompleted = Set<String>()
     private var vibeInProgress = Set<String>()
     func analyzeCurrentIfCached() {
@@ -703,6 +722,7 @@ final class Player: ObservableObject {
         if let pending = historyPending, pending.id == current?.id, !isLoading, isPlaying, t > 0.3 {
             historyPending = nil
             startHistory(pending)
+            onSongAudible?(pending)   // TARS speaks over a song's opening, once its sound has really started
         }
         // The catalogue's length is the truth. The stream's own estimate can run long, so it's only a fallback for songs
         // whose length is unknown.
@@ -879,6 +899,7 @@ final class Player: ObservableObject {
         if let pending = historyPending, pending.id == track.id, playing, t > 0.3 {
             historyPending = nil
             startHistory(pending)
+            onSongAudible?(pending)
         }
         if isPlaying != playing || s.event != "tick" || Int(t * 2) % 10 == 0 {
             isPlaying = playing

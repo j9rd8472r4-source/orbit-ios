@@ -411,6 +411,82 @@
     return feed;
   }
 
+  // ---- TARS: an hour-long broadcast from your own listening, in four legs (Web/tars.js speaks between them).
+  // Every pick carries a reason taken from your real history, likes and playlists: nothing invented.
+  //  1 Familiar: your most-played songs of the last 90 days
+  //  2 Explore:  artists you've never played, from the radio of a favourite (needs the internet; else unplayed saves)
+  //  3 Deep:     songs you saved (liked or in a playlist) but have never played
+  //  4 Home:     songs you played a lot more than a month ago and not in the last two weeks
+  // Then the facts his lines may use (counts, top artist, time of day). Repeats across legs are never allowed.
+  async function tarsPlan() {
+    const now = Date.now(), DAY = 864e5, used = new Set(), works = new Set();
+    const work = t => Discover.workKey(t);
+    const take = (list, n) => { const out = []; for (const x of list) { if (out.length >= n) break; if (!x || !x.t || !x.t.id || used.has(x.t.id) || works.has(work(x.t))) continue; used.add(x.t.id); works.add(work(x.t)); out.push(x); } return out; };
+    const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+    const plays = new Map();   // id -> { t, n, n90, first, last }
+    for (const h of D.history) {
+      if (!h || !h.t || !h.t.id || (h.listened != null && h.listened < 30e3)) continue;
+      const p = plays.get(h.t.id) || { t: h.t, n: 0, n90: 0, nOld: 0, first: h.at, last: h.at };
+      p.n++; if (now - h.at < 90 * DAY) p.n90++; if (now - h.at > 30 * DAY) p.nOld++;
+      p.first = Math.min(p.first, h.at); p.last = Math.max(p.last, h.at); p.t = h.t;
+      plays.set(h.t.id, p);
+    }
+    const liked = new Map(D.likes.map(l => [l.t.id, l.at]));
+    const inPlaylist = new Map(); for (const pl of D.playlists) for (const t of pl.tracks) if (!inPlaylist.has(t.id)) inPlaylist.set(t.id, pl.name);
+    const days = ms => Math.max(1, Math.round((now - ms) / DAY));
+
+    const familiarPool = [...plays.values()].filter(p => p.n90 >= 2).sort((a, b) => b.n90 - a.n90).slice(0, 24);
+    const familiar = take(shuffle(familiarPool.slice(0, 12)).concat(familiarPool.slice(12)), 4)
+      .map(p => ({ t: p.t, why: `Played ${p.n} time${p.n === 1 ? '' : 's'}`, n: p.n }));
+    // too few plays yet: liked songs stand in
+    if (familiar.length < 4) familiar.push(...take(shuffle(D.likes.map(l => ({ t: l.t }))), 4 - familiar.length).map(x => ({ t: x.t, why: 'You liked it' })));
+
+    let explore = [], exploreSeed = null;
+    const seeds = familiar.map(x => x.t).concat(D.likes.slice(0, 5).map(l => l.t));
+    for (const seed of seeds.slice(0, 3)) {
+      if (explore.length >= 4) break;
+      try {
+        const list = await remember(`radio:${seed.id}`, 10 * 60e3, () => yt.radio(String(seed.id)));
+        const ranked = Discover.rank(list, musicTaste().p, { discovery: true, perArtist: 1, n: 8, exclude: used });
+        const got = take(ranked.map(t => ({ t })), 4 - explore.length);
+        if (got.length && !exploreSeed) exploreSeed = seed;
+        explore.push(...got.map(x => ({ t: x.t, why: `New to you · via ${seed.title}`, seed: seed.title })));
+      } catch { /* offline: the saved songs below fill in */ }
+    }
+
+    const savedNeverPlayed = shuffle([...new Map([...D.likes.map(l => [l.t.id, l.t]), ...D.playlists.flatMap(pl => pl.tracks.map(t => [t.id, t]))]).values()].filter(t => !plays.has(t.id)));
+    const deep = take(savedNeverPlayed.map(t => ({ t })), 3).map(x => ({ t: x.t, why: liked.has(x.t.id) ? `Liked ${days(liked.get(x.t.id))} days ago, never played` : `In ${inPlaylist.get(x.t.id)}, never played` }));
+    if (explore.length < 4) explore.push(...take(savedNeverPlayed.map(t => ({ t })), 4 - explore.length).map(x => ({ t: x.t, why: 'Saved, never played' })));
+
+    const homePool = [...plays.values()].filter(p => p.nOld >= 2 && now - p.last > 14 * DAY).sort((a, b) => b.nOld - a.nOld);
+    const home = take(homePool.slice(0, 10), 3).map(p => ({ t: p.t, why: `Last played ${days(p.last)} days ago`, n: p.n, ago: days(p.last) }));
+    if (home.length < 3) home.push(...take([...plays.values()].sort((a, b) => a.last - b.last), 3 - home.length).map(p => ({ t: p.t, why: `Last played ${days(p.last)} days ago`, ago: days(p.last) })));
+
+    // about an hour: top up the familiar leg (then the home leg) from your favourites until it's ~55 minutes or more
+    const secs = () => [familiar, explore, deep, home].flat().reduce((n, x) => n + (+x.t.duration || 210), 0);
+    for (const p of familiarPool) { if (secs() >= 55 * 60 || familiar.length >= 7) break; const [x] = take([p], 1); if (x) familiar.push({ t: x.t, why: `Played ${x.n} time${x.n === 1 ? '' : 's'}`, n: x.n }); }
+    for (const p of homePool) { if (secs() >= 55 * 60 || home.length >= 6) break; const [x] = take([p], 1); if (x) home.push({ t: x.t, why: `Last played ${days(x.last)} days ago`, n: x.n, ago: days(x.last) }); }
+    const legs = [
+      { key: 'familiar', name: 'Familiar', note: 'Favourites to settle in', items: familiar },
+      { key: 'explore', name: 'Explore', note: 'New to you, same mood', items: explore },
+      { key: 'deep', name: 'Deep', note: 'Saved, never played', items: deep },
+      { key: 'home', name: 'Home', note: 'A nostalgic finish', items: home },
+    ].filter(l => l.items.length);
+    // about an hour: songs of unknown length count as 3.5 min
+    const minutes = Math.round(legs.flatMap(l => l.items).reduce((s, x) => s + (+x.t.duration || 210), 0) / 60);
+    const art = {}; for (const p of plays.values()) { const a = ((p.t.artists || [])[0] || {}).name; if (a) art[a] = (art[a] || 0) + p.n; }
+    const topArtist = Object.entries(art).sort((a, b) => b[1] - a[1])[0];
+    const week = D.history.filter(h => now - h.at < 7 * DAY);
+    const weekTop = Object.entries(week.reduce((m, h) => { m[h.t.id] = (m[h.t.id] || 0) + 1; return m; }, {})).sort((a, b) => b[1] - a[1])[0];
+    const facts = {
+      plays: D.history.length, likes: D.likes.length, songs: plays.size, minutes,
+      topArtist: topArtist ? topArtist[0] : null, topArtistPlays: topArtist ? topArtist[1] : 0,
+      weekPlays: week.length, weekTopTitle: weekTop ? (week.find(h => h.t.id === weekTop[0]) || {}).t?.title : null, weekTopCount: weekTop ? weekTop[1] : 0,
+      exploreSeed: exploreSeed ? exploreSeed.title : null, hour: new Date().getHours(),
+    };
+    return { legs: legs.map(l => ({ ...l, items: l.items.map(x => ({ ...x, t: slim(x.t) })) })), facts };
+  }
+
   // ---- the calls (main/api.js names)
   const calls = {
     // Search (core/search.js): the typed query, a short word's top completion, or ONE correction when the results are
@@ -569,6 +645,7 @@
     },
     setListened(id, ms) { const h = D.history.find(x => x.id === +id); if (h) { h.listened = Math.max(0, Math.round(+ms) || 0); save(); } },
     recent: n => recent(+n || 20),
+    tarsPlan: () => tarsPlan(),
     stats: days => computeStats(D.history.map(h => ({ at: h.at, listened: h.listened, startup: h.startup, device: h.device === 'pc' ? null : 'iphone', t: h.t })), D.likes.map(l => l.at), days ? +days : null),
     // Orbit 3.0: plays per song from your own history (counted plays: heard 30 s or more, or not measured), for the
     // slab's back, album rows ("You: N plays"), the artist page's Popular order and stickers.

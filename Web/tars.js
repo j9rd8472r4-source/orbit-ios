@@ -1,0 +1,368 @@
+'use strict';
+// TARS (v1): Orbit's broadcast companion. An hour of your music in four legs, with short spoken lines between them.
+//  - the plan comes from your own listening (local.js tarsPlan): every pick has a real reason, shown in the console
+//  - his lines are written here, from that plan and two settings only: humour and honesty (0-100, steps of 5).
+//    Humour decides how often and how far he jokes; honesty how bluntly he states what your listening says. Neither
+//    lets him invent facts: every number he says comes from the plan.
+//  - the app speaks them (Tars.swift: each line over the opening of its song, music ducked; it keeps going locked)
+//  - no microphone, no chat: you start a broadcast, tune him on his own display, end it. That's all.
+// His body is an original design for Orbit: a stepped graphite monolith (a wide core between two hinged fins) with
+// a working display in the core. Its poses (thinking, talking, on air) replace spinners.
+(function () {
+  const KEY = 'tars';
+  const load = () => { try { return { humour: 75, honesty: 90, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { return { humour: 75, honesty: 90 }; } };
+  let S = load();
+  const saveS = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { /* private mode */ } };
+
+  // what the app last told us (Tars.swift push), plus the plan this page made
+  let T = { onAir: false, speaking: false, text: '', spoken: [] };
+  let plan = null, planning = false, lastLine = '';
+
+  // ---------------------------------------------------------------- lines
+  // Picks never repeat back to back. {n} style holes are filled from real facts only.
+  const recentPicks = [];
+  const pick = list => {
+    const pool = list.filter(x => !recentPicks.includes(x));
+    const p = (pool.length ? pool : list)[Math.floor(Math.random() * (pool.length ? pool : list).length)];
+    recentPicks.push(p); if (recentPicks.length > 24) recentPicks.shift();
+    return p;
+  };
+  const fill = (s, f) => s.replace(/\{(\w+)\}/g, (_, k) => (f[k] == null ? '' : String(f[k])));
+  const lvl = v => (v < 35 ? 'low' : v < 70 ? 'mid' : 'high');
+  const joke = (chance = 1) => Math.random() < (S.humour / 100) * 0.85 * chance;   // humour = how often
+  const artistOf = t => ((t && t.artists) || []).map(a => a && a.name).filter(Boolean)[0] || 'someone';
+  const words = n => (n === 1 ? 'one' : n === 2 ? 'two' : n === 3 ? 'three' : n === 4 ? 'four' : String(n));
+  const daypart = h => (h < 5 ? 'late' : h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening');
+
+  const L = {
+    open: {
+      late: ['It\'s late. I\'ll keep this efficient.', 'Late shift. Fine by me, I don\'t sleep.'],
+      morning: ['Morning.', 'Good morning. Systems nominal.'],
+      afternoon: ['Afternoon.', 'Good afternoon.'],
+      evening: ['Evening.', 'Good evening.'],
+    },
+    brief: [
+      'Broadcast is go. About {minutes} minutes, {legCount} legs: {legNames}.',
+      'Here\'s the plan. {minutes} minutes in {legCount} legs: {legNames}.',
+    ],
+    briefFirst: ['First up, {title}.', 'Opening with {title}, by {artist}.'],
+    // honesty about your listening, mild to blunt
+    observe: {
+      low: ['Your taste is in excellent shape. I\'ve barely had to adjust anything.', 'Strong library. I\'m mostly here to press play.'],
+      mid: ['{topArtist} is your most played artist. I\'ve made room for others too.', '{weekPlays} plays this week. I\'ve been paying attention.'],
+      high: ['{topArtist}: {topArtistPlays} plays. I\'m not judging. I am counting.', '{weekTopCount} of your plays this week were {weekTopTitle}. We need to talk about that. Later.', 'You play the same songs a lot. This broadcast is a gentle intervention.'],
+    },
+    quipBrief: {
+      mid: ['Seatbelts optional.', 'Sit back. I\'ll handle the queue.'],
+      high: ['Please keep your hands inside the playlist at all times.', 'I\'ve run the numbers. The numbers are optimistic.', 'If anything goes wrong, I\'ll blame the algorithm. I am the algorithm.'],
+    },
+    explore: [
+      'Leg {no}. Explore. {count} {artists} you\'ve never played{seedPart}.',
+      'Changing course. Leg {no}: {count} {artists} that {are} new to you{seedPart}.',
+    ],
+    exploreHonest: {
+      low: ['I think you\'ll like all of them.', 'Good company for what you already love.'],
+      mid: ['Give each one a minute before you decide.', 'One of these could stick. Possibly two.'],
+      high: ['Odds are you\'ll skip one. I\'d like to know which.', 'Not every one will land. That\'s what makes it exploring.'],
+    },
+    quipExplore: {
+      mid: ['Consider it a controlled experiment.', 'Uncharted territory. Mildly charted.'],
+      high: ['New music detected. Stay calm.', 'I\'ve left your comfort zone running in the background, just in case.', 'Think of me as a tour guide who has never been here either.'],
+    },
+    deep: [
+      'Leg {no}. Deep. Songs you saved and never played. Starting with {title}.',
+      'Leg {no}. The back of the shelf: songs you kept and haven\'t heard here. First, {title}.',
+    ],
+    deepHonest: {
+      low: ['You clearly saved these for the right moment.', 'You have a good eye for saving things.'],
+      mid: ['{why}.', 'You saved it. Now you get to hear it.'],
+      high: ['{why}. I\'m pressing play on your behalf.', '{why}. Saving a song is not the same as listening to it.'],
+    },
+    quipDeep: {
+      mid: ['Think of it as clearing your inbox.', 'Dusting off the archive.'],
+      high: ['Opening the time capsule. Contents unverified.', 'Archive retrieval in progress. Some of these have been waiting a while.'],
+    },
+    home: [
+      'Leg {no}. Home. Songs you used to play a lot. {title}, last played {ago} days ago.',
+      'Final leg. Home. Old favourites, starting with {title}. Last heard {ago} days ago.',
+    ],
+    quipHome: {
+      mid: ['Welcome back.', 'Some things are worth returning to.'],
+      high: ['Nostalgia: the only time travel I\'m cleared for.', 'Bringing you home. No detours. Probably.'],
+    },
+    // a spot line mid-leg, about one of your most played songs
+    spot: {
+      low: ['{title}. A classic, rightly.', '{title}. Excellent choice. Yours, technically.'],
+      mid: ['{title}. One of your most played.', '{title}. {n} plays and counting.'],
+      high: ['{title}. {n} plays. At this point it\'s less a song and more a habit.', '{title}. {n} plays. I\'m starting to know the words, and I don\'t have lungs.'],
+    },
+    signoff: [
+      'That\'s the broadcast. {minutes} minutes{newPart}. The music keeps going from here.',
+      'Broadcast complete{newPart}. I\'ll let the music take it from here.',
+    ],
+    signoffHonest: {
+      low: ['Excellent listening.', 'You did great.'],
+      mid: ['I\'ll remember what you skipped.', 'Good session.'],
+      high: ['If you skipped any of the new ones, I noticed. No action required.', 'Your skips have been logged. Discreetly.'],
+    },
+    quipSign: { mid: ['TARS, standing by.'], high: ['TARS, standing by. Not that I have anywhere else to stand.', 'Standing by. That\'s mostly what I do, but I do it well.'] },
+    ended: ['Ending the broadcast. The music stays.', 'Broadcast over. Your queue is yours again.'],
+    endedQuip: { mid: ['Standing by.'], high: ['I\'ll be here. I\'m always here. Structurally.', 'Understood. I\'ll go back to being a rectangle.'] },
+    empty: ['I need something to work with. Play a few songs, like some, and ask me again.'],
+    offline: ['Leg {no}. I couldn\'t reach the catalogue, so no new artists this time. Here are songs you saved and haven\'t played instead.'],
+    // acknowledgements on his own display
+    humourAck: {
+      0: ['Humour at zero. Facts only from here.'],
+      low: ['Humour {v} percent. Dry, and rare.', 'Humour {v} percent. I\'ll keep it to a minimum.'],
+      mid: ['Humour {v} percent. I\'ll pick my moments.', 'Humour {v}. Occasional remarks, carefully placed.'],
+      high: ['Humour {v} percent. You\'ll hear more of my material.', 'Humour {v}. I\'ve been saving some things.'],
+      100: ['Humour at maximum. Professionalism is now optional.', 'Maximum humour. You asked for this.'],
+    },
+    honestyAck: {
+      0: ['Honesty at zero. Everything you play is wonderful.'],
+      low: ['Honesty {v} percent. I\'ll be very diplomatic.', 'Honesty {v}. I\'ll round the corners off.'],
+      mid: ['Honesty {v} percent. Tactful, mostly.', 'Honesty {v}. I\'ll tell you, gently.'],
+      high: ['Honesty {v} percent. I\'ll tell you what your listening says.', 'Honesty {v}. Fewer cushions.'],
+      100: ['Full honesty. You may not enjoy this.', 'Honesty one hundred percent. Brace accordingly.'],
+    },
+  };
+  const tierPick = (bank, v) => bank[lvl(v)] ? pick(bank[lvl(v)]) : '';
+  const quip = (bank, chance) => { if (!joke(chance)) return ''; return S.humour >= 70 ? pick(bank.high || bank.mid) : S.humour >= 35 && bank.mid ? pick(bank.mid) : ''; };
+  const join = (...parts) => parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+  // under about 12 seconds spoken: past ~34 words the joke goes, then the observation
+  const line = (base, ...extras) => { let out = join(base, ...extras); while (extras.length && out.split(' ').length > 34) { extras.pop(); out = join(base, ...extras); } return out; };
+  const ack = (bank, v) => fill(pick(v === 0 ? bank[0] : v === 100 ? bank[100] : bank[lvl(v)]), { v });
+
+  // Every line of the broadcast, keyed by song id, plus the sign-off. Rewritten when a setting changes.
+  function writeLines(p) {
+    const f = p.facts, lines = {};
+    const legs = p.legs, first = legs[0] && legs[0].items[0];
+    const newCount = (legs.find(l => l.key === 'explore') || { items: [] }).items.filter(x => x.seed).length;
+    const names = legs.map(l => l.name.toLowerCase());
+    const legNames = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
+    if (first) {
+      // honesty observation only when there is a real fact to say
+      let obs = tierPick(L.observe, S.honesty);
+      if (/\{topArtist\}/.test(obs) && !f.topArtist) obs = '';
+      if (/\{weekTop/.test(obs) && !(f.weekTopTitle && f.weekTopCount >= 3)) obs = '';
+      if (/\{weekPlays\}/.test(obs) && !f.weekPlays) obs = '';
+      const firstLine = legs[0].key === 'familiar' ? fill(pick(L.briefFirst), { title: first.t.title, artist: artistOf(first.t) }) : '';
+      lines[first.t.id] = join(line(join(pick(L.open[daypart(f.hour)]), fill(pick(L.brief), { ...f, legCount: words(legs.length), legNames })),
+        Math.random() < 0.75 ? fill(obs, f) : '', quip(L.quipBrief, 0.7)), firstLine);
+    }
+    legs.forEach((leg, li) => {
+      const head = leg.items[0], no = words(li + 1);
+      if (!head || head === first) {
+        // a spot line on the third familiar song, if it's a heavy rotation
+        const spot = leg.items[2];
+        if (leg.key === 'familiar' && spot && spot.n >= 5 && Math.random() < 0.5 + S.humour / 200) lines[spot.t.id] = fill(tierPick(L.spot, S.honesty), { title: spot.t.title, n: spot.n });
+        return;
+      }
+      const v = { no, title: head.t.title, artist: artistOf(head.t), count: words(leg.items.length), ago: head.ago || '', why: head.why || '' };
+      if (leg.key === 'explore') {
+        const found = leg.items.filter(x => x.seed).length;
+        if (!found) { lines[head.t.id] = fill(pick(L.offline), v); return; }
+        const seedPart = f.exploreSeed ? `, found through ${f.exploreSeed}` : '';
+        lines[head.t.id] = line(fill(pick(L.explore), { ...v, count: words(found), artists: found === 1 ? 'artist' : 'artists', are: found === 1 ? 'is' : 'are', seedPart }),
+          tierPick(L.exploreHonest, S.honesty), quip(L.quipExplore));
+      } else if (leg.key === 'deep') {
+        lines[head.t.id] = line(fill(pick(L.deep), v), fill(tierPick(L.deepHonest, S.honesty), v), quip(L.quipDeep, 0.8));
+      } else if (leg.key === 'home') {
+        lines[head.t.id] = line(fill(head.ago ? pick(L.home) : 'Leg {no}. Home. Old favourites, starting with {title}.', v), quip(L.quipHome));
+      }
+    });
+    const newPart = newCount ? `, ${words(newCount)} new ${newCount === 1 ? 'artist' : 'artists'}` : '';
+    const signoff = line(fill(pick(L.signoff), { minutes: f.minutes, newPart }), newCount ? tierPick(L.signoffHonest, S.honesty) : '', quip(L.quipSign, 0.9));
+    return { lines, signoff };
+  }
+
+  // ---------------------------------------------------------------- speaking (the app does it; the preview uses the browser's voice)
+  const synth = !NATIVE && window.speechSynthesis;
+  function say(text) {
+    lastLine = text;
+    if (NATIVE) return send('tarsSay', { text });
+    if (!synth) return;
+    synth.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.rate = 0.92; u.pitch = 0.85;
+    const v = synth.getVoices().filter(x => /^en/.test(x.lang));
+    u.voice = v.find(x => /Evan|Nathan|Tom|Aaron|Daniel|Alex/.test(x.name)) || v[0] || null;
+    u.onend = u.onerror = () => { if (T.text === text) state({ speaking: false, text: '' }); };
+    state({ speaking: true, text });
+    synth.speak(u);
+  }
+  function hush() { if (NATIVE) send('tarsHush'); else if (synth) { synth.cancel(); state({ speaking: false, text: '' }); } }
+
+  // Preview only: what Tars.swift does when a song starts.
+  let pv = { lines: {}, ids: [], signoff: '', spoken: new Set(), last: null };
+  if (!NATIVE) setInterval(() => {
+    const t = current(); if (!T.onAir || !t || !P.playing || P.position < 0.3) return;
+    if (t.id === pv.last) return;
+    const prev = pv.last; pv.last = t.id;
+    if (pv.ids.includes(t.id)) { if (!pv.spoken.has(t.id)) { pv.spoken.add(t.id); if (pv.lines[t.id]) say(pv.lines[t.id]); state({ spoken: [...pv.spoken] }); } }
+    else if (prev && prev === pv.ids[pv.ids.length - 1]) { state({ onAir: false }); say(pv.signoff); }
+  }, 400);
+
+  // ---------------------------------------------------------------- broadcast
+  async function startBroadcast() {
+    if (planning) return;
+    planning = true; draw();
+    try {
+      const p = await call('tarsPlan');
+      const tracks = p.legs.flatMap(l => l.items.map(x => x.t));
+      if (tracks.length < 3) { plan = null; say(pick(L.empty)); return; }
+      p.facts.exploreOffline = !p.legs.some(l => l.key === 'explore' && l.items.some(x => x.seed));
+      plan = p;
+      const { lines, signoff } = writeLines(p);
+      if (P.shuffle) send('shuffle');   // the legs play in order
+      if (NATIVE) send('tarsStart', { tracks, lines, signoff });
+      else { pv = { lines, ids: tracks.map(t => t.id), signoff, spoken: new Set(), last: null }; state({ onAir: true, spoken: [] }); play(tracks, 0); }
+      try { localStorage.setItem('tarsPlan', JSON.stringify(plan)); } catch { /* fine */ }
+    } catch (e) { toast(e.message || 'TARS couldn\'t plan a broadcast.'); }
+    finally { planning = false; draw(); }
+  }
+  function endBroadcast() {
+    const bye = line(pick(L.ended), quip(L.endedQuip, 0.8));
+    if (NATIVE) send('tarsEnd', { say: bye });
+    else { state({ onAir: false }); say(bye); }
+  }
+  // a setting changed mid-broadcast: the lines still to come are reworded
+  function reword() {
+    if (!plan || !T.onAir) return;
+    const { lines, signoff } = writeLines(plan);
+    if (NATIVE) send('tarsUpdate', { lines, signoff });
+    else { for (const id of Object.keys(lines)) if (!pv.spoken.has(id)) pv.lines[id] = lines[id]; pv.signoff = signoff; }
+  }
+  try { plan = JSON.parse(localStorage.getItem('tarsPlan') || 'null'); } catch { plan = null; }
+
+  // ---------------------------------------------------------------- body
+  // One drawing at two sizes: the console's (with its working display) and the header's (display as a lit strip).
+  const bodyHtml = (mini, screen = '') => `<div class="tars ${mini ? 'mini' : ''}" aria-hidden="${mini}">
+      <i class="fin l"><i class="joint"></i><i class="grille"></i></i>
+      <div class="core">
+        <div class="cap"><i class="lamp"></i><i class="vents"><i></i><i></i><i></i><i></i></i></div>
+        <div class="monitor">${screen}</div>
+        <div class="plate"><span class="ring"></span><span class="serial">TARS · OR-01</span><i class="stripe"></i></div>
+      </div>
+      <i class="fin r"><i class="joint"></i><i class="grille"></i></i>
+    </div>`;
+
+  const bar = v => `<span class="cells">${Array.from({ length: 10 }, (_, i) => `<i class="${v >= (i + 1) * 10 ? 'on' : v > i * 10 ? 'half' : ''}"></i>`).join('')}</span>`;
+  function screenHtml() {
+    const legs = plan ? plan.legs : [], spoken = new Set(T.spoken || []);
+    const cur = current(), legIdx = T.onAir && cur ? legs.findIndex(l => l.items.some(x => x.t.id === cur.id)) : -1;
+    const status = planning ? 'PLANNING' : T.speaking ? 'TRANSMITTING' : T.onAir ? 'ON AIR' : 'STANDING BY';
+    const sub = T.onAir && legIdx >= 0 ? `LEG ${legIdx + 1}/${legs.length} · ${legs[legIdx].name.toUpperCase()}` : T.onAir ? 'BROADCAST' : 'TUNE ME BELOW';
+    const text = T.speaking ? T.text : lastLine || (T.onAir ? 'Listening along.' : 'Ready when you are.');
+    void spoken;
+    return `<div class="m-head"><b>${status}</b><span class="m-dot ${T.onAir ? 'on' : ''}"></span></div>
+      <div class="m-sub">${esc(sub)}</div>
+      <div class="m-text ${T.speaking ? 'live' : ''}">${esc(text)}</div>
+      <div class="m-wave ${T.speaking ? 'live' : ''}" aria-hidden="true">${'<i></i>'.repeat(18)}</div>
+      <div class="m-set">
+        ${[['humour', 'HUMOUR'], ['honesty', 'HONESTY']].map(([k, l]) => `<div class="m-row" data-set="${k}" role="slider" tabindex="0" aria-label="${l === 'HUMOUR' ? 'Humour' : 'Honesty'}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${S[k]}">
+          <span class="m-l">${l}</span>${bar(S[k])}<span class="m-v">${S[k]}%</span></div>`).join('')}
+      </div>`;
+  }
+
+  // ---------------------------------------------------------------- console
+  let el = null;
+  function open() {
+    if (!el) {
+      el = document.createElement('section');
+      el.id = 'tars'; el.setAttribute('aria-label', 'TARS');
+      document.body.appendChild(el);
+      el.addEventListener('click', onClick);
+      el.addEventListener('pointerdown', onDown);
+    }
+    el.hidden = false;
+    draw();
+    requestAnimationFrame(() => { el.classList.add('open'); drawCaption(); });
+  }
+  function close() { if (!el) return; el.classList.remove('open'); drawCaption(); setTimeout(() => { if (!el.classList.contains('open')) el.hidden = true; }, 260); }
+
+  function draw() {
+    drawHeads(); drawCaption();
+    if (!el || el.hidden) return;
+    // the settings row being dragged keeps its element (pointer capture), so only redraw the rest
+    if (dragging) { const r = el.querySelector(`[data-set="${dragging}"]`); if (r) { r.querySelector('.cells').outerHTML = bar(S[dragging]); r.querySelector('.m-v').textContent = `${S[dragging]}%`; r.setAttribute('aria-valuenow', S[dragging]); } return; }
+    const legs = plan ? plan.legs : [], cur = current(), spoken = new Set(T.spoken || []);
+    const pose = planning ? 'think' : T.speaking ? 'talk' : T.onAir ? 'air' : 'idle';
+    const scroll = el.querySelector('.t-scroll'), top = scroll ? scroll.scrollTop : 0;
+    el.innerHTML = `<div class="t-top"><button class="icon-btn" data-close aria-label="Close">${icon('down')}</button><span class="kicker">TARS · Broadcast</span><span style="width:42px"></span></div>
+      <div class="t-scroll">
+        <div class="t-stage pose-${pose}">${bodyHtml(false, screenHtml())}</div>
+        <div class="t-actions">${T.onAir
+          ? `<button class="btn" data-end>${icon('close')} End broadcast</button>`
+          : `<button class="btn primary" data-start ${planning ? 'disabled' : ''}>${icon('play')} ${planning ? 'Planning…' : 'Start a broadcast'}</button>`}</div>
+        ${T.onAir && legs.length ? `<div class="t-plan">${legs.map((l, li) => `<div class="t-leg"><div class="t-leg-h"><b>Leg ${li + 1} · ${esc(l.name)}</b><small>${esc(l.note)}</small></div>
+          ${l.items.map(x => `<div class="t-item ${cur && cur.id === x.t.id ? 'now' : spoken.has(x.t.id) ? 'done' : ''}">${img(x.t.art, 't-art')}<span class="t-meta"><b>${esc(x.t.title)}</b><small>${esc(artistLine(x.t))}</small><em>${esc(x.why || '')}</em></span></div>`).join('')}</div>`).join('')}</div>`
+          : `<p class="t-about">About an hour of your music in four legs: familiar, explore, deep and home. TARS says a line between legs, over the song's intro, and the music never stops. Tune his humour and honesty on his display.</p>`}
+      </div>`;
+    const s2 = el.querySelector('.t-scroll'); if (s2) s2.scrollTop = top;
+  }
+
+  function onClick(e) {
+    const b = e.target.closest('button'); if (!b) { if (e.target.closest('.m-text') && T.speaking) hush(); return; }
+    if (b.hasAttribute('data-close')) close();
+    else if (b.hasAttribute('data-start')) startBroadcast();
+    else if (b.hasAttribute('data-end')) endBroadcast();
+  }
+
+  // drag (or tap) along a row of his display: 0-100 in steps of 5; he answers when you let go
+  let dragging = null;
+  function onDown(e) {
+    const row = e.target.closest('[data-set]'); if (!row) return;
+    e.preventDefault();
+    const k = row.dataset.set;
+    const at = x => { const r = row.querySelector('.cells').getBoundingClientRect(); return Math.max(0, Math.min(100, Math.round(((x - r.left) / r.width) * 20) * 5)); };
+    const before = S[k];
+    dragging = k; row.classList.add('on'); row.setPointerCapture(e.pointerId);
+    const move = ev => { const v = at(ev.clientX); if (v !== S[k]) { S[k] = v; if (NATIVE) send('haptic'); draw(); } };
+    const up = () => {
+      row.removeEventListener('pointermove', move); row.removeEventListener('pointerup', up); row.removeEventListener('pointercancel', up);
+      dragging = null; saveS();
+      if (S[k] !== before) { say(ack(k === 'humour' ? L.humourAck : L.honestyAck, S[k])); reword(); }
+      draw();
+    };
+    move(e);
+    row.addEventListener('pointermove', move); row.addEventListener('pointerup', up); row.addEventListener('pointercancel', up);
+  }
+  // keyboard / VoiceOver: arrows step by 5
+  document.addEventListener('keydown', e => {
+    const row = e.target.closest && e.target.closest('#tars [data-set]'); if (!row) return;
+    const d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 5 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -5 : 0; if (!d) return;
+    const k = row.dataset.set; S[k] = Math.max(0, Math.min(100, S[k] + d)); saveS(); draw(); e.preventDefault();
+  });
+
+  // ---------------------------------------------------------------- header companion and caption
+  function drawHeads() {
+    document.querySelectorAll('[data-tars-open]').forEach(b => {
+      if (!b.firstElementChild) b.innerHTML = bodyHtml(true);
+      b.classList.toggle('on-air', !!T.onAir); b.classList.toggle('talking', !!T.speaking); b.classList.toggle('thinking', planning);
+    });
+  }
+  window.tarsHead = () => `<button class="tars-head" data-tars-open aria-label="TARS">${bodyHtml(true)}</button>`;
+  // while he talks and his console is closed: one line at the top of the screen; tap it to open him
+  let cap = null;
+  function drawCaption() {
+    if (!cap) { cap = document.createElement('button'); cap.id = 'tars-cap'; cap.hidden = true; cap.setAttribute('data-tars-open', ''); document.body.appendChild(cap); }
+    const show = T.speaking && T.text && (!el || !el.classList.contains('open'));
+    cap.hidden = !show;
+    if (show) cap.innerHTML = `<b>TARS</b><span>${esc(T.text)}</span>`;
+  }
+  document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-tars-open]'); if (b) { e.stopPropagation(); open(); } }, true);
+
+  function state(patch) {
+    T = { ...T, ...patch };
+    if (T.speaking && T.text) lastLine = T.text;
+    draw();
+  }
+  window.orbitTars = s => state(s || {});
+  // the plan list follows the song that's playing
+  let lastCur = null;
+  setInterval(() => { const c = current(); const id = c && c.id; if (id !== lastCur) { lastCur = id; if (el && !el.hidden && !dragging) draw(); else drawHeads(); } }, 700);
+  window.tarsOpen = open;
+  window.tarsSync = drawHeads;
+  window.tarsPreviewLines = (h, o) => { if (h != null) S.humour = h; if (o != null) S.honesty = o; return plan && writeLines(plan); };   // laptop preview: read his script
+})();

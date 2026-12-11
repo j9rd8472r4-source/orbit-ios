@@ -12,6 +12,14 @@ A standalone music app: it works anywhere, with no PC. It searches and streams Y
 
 Screen changes now need a rebuild: `node ios/sync-web.js`, commit, push, then sideload the new `.ipa`. Try them in the laptop preview first.
 
+## TARS (Orbit 4.8)
+
+TARS is Orbit's broadcast companion: tap the small monolith in the Home header, then **Start a broadcast**. He plans about an hour of your own music in four legs (Familiar, Explore, Deep, Home; `Web/local.js` tarsPlan, each pick with a real reason) and says one short line between legs, over the song's opening with the music ducked. His only settings are **humour** and **honesty**, dragged along the two rows of his display. No microphone and no chat.
+
+- `Web/tars.js` writes his lines from the plan and the two settings (nothing invented: every number comes from your history), and draws his body, display and the caption shown while he talks. `Web/tars.css` is his look: an original stepped graphite monolith (a wide core with the display between two hinged fins), not a copy of the film prop.
+- `Orbit/Tars.swift` speaks them with the best installed stock English voice (Settings › Accessibility › Spoken Content › Voices › English: download an Enhanced or Premium voice such as Evan or Nathan for a better one). It holds the lines by song, so a broadcast keeps talking with the phone locked. Playing anything else ends it; the music never stops.
+- Like the other screens, `tars.js` and `tars.css` belong in `orbit-app/phone/` too, so `sync-web.js` doesn't drop them.
+
 ## Link a PC (optional)
 
 1. PC: Orbit › **Settings › iPhone** › tick **Let the Orbit iPhone app use this PC**.
