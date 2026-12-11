@@ -13,7 +13,7 @@
     clientName: 'VISIONOS', clientVersion: '1.02', deviceMake: 'Apple', deviceModel: 'RealityDevice17,1', osName: 'visionOS', osVersion: '26.5.23O471', hl: 'en',
     userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
   };
-  const FILTER = { songs: 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D', artists: 'EgWKAQIgAWoKEAkQChAFEAMQBA%3D%3D', albums: 'EgWKAQIYAWoKEAkQChAFEAMQBA%3D%3D' };
+  const FILTER = { songs: 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D', artists: 'EgWKAQIgAWoKEAkQChAFEAMQBA%3D%3D', albums: 'EgWKAQIYAWoKEAkQChAFEAMQBA%3D%3D', videos: 'EgWKAQIQAWoKEAkQChAFEAMQBA%3D%3D' };
   const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/, BROWSE_ID = /^[A-Za-z0-9_-]{5,80}$/;
 
   // ---- reading the answers: they are deeply nested "renderers"; these pull out what Orbit needs, tolerating missing parts
@@ -65,7 +65,9 @@
     const c = cols(r), b = byline((c[1] || {}).runs, album);
     if (b.duration == null) b.duration = secs(text(all(r.fixedColumns || [], 'text')[0]));   // album rows keep the length apart
     if (!b.artists.length && album && album.artists) b.artists = album.artists;
-    return { id, title: text(c[0]), artists: b.artists, album: b.album, albumId: b.albumId, duration: b.duration, explicit: explicit(r), art: thumb(r.thumbnail) || art || null, kind: kindOf(w), source: 'ytmusic' };
+    // Orbit 4.5: the play count YouTube Music shows on artist pages ("1.2B plays"), for the Popular list
+    const pc = c.map(x => text(x)).concat(((c[1] || {}).runs || []).map(x => x.text || '')).find(t => /^[\d.,]+\s*[KMB]?\s+(plays|views)$/i.test((t || '').trim()));
+    return { id, title: text(c[0]), artists: b.artists, album: b.album, albumId: b.albumId, duration: b.duration, explicit: explicit(r), art: thumb(r.thumbnail) || art || null, kind: kindOf(w), source: 'ytmusic', ...(pc ? { plays: pc.trim().replace(/\s+(plays|views)$/i, '') } : {}) };
   }
   const rowPage = r => page({ navigationEndpoint: r.navigationEndpoint }) || page(((cols(r)[0] || {}).runs || [])[0]);
   const artistOf = r => { const p = rowPage(r); return p && /ARTIST/.test(p.type) ? { id: p.id, name: text(cols(r)[0]), art: thumb(r.thumbnail, 640) } : null; };
@@ -133,6 +135,8 @@
         return all(j, 'searchSuggestionRenderer').map(s => text(s.suggestion)).filter(Boolean).slice(0, 5);
       },
       async songs(q) { return rows(await api('search', { query: q, params: FILTER.songs })).map(r => songOf(r)).filter(Boolean); },
+      // Videos only (user uploads included): used to find a song's lyrics video for the hidden YouTube Music engine.
+      async videos(q) { return rows(await api('search', { query: q, params: FILTER.videos })).map(r => songOf(r)).filter(Boolean); },
       // Unfiltered search: the service's own "Top result" plus artists and albums (the PC's search_all), or one kind only.
       async searchAll(q, kind) {
         if (kind === 'artists' || kind === 'albums') {
@@ -163,7 +167,9 @@
         const albums = all(j, 'musicCarouselShelfRenderer').filter(c => /album|single|ep/i.test(text(all(c.header, 'title')[0])))
           .flatMap(c => (c.contents || []).map(x => x.musicTwoRowItemRenderer && twoRow(x.musicTwoRowItemRenderer)))
           .filter(a => a && /ALBUM/.test(a.type)).map(a => ({ id: a.id, title: a.title, year: a.year, art: a.art }));
-        return { id, name: text(h.title), art: thumb(h.thumbnail, 1200), songs: shelf ? rows(shelf).map(r => songOf(r)).filter(Boolean) : [], albums };
+        // Orbit 4.5: the audience line ("26.1M monthly audience") for the artist page's sub line
+        const aud = text(h.monthlyListenerCount) || text(all(h, 'subscriberCountText')[0]) || '';
+        return { id, name: text(h.title), art: thumb(h.thumbnail, 1440), listeners: aud.replace(/monthly audience/i, 'monthly listeners').trim(), songs: shelf ? rows(shelf).map(r => songOf(r)).filter(Boolean) : [], albums };
       },
       async album(id) {
         if (!BROWSE_ID.test(id)) throw new Error('bad id');

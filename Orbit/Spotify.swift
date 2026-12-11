@@ -34,6 +34,7 @@ enum Spotify {
         case "signout": store(nil); return ["signedIn": false]
         case "playlists": return ["playlists": try await playlists()]
         case "tracks": return ["tracks": try await tracks(params["id"] ?? "")]
+        case "link": return try await fromLink(params["url"] ?? "")
         default: throw BackendError.message("Unknown Spotify request.")
         }
     }
@@ -123,6 +124,39 @@ enum Spotify {
         return out
     }
 
+    // ---- Orbit 4.2: a public playlist or album from its link, with no sign-in (Spotify's own embed page, the one any
+    // website shows). Works for Spotify's playlists too. The embed lists up to about 100 songs.
+    static func linkId(_ s: String) -> (kind: String, id: String)? {
+        let pattern = #"(playlist|album)[/:]([A-Za-z0-9]{22})"#
+        guard let re = try? NSRegularExpression(pattern: pattern), let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
+              let k = Range(m.range(at: 1), in: s), let i = Range(m.range(at: 2), in: s) else { return nil }
+        return (String(s[k]), String(s[i]))
+    }
+    private static func fromLink(_ link: String) async throws -> [String: Any] {
+        guard let (kind, id) = linkId(link) else { throw BackendError.message("That isn't a Spotify playlist or album link. In Spotify: ••• › Share › Copy link.") }
+        var req = URLRequest(url: URL(string: "https://open.spotify.com/embed/\(kind)/\(id)")!, timeoutInterval: 20)
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard (response as? HTTPURLResponse)?.statusCode == 200, let html = String(data: data, encoding: .utf8),
+              let a = html.range(of: #"<script id="__NEXT_DATA__" type="application/json">"#),
+              let b = html.range(of: "</script>", range: a.upperBound..<html.endIndex),
+              let j = try? JSONSerialization.jsonObject(with: Data(html[a.upperBound..<b.lowerBound].utf8)) as? [String: Any],
+              let entity = (((j["props"] as? [String: Any])?["pageProps"] as? [String: Any])?["state"] as? [String: Any]).flatMap({ (($0["data"] as? [String: Any])?["entity"]) as? [String: Any] })
+        else { throw BackendError.message("Spotify didn't show that \(kind). Check it's public.") }
+        let name = entity["name"] as? String ?? entity["title"] as? String ?? "Spotify \(kind)"
+        let sources = ((entity["coverArt"] as? [String: Any])?["sources"] as? [[String: Any]]) ?? []
+        let image = (sources.max { ($0["width"] as? Int ?? 0) < ($1["width"] as? Int ?? 0) }?["url"] as? String) ?? ""
+        let albumArtist = entity["subtitle"] as? String ?? ""
+        let list = (entity["trackList"] as? [[String: Any]] ?? []).compactMap { t -> [String: Any]? in
+            guard (t["entityType"] as? String ?? "track") == "track", let title = t["title"] as? String else { return nil }
+            let sub = (t["subtitle"] as? String ?? albumArtist).replacingOccurrences(of: "\u{00a0}", with: " ")
+            let artists = sub.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            return ["title": title, "artists": artists, "album": kind == "album" ? name : "", "duration": ((t["duration"] as? Double) ?? 0) / 1000, "art": kind == "album" ? image : ""]
+        }
+        if list.isEmpty { throw BackendError.message("That \(kind) has no songs Orbit can read.") }
+        return ["id": "\(kind)-\(id)", "name": name, "image": image, "tracks": list]
+    }
+
     // ---- tokens
     struct Tokens: Codable { var access: String; var refresh: String; var expires: Date; var client: String }
 
@@ -167,7 +201,7 @@ enum Spotify {
         }
         guard code == 200, let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             if code == 401 { store(nil); throw BackendError.message("Spotify signed you out. Sign in again.") }
-            if code == 403 { throw BackendError.message("Spotify didn't allow this. In your Spotify app's dashboard, add your Spotify account under User Management.") }
+            if code == 403 { throw BackendError.message("Spotify blocked this sign-in (its developer rules since Feb 2026). Fix: developer.spotify.com › Dashboard › your Orbit app › Settings › User Management › add your Spotify name and email. The app's owner also needs Spotify Premium. Or use Import from a link, which needs no sign-in.") }
             if code == 404 { throw BackendError.message("Spotify couldn't find that playlist (Spotify's own playlists can't be read by other apps).") }
             throw BackendError.message("Spotify answered \(code).")
         }

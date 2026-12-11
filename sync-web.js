@@ -11,7 +11,7 @@ const config = require(path.join(APP, 'app.config.js'));
 
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT);
-for (const f of fs.readdirSync(path.join(APP, 'phone'))) if (/\.(html|js|css|svg|png)$/.test(f)) fs.copyFileSync(path.join(APP, 'phone', f), path.join(OUT, f));
+for (const f of fs.readdirSync(path.join(APP, 'phone'))) if (/\.(html|js|css|svg|png|woff2)$/.test(f)) fs.copyFileSync(path.join(APP, 'phone', f), path.join(OUT, f));
 // Orbit has no video: Signal's colour block (.video-only) stays out of its theme
 for (const [name, body] of Object.entries(phoneFiles(config))) fs.writeFileSync(path.join(OUT, name), name === 'theme.css' ? body.split('\n').filter(l => !l.startsWith('.video-only')).join('\n') : body);
 console.log(`Web/:${fs.readdirSync(OUT).length} files`);

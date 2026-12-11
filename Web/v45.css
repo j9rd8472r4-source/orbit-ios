@@ -1,0 +1,99 @@
+/* Orbit 4.5: loaded last. Smooth scrolling everywhere, Chroma's artist pages and moving covers. */
+
+/* ---------- scrolling: nothing moves or restyles itself from scroll events ---------- */
+/* Root headers scroll away with the page (Search keeps its box at the top); no transforms, no will-change layers. */
+.mhead { position: relative; transform: none !important; will-change: auto; }
+.mhead:has(.searchbox) { position: sticky; }
+.topbar { transform: none !important; will-change: auto; background: transparent; transition: background-color .2s; }
+.topbar.scrolled { background: var(--bg); }
+.screen.tinted .topbar.scrolled { background: var(--pt, var(--bg)); }
+.topbar .topbar-title { opacity: 0; transition: opacity .2s; }
+.topbar.scrolled .topbar-title { opacity: 1; }
+/* the round back button floats over photos (Chroma) */
+.topbar .back { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: rgba(20, 20, 22, .42); color: #fff; }
+.topbar .back svg { width: 20px; height: 20px; }
+.topbar.scrolled .back { background: transparent; }
+/* the clock never sits on top of a root page's content: a strip of the page colour under the status bar, fixed in
+   place (a sticky element inside the page, never changed while scrolling) */
+.screen:not(.enter)::before { content: ''; position: sticky; top: 0; z-index: 5; display: block; height: var(--sat); margin-bottom: calc(-1 * var(--sat)); background: var(--bg); pointer-events: none; }
+/* Pushed pages don't rubber-band past their top or bottom (no blank space above a photo); root pages keep the pull
+   for refresh, which only ever shows the page's own colour. Sideways never. */
+.screen { overscroll-behavior-x: none; }
+.screen.enter { overscroll-behavior-y: none; }
+/* the back swipe moves the page sideways; the page stays scrollable underneath */
+.screen.swiping { will-change: transform; }
+
+/* ---------- the page's colour (artist / album) ---------- */
+.screen.tinted { --pt: color-mix(in srgb, var(--pc) 32%, #0a0a0b); background: linear-gradient(var(--pt) 0, var(--pt) 95vh, var(--bg) 180vh); }
+
+/* ---------- artist pages (Chroma) ---------- */
+.ar-hero { --arH: min(122vw, 66vh); --c: var(--pc, #333); position: relative; margin-top: calc(-1 * (44px + var(--sat))); padding-top: calc(var(--arH) - 132px); }
+.ar-photo { position: absolute; left: 0; right: 0; top: 0; height: var(--arH); overflow: hidden; transform-origin: 50% 0; background: color-mix(in srgb, var(--c) 40%, #070708); pointer-events: none; }
+.ar-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 18%; opacity: 0; transition: opacity .45s ease; }
+.ar-hero.lit .ar-photo img { opacity: 1; }
+/* the portrait is alive: a slow push-in that drifts a little, looping softly */
+.ar-hero.moving .ar-photo img { animation: arLive 24s ease-in-out infinite alternate; transform-origin: 50% 35%; }
+@keyframes arLive { 0% { transform: scale(1.03) translate3d(0, 0, 0); } 50% { transform: scale(1.11) translate3d(-1.6%, .8%, 0); } 100% { transform: scale(1.07) translate3d(1.4%, -.6%, 0); } }
+.ar-photo::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0, 0, 0, .34) 0, transparent 16%, transparent 42%, color-mix(in srgb, var(--pt, var(--bg)) 70%, transparent) 76%, var(--pt, var(--bg)) 99%); }
+.ar-veil { position: absolute; left: 0; right: 0; top: 0; height: var(--arH); background: var(--pt, var(--bg)); opacity: 0; pointer-events: none; }
+.ar-id { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0 24px; }
+.ar-name { width: 100%; min-height: 64px; display: flex; align-items: flex-end; justify-content: center; transition: opacity .3s ease; }
+.ar-name.pending { opacity: 0; }
+.ar-name img { display: block; min-width: 0; max-width: 100%; max-height: 132px; width: auto; height: auto; object-fit: contain; filter: drop-shadow(0 2px 16px rgba(0, 0, 0, .35)); }
+.ar-name img.tone-dark { filter: invert(1) hue-rotate(180deg) drop-shadow(0 2px 16px rgba(0, 0, 0, .5)); }
+.arn { margin: 0; color: #fff; line-height: .92; display: flex; flex-direction: column; align-items: center; text-shadow: 0 2px 22px rgba(0, 0, 0, .28); font-size: 60px; }
+.arl { display: block; white-space: nowrap; }
+.arn-0 { font-family: 'Archivo Black', 'Helvetica Neue', sans-serif; font-weight: 400; text-transform: uppercase; letter-spacing: -.015em; }
+.arn-1 { font-family: 'Bodoni 72', 'Didot', 'Instrument Serif', serif; font-weight: 700; text-transform: uppercase; letter-spacing: .02em; line-height: 1; }
+.arn-2 { font-family: -apple-system, 'SF Pro Display', system-ui, sans-serif; font-weight: 900; font-style: italic; letter-spacing: -.045em; }
+.arn-3 { font-family: 'Snell Roundhand', 'Instrument Serif', cursive; font-weight: 700; line-height: 1.08; letter-spacing: 0; }
+.arn-album.arn-0, .arn-album.arn-2 { letter-spacing: -.02em; }
+.ar-sub { font: 500 12.5px var(--tf); color: rgba(255, 255, 255, .6); margin: 9px 0 14px; min-height: 15px; }
+.ar-acts { display: flex; align-items: center; justify-content: center; gap: 22px; }
+.ar-round { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: rgba(255, 255, 255, .14); font: italic 500 18px Georgia, 'Instrument Serif', serif; }
+.ar-round svg { width: 19px; height: 19px; }
+.ar-follow.on { background: #fff; color: #0b0b0d; }
+.ar-play { width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center; background: #fff; color: #0b0b0d; box-shadow: 0 8px 26px rgba(0, 0, 0, .3); }
+.ar-play svg { width: 24px; height: 24px; fill: #0b0b0d; stroke: #0b0b0d; }
+.ar-liked { margin-top: 20px; }
+.ar-h { font: 700 21px var(--tf); letter-spacing: -.01em; text-transform: none; color: #fff; margin: 22px 20px 6px; }
+.ar-pop .s { display: flex; align-items: center; gap: 5px; }
+.st-ic { display: inline-grid; width: 12px; height: 12px; opacity: .7; }
+.st-ic svg { width: 12px; height: 12px; }
+.ar-hero .ax-name, .ar-hero .axn-0 { display: none; }
+
+/* ---------- album pages: covers that move (Chroma) ---------- */
+.al-hero { --alH: min(112vw, 62vh); --c: var(--pc, #333); position: relative; margin-top: calc(-1 * (44px + var(--sat))); padding-top: calc(var(--alH) - 118px); }
+.al-art { position: absolute; left: 0; right: 0; top: 0; height: var(--alH); overflow: hidden; transform-origin: 50% 0; background: color-mix(in srgb, var(--c) 40%, #070708); pointer-events: none; }
+.al-art > img, .al-art > .noimg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.al-hero.moving .al-art > img { animation: alLive 18s ease-in-out infinite alternate; transform-origin: 50% 40%; }
+@keyframes alLive { 0% { transform: scale(1.02) rotate(0deg); } 50% { transform: scale(1.09) rotate(.6deg) translate3d(-1%, .6%, 0); } 100% { transform: scale(1.05) rotate(-.4deg) translate3d(1%, -.5%, 0); } }
+.al-light { position: absolute; inset: 0; overflow: hidden; }
+.al-hero.moving .al-light::before { content: ''; position: absolute; top: -10%; bottom: -10%; left: -70%; width: 55%; background: linear-gradient(100deg, transparent 0, rgba(255, 255, 255, .13) 50%, transparent 100%); animation: alSweep 9s cubic-bezier(.45, 0, .2, 1) infinite; }
+@keyframes alSweep { 0%, 55% { transform: translate3d(0, 0, 0); } 100% { transform: translate3d(360%, 0, 0); } }
+.al-art::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0, 0, 0, .3) 0, transparent 15%, transparent 46%, color-mix(in srgb, var(--pt, var(--bg)) 72%, transparent) 78%, var(--pt, var(--bg)) 99%); }
+.al-hero .ar-veil { height: var(--alH); }
+.al-id { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0 24px; }
+.al-name { width: 100%; display: flex; justify-content: center; }
+.al-name .arn { font-size: 44px; }
+.al-by { margin: 8px 0 0; }
+.al-artist { font: 500 15px var(--tf); color: rgba(255, 255, 255, .85); }
+.al-meta { font: 500 12px var(--tf); color: rgba(255, 255, 255, .55); margin: 4px 0 14px; }
+.al-acts { display: flex; align-items: center; justify-content: center; gap: 16px; }
+.al-pill { height: 42px; min-width: 124px; padding: 0 24px; border-radius: 21px; display: flex; align-items: center; justify-content: center; gap: 8px; background: #fff; color: #0b0b0d; font: 600 15px var(--tf); box-shadow: 0 6px 20px rgba(0, 0, 0, .25); }
+.al-pill svg { width: 15px; height: 15px; fill: #0b0b0d; stroke: #0b0b0d; }
+.al-tracks { margin-top: 14px; }
+/* CD mode: the disc turns only while this album plays (and only with moving covers) */
+.al-hero.cd .al-art > img { filter: blur(28px) saturate(1.3) brightness(.7); transform: scale(1.2); animation: none; }
+.al-hero.cd .cd-stage { top: calc(var(--sat) + 64px); }
+.al-hero.cd .cd-disc { animation: cdOut 1.1s cubic-bezier(.2, .9, .25, 1) .25s both; }
+.al-hero.cd.moving.spinning .cd-disc { animation: cdOut 1.1s cubic-bezier(.2, .9, .25, 1) .25s both, cdSpin 6s linear 1.2s infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ar-hero.moving .ar-photo img, .al-hero.moving .al-art > img, .al-hero.moving .al-light::before { animation: none; }
+}
+
+/* Orbit 4.5: the real reason logos showed on a dark box (Justin Bieber): every picture gets a placeholder colour
+   behind it while it loads (riot.css img), and a transparent wordmark showed it. Logos and discs never have one. */
+.ar-name img, .ax-logo-img, .mx-logo img, .cd-disc.real img, .al-name img { background: transparent !important; }
+.lyx .rd { touch-action: none; }

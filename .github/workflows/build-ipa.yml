@@ -1,16 +1,30 @@
+# Orbit 4.2 branch: builds only the UNSIGNED Orbit IPA (Videos and Signal are built from their own branches).
 # Builds UNSIGNED Orbit.ipa and Videos.ipa (the simple video app) on a free cloud Mac. Sideloadly signs it with your Apple ID when you install it.
-name: Build apps (Orbit, Videos, Signal)
+name: Orbit Fluid candidate
 
 on:
   workflow_dispatch:      # the "Run workflow" button on the Actions tab
   push:
     branches: [main]
 
+concurrency:
+  group: orbit-fluid-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: macos-15-intel   # (was macos-latest: its Apple-silicon Macs were at capacity, 2026-11-24)
     steps:
       - uses: actions/checkout@v4
+
+      # Orbit 4.2: the newest Xcode on the runner (Xcode 26 has the iOS 26 SDK: animated Lock Screen artwork). Older
+      # Xcodes still build: that code is behind `#if compiler(>=6.2)`.
+      - name: Pick the newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          xcodebuild -version
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -32,52 +46,17 @@ jobs:
           codesign -f -s - --entitlements Entitlements/OrbitWidget.entitlements "$APP/PlugIns/OrbitWidget.appex"
           codesign -f -s - --entitlements Entitlements/Orbit.entitlements "$APP"
 
-      - name: Package Orbit.ipa
+      # Named from the built app's own version (same bundle id as always: installs as an update).
+      - name: Package Orbit-<version>.ipa
         run: |
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Orbit.app Payload/
-          zip -qry Orbit.ipa Payload
+          V=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Payload/Orbit.app/Info.plist)
+          zip -qry "Orbit-$V.ipa" Payload
+          echo "LAB_V=$V" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Orbit-ipa
-          path: Orbit.ipa
+          name: Orbit-fluid-ipa
+          path: Orbit-${{ env.LAB_V }}.ipa
 
-      # The simple "Videos" app (iPhone and iPad): same code, its own screens; no widget or app group.
-      - name: Build Videos (unsigned)
-        run: >
-          xcodebuild -project Orbit.xcodeproj -scheme Videos -configuration Release
-          -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build
-          CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
-
-      - name: Package Videos.ipa
-        run: |
-          rm -rf Payload && mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/Videos.app Payload/
-          zip -qry Videos.ipa Payload
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Videos-ipa
-          path: Videos.ipa
-
-      # "Signal": your standalone video app (styled), its own bundle id.
-      - name: Build Signal (unsigned)
-        run: >
-          xcodebuild -project Orbit.xcodeproj -scheme Signal -configuration Release
-          -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build
-          CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
-
-      # Named from the built app's own version (project.yml), so the label can't go stale.
-      - name: Package Signal-<version>.ipa
-        run: |
-          rm -rf Payload && mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/Signal.app Payload/
-          V=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Payload/Signal.app/Info.plist)
-          zip -qry "Signal-$V.ipa" Payload
-          echo "SIGNAL_V=$V" >> "$GITHUB_ENV"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Signal-${{ env.SIGNAL_V }}-ipa
-          path: Signal-${{ env.SIGNAL_V }}.ipa

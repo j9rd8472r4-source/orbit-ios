@@ -22,6 +22,6 @@ extension Color {
     #elseif SIGNAL
     static let appBg = Color(hex: 0x0b0a08)   // Signal 2.3's warm black (app.config.js signal.palette.bg)
     #else
-    static let appBg = orbitBg
+    static let appBg = Color(hex: 0x0d0c11)   // Orbit 3.0 "Riot" --bg
     #endif
 }
