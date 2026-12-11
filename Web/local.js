@@ -240,8 +240,8 @@
   // Orbit 2.1: the hidden YouTube Music engine prefers a song's "lyrics" upload: usually the cleanest full-length audio
   // (no skits, intros or outros, no muted music-video edits). Only a close match counts: the same title, the artist
   // named, "lyric" in its title, no live/cover/remix/sped-up/slowed/karaoke unless the song itself is one, and within
-  // 12 s of the song's length. None found: the song's own id plays. Kept on the phone (500 songs), looked up once each.
-  const LKEY = 'orbitLyricVideos';
+  // 2 s of the song's length (4.7.1; was 12 s). None found: the song's own id plays. Kept on the phone (500 songs), looked up once each.
+  const LKEY = 'orbitLyricVideos2';   // 4.7.1: new key, so picks made under the old 12 s rule are looked up again
   let lyricVids = {};
   try { lyricVids = JSON.parse(localStorage.getItem(LKEY) || '{}') || {}; } catch { lyricVids = {}; }
   const lyricLookups = new Map();
@@ -268,7 +268,9 @@
         if (!own && VARIANT.test(v.title.replace(/lyrics?( video)?/ig, '').replace(/\b(explicit|uncensored|dirty)( version)?\b/ig, ''))) return false;
         if (CENSORED.test(v.title)) return false;
         if (needExplicit && !(v.explicit || UNCENSORED.test(v.title))) return false;
-        if (t.duration > 0 && v.duration > 0 && Math.abs(v.duration - t.duration) > 12) return false;
+        // Orbit 4.7.1: within 2 s of the song, both lengths known (was 12 s): a lyrics upload with a title card, an outro
+        // or silence ran past the song's end, and its singing sat seconds away from the synced lyrics' timestamps.
+        if (!(t.duration > 0 && v.duration > 0) || Math.abs(v.duration - t.duration) > 2) return false;
         return v.id !== String(t.id);
       });
       return pick ? pick.id : null;
@@ -319,11 +321,27 @@
     } catch { return null; }   // offline: asked again next time
     finally { uncensLookups.delete(id); }
   }
+  // The length always goes with the address, and it is the audio's own (the stream says how long it is), not the
+  // listing's: a listing can run long (the video's 4:59 for a 2:30 song), and the player then kept "playing" after the
+  // music had ended. Saved copies of the song take the real length too.
   const streamFor = async t => {
     const o = await officialOf(t), x = o ? null : await uncensoredOf(t).catch(() => null), id = o ? o.id : x ? x.id : t.id;
-    const url = (await cachedStream(id, () => yt.resolve(id))).url;
-    return o && o.duration > 0 ? `${url}#orbit-duration=${o.duration}` : url;
+    const s = await cachedStream(id, () => yt.resolve(id));
+    const len = +s.duration > 0 ? +s.duration : o && o.duration > 0 ? +o.duration : 0;
+    if (len) realLength(t.id, len);
+    return len ? `${s.url}#orbit-duration=${len}` : s.url;
   };
+  // Every saved copy of a song (likes, playlists, plays) takes its real length, so lists, totals and stats show it.
+  function realLength(id, secs) {
+    id = String(id); secs = Math.round(+secs);
+    if (!id || !(secs > 0)) return;
+    let changed = false;
+    const fix = t => { if (t && t.id === id && Math.abs((+t.duration || 0) - secs) > 1) { t.duration = secs; changed = true; } };
+    D.likes.forEach(l => fix(l.t));
+    D.playlists.forEach(p => p.tracks.forEach(fix));
+    D.history.forEach(h => fix(h.t));
+    if (changed) save();
+  }
   // ---- News pictures: only really high-resolution ones (like the PC: at least minImageWidth wide). Tries the feed's
   // picture at full size, then the article's own preview picture; none big enough = a text row, never a blurry photo.
   const probe = (url, minW) => new Promise(res => {
@@ -627,6 +645,8 @@
       return lv || base.id;
     },
     // The player couldn't play this address (expired, or tied to another network): the next try fetches a new one.
+    // The player found what really plays has another length than the listing: the library takes the real one.
+    trackLength(id, secs) { realLength(id, secs); return null; },
     forgetStream(id) { const o = officialFor.get(String(id)); streams.delete(String(id)); if (o) streams.delete(o.id); keepStreams(); return null; },
 
     // ---- the optional PC link

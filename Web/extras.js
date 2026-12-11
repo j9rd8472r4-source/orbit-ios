@@ -48,8 +48,8 @@
     night.querySelector('.ns-day').textContent = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
     night.querySelector('.ns-t').textContent = t ? t.title : '';
     night.querySelector('.ns-a').textContent = t ? artistLine(t) : '';
-    const ly = t && lyricsCache.get(t.id), lines = ly && ly.synced || [], pos = songClock();
-    let i = -1; for (let k = 0; k < lines.length; k++) { if (lines[k].t <= pos + 0.2) i = k; else break; }
+    const ly = t && lyricsCache.get(t.id), lines = ly && ly.synced || [], pos = songClock(), at = lyricClock();
+    let i = -1; for (let k = 0; k < lines.length; k++) { if (lines[k].t <= at) i = k; else break; }
     night.querySelector('.ns-ly').textContent = i >= 0 ? String(lines[i].text || '').replace(/<[^>]*>/g, '') : '';
     night.querySelector('.ns-bar b').style.width = `${P.duration ? Math.min(100, pos / P.duration * 100) : 0}%`;
     if (d.getSeconds() === 0 || !night.dataset.moved) { night.dataset.moved = '1'; night.style.setProperty('--dx', `${Math.round(Math.random() * 24 - 12)}px`); night.style.setProperty('--dy', `${Math.round(Math.random() * 30 - 15)}px`); }

@@ -201,7 +201,7 @@
   };
   let cur = null;   // { el, box, S, M, o, trackId }
   let raf = 0;
-  function songTime() { return (typeof songClock === 'function' ? songClock() : (P.position || 0)); }
+  function songTime() { return (typeof lyricClock === 'function' ? lyricClock() : (P.position || 0)); }   // the song's clock plus the reading lead
   function loop() {
     raf = 0;
     if (!cur || !cur.el.isConnected || npView !== 'lyrics') { if (npView !== 'lyrics') coverBg(null); return; }
