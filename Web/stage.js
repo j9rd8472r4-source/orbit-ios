@@ -197,7 +197,8 @@
     const ly = typeof lyricsCache !== 'undefined' ? lyricsCache.get(tr.id) : null, lines = ly && ly.synced ? ly.synced : [];
     if (!popLyricsOn() || npView !== 'art' || !lines.length) { if (popLine !== -2) { box.classList.remove('show'); popLine = -2; } return; }
     let i = -1;
-    while (i + 1 < lines.length && lines[i + 1].t <= P.position + 0.2) i++;
+    const now = playhead();
+    while (i + 1 < lines.length && lines[i + 1].t <= now + LYRIC_LEAD) i++;
     if (i === popLine) return;
     popLine = i;
     clearTimeout(popTimer);
@@ -269,6 +270,7 @@
 
   // app.js calls these: stageSync on every player update, stageMeta when the song changes.
   window.stageSync = () => { if (ensure()) { popLyrics(); start(); } };
+  window.stagePop = () => { if (ensure()) popLyrics(); };   // app.js's lyrics clock, between player updates
   // a new song always starts with its cover showing
   window.stageMeta = () => { popLine = -2; sparks = []; hist = []; if (coverHidden) window.coverShown(true); };
   new MutationObserver(() => { if (ensure()) { popLyrics(); start(); } }).observe(player, { attributes: true, attributeFilter: ['class'] });

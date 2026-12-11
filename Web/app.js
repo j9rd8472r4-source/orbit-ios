@@ -117,7 +117,8 @@ function toast(msg, action, onAction) {
 // ---------------------------------------------------------------- player
 // State (the same shape the iPhone app pushes): queue, index, playing, loading, position, duration, shuffle, repeat, error.
 let P = { queue: [], index: -1, playing: false, loading: false, position: 0, duration: 0, shuffle: false, repeat: 'off', error: null };
-function setPlayer(patch) { P = { ...P, ...patch }; drawMini(); drawPlayer(); markPlaying(); if (window.stageSync) window.stageSync(); }
+// P.at: when the position arrived, so the playhead can be worked out between updates (playhead()).
+function setPlayer(patch) { P = { ...P, ...patch }; if ('position' in patch) P.at = performance.now(); drawMini(); drawPlayer(); markPlaying(); if (window.stageSync) window.stageSync(); }
 window.orbitState = s => setPlayer(s);
 /* Validated native PCM records arrive independently of playback and never
    restart the song or mutate its already visible slab. On a later visit,
@@ -1265,6 +1266,22 @@ function drawMini() {
 }
 
 // Pop-up lyrics (stage.js shows each synced line over the cover, or over Pulsar when the cover is hidden): on unless turned off.
+// Where the song is now. Positions arrive about twice a second, so between them the playhead moves on by the clock;
+// without this the lyrics were up to half a second behind the voice (plus the trip from the native player).
+const playhead = () => {
+  const p = Number(P.position) || 0;
+  if (!P.playing || P.loading || !P.at) return p;
+  const t = p + (performance.now() - P.at) / 1000;
+  return P.duration ? Math.min(t, P.duration) : t;
+};
+// Lines light this much before their timestamp: reading takes a moment, so a line shown on the beat already feels late.
+const LYRIC_LEAD = 0.35;
+// Lyrics follow the playhead ten times a second while a song plays (the Lyrics view and the pop-up line over the cover).
+setInterval(() => {
+  if (!P.playing || P.loading || document.hidden || !document.querySelector('#player.open')) return;
+  if (npView === 'lyrics') lightLyric();
+  else if (window.stagePop) window.stagePop();
+}, 100);
 const popLyricsOn = () => { try { return localStorage.getItem('popLyrics') !== 'off'; } catch { return true; } };
 const setPopLyrics = on => { try { localStorage.setItem('popLyrics', on ? 'on' : 'off'); } catch { /* private mode */ } };
 let npView = 'art', seeking = false, lyricsLines = [], lyricsLine = -2;
@@ -1398,13 +1415,13 @@ function lightLyric(position, immediate = false) {
   if (!lyricsLines.length || npView !== 'lyrics') return;
   const box = $('.np-lyrics');
   if (!box) return;
-  const seconds = Number.isFinite(position) ? position : Number(P.position) || 0;
+  const seconds = Number.isFinite(position) ? position : playhead();
   // Upper-bound search: starts at the song's real playhead on first entry,
   // not at the first line, and continues to work for seeking backwards.
   let lo = 0, hi = lyricsLines.length;
   while (lo < hi) {
     const m = (lo + hi) >>> 1;
-    if (Number(lyricsLines[m].t) <= seconds + .15) lo = m + 1;
+    if (Number(lyricsLines[m].t) <= seconds + LYRIC_LEAD) lo = m + 1;
     else hi = m;
   }
   const i = lo - 1;

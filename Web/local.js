@@ -232,11 +232,27 @@
     officialFor.set(t.id, found);
     return found;
   }
+  // The length always goes with the address, and it is the audio's own (the stream says how long it is), not the
+  // listing's: a listing can run long (the video's 4:59 for a 2:30 song, a catalogue entry with a silent tail), and the
+  // player then kept "playing" after the music had ended. Saved copies of the song take the real length too.
   const streamFor = async t => {
     const o = await officialOf(t), id = o ? o.id : t.id;
-    const url = (await cachedStream(id, () => yt.resolve(id))).url;
-    return o && o.duration > 0 ? `${url}#orbit-duration=${o.duration}` : url;
+    const s = await cachedStream(id, () => yt.resolve(id));
+    const len = +s.duration > 0 ? +s.duration : o && o.duration > 0 ? +o.duration : 0;
+    if (len) realLength(t.id, len);
+    return len ? `${s.url}#orbit-duration=${len}` : s.url;
   };
+  // Every saved copy of a song (likes, playlists, plays) takes its real length, so lists, totals and stats show it.
+  function realLength(id, secs) {
+    id = String(id); secs = Math.round(+secs);
+    if (!id || !(secs > 0)) return;
+    let changed = false;
+    const fix = t => { if (t && t.id === id && Math.abs((+t.duration || 0) - secs) > 1) { t.duration = secs; changed = true; } };
+    D.likes.forEach(l => fix(l.t));
+    D.playlists.forEach(p => p.tracks.forEach(fix));
+    D.history.forEach(h => fix(h.t));
+    if (changed) save();
+  }
   // ---- News pictures: only really high-resolution ones (like the PC: at least minImageWidth wide). Tries the feed's
   // picture at full size, then the article's own preview picture; none big enough = a text row, never a blurry photo.
   const probe = (url, minW) => new Promise(res => {
@@ -477,6 +493,8 @@
     // The next songs' audio addresses, fetched ahead so a tap starts at once (a few at a time, the first at once).
     prefetch(tracks) { speculate((tracks || []).slice(0, 8)); return null; },
     // The player couldn't play this address (expired, or tied to another network): the next try fetches a new one.
+    // The player found the audio shorter than the song's listed length (a kept file): the library takes the real one.
+    trackLength(id, secs) { realLength(id, secs); return null; },
     forgetStream(id) { const o = officialFor.get(String(id)); streams.delete(String(id)); if (o) streams.delete(o.id); keepStreams(); return null; },
 
     // ---- the optional PC link

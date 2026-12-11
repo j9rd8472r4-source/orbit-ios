@@ -72,6 +72,7 @@ final class Player: ObservableObject {
     private var wantPlay = true          // what the listener wants while a song is still being prepared
     private var retryAllowed = true      // one quiet retry per song start
     private var tailChecked = false
+    private var exactLength = false   // the length came with the stream (its own audio's length), not from a listing
     private var queueSession = 0         // a new queue (a list, a radio) starts a new session; late radio answers check it
     private var pendingRadio: (seed: String, session: Int, tracks: [Track])?   // autoplay songs fetched during the last song
 
@@ -85,6 +86,13 @@ final class Player: ObservableObject {
     private var warm: (id: String, item: AVPlayerItem, length: Double?)?
     private var warmStatus: NSKeyValueObservation?
     private var warmTask: DispatchWorkItem?
+
+    // Where the audio really is right now (not the last half-second tick): what the page's lyrics follow.
+    var livePosition: Double {
+        guard !isLoading, av.currentItem != nil else { return position }
+        let t = av.currentTime().seconds
+        return t.isFinite ? max(0, min(t, duration > 0 ? duration : t)) : position
+    }
 
     var current: Track? {
         guard let i = index, queue.indices.contains(i) else { return nil }
@@ -387,6 +395,7 @@ final class Player: ObservableObject {
         endCycle = 0
         retryAllowed = !retry
         tailChecked = false
+        exactLength = false
         finishTiming(outcome: "replaced")
         finishHistory()
         historyPending = nil
@@ -453,6 +462,7 @@ final class Player: ObservableObject {
     // That length becomes the song's own (the time shown, the lock screen, and where the song ends).
     private func withLength(_ length: Double?, _ track: Track) -> Track {
         guard let length else { return track }
+        exactLength = true
         var t = track
         t.duration = length
         if let i = index, queue.indices.contains(i), queue[i].id == track.id { queue[i].duration = length }
@@ -525,7 +535,8 @@ final class Player: ObservableObject {
         let d = item.duration.seconds
         guard d.isFinite, d > 0 else { return }
         tailChecked = true
-        if d > known + 5 { item.forwardPlaybackEndTime = CMTime(seconds: known + 0.25, preferredTimescale: 600) }
+        // A length that came with the stream is exact, so any real overrun is cut; a listing's rounded length gets slack.
+        if d > known + (exactLength ? 0.75 : 5) { item.forwardPlaybackEndTime = CMTime(seconds: known + 0.25, preferredTimescale: 600) }
     }
 
     // The next song (or the first, when the queue repeats, or autoplay's first pick) is opened on a silent second player
@@ -599,8 +610,14 @@ final class Player: ObservableObject {
             historyPending = nil
             startHistory(pending)
         }
-        // The catalogue's length is the truth. The stream's own estimate can run long, so it's only a fallback for songs
-        // whose length is unknown.
+        // The audio itself is shorter than the listing (a kept file, or a stream whose length didn't come with it): it
+        // ends where the audio ends, so the time shown, the lock screen and the song's end match what you hear.
+        if let known = current?.duration, known > 0, !isLoading, let reported = av.currentItem?.duration.seconds,
+           reported.isFinite, reported > 1, reported < known - 1 {
+            learnLength(reported)
+        }
+        // Otherwise the known length (the stream's own, sent with its address, or the catalogue's) is the truth. The
+        // stream's own estimate can run long, so it's only a fallback for songs whose length is unknown.
         if let known = current?.duration, known > 0 {
             duration = known
             if !tailChecked, let item = av.currentItem, let track = current { trimTail(item, track) }
@@ -611,6 +628,14 @@ final class Player: ObservableObject {
         } else if let d = av.currentItem?.duration.seconds, d.isFinite, d > 0 {
             duration = d
         }
+    }
+
+    private func learnLength(_ length: Double) {
+        guard let i = index, queue.indices.contains(i) else { return }
+        queue[i].duration = length
+        duration = length
+        exactLength = true
+        backend.fire("trackLength", [queue[i].id, length])   // lists and the library show the real length from now on
     }
 
     // MARK: - History (the phone's own; synced to a linked PC)
