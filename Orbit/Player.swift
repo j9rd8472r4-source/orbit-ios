@@ -114,6 +114,9 @@ final class Player: ObservableObject {
     private var wantPlay = true          // what the listener wants while a song is still being prepared
     private var retryAllowed = true      // one quiet retry per song start
     private var tailChecked = false
+    private var exactLength = false   // the length came with the stream (its own audio's length), not from a listing
+    private var sampleAt = Date()     // when `position` was measured (the hidden site's own clock for its samples)
+    private var ytmStuckSince: Date?  // the hidden site's clock stopped at the very end of the song without saying it ended
     private var queueSession = 0         // a new queue (a list, a radio) starts a new session; late radio answers check it
     private var pendingRadio: (seed: String, session: Int, tracks: [Track])?   // autoplay songs fetched during the last song
 
@@ -127,6 +130,19 @@ final class Player: ObservableObject {
     private var warm: (id: String, item: AVPlayerItem, length: Double?)?
     private var warmStatus: NSKeyValueObservation?
     private var warmTask: DispatchWorkItem?
+
+    // Where the song really is right now, not at the last sample (every ~0.5 s): what the page's lyrics follow.
+    var livePosition: Double {
+        guard !isLoading else { return position }
+        var t = position
+        if ytmActive {
+            if isPlaying { t += min(1, max(0, Date().timeIntervalSince(sampleAt))) }
+        } else if av.currentItem != nil {
+            let now = av.currentTime().seconds
+            if now.isFinite { t = now }
+        }
+        return max(0, duration > 0 ? min(t, duration) : t)
+    }
 
     var current: Track? {
         guard let i = index, queue.indices.contains(i) else { return nil }
@@ -487,6 +503,8 @@ final class Player: ObservableObject {
         endCycle = 0
         retryAllowed = !retry
         tailChecked = false
+        exactLength = false
+        ytmStuckSince = nil
         finishTiming(outcome: "replaced")
         finishHistory()
         historyPending = nil
@@ -559,6 +577,7 @@ final class Player: ObservableObject {
     // That length becomes the song's own (the time shown, the lock screen, and where the song ends).
     private func withLength(_ length: Double?, _ track: Track) -> Track {
         guard let length else { return track }
+        exactLength = true
         var t = track
         t.duration = length
         if let i = index, queue.indices.contains(i), queue[i].id == track.id { queue[i].duration = length }
@@ -632,7 +651,8 @@ final class Player: ObservableObject {
         let d = item.duration.seconds
         guard d.isFinite, d > 0 else { return }
         tailChecked = true
-        if d > known + 5 { item.forwardPlaybackEndTime = CMTime(seconds: known + 0.25, preferredTimescale: 600) }
+        // A length that came with the stream is exact, so any real overrun is cut; a listing's rounded length gets slack.
+        if d > known + (exactLength ? 0.75 : 5) { item.forwardPlaybackEndTime = CMTime(seconds: known + 0.25, preferredTimescale: 600) }
     }
 
     // The next song (or the first, when the queue repeats, or autoplay's first pick) is opened on a silent second player
@@ -718,14 +738,22 @@ final class Player: ObservableObject {
         if isPlaying, let last = lastTick, t > last, t - last < 2 { listened += t - last }
         lastTick = t
         position = t
+        sampleAt = Date()
         // History once the audio has really moved (not when the item merely became ready).
         if let pending = historyPending, pending.id == current?.id, !isLoading, isPlaying, t > 0.3 {
             historyPending = nil
             startHistory(pending)
             onSongAudible?(pending)   // TARS speaks over a song's opening, once its sound has really started
         }
-        // The catalogue's length is the truth. The stream's own estimate can run long, so it's only a fallback for songs
-        // whose length is unknown.
+        // The audio itself is shorter than the listing (a kept file, or a stream whose length didn't come with it): it
+        // ends where the audio ends, so the time shown, the lock screen and the song's end match what you hear.
+        if let known = current?.duration, known > 0, !isLoading, let reported = av.currentItem?.duration.seconds,
+           reported.isFinite, reported > 1, reported < known - 1 {
+            learnLength(reported)
+            exactLength = true
+        }
+        // Otherwise the known length (the stream's own, sent with its address, or the catalogue's) is the truth. The
+        // stream's own estimate can run long, so it's only a fallback for songs whose length is unknown.
         if let known = current?.duration, known > 0 {
             duration = known
             if !tailChecked, let item = av.currentItem, let track = current { trimTail(item, track) }
@@ -855,12 +883,16 @@ final class Player: ObservableObject {
         }
         if s.event == "accepted" { return }
         guard s.id == ytmId else {
+            // The site moved on by itself at the end of the song (its own autoplay loads the next video into the same
+            // player, so no "ended" ever came): that is this song's end. Before, Orbit held the site and kept showing
+            // the old song as playing, in silence.
+            if !isLoading, wantPlay, duration > 0, position >= duration - 6, !quietNow { return trackEnded(my) }
             // The site moved on by itself (its own autoplay): hold it there; Orbit chooses the next song.
             if !s.paused, !s.ad, !isLoading { ytm.pause() }
             return
         }
         if s.ad { return }   // an ad that got through is being skipped (muted) by the page
-        if s.length > 0 { duration = s.length }
+        if s.length > 0 { duration = s.length; learnLength(s.length) }   // what plays is the length (lists take it too)
         if let pending = pendingSeek {
             if abs(s.time - pending.target) < 1.5 || Date() >= pending.deadline {
                 pendingSeek = nil
@@ -888,7 +920,14 @@ final class Player: ObservableObject {
             }
             return
         }
-        if (s.ended || s.event == "ended"), !quiet { return trackEnded(my) }
+        if (s.ended || s.event == "ended" || s.playerState == 0), !quiet { return trackEnded(my) }
+        // The site's clock stopped at the very end without an "ended" (its stream ran out a moment before the length
+        // it announced): after 2 s that is the end, instead of a song that never finishes.
+        if !s.paused, !quiet, s.length > 0, s.time >= s.length - 1.5, let last = lastTick, abs(s.time - last) < 0.05 {
+            if let since = ytmStuckSince {
+                if Date().timeIntervalSince(since) > 2 { ytmStuckSince = nil; return trackEnded(my) }
+            } else { ytmStuckSince = Date() }
+        } else { ytmStuckSince = nil }
         // Play/pause from outside Orbit (the lock screen talking to the page, a call): follow it.
         if s.event == "playing" { wantPlay = true } else if s.event == "pause", !s.ended { wantPlay = false }
         let playing = !s.paused
@@ -896,6 +935,7 @@ final class Player: ObservableObject {
         if isPlaying, let last = lastTick, t > last, t - last < 2 { listened += t - last }
         lastTick = t
         position = t
+        sampleAt = s.sampledAt
         if let pending = historyPending, pending.id == track.id, playing, t > 0.3 {
             historyPending = nil
             startHistory(pending)
@@ -905,6 +945,18 @@ final class Player: ObservableObject {
             isPlaying = playing
             updateNowPlaying()   // also every ~5 s, so Orbit's lock screen info stays in front of the site's own
         }
+    }
+
+    private var quietNow: Bool { Date() < ytmQuietUntil }
+
+    // The length of what really plays, when it differs from the song's listing: the queue, the time shown and the
+    // library (likes, playlists, plays: local.js trackLength) take it, so lists stop showing a longer song.
+    private func learnLength(_ length: Double) {
+        guard length.isFinite, length > 1, let i = index, queue.indices.contains(i) else { return }
+        if let known = queue[i].duration, abs(known - length) <= 1.5 { return }
+        queue[i].duration = length
+        duration = length
+        backend.fire("trackLength", [queue[i].id, length])
     }
 
     // MARK: - History (the phone's own; synced to a linked PC)

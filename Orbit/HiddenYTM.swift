@@ -34,6 +34,8 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         var ad: Bool
         var event: String       // "tick", "playing", "pause", "ended", "error", "waiting"
         var message: String?
+        var playerState: Int = -9   // YouTube's own player state (0 = ended), -9 = unknown
+        var sampledAt = Date()      // when the page read `time` (its clock), so Orbit can work out where the song is now
     }
 
     var onState: ((State) -> Void)?
@@ -319,7 +321,12 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let s = State(id: d["id"] as? String ?? "", time: num("t"), length: num("d"),
                       paused: d["paused"] as? Bool ?? true, ended: d["ended"] as? Bool ?? false, ad: d["ad"] as? Bool ?? false,
                       event: d["event"] as? String ?? "tick", message: d["message"] as? String)
-        onState?(s)
+        var state = s
+        if let ps = (d["ps"] as? NSNumber)?.intValue { state.playerState = ps }
+        // The page's sample time, trusted only when it is close to now (the same phone clock; anything else is a stale message).
+        let at = num("at") / 1000
+        if at > 0, abs(Date().timeIntervalSince1970 - at) < 2 { state.sampledAt = Date(timeIntervalSince1970: at) }
+        onState?(state)
     }
 
     private static func quote(_ s: String) -> String {
@@ -413,7 +420,8 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         const v = video();
         post(Object.assign({
           event, id: currentId(), t: v ? v.currentTime : 0, d: v ? v.duration : 0,
-          paused: v ? v.paused : true, ended: v ? v.ended : false, ad: adShowing()
+          paused: v ? v.paused : true, ended: v ? v.ended : false, ad: adShowing(), at: Date.now(),
+          ps: (() => { try { const p = player(); return p && p.getPlayerState ? p.getPlayerState() : -9; } catch (e) { return -9; } })()
         }, extra || {}));
       };
 

@@ -148,6 +148,10 @@ function songClock() {
   const run = P.playing && !P.loading ? (performance.now() - posAt) / 1000 : 0;
   return Math.max(0, Math.min(P.duration || Infinity, (P.position || 0) + Math.min(run, 5)));
 }
+// Lyrics run this far ahead of the song's clock: reading a line takes a moment, so one shown exactly on its timestamp
+// already feels late. Every lyric view uses lyricClock() (the Lyrics view, pop-up lyrics, the nightstand).
+const LYRIC_LEAD = 0.25;
+function lyricClock() { return songClock() + LYRIC_LEAD; }
 function setPlayer(patch) {
   if (patch && 'position' in patch) posAt = performance.now();
   P = { ...P, ...patch }; if (patch && patch.queue && window.OrbitMeta) window.OrbitMeta.fix(P.queue); syncSeam(); drawMini(); drawPlayer(); markPlaying(); syncArtistPlay(); syncAlbumPlay(); if (window.stageSync) window.stageSync();
@@ -2222,13 +2226,13 @@ function lightLyric(position, immediate = false) {
   if (!lyricsLines.length || npView !== 'lyrics') return;
   const box = $('.np-lyrics');
   if (!box) return;
-  const seconds = Number.isFinite(position) ? position : Number(P.position) || 0;
+  const seconds = Number.isFinite(position) ? position : songClock();
   // Upper-bound search: starts at the song's real playhead on first entry,
   // not at the first line, and continues to work for seeking backwards.
   let lo = 0, hi = lyricsLines.length;
   while (lo < hi) {
     const m = (lo + hi) >>> 1;
-    if (Number(lyricsLines[m].t) <= seconds + .15) lo = m + 1;
+    if (Number(lyricsLines[m].t) <= seconds + LYRIC_LEAD) lo = m + 1;
     else hi = m;
   }
   const i = lo - 1;
