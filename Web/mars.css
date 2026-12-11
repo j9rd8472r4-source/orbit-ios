@@ -1,0 +1,166 @@
+/* MARS (4.8.1): his body, a tall slab between two arms of the same length (from your drawing), drawn in 3D with CSS
+   faces; his lines typed out as code; and MARS mode, the lime look the bar, player and Home take while he is on air.
+   Loaded after tars.css, whose console and display rules it builds on. */
+.tars { --d: 2.2em; --front: #2a2b2e; --side: #121215; --topc: #4b4d52; --edge: rgba(255,255,255,.08); --seam: rgba(0,0,0,.6);
+  --winbg: #07080a; --winfg: var(--a2, #c8ff2e); --decal: rgba(246,242,234,.5); --stripe: var(--a1, #ff2e88); --lamp: #ff3b30; --bolt: #5d6066;
+  position: relative; display: flex; align-items: flex-end; gap: .6em; font-size: 8.5px; padding: 3em 3em .8em 1em; }
+.tars .core, .tars .arm { position: relative; display: block; box-sizing: border-box; background: var(--brush, none), var(--front);
+  box-shadow: inset 0 0 0 1px var(--edge), inset 0 1px 0 rgba(255,255,255,.14), inset -.4em 0 .8em rgba(0,0,0,.35);
+  transition: transform .6s cubic-bezier(.3,1.3,.45,1); }
+.tars .core::before, .tars .arm::before { content: ''; position: absolute; top: 0; left: 100%; width: var(--d); height: 100%; background: var(--side); transform-origin: 0 0; transform: skewY(-30deg); }
+.tars .core::after, .tars .arm::after { content: ''; position: absolute; bottom: 100%; left: 0; width: 100%; height: calc(var(--d) * .577); background: var(--topc); transform-origin: 0 100%; transform: skewX(-60deg); }
+.tars .core { width: 16em; height: 40em; z-index: 2; display: flex; flex-direction: column; }
+.tars .arm { width: 7em; height: 40em; }
+.tars .arm.r { z-index: 1; }
+.tars .arm.l { z-index: 3; order: -1; }
+.tars .shadow { position: absolute; left: 4%; right: 4%; bottom: 0; height: 2em; border-radius: 50%; background: radial-gradient(closest-side, rgba(0,0,0,.75), transparent); }
+.tars .seam { position: absolute; left: 0; right: 0; height: .22em; background: var(--seam); box-shadow: 0 .12em 0 rgba(255,255,255,.07); }
+.tars .seam.s1 { top: 33.3%; } .tars .seam.s2 { top: 66.6%; } .tars .core .seam.s3 { top: 86%; }
+.tars .hinge { position: absolute; left: 1.2em; right: 1.2em; top: 1.6em; height: 1.6em; background: linear-gradient(#0c0c0e, #26272b 45%, #0c0c0e); box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); }
+.tars .bolt { position: absolute; width: .8em; height: .8em; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #9a9ea6, var(--bolt) 45%, #18191c); }
+.tars .arm .b1 { left: 1em; bottom: 15em; } .tars .arm .b2 { right: 1em; bottom: 15em; }
+.tars .core .b1 { left: .9em; top: 1em; } .tars .core .b2 { right: .9em; top: 1em; } .tars .core .b3 { left: .9em; bottom: 1em; } .tars .core .b4 { right: .9em; bottom: 1em; }
+.tars .foot { position: absolute; left: 0; right: 0; bottom: 0; height: 2.6em; background: repeating-linear-gradient(-45deg, rgba(0,0,0,.55) 0 .6em, transparent .6em 1.2em); }
+.tars .decal { position: absolute; left: 0; right: 0; top: 21%; text-align: center; font: 500 1.6em/1 "JetBrains Mono", monospace; letter-spacing: .1em; color: var(--decal); writing-mode: vertical-rl; transform: rotate(180deg); height: 7em; margin: 0 auto; }
+.tars .cap { height: 3.4em; display: flex; align-items: center; justify-content: space-between; padding: 0 2.2em; }
+.tars .lamp { width: 1em; height: 1em; border-radius: 50%; background: #3a1c1a; box-shadow: inset 0 0 0 1px rgba(0,0,0,.6); transition: background .3s, box-shadow .3s; }
+.tars .vents { display: flex; gap: .4em; }
+.tars .vents i { display: block; width: 2em; height: .4em; background: rgba(0,0,0,.65); }
+.tars .win { position: relative; margin: .4em 1.6em 0; height: 9.6em; padding: 1em 1.2em; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between;
+  background: repeating-linear-gradient(0deg, rgba(255,255,255,.03) 0 1px, transparent 1px 3px), var(--winbg);
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.9), inset 0 0 1.6em rgba(0,0,0,.9), 0 0 0 .3em rgba(0,0,0,.5); color: var(--winfg); }
+.tars .w-id { font: 500 3.4em/1 "JetBrains Mono", monospace; letter-spacing: .08em; text-shadow: 0 0 .5em color-mix(in srgb, var(--winfg) 55%, transparent); }
+.tars .w-st { position: absolute; right: 1.2em; top: 1.2em; font: 500 1.1em/1 "JetBrains Mono", monospace; letter-spacing: .2em; opacity: .7; }
+.tars .w-wave { display: flex; align-items: center; gap: .35em; height: 2.2em; }
+.tars .w-wave i { flex: 1; height: .25em; background: color-mix(in srgb, var(--winfg) 35%, transparent); }
+.tars .w-wave.live i { background: var(--winfg); animation: pwave .8s ease-in-out infinite alternate; }
+.tars .w-wave.live i:nth-child(2n) { animation-duration: .55s; } .tars .w-wave.live i:nth-child(3n) { animation-duration: 1s; }
+@keyframes pwave { from { height: .25em; } to { height: 2.1em; } }
+.tars .grille { margin: auto 2.6em 0; height: 5.2em; background: repeating-linear-gradient(0deg, rgba(0,0,0,.6) 0 .35em, transparent .35em .9em); }
+.tars .plate { height: 5em; display: flex; align-items: center; justify-content: space-between; padding: 0 2.2em; }
+.tars .serial { font: 500 1.3em "JetBrains Mono", monospace; letter-spacing: .3em; color: var(--decal); }
+.tars .stripe { width: 3.6em; height: .8em; background: var(--stripe); transform: skewX(-30deg); }
+
+/* poses. idle = your drawing: left arm braced out, right arm standing tall behind */
+.pose-idle .tars .arm.l { transform-origin: 100% 0; transform: translateY(5em) rotate(26deg); }
+.pose-idle .tars .arm.r { transform: translate(-1.2em, -1.4em); }
+.pose-idle .tars .core { animation: pbreathe 6s ease-in-out infinite; }
+@keyframes pbreathe { 50% { transform: translateY(-.3em); } }
+.pose-talk .tars .core { transform: translateY(-.8em); }
+.pose-talk .tars .arm.l { transform-origin: 100% 0; transform: rotate(9deg); }
+.pose-talk .tars .arm.r { transform-origin: 0 0; transform: rotate(-9deg); }
+.pose-talk .tars .lamp, .pose-air .tars .lamp, .tars-head.on-air .lamp { background: var(--lamp); box-shadow: 0 0 1em var(--lamp); }
+.pose-think .tars .arm.l { transform-origin: 50% 0; animation: pwalk 1.4s ease-in-out infinite alternate; }
+.pose-think .tars .arm.r { transform-origin: 50% 0; animation: pwalk 1.4s ease-in-out infinite alternate-reverse; }
+.pose-think .tars .core { transform-origin: 50% 0; animation: pswing 1.4s ease-in-out infinite alternate; }
+@keyframes pwalk { from { transform: rotate(-16deg); } to { transform: rotate(16deg); } }
+@keyframes pswing { from { transform: rotate(10deg); } to { transform: rotate(-10deg); } }
+
+/* the console: TARS on a lit floor, his words in a readout under him */
+#tars .t-stage { position: relative; padding: 26px 0 10px; min-height: 380px; align-items: flex-end;
+  background: radial-gradient(60% 55% at 50% 92%, color-mix(in srgb, var(--a2, #c8ff2e) 9%, transparent), transparent 70%); }
+#tars .t-stage::after { content: ''; position: absolute; left: 8%; right: 8%; bottom: 10px; height: 1px; background: linear-gradient(90deg, transparent, rgba(255,255,255,.18), transparent); }
+.t-readout { margin: 6px 0 0; padding: 14px 16px; display: flex; flex-direction: column; gap: 9px; background: #0a0a0d; box-shadow: inset 0 0 0 1px #24212c;
+  clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px); }
+.t-readout .m-text { font: 500 16px/1.4 "Space Grotesk", var(--sys); -webkit-line-clamp: 4; }
+.t-readout .m-head b { color: var(--a2, #c8ff2e); }
+
+/* mini: the Home header companion, standing straight */
+.tars.mini { font-size: 1.05px; gap: .9em; padding: 2.6em 2.6em 0 0; }
+.tars.mini .arm { transform: none !important; animation: none !important; }
+.tars.mini .seam, .tars.mini .bolt, .tars.mini .decal, .tars.mini .vents, .tars.mini .grille, .tars.mini .serial, .tars.mini .hinge, .tars.mini .shadow { display: none; }
+.tars.mini .win { margin: 1.2em 2em 0; height: 11em; padding: 0; justify-content: center; align-items: center; }
+.tars.mini .w-id { font-size: 6em; letter-spacing: 0; }
+.tars.mini .cap { height: 5em; justify-content: center; }
+.tars.mini .lamp { width: 3em; height: 3em; }
+.tars.mini .stripe { width: 6em; height: 2em; }
+.tars-head.talking .tars.mini .w-id { color: var(--a1, #ff2e88); animation: tblink .5s steps(1) infinite; }
+/* undo the 4.8 body's rules this proposal replaces */
+.tars .core { clip-path: none; }
+.tars .grille, .tars .stripe { position: static; }
+.tars .core .grille { left: auto; right: auto; bottom: auto; }
+.tars .arm.r { order: 2; }
+#tars .t-stage .tars { font-size: 7px; padding-left: 13em; }
+/* Narrower than 4.8.0's body (close to the arms' width), no vents, chin plate or corner screws: four equal stacked blocks,
+   and a full-width 001 band like the drawing. */
+.tars { --brush: repeating-linear-gradient(0deg, rgba(255,255,255,.035) 0 1px, transparent 1px 2px); --front: linear-gradient(90deg, #1b1c1f, #34363a 38%, #3d4045 55%, #2a2b2f 75%, #17181a); gap: .5em; }
+.tars .core { width: 11em; }
+.tars .arm { width: 7.5em; }
+.tars .cap, .tars .grille, .tars .plate, .tars .core .bolt { display: none; }
+.tars .seam.s1 { top: 25%; } .tars .seam.s2 { top: 50%; } .tars .core .seam.s3 { top: 75%; }
+.tars .core::marker { content: none; }
+.tars .win { position: absolute; left: 0; right: 0; top: 30%; margin: 0; height: 6.4em; padding: 0 1.1em; flex-direction: row; align-items: center; justify-content: space-between;
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.9), inset 0 .3em .6em rgba(0,0,0,.8), 0 .15em 0 rgba(255,255,255,.06); }
+.tars .w-id { font-size: 3em; }
+.tars .w-st { position: static; font-size: 1em; writing-mode: vertical-rl; }
+.tars .w-wave { position: absolute; left: 1.1em; right: 3em; top: 50%; margin-top: -1.1em; opacity: 0; }
+.tars .w-wave.live { opacity: 1; }
+.tars .w-wave.live ~ .w-st, .tars .win:has(.w-wave.live) .w-id { opacity: 0; }
+.tars .arm::marker { content: none; }
+.tars .arm .hinge { top: 24.2%; left: -.1em; right: -.1em; height: 1.6em; }
+.tars .arm .decal { top: 55%; }
+/* a lamp set into the core's lowest block, and a groove down each arm */
+.tars .core { background: radial-gradient(circle at 50% 87.5%, var(--lampc, #3a1c1a) 0 .5em, rgba(0,0,0,.7) .55em .8em, transparent .85em), var(--brush), var(--front); }
+.pose-talk .tars .core, .pose-air .tars .core { --lampc: #ff3b30; }
+.tars .arm .s1::after { content: ''; position: absolute; left: 50%; top: .22em; width: .25em; height: 9em; margin-left: -.12em; background: rgba(0,0,0,.45); }
+.tars.mini .win { top: 30%; height: 9em; padding: 0; justify-content: center; }
+.tars.mini .w-id { font-size: 5.5em; }
+.tars.mini .core { width: 12em; }
+.tars.mini .arm { width: 8em; }
+
+
+/* his lines: code, a MARS > prompt and a blinking block cursor, typed out while he beeps */
+#tars-cap { font: 500 13px/1.45 "JetBrains Mono", monospace; color: var(--a2, #c8ff2e); background: rgba(8,9,8,.97); box-shadow: 0 10px 30px rgba(0,0,0,.5), inset 0 0 0 1px color-mix(in srgb, var(--a2, #c8ff2e) 35%, transparent); }
+#tars-cap b { background: transparent; color: var(--a2, #c8ff2e); transform: none; padding: 0; font: 500 13px/1.45 "JetBrains Mono", monospace; letter-spacing: 0; margin: 0; }
+#tars-cap b::after { content: ' >'; }
+#tars-cap span { font: inherit; color: #e9ffd0; }
+#tars-cap span::after, .t-readout .m-text::after { content: '█'; color: var(--a2, #c8ff2e); animation: tblink 1s steps(1) infinite; margin-left: 2px; }
+.t-readout .m-text { font: 500 14px/1.55 "JetBrains Mono", monospace; color: #e9ffd0; }
+.t-readout .m-text::before { content: '> '; color: var(--a2, #c8ff2e); }
+.t-readout .m-text.live::after { content: '█'; }
+
+/* MARS mode: while he is on air, lime means MARS is driving: the bottom bar, the player, the Home card */
+.mars-on #pill { box-shadow: 0 0 0 1.5px var(--a2, #c8ff2e), 0 0 28px color-mix(in srgb, var(--a2, #c8ff2e) 35%, transparent), 0 14px 40px rgba(0,0,0,.6) !important; }
+.mars-badge { position: absolute; left: 6px; top: 6px; z-index: 3; width: 22px; height: 30px; background: linear-gradient(90deg, #1b1c1f, #3d4045 55%, #17181a); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); display: grid; place-items: center; }
+.mars-badge b { width: 100%; padding: 2px 0; background: #07080a; color: var(--a2, #c8ff2e); font: 500 7px/1 "JetBrains Mono", monospace; text-align: center; }
+.mars-sub { display: flex; align-items: center; gap: 6px; font: 500 11px/1.2 "JetBrains Mono", monospace; letter-spacing: .06em; color: var(--a2, #c8ff2e); margin-top: 2px; }
+.mars-chip { font-style: normal; padding: 1px 5px; background: var(--a2, #c8ff2e); color: #0d0c11; font-weight: 700; }
+.mars-legs { position: absolute; left: 14px; right: 14px; bottom: 0; height: 2px; display: flex; gap: 4px; }
+.mars-legs i { flex: 1; background: rgba(255,255,255,.14); }
+.mars-legs i.done { background: color-mix(in srgb, var(--a2, #c8ff2e) 55%, transparent); }
+.mars-legs i.now { background: var(--a2, #c8ff2e); box-shadow: 0 0 8px var(--a2, #c8ff2e); }
+.mars-on #player .np-from-k { color: var(--a2, #c8ff2e) !important; letter-spacing: .22em; font-family: "JetBrains Mono", monospace; }
+.mars-on #player .np-stage { position: relative; }
+.mars-on #player .np-stage::after { content: ''; position: absolute; inset: 8px 14px; pointer-events: none; border: 1px solid color-mix(in srgb, var(--a2, #c8ff2e) 40%, transparent);
+  background: repeating-linear-gradient(0deg, rgba(200,255,46,.035) 0 1px, transparent 1px 4px);
+  clip-path: polygon(0 0, 22px 0, 22px 1px, 1px 1px, 1px 22px, 0 22px, 0 calc(100% - 22px), 1px calc(100% - 22px), 1px calc(100% - 1px), 22px calc(100% - 1px), 22px 100%, 0 100%, 0 0, 100% 0, 100% 22px, calc(100% - 1px) 22px, calc(100% - 1px) 1px, calc(100% - 22px) 1px, calc(100% - 22px) 0, 100% 0, 100% 100%, calc(100% - 22px) 100%, calc(100% - 22px) calc(100% - 1px), calc(100% - 1px) calc(100% - 1px), calc(100% - 1px) calc(100% - 22px), 100% calc(100% - 22px)); }
+.mars-why { margin: 6px 0 4px; font: 500 12.5px/1.45 "JetBrains Mono", monospace; color: #e9ffd0; }
+.mars-why b { color: var(--a2, #c8ff2e); font-weight: 500; }
+.mars-why::after { content: '█'; color: var(--a2, #c8ff2e); animation: tblink 1s steps(1) infinite; margin-left: 3px; }
+.mars-legbar { display: flex; gap: 6px; margin: 4px 0 10px; }
+.mars-legbar span { flex: 1; display: flex; flex-direction: column; gap: 4px; font: 500 9.5px "JetBrains Mono", monospace; letter-spacing: .1em; text-transform: uppercase; color: #6c6878; }
+.mars-legbar i { height: 3px; background: rgba(255,255,255,.14); }
+.mars-legbar .done { color: #9e98a8; } .mars-legbar .done i { background: color-mix(in srgb, var(--a2, #c8ff2e) 55%, transparent); }
+.mars-legbar .now { color: var(--a2, #c8ff2e); } .mars-legbar .now i { background: var(--a2, #c8ff2e); box-shadow: 0 0 8px var(--a2, #c8ff2e); }
+.mars-switch { margin-right: auto; padding: 0 16px; min-height: 40px; border-radius: 999px; background: var(--a2, #c8ff2e) !important; color: #0d0c11 !important; font: 700 14px "Space Grotesk", sans-serif; white-space: nowrap; width: auto !important; }
+.mars-card { display: flex; align-items: center; gap: 14px; margin: 14px 16px 4px; padding: 14px; width: calc(100% - 32px); text-align: left; color: var(--ink, #f6f2ea);
+  background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--a2, #c8ff2e) 22%, transparent), transparent 55%), #16151b; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--a2, #c8ff2e) 60%, transparent);
+  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px); }
+.mc-mon { flex: none; width: 58px; height: 74px; background: linear-gradient(90deg, #1b1c1f, #3d4045 55%, #17181a); box-shadow: inset 0 0 0 1px rgba(255,255,255,.1); display: flex; flex-direction: column; justify-content: center; }
+.mc-mon b { background: #07080a; color: var(--a2, #c8ff2e); font: 500 15px/1 "JetBrains Mono", monospace; text-align: center; padding: 6px 0; text-shadow: 0 0 6px var(--a2, #c8ff2e); }
+.mc-txt { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mc-txt small { font: 500 10px "JetBrains Mono", monospace; letter-spacing: .18em; color: var(--a2, #c8ff2e); }
+.mc-txt b { font: 400 30px/1 "Archivo Black", sans-serif; letter-spacing: .02em; }
+.mc-txt em { font: normal 500 13px/1.35 "Space Grotesk", sans-serif; color: #b9b3c4; }
+.mc-go { flex: none; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; background: var(--a2, #c8ff2e); color: #0d0c11; font-size: 16px; }
+.mars-steer { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.mars-steer small { font: 500 10.5px "JetBrains Mono", monospace; letter-spacing: .2em; color: #9e98a8; }
+.mars-steer div { display: flex; flex-wrap: wrap; gap: 8px; }
+.mars-steer button { min-height: 38px; padding: 0 14px; border-radius: 999px; background: #1a1820; box-shadow: inset 0 0 0 1px #2c2934; color: #f6f2ea; font: 700 13px "Space Grotesk", sans-serif; }
+.mars-steer button:first-child { background: var(--a2, #c8ff2e); color: #0d0c11; box-shadow: none; }
+.mars-on #dock.has-song #pill::after { display: none; }
+.mars-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mars-on #mini .meta { min-width: 0; overflow: hidden; }
+.mars-on #player { --seam: #c8ff2e !important; }
+.mars-steer button.on { box-shadow: inset 0 0 0 1.5px var(--a2, #c8ff2e); color: var(--a2, #c8ff2e); }
+.mars-card:active { transform: scale(.98); }

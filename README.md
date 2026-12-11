@@ -12,7 +12,9 @@ A standalone music app: it works anywhere, with no PC. It searches and streams Y
 
 Screen changes now need a rebuild: `node ios/sync-web.js`, commit, push, then sideload the new `.ipa`. Try them in the laptop preview first.
 
-## TARS (Orbit 4.8)
+## MARS (Orbit 4.8.1; TARS in 4.8.0)
+
+4.8.1: **MARS mode**. Start him from the MARS card on Home (or his console). He no longer speaks: each line is played as robot beeps (`Orbit/Tars.swift` Beeper, works locked) and typed out as code on screen (`Web/tars.js`, same 40 ms per character). While he's on air the bottom bar, the player and the Home card turn lime (`Web/mars.css`), the player shows his leg and why he picked the song, **Switch it up** jumps to his next leg, and his console has steering chips that jump to a leg (Familiar, Something new, Deep cuts, Throwback). His body is the slab-and-two-arms design from Nozza's drawing.
 
 TARS is Orbit's broadcast companion: tap the small monolith in the Home header, then **Start a broadcast**. He plans about an hour of your own music in four legs (Familiar, Explore, Deep, Home; `Web/local.js` tarsPlan, each pick with a real reason) and says one short line between legs, over the song's opening with the music ducked. His only settings are **humour** and **honesty**, dragged along the two rows of his display. No microphone and no chat.
 

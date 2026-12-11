@@ -1,20 +1,20 @@
 import AVFoundation
 import Foundation
 
-// TARS, Orbit's broadcast companion (v1). The page (Web/tars.js) plans an hour-long broadcast from your own listening
+// MARS (named TARS in 4.8.0), Orbit's broadcast companion. The page (Web/tars.js) plans an hour-long broadcast from your own listening
 // (Web/local.js tarsPlan) and writes his lines; this file only carries them out, so a broadcast keeps talking with the
 // phone locked, when the page is asleep:
 //  - a line is attached to a song id; it is spoken once, over the opening of that song, with the music ducked
 //  - the sign-off is spoken when the first song after the plan starts (autoplay carries on; music never stops)
 //  - playing anything else (a list, a radio) ends the broadcast quietly
-// Lines that can't be spoken in time are simply skipped: speech never holds a song back.
-// The voice is the best installed stock English voice (an Enhanced or Premium one if you downloaded it in iOS Settings ›
-// Accessibility › Spoken Content › Voices), slightly slow and low: calm and deadpan, no robot effects.
-final class Tars: NSObject, AVSpeechSynthesizerDelegate {
+// Lines that can't be said in time are simply skipped: he never holds a song back.
+// 4.8.1: he no longer speaks. Each line is played as robot beeps (Beeper below) while the page types it out as code.
+final class Tars: NSObject {
     weak var player: Player?
     var onState: (([String: Any]) -> Void)?
 
-    private let synth = AVSpeechSynthesizer()
+    private let beeper = Beeper()
+    private var lineToken = 0
     private var lines: [String: String] = [:]     // song id -> what he says as it starts
     private var planIds = Set<String>()
     private var lastPlanId: String?
@@ -24,11 +24,6 @@ final class Tars: NSObject, AVSpeechSynthesizerDelegate {
     private(set) var onAir = false
     private var speakingText = ""
     private var ducked = false
-
-    override init() {
-        super.init()
-        synth.delegate = self
-    }
 
     // MARK: page -> TARS
 
@@ -66,22 +61,23 @@ final class Tars: NSObject, AVSpeechSynthesizerDelegate {
     func say(_ text: String) {
         let text = String(text.prefix(400)).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
         try? AVAudioSession.sharedInstance().setActive(true)
-        let u = AVSpeechUtterance(string: text)
-        u.voice = Self.voice
-        u.rate = 0.47                 // a touch slower than normal speech: unhurried
-        u.pitchMultiplier = 0.88      // a little lower: mature, steady
-        u.preUtteranceDelay = 0.15
-        u.volume = 1
+        lineToken += 1
+        let token = lineToken
         speakingText = text
         setDuck(true)
-        synth.speak(u)
         push()
+        beeper.play(text) { [weak self] in
+            guard let self, self.lineToken == token else { return }   // a newer line took over
+            self.speakingText = ""
+            self.setDuck(false)
+            self.push()
+        }
     }
 
     func stopSpeaking() {
-        if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
+        lineToken += 1
+        beeper.stop()
         speakingText = ""
         setDuck(false)
     }
@@ -110,19 +106,6 @@ final class Tars: NSObject, AVSpeechSynthesizerDelegate {
     // The queue was replaced by something you chose: the broadcast is over.
     func queueReplaced() { end() }
 
-    // MARK: speech
-
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { finished(utterance) }
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { finished(utterance) }
-    private func finished(_ u: AVSpeechUtterance) {
-        DispatchQueue.main.async {
-            guard u.speechString == self.speakingText else { return }   // a newer line took over
-            self.speakingText = ""
-            self.setDuck(false)
-            self.push()
-        }
-    }
-
     private func setDuck(_ on: Bool) {
         guard ducked != on else { return }
         ducked = on
@@ -133,23 +116,65 @@ final class Tars: NSObject, AVSpeechSynthesizerDelegate {
         onState?(["onAir": onAir, "speaking": !speakingText.isEmpty, "text": speakingText, "spoken": Array(spoken)])
     }
 
-    // The steadiest stock voice installed: Premium, then Enhanced, then default quality; male US/UK voices first.
-    static let voice: AVSpeechSynthesisVoice? = {
-        let preferred = ["Evan", "Nathan", "Tom", "Aaron", "Alex", "Daniel", "Arthur", "Oliver", "Fred"]
-        let english = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en") }
-        func score(_ v: AVSpeechSynthesisVoice) -> Int {
-            var s = 0
-            switch v.quality {
-            case .premium: s += 300
-            case .enhanced: s += 200
-            default: s += 100
-            }
-            if let i = preferred.firstIndex(where: { v.name.hasPrefix($0) }) { s += 50 - i }
-            if v.gender == .male { s += 20 }
-            if v.language == "en-US" { s += 5 } else if v.language == "en-GB" { s += 3 }
-            if #available(iOS 17.0, *), v.voiceTraits.contains(.isNoveltyVoice) { s -= 1000 }
-            return s
+}
+
+// A line as robot beeps: a chirp up, one short blip per letter or digit (pitch from the character, so a line always
+// sounds the same), a chirp down. Rendered into one buffer and played through its own engine, so it works locked.
+// The page types the line at the same pace (tars.js BEEP_LEAD / BEEP_CHAR): keep the two in step.
+final class Beeper {
+    static let lead = 0.15, perChar = 0.04
+    private let engine = AVAudioEngine()
+    private let node = AVAudioPlayerNode()
+    private let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
+
+    init() {
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: format)
+    }
+
+    func play(_ text: String, done: @escaping () -> Void) {
+        let buffer = render(text)
+        let seconds = Double(buffer.frameLength) / format.sampleRate
+        node.stop()
+        if !engine.isRunning { try? engine.start() }   // stops on route changes; started again on the next line
+        if engine.isRunning {
+            node.scheduleBuffer(buffer, at: nil, options: [])
+            node.play()
         }
-        return english.max { score($0) < score($1) } ?? AVSpeechSynthesisVoice(language: "en-US")
-    }()
+        // timed rather than the buffer's own callback: the line ends on time even if the engine couldn't start
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: done)
+    }
+
+    func stop() { node.stop() }
+
+    private func render(_ text: String) -> AVAudioPCMBuffer {
+        let rate = format.sampleRate
+        let scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51]   // C major pentatonic
+        var notes: [(at: Double, from: Double, to: Double, length: Double)] = [(0, 660, 1320, 0.11)]
+        var t = Self.lead
+        for ch in text.unicodeScalars {
+            if CharacterSet.alphanumerics.contains(ch) {
+                let f = scale[Int(ch.value) % scale.count]
+                notes.append((t, f, f, 0.028))
+            }
+            t += Self.perChar
+        }
+        notes.append((t + 0.04, 1320, 520, 0.16))
+        let frames = AVAudioFrameCount((t + 0.24) * rate)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
+        buffer.frameLength = frames
+        let out = buffer.floatChannelData![0]
+        for i in 0..<Int(frames) { out[i] = 0 }
+        for n in notes {
+            let start = Int(n.at * rate), length = Int(n.length * rate)
+            var phase = 0.0
+            for k in 0..<length where start + k < Int(frames) {
+                let x = Double(k) / Double(length)
+                phase += 2 * .pi * (n.from + (n.to - n.from) * x) / rate
+                let wave = sin(phase) * 0.75 + (sin(phase) > 0 ? 0.25 : -0.25)   // a touch of square: robotic, still soft
+                out[start + k] += Float(wave * min(1, x * 12) * (1 - x) * 0.22)
+            }
+        }
+        return buffer
+    }
 }

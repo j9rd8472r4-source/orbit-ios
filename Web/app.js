@@ -592,7 +592,7 @@ function HomeScreen(body) {
   body.innerHTML = `<div class="mhead home-mhead"><div class="head home-head"><div><span class="hand greet">${greeting}</span><h1 class="big">Orbit</h1></div>
       <div class="head-btns">${window.tarsHead ? window.tarsHead() : ''}<button class="rbtn" data-go="settings" aria-label="Settings">${icon('gear')}</button></div></div>
       <div class="chips" id="home-chips">${[['all', 'All'], ['mixes', 'Mixes'], ['new', 'New to you'], ['offline', 'Offline']].map(([k, l]) => `<button class="chip ${homeFilter === k ? 'on' : ''}" data-filter="${k}">${l}</button>`).join('')}</div></div>
-    <div class="home-feed"></div><div class="home-offline" hidden></div>`;
+    ${window.marsCard ? window.marsCard() : ''}<div class="home-feed"></div><div class="home-offline" hidden></div>`;
   const feedEl = $('.home-feed', body), offEl = $('.home-offline', body);
   if (window.tarsSync) setTimeout(window.tarsSync);
   $('#home-chips', body).onclick = e => {
@@ -1941,7 +1941,37 @@ function drawMini() {
   if (mp.dataset.k !== pk) { mp.dataset.k = pk; mp.innerHTML = icon(pk); }
   const pr = (Math.max(0, Math.min(100, pct)) / 100).toFixed(3), pill = $('#pill');
   if (pill.dataset.pr !== pr) { pill.dataset.pr = pr; pill.style.setProperty('--prog', pr); }
+  marsMini(el, t, pill);
 }
+// Orbit 4.8.1 MARS mode (tars.js marsNow): while MARS is on air the bar shows his badge, "MARS · Explore 2/4" under the
+// title, and his four legs in place of the progress line (mars.css makes it lime).
+function marsMini(el, t, pill) {
+  const m = window.marsNow ? window.marsNow(t) : null, key = m ? `${t.id}|${m.li}` : '';
+  if (pill.dataset.mars === key) return;
+  pill.dataset.mars = key;
+  el.querySelectorAll('.mars-badge, .mars-sub').forEach(n => n.remove()); pill.querySelectorAll('.mars-legs').forEach(n => n.remove());
+  if (!m) return;
+  el.insertAdjacentHTML('afterbegin', '<i class="mars-badge" aria-hidden="true"><b>001</b></i>');
+  $('.meta', el).insertAdjacentHTML('beforeend', `<span class="mars-sub"><i class="mars-chip">MARS</i>${esc(m.name)} ${m.li + 1}/${m.n}</span>`);
+  pill.insertAdjacentHTML('beforeend', `<span class="mars-legs" aria-hidden="true">${m.legs.map((_, i) => `<i class="${i < m.li ? 'done' : i === m.li ? 'now' : ''}"></i>`).join('')}</span>`);
+}
+// the player: his leg in the header, why he picked the song, the leg bar and Switch it up
+function marsPlayer(el, t) {
+  const m = window.marsNow ? window.marsNow(t) : null, key = m ? `${t.id}|${m.li}` : '';
+  if (m) {   // every time: drawPlayer rewrites the header when the view changes
+    $('.np-from-k', el).textContent = 'MARS BROADCAST';
+    $('.np-from', el).textContent = `Leg ${m.li + 1} of ${m.n} · ${m.name}`;
+  }
+  if (el.dataset.mars === key) return;
+  const was = el.dataset.mars; el.dataset.mars = key;
+  const why = $('.mars-why', el), bar = $('.mars-legbar', el), sw = $('.mars-switch', el);
+  why.hidden = bar.hidden = sw.hidden = !m;
+  if (!m) { if (was) { el.dataset.track = ''; drawPlayer(); } return; }   // he signed off: the normal header comes back
+  why.innerHTML = m.why ? `<b>MARS&gt;</b> ${esc(m.why)}` : '';
+  why.hidden = !m.why;
+  bar.innerHTML = m.legs.map((l, i) => `<span class="${i < m.li ? 'done' : i === m.li ? 'now' : ''}"><i></i>${esc(l)}</span>`).join('');
+}
+window.marsRefresh = () => { drawMini(); const p = $('#player'); if (p && p.dataset.built && current()) marsPlayer(p, current()); };
 
 // Pop-up lyrics (stage.js shows each synced line over the cover, or over Pulsar when the cover is hidden): on unless turned off.
 const popLyricsOn = () => { try { return localStorage.getItem('popLyrics') !== 'off'; } catch { return true; } };
@@ -2010,6 +2040,7 @@ function drawPlayer(force) {
       <div class="np-stage"></div>
       <div class="np-bottom">
         <div class="np-info"><span><b class="np-t"></b><span class="np-a"></span></span><button class="np-like" data-cmd="like" aria-label="Like"></button></div>
+        <p class="mars-why" hidden></p><div class="mars-legbar" hidden></div>
         <div class="np-seekwrap"><input class="np-seek" type="range" min="0" max="1000" value="0" aria-label="Position"></div>
         <div class="np-times"><span class="np-pos"></span><span class="np-msg"></span><span class="np-dur"></span></div>
         <div class="np-ctl"><button data-cmd="shuffle" class="np-shuffle" aria-label="Shuffle">${icon('shuffle')}</button><button data-cmd="previous" aria-label="Previous">${icon('prev')}</button>
@@ -2018,7 +2049,7 @@ function drawPlayer(force) {
       <div class="np-strip"><span class="nps-m"><b class="nps-t"></b><small class="nps-a np-a"></small></span>
         <span class="nps-c"><button data-cmd="previous" aria-label="Previous">${icon('prev')}</button><button data-cmd="toggle" class="nps-play" aria-label="Play or pause"></button><button data-cmd="next" aria-label="Next">${icon('next')}</button></span>
         <i class="nps-line" role="slider" aria-label="Position"><b></b></i></div>
-      <div class="np-views"><button data-view="lyrics" aria-label="Lyrics">${icon('mic')}</button><button data-cmd="airplay" aria-label="AirPlay">${icon('airplay')}</button>
+      <div class="np-views"><button class="mars-switch" data-cmd="mars-switch" hidden>↻ Switch it up</button><button data-view="lyrics" aria-label="Lyrics">${icon('mic')}</button><button data-cmd="airplay" aria-label="AirPlay">${icon('airplay')}</button>
           <button data-view="queue" aria-label="Queue">${icon('queue')}</button></div>`;
     const seek = $('.np-seek', el);
     // the slab takes the card size that fits the free space (small phones shrink the slab, never the controls)
@@ -2150,6 +2181,7 @@ function drawPlayer(force) {
   $('.np-msg', el).textContent = P.error || (P.loading ? 'Loading…' : '');
   if (npView === 'lyrics') lightLyric();
   markPlaying();
+  marsPlayer(el, t);
 }
 
 // Orbit 4.3: the Lyrics button always stays (4.2 hid it and threw you back to the cover when a song had none, so the
@@ -2300,6 +2332,7 @@ document.addEventListener('click', e => {
   if (d.cmd) {
     if (/^(toggle|next|previous|shuffle|repeat)$/.test(d.cmd)) buzz(d.cmd === 'toggle' ? 'medium' : 'light');
     if (d.cmd === 'close') return closePlayer();
+    if (d.cmd === 'mars-switch') return window.marsSwitch && window.marsSwitch();
     if (d.cmd === 'like') return current() && toggleLike(current());
     if (d.cmd === 'np-more') { const k = reg([current()], { player: true }); return songMenu(`${k}:0`); }
     if (d.cmd === 'uncover') return window.coverShown && window.coverShown(true);

@@ -1,10 +1,11 @@
 'use strict';
-// TARS (v1): Orbit's broadcast companion. An hour of your music in four legs, with short spoken lines between them.
+// MARS (TARS in 4.8.0): Orbit's broadcast companion, its AI DJ. An hour of your music in four legs, with short spoken lines between them.
 //  - the plan comes from your own listening (local.js tarsPlan): every pick has a real reason, shown in the console
 //  - his lines are written here, from that plan and two settings only: humour and honesty (0-100, steps of 5).
 //    Humour decides how often and how far he jokes; honesty how bluntly he states what your listening says. Neither
 //    lets him invent facts: every number he says comes from the plan.
-//  - the app speaks them (Tars.swift: each line over the opening of its song, music ducked; it keeps going locked)
+//  - 4.8.1: no voice. The app beeps each line (Tars.swift Beeper: over the opening of its song, music ducked, locked
+//    too) while the page types it out as code. While he's on air the bar, the player and Home go lime (MARS mode).
 //  - no microphone, no chat: you start a broadcast, tune him on his own display, end it. That's all.
 // His body is an original design for Orbit: a stepped graphite monolith (a wide core between two hinged fins) with
 // a working display in the core. Its poses (thinking, talking, on air) replace spinners.
@@ -105,7 +106,7 @@
       mid: ['I\'ll remember what you skipped.', 'Good session.'],
       high: ['If you skipped any of the new ones, I noticed. No action required.', 'Your skips have been logged. Discreetly.'],
     },
-    quipSign: { mid: ['TARS, standing by.'], high: ['TARS, standing by. Not that I have anywhere else to stand.', 'Standing by. That\'s mostly what I do, but I do it well.'] },
+    quipSign: { mid: ['MARS, standing by.'], high: ['MARS, standing by. Not that I have anywhere else to stand.', 'Standing by. That\'s mostly what I do, but I do it well.'] },
     ended: ['Ending the broadcast. The music stays.', 'Broadcast over. Your queue is yours again.'],
     endedQuip: { mid: ['Standing by.'], high: ['I\'ll be here. I\'m always here. Structurally.', 'Understood. I\'ll go back to being a rectangle.'] },
     empty: ['I need something to work with. Play a few songs, like some, and ask me again.'],
@@ -176,22 +177,41 @@
     return { lines, signoff };
   }
 
-  // ---------------------------------------------------------------- speaking (the app does it; the preview uses the browser's voice)
-  const synth = !NATIVE && window.speechSynthesis;
+  // ---------------------------------------------------------------- saying (beeps: the app plays them; the preview makes the same ones here)
+  // Same pace as Tars.swift Beeper: a chirp, then one character every 40 ms.
+  const BEEP_LEAD = 150, BEEP_CHAR = 40;
+  let ac = null, pvTimer = 0;
+  function beepPreview(text) {
+    try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); } catch { return; }
+    const scale = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.51], t0 = ac.currentTime + 0.02;
+    const tone = (at, f0, f1, d) => {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = 'triangle'; o.frequency.setValueAtTime(f0, t0 + at); o.frequency.linearRampToValueAtTime(f1, t0 + at + d);
+      g.gain.setValueAtTime(0.0001, t0 + at); g.gain.linearRampToValueAtTime(0.12, t0 + at + d / 12); g.gain.linearRampToValueAtTime(0.0001, t0 + at + d);
+      o.connect(g).connect(ac.destination); o.start(t0 + at); o.stop(t0 + at + d + 0.02);
+    };
+    tone(0, 660, 1320, 0.11);
+    [...text].forEach((ch, i) => { if (/[\p{L}\p{N}]/u.test(ch)) { const f = scale[ch.codePointAt(0) % scale.length]; tone(BEEP_LEAD / 1000 + i * BEEP_CHAR / 1000, f, f, 0.028); } });
+    tone(BEEP_LEAD / 1000 + text.length * BEEP_CHAR / 1000 + 0.04, 1320, 520, 0.16);
+  }
   function say(text) {
     lastLine = text;
     if (NATIVE) return send('tarsSay', { text });
-    if (!synth) return;
-    synth.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.rate = 0.92; u.pitch = 0.85;
-    const v = synth.getVoices().filter(x => /^en/.test(x.lang));
-    u.voice = v.find(x => /Evan|Nathan|Tom|Aaron|Daniel|Alex/.test(x.name)) || v[0] || null;
-    u.onend = u.onerror = () => { if (T.text === text) state({ speaking: false, text: '' }); };
+    clearTimeout(pvTimer);
+    beepPreview(text);
     state({ speaking: true, text });
-    synth.speak(u);
+    pvTimer = setTimeout(() => { if (T.text === text) state({ speaking: false, text: '' }); }, BEEP_LEAD + text.length * BEEP_CHAR + 240);
   }
-  function hush() { if (NATIVE) send('tarsHush'); else if (synth) { synth.cancel(); state({ speaking: false, text: '' }); } }
+  function hush() { if (NATIVE) send('tarsHush'); else { clearTimeout(pvTimer); state({ speaking: false, text: '' }); } }
+
+  // the line types out while he beeps: typed() is what's on screen so far
+  let typedAt = 0, typeTimer = 0;
+  const typed = () => (T.speaking && T.text ? T.text.slice(0, Math.max(0, Math.floor((performance.now() - typedAt - BEEP_LEAD) / BEEP_CHAR) + 1)) : '');
+  function typeTick() {
+    const s = typed();
+    document.querySelectorAll('#tars-cap span, #tars .m-text.live').forEach(n => { if (n.textContent !== s) n.textContent = s; });
+    if (T.speaking && s.length < T.text.length) typeTimer = setTimeout(typeTick, BEEP_CHAR);
+  }
 
   // Preview only: what Tars.swift does when a song starts.
   let pv = { lines: {}, ids: [], signoff: '', spoken: new Set(), last: null };
@@ -218,7 +238,7 @@
       if (NATIVE) send('tarsStart', { tracks, lines, signoff });
       else { pv = { lines, ids: tracks.map(t => t.id), signoff, spoken: new Set(), last: null }; state({ onAir: true, spoken: [] }); play(tracks, 0); }
       try { localStorage.setItem('tarsPlan', JSON.stringify(plan)); } catch { /* fine */ }
-    } catch (e) { toast(e.message || 'TARS couldn\'t plan a broadcast.'); }
+    } catch (e) { toast(e.message || 'MARS couldn\'t plan a broadcast.'); }
     finally { planning = false; draw(); }
   }
   function endBroadcast() {
@@ -237,15 +257,15 @@
 
   // ---------------------------------------------------------------- body
   // One drawing at two sizes: the console's (with its working display) and the header's (display as a lit strip).
-  const bodyHtml = (mini, screen = '') => `<div class="tars ${mini ? 'mini' : ''}" aria-hidden="${mini}">
-      <i class="fin l"><i class="joint"></i><i class="grille"></i></i>
-      <div class="core">
-        <div class="cap"><i class="lamp"></i><i class="vents"><i></i><i></i><i></i><i></i></i></div>
-        <div class="monitor">${screen}</div>
-        <div class="plate"><span class="ring"></span><span class="serial">TARS · OR-01</span><i class="stripe"></i></div>
-      </div>
-      <i class="fin r"><i class="joint"></i><i class="grille"></i></i>
+  // 4.8.1: the body from your drawing, a tall slab between two arms of the same length (mars.css). The core's band is
+  // his small display (001, a waveform while he beeps); his words go in the readout under him.
+  const seams = '<i class="seam s1"></i><i class="seam s2"></i>';
+  const arm = side => `<i class="arm ${side}">${seams}<i class="hinge"></i><i class="bolt b1"></i><i class="bolt b2"></i><i class="foot"></i><i class="decal">${side === 'l' ? 'OR' : '01'}</i></i>`;
+  const bodyHtml = (mini, face = '') => `<div class="tars ${mini ? 'mini' : ''}" aria-hidden="${mini}">
+      <i class="shadow"></i>${arm('r')}
+      <div class="core">${seams}<i class="seam s3"></i><div class="win">${mini ? '<b class="w-id">001</b>' : face}</div></div>${arm('l')}
     </div>`;
+  const faceHtml = () => `<b class="w-id">001</b><span class="w-wave ${T.speaking ? 'live' : ''}">${'<i></i>'.repeat(9)}</span><span class="w-st">${planning ? 'PLAN' : T.speaking ? 'TX' : T.onAir ? 'AIR' : 'STBY'}</span>`;
 
   const bar = v => `<span class="cells">${Array.from({ length: 10 }, (_, i) => `<i class="${v >= (i + 1) * 10 ? 'on' : v > i * 10 ? 'half' : ''}"></i>`).join('')}</span>`;
   function screenHtml() {
@@ -253,7 +273,7 @@
     const cur = current(), legIdx = T.onAir && cur ? legs.findIndex(l => l.items.some(x => x.t.id === cur.id)) : -1;
     const status = planning ? 'PLANNING' : T.speaking ? 'TRANSMITTING' : T.onAir ? 'ON AIR' : 'STANDING BY';
     const sub = T.onAir && legIdx >= 0 ? `LEG ${legIdx + 1}/${legs.length} · ${legs[legIdx].name.toUpperCase()}` : T.onAir ? 'BROADCAST' : 'TUNE ME BELOW';
-    const text = T.speaking ? T.text : lastLine || (T.onAir ? 'Listening along.' : 'Ready when you are.');
+    const text = T.speaking ? typed() : lastLine || (T.onAir ? 'Listening along.' : 'Ready when you are.');
     void spoken;
     return `<div class="m-head"><b>${status}</b><span class="m-dot ${T.onAir ? 'on' : ''}"></span></div>
       <div class="m-sub">${esc(sub)}</div>
@@ -270,7 +290,7 @@
   function open() {
     if (!el) {
       el = document.createElement('section');
-      el.id = 'tars'; el.setAttribute('aria-label', 'TARS');
+      el.id = 'tars'; el.setAttribute('aria-label', 'MARS');
       document.body.appendChild(el);
       el.addEventListener('click', onClick);
       el.addEventListener('pointerdown', onDown);
@@ -289,15 +309,17 @@
     const legs = plan ? plan.legs : [], cur = current(), spoken = new Set(T.spoken || []);
     const pose = planning ? 'think' : T.speaking ? 'talk' : T.onAir ? 'air' : 'idle';
     const scroll = el.querySelector('.t-scroll'), top = scroll ? scroll.scrollTop : 0;
-    el.innerHTML = `<div class="t-top"><button class="icon-btn" data-close aria-label="Close">${icon('down')}</button><span class="kicker">TARS · Broadcast</span><span style="width:42px"></span></div>
+    const steer = T.onAir && legs.length ? marsNow(cur) : null;
+    el.innerHTML = `<div class="t-top"><button class="icon-btn" data-close aria-label="Close">${icon('down')}</button><span class="kicker">MARS · Broadcast</span><span style="width:42px"></span></div>
       <div class="t-scroll">
-        <div class="t-stage pose-${pose}">${bodyHtml(false, screenHtml())}</div>
+        <div class="t-stage pose-${pose}">${bodyHtml(false, faceHtml())}</div><div class="t-readout">${screenHtml()}</div>
+        ${steer ? `<div class="mars-steer"><small>STEER MARS</small><div><button data-switch>↻ Switch it up</button>${legs.map((l, li) => `<button data-leg="${li}" class="${li === steer.li ? 'on' : ''}">${esc(STEER[l.key] || l.name)}</button>`).join('')}</div></div>` : ''}
         <div class="t-actions">${T.onAir
           ? `<button class="btn" data-end>${icon('close')} End broadcast</button>`
           : `<button class="btn primary" data-start ${planning ? 'disabled' : ''}>${icon('play')} ${planning ? 'Planning…' : 'Start a broadcast'}</button>`}</div>
         ${T.onAir && legs.length ? `<div class="t-plan">${legs.map((l, li) => `<div class="t-leg"><div class="t-leg-h"><b>Leg ${li + 1} · ${esc(l.name)}</b><small>${esc(l.note)}</small></div>
           ${l.items.map(x => `<div class="t-item ${cur && cur.id === x.t.id ? 'now' : spoken.has(x.t.id) ? 'done' : ''}">${img(x.t.art, 't-art')}<span class="t-meta"><b>${esc(x.t.title)}</b><small>${esc(artistLine(x.t))}</small><em>${esc(x.why || '')}</em></span></div>`).join('')}</div>`).join('')}</div>`
-          : `<p class="t-about">About an hour of your music in four legs: familiar, explore, deep and home. TARS says a line between legs, over the song's intro, and the music never stops. Tune his humour and honesty on his display.</p>`}
+          : `<p class="t-about">About an hour of your music in four legs: familiar, explore, deep and home. MARS beeps a line between legs, over the song's intro, and the music never stops. Tune his humour and honesty on his display.</p>`}
       </div>`;
     const s2 = el.querySelector('.t-scroll'); if (s2) s2.scrollTop = top;
   }
@@ -307,6 +329,8 @@
     if (b.hasAttribute('data-close')) close();
     else if (b.hasAttribute('data-start')) startBroadcast();
     else if (b.hasAttribute('data-end')) endBroadcast();
+    else if (b.hasAttribute('data-switch')) marsSwitch();
+    else if (b.dataset.leg) jumpToLeg(+b.dataset.leg);
   }
 
   // drag (or tap) along a row of his display: 0-100 in steps of 5; he answers when you let go
@@ -337,27 +361,71 @@
 
   // ---------------------------------------------------------------- header companion and caption
   function drawHeads() {
-    document.querySelectorAll('[data-tars-open]').forEach(b => {
+    document.querySelectorAll('.mars-card').forEach(c => { const h = cardInner(); if (c.dataset.h !== h) { c.dataset.h = h; c.innerHTML = h; } });
+    document.querySelectorAll('.tars-head[data-tars-open]').forEach(b => {
       if (!b.firstElementChild) b.innerHTML = bodyHtml(true);
       b.classList.toggle('on-air', !!T.onAir); b.classList.toggle('talking', !!T.speaking); b.classList.toggle('thinking', planning);
     });
   }
-  window.tarsHead = () => `<button class="tars-head" data-tars-open aria-label="TARS">${bodyHtml(true)}</button>`;
+  window.tarsHead = () => `<button class="tars-head" data-tars-open aria-label="MARS">${bodyHtml(true)}</button>`;
   // while he talks and his console is closed: one line at the top of the screen; tap it to open him
   let cap = null;
   function drawCaption() {
     if (!cap) { cap = document.createElement('button'); cap.id = 'tars-cap'; cap.hidden = true; cap.setAttribute('data-tars-open', ''); document.body.appendChild(cap); }
     const show = T.speaking && T.text && (!el || !el.classList.contains('open'));
     cap.hidden = !show;
-    if (show) cap.innerHTML = `<b>TARS</b><span>${esc(T.text)}</span>`;
+    if (show) cap.innerHTML = `<b>MARS</b><span>${esc(typed())}</span>`;
   }
   document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-tars-open]'); if (b) { e.stopPropagation(); open(); } }, true);
 
   function state(patch) {
+    const was = T.text;
     T = { ...T, ...patch };
-    if (T.speaking && T.text) lastLine = T.text;
+    if (T.speaking && T.text) { lastLine = T.text; if (T.text !== was) typedAt = performance.now(); }
+    document.documentElement.classList.toggle('mars-on', !!T.onAir);
     draw();
+    clearTimeout(typeTimer); typeTick();
+    if (window.marsRefresh) window.marsRefresh();
   }
+
+  // ---------------------------------------------------------------- MARS mode (app.js draws the bar and the player from marsNow)
+  const STEER = { familiar: 'Familiar', explore: 'Something new', deep: 'Deep cuts', home: 'Throwback' };
+  // where the song playing sits in his plan: { li, n, legs, name, why } or null when he's off air or it isn't his
+  function marsNow(t) {
+    if (!T.onAir || !plan || !t) return null;
+    const legs = plan.legs, li = legs.findIndex(l => l.items.some(x => x.t.id === t.id));
+    if (li < 0) return null;
+    return { li, n: legs.length, legs: legs.map(l => l.name), name: legs[li].name, why: (legs[li].items.find(x => x.t.id === t.id) || {}).why || '' };
+  }
+  window.marsNow = marsNow;
+  // jump to a leg's first song (Tars.swift says that leg's line when it starts, if it hasn't yet)
+  function jumpToLeg(li) {
+    const head = plan && plan.legs[li] && plan.legs[li].items[0];
+    const i = head ? P.queue.findIndex(x => x.id === head.t.id) : -1;
+    if (i < 0) { toast('That part of the broadcast isn\'t in your queue any more.'); return; }
+    buzz('medium');
+    send('jump', { index: i });
+  }
+  function marsSwitch() {
+    const m = marsNow(current());
+    if (!m) return;
+    if (m.li + 1 >= m.n) { toast('This is the last leg. MARS signs off after it.'); return; }
+    jumpToLeg(m.li + 1);
+  }
+  window.marsSwitch = marsSwitch;
+  // Home: the MARS card (start him, or open him while he's on air)
+  function cardInner() {
+    const m = marsNow(current());
+    const kick = planning ? 'PLANNING…' : T.onAir ? (m ? `ON AIR · LEG ${m.li + 1}/${m.n}` : 'ON AIR') : 'YOUR AI DJ · BEEP BOOP';
+    const sub = T.onAir ? (m ? `${m.name}. Tap to see his plan and steer him.` : 'Tap to see his plan.') : 'An hour of you: familiar → new artists → deep cuts → throwbacks';
+    return `<span class="mc-mon"><b>001</b></span><span class="mc-txt"><small>${kick}</small><b>MARS</b><em>${esc(sub)}</em></span><span class="mc-go">${icon(T.onAir ? 'more' : 'play')}</span>`;
+  }
+  window.marsCard = () => `<button class="mars-card" aria-label="MARS">${cardInner()}</button>`;
+  document.addEventListener('click', e => {
+    const c = e.target.closest && e.target.closest('.mars-card'); if (!c) return;
+    e.stopPropagation();
+    if (T.onAir) open(); else if (!planning) { buzz('medium'); startBroadcast(); }
+  }, true);
   window.orbitTars = s => state(s || {});
   // the plan list follows the song that's playing
   let lastCur = null;
