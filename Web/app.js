@@ -594,6 +594,9 @@ function HomeScreen(body) {
       <div class="chips" id="home-chips">${[['all', 'All'], ['mixes', 'Mixes'], ['new', 'New to you'], ['offline', 'Offline']].map(([k, l]) => `<button class="chip ${homeFilter === k ? 'on' : ''}" data-filter="${k}">${l}</button>`).join('')}</div></div>
     ${window.marsCard ? window.marsCard() : ''}<div class="home-feed"></div><div class="home-offline" hidden></div>`;
   const feedEl = $('.home-feed', body), offEl = $('.home-offline', body);
+  // the status-bar strip (v45.css) wears the header's song tint, sized to the header, so Home runs to the very top
+  const mh = $('.home-mhead', body), scr = body.closest('.screen');
+  if (scr && window.ResizeObserver) new ResizeObserver(() => scr.style.setProperty('--hmh', mh.offsetHeight + 'px')).observe(mh);
   if (window.tarsSync) setTimeout(window.tarsSync);
   $('#home-chips', body).onclick = e => {
     const c = e.target.closest('[data-filter]'); if (!c) return;

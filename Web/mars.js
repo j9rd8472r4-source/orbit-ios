@@ -5,9 +5,10 @@
 //    blips, a chirp up at the start and a boop at the end (Tars.swift makes the sound, so it works with the phone locked)
 //  - two settings shape his lines: humour and honesty (0-100, steps of 5), plus how often he talks
 //  - steer him any time: switch it up (next leg), more like this, something new, deep cuts, throwback
-// His body (mars-art.js) is a thick graphite slab with a standard monitor on his chest and two arms as long as he is.
-// Tap the monitor: the page zooms into it, and that's where the broadcast lives (now playing, controls, legs, settings).
-// While he's on air the app is in "MARS mode": the bottom bar, Now Playing and Home are marked in lime.
+// His body (mars-art.js) is a thick graphite slab with a standard monitor on his chest; it lives on Home (the header
+// button and the card). Any way in opens straight onto his monitor: his page, where the broadcast lives.
+// 4.9.1: he only beeps while his page is open; elsewhere his lines pop up silently in an Orbit banner. While he's on
+// air ("MARS mode") the marks are quiet ones in Orbit's own controls.
 (function () {
   const KEY = 'tars';   // settings kept from 4.8
   const load = () => { try { return { humour: 75, honesty: 90, talk: 'leg', ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { return { humour: 75, honesty: 90, talk: 'leg' }; } };
@@ -196,7 +197,7 @@
     text = String(text || '').trim(); if (!text) return;
     lastLine = text;
     if (NATIVE) return send('tarsSay', { text });
-    previewBlips(text);
+    if (isOpen()) previewBlips(text);   // like the app: beeps only on his page
     state({ speaking: true, text, seq: (T.seq || 0) + 1 });
     clearTimeout(say.t); say.t = setTimeout(() => { if (T.text === text) state({ speaking: false }); }, typeTimes(text).end * 1000 + 1600);
   }
@@ -286,153 +287,112 @@
   const slimT = t => ({ id: t.id, title: t.title, artists: t.artists, album: t.album, duration: t.duration, art: t.art });
   function openSteer() {
     if (!T.onAir) { open(); return; }
-    sheet(`<div class="mars-sh"><b>Steer MARS</b><small>// he'll say a line and change course</small></div>`, STEER, k => steer(k), 'mars-steer');
+    sheet(`<div class="mars-sh"><b>Steer MARS</b><small>He'll say a line and change course</small></div>`, STEER, k => steer(k), 'mars-steer');
   }
 
-  // ---------------------------------------------------------------- his page: the robot, and the broadcast inside his monitor
-  let el = null, zoomed = false;
-  const monRect = w => { const k = w / ART.W, [x, y, mw, mh] = ART.mon; return { x: x * k, y: y * k, w: mw * k, h: mh * k }; };
-  const cells = v => `<span class="cells">${Array.from({ length: 10 }, (_, i) => `<i class="${v >= (i + 1) * 10 ? 'on' : v > i * 10 ? 'half' : ''}"></i>`).join('')}</span>`;
+  // ---------------------------------------------------------------- his page: his monitor, full screen
+  // The header button, the Home card and his pop-up all open straight onto his monitor: a page in Orbit's own style
+  // with his screen (the typing log) at the top and the broadcast under it. He only beeps while this page is open.
+  let el = null;
+  const isOpen = () => !!(el && el.classList.contains('open'));
   const wave = n => `<span class="mw ${T.speaking ? 'live' : ''}">${'<i></i>'.repeat(n)}</span>`;
-  function monHtml() {
-    const w = where();
-    const status = planning ? 'PLANNING' : T.speaking ? 'TRANSMITTING' : T.onAir ? 'ON AIR' : 'STANDING BY';
-    return `<span class="mm-h"><b>MARS://</b><i class="${T.onAir ? 'on' : ''}"></i></span>${wave(14)}
-      <span class="mm-f">${esc(T.onAir && w.leg ? `LEG ${w.li + 1} · ${w.leg.name.toUpperCase()}` : status === 'STANDING BY' ? 'TAP TO TUNE IN' : status)}</span>`;
-  }
+  function beeps(on) { if (NATIVE) send('tarsBeeps', { on }); }
   function open() {
     if (!el) {
       el = document.createElement('section');
       el.id = 'tars'; el.setAttribute('aria-label', 'MARS');
       document.body.appendChild(el);
       el.addEventListener('click', onClick);
-      el.addEventListener('pointerdown', onDown);
+      el.addEventListener('input', onInput);
+      el.addEventListener('change', onChange);
     }
-    el.hidden = false;
-    draw();
+    el.hidden = false; built = '';
+    draw(); beeps(true);
     requestAnimationFrame(() => { el.classList.add('open'); drawCaption(); });
+    buzz('soft');
   }
-  function close() { if (!el) return; el.classList.remove('open'); drawCaption(); setTimeout(() => { if (!el.classList.contains('open')) { el.hidden = true; zoomOut(true); } }, 260); }
-
-  function zoomIn() {
-    if (!el) open();
-    const art = el.querySelector('.m-art'), z = el.querySelector('.m-zoom'); if (!art || !z) return;
-    const r = art.getBoundingClientRect(), m = monRect(r.width);
-    const s = innerWidth / m.w, cx = r.left + m.x + m.w / 2, cy = r.top + m.y + m.h / 2;
-    art.style.transformOrigin = `${m.x + m.w / 2}px ${m.y + m.h / 2}px`;
-    art.style.transform = `translate(${innerWidth / 2 - cx}px, ${innerHeight / 2 - cy}px) scale(${s})`;
-    el.classList.add('zooming');
-    const band = Math.max(0, (innerHeight - m.h * s) / 2);
-    z.style.clipPath = `inset(${band}px 0 ${band}px 0)`;
-    zoomed = true; buzz('soft');
-    setTimeout(() => { el.classList.add('zoomed'); z.hidden = false; drawZoom(); requestAnimationFrame(() => requestAnimationFrame(() => { z.style.clipPath = 'inset(0 0 0 0)'; })); }, 380);
-  }
-  function zoomOut(instant) {
-    if (!el) return;
-    const art = el.querySelector('.m-art'), z = el.querySelector('.m-zoom');
-    zoomed = false; el.classList.remove('zoomed');
-    if (z) z.hidden = true;
-    if (art) { if (instant) art.style.transition = 'none'; art.style.transform = ''; if (instant) requestAnimationFrame(() => { art.style.transition = ''; }); }
-    el.classList.remove('zooming');
+  function close() {
+    if (!el) return; el.classList.remove('open'); beeps(false); drawCaption();
+    setTimeout(() => { if (!el.classList.contains('open')) el.hidden = true; }, 280);
   }
 
+  let built = '';
   function draw() {
     drawHeads(); drawCaption(); decorate();
     if (!el || el.hidden) return;
-    if (dragging) { const r = el.querySelector(`[data-set="${dragging}"]`); if (r) { r.querySelector('.cells').outerHTML = cells(S[dragging]); r.querySelector('.m-v').textContent = `${S[dragging]}%`; r.setAttribute('aria-valuenow', S[dragging]); } return; }
-    if (!el.querySelector('.m-robot')) {
-      el.innerHTML = `<div class="t-top"><button class="icon-btn" data-close aria-label="Close">${icon('down')}</button><span class="kicker">MARS · Broadcast</span><span style="width:42px"></span></div>
-        <div class="m-robot"><div class="m-stage"><div class="m-art"><div class="m-svg"></div><button class="m-mon" data-zoom aria-label="Open his monitor"></button></div></div>
-          <p class="m-hint"><span class="hand">tap his screen to tune in</span><small></small></p><div class="m-acts"></div></div>
-        <div class="m-zoom" hidden></div>`;
-    }
-    const svgKey = T.onAir ? 'talk' : 'stand';
-    const sv = el.querySelector('.m-svg');
-    if (sv.dataset.k !== svgKey) { sv.dataset.k = svgKey; sv.innerHTML = svgKey === 'talk' ? ART.talk[0] : ART.stand; }
-    const art = el.querySelector('.m-art'), mon = el.querySelector('.m-mon'), m = monRect(art.clientWidth || 300);
-    mon.style.cssText = `left:${m.x}px;top:${m.y}px;width:${m.w}px;height:${m.h}px`;
-    mon.innerHTML = monHtml();
-    el.querySelector('.m-hint small').textContent = T.onAir ? 'He\'s on air. Tap his screen for the broadcast.' : 'About an hour of your music in four legs: favourites, new finds, forgotten saves and throwbacks. MARS types a line between legs, with beeps.';
-    el.querySelector('.m-acts').innerHTML = T.onAir
-      ? `<button class="btn primary" data-steer>${icon('shuffle')} Switch it up</button><button class="btn" data-end>${icon('close')} End</button>`
-      : `<button class="btn primary" data-start ${planning ? 'disabled' : ''}>${icon('play')} ${planning ? 'Planning…' : 'Start a broadcast'}</button>`;
-    if (zoomed) drawZoom();
-    tick();
-  }
-
-  function drawZoom() {
-    const z = el && el.querySelector('.m-zoom'); if (!z || z.hidden) return;
-    const scroll = z.querySelector('.mz-scr'), top = scroll ? scroll.scrollTop : 0;
-    const legs = plan ? plan.legs : [], w = where(), c = current(), spoken = new Set(T.spoken || []);
-    const live = T.onAir && w.li >= 0;
+    if (sliding) return;   // a settings slider is being dragged: leave the page alone
+    const legs = plan ? plan.legs : [], w = where(), c = current();
+    const live = T.onAir && w.li >= 0 && c;
     const status = planning ? 'PLANNING' : T.speaking ? 'TRANSMITTING' : T.onAir ? 'ON AIR' : 'STANDING BY';
+    const key = JSON.stringify([live, w.li, w.ii, c && c.id, planning, T.onAir, P.playing, legs.length, S.talk, log.length, T.speaking, T.seq]);
+    if (key === built) { tick(); return; }
+    built = key;
+    const scroll = el.querySelector('.mp-scr'), top = scroll ? scroll.scrollTop : 0;
     const past = log.slice(-3, T.speaking ? -1 : undefined).slice(-2);
-    const nowText = T.speaking ? '' : (live ? '' : 'ready when you are.');
     const next = live ? legs.slice(w.li).flatMap((l, k) => l.items.slice(k === 0 ? w.ii + 1 : 0).map(x => ({ x, leg: l }))).slice(0, 3) : [];
-    z.innerHTML = `<div class="mz-bez"><button data-back>‹ BACK OUT</button><span>MARS · OR-001</span></div>
-      <div class="mz-scr">
-        <div class="mz-hd"><b>MARS://BROADCAST</b><span class="${T.onAir ? 'on' : ''}"><i></i>${status}</span></div>
-        ${wave(26)}
-        <div class="mz-log">${past.map(t => `<span class="ln dim">// ${esc(t)}</span>`).join('')}<span class="ln"><span class="p">&gt;</span> ${T.speaking ? '<span data-mars-type></span>' : esc(nowText)}<span class="cur"></span></span></div>
-        ${live ? `<div class="mz-np"><small>NOW PLAYING · LEG ${w.li + 1} OF ${legs.length} · ${esc(w.leg.name.toUpperCase())}</small><b>${esc(c.title)}</b><small>${esc(artistLine(c))}</small>
-            ${w.item && w.item.why ? `<em><span class="p">&gt;</span> ${esc(why(w.item))}</em>` : ''}<div class="mz-prog" data-prog></div></div>
-          <div class="mz-ctl"><button data-cmd2="previous" aria-label="Previous">${icon('prev')}</button><button class="big" data-cmd2="toggle">${icon(P.playing ? 'pause' : 'play')} ${P.playing ? 'PAUSE' : 'PLAY'}</button><button data-cmd2="next" aria-label="Skip">${icon('next')}</button></div>
-          <div class="mz-steer">${STEER.map(([l, k], i) => `<button data-steer-k="${k}" class="${i ? '' : 'wide'}">${esc(l.split('\n')[0])}<small>${esc(l.split('\n')[1])}</small></button>`).join('')}</div>
-          <div class="mz-legs">${legs.map((l, li) => `<span class="${li < w.li ? 'done' : li === w.li ? 'now' : ''}">0${li + 1} ${esc(l.name.toUpperCase())}${li < w.li ? ' ✓' : li === w.li ? ' ◉' : ''} <small>${esc(l.note || '')}</small></span>`).join('')}</div>
-          ${next.length ? `<div class="mz-next"><small>UP NEXT</small>${next.map(({ x }) => `<span>› ${esc(x.t.title)} · ${esc(artistOf(x.t))}<em>${esc(why(x))}</em></span>`).join('')}</div>` : ''}`
-        : `<div class="mz-go"><button class="btn primary" data-start ${planning ? 'disabled' : ''}>${icon('play')} ${planning ? 'Planning…' : 'Start a broadcast'}</button></div>`}
-        <div class="mz-set">
-          ${[['humour', 'HUMOUR'], ['honesty', 'HONESTY']].map(([k, l]) => `<div class="m-row" data-set="${k}" role="slider" tabindex="0" aria-label="${l === 'HUMOUR' ? 'Humour' : 'Honesty'}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${S[k]}"><span class="m-l">${l}</span>${cells(S[k])}<span class="m-v">${S[k]}%</span></div>`).join('')}
-          <div class="mz-talk"><span class="m-l">HE TALKS</span><span class="seg">${[['song', 'EVERY SONG'], ['leg', 'EVERY LEG'], ['rare', 'RARELY']].map(([k, l]) => `<button data-talk="${k}" class="${S.talk === k ? 'on' : ''}">${l}</button>`).join('')}</span></div>
+    el.innerHTML = `<div class="mp-top"><button class="icon-btn" data-close aria-label="Close">${icon('down')}</button>
+        <span class="np-label"><small>Your AI DJ</small><b>MARS</b></span><span style="width:42px"></span></div>
+      <div class="mp-scr">
+        <div class="mp-mon"><div class="mp-scrn">
+          <div class="mz-hd"><b>MARS://BROADCAST</b><span class="${T.onAir ? 'on' : ''}"><i></i>${status}</span></div>
+          ${wave(26)}
+          <div class="mz-log">${past.map(t => `<span class="ln dim">// ${esc(t)}</span>`).join('')}<span class="ln"><span class="p">&gt;</span> ${T.speaking ? '<span data-mars-type></span>' : esc(live ? '' : 'ready when you are.')}<span class="cur"></span></span></div>
+        </div></div>
+        ${live ? `<div class="mp-np">${img(c.art, 'mp-art')}<span class="mp-t"><small>Leg ${w.li + 1} of ${legs.length} · ${esc(w.leg.name)}</small><b>${esc(c.title)}</b><span>${esc(artistLine(c))}</span></span></div>
+          ${w.item && w.item.why ? `<p class="mp-why">${esc(w.item.why)}</p>` : ''}
+          <div class="mp-prog"><i data-prog></i></div><div class="mp-times"><span data-pos></span><span data-dur></span></div>
+          <div class="mp-ctl"><button data-cmd2="previous" aria-label="Previous">${icon('prev')}</button><button class="mp-play" data-cmd2="toggle" aria-label="${P.playing ? 'Pause' : 'Play'}">${icon(P.playing ? 'pause' : 'play')}</button><button data-cmd2="next" aria-label="Skip">${icon('next')}</button></div>
+          <h2 class="sh">Steer him</h2>
+          <div class="mp-steer">${STEER.map(([l, k]) => `<button data-steer-k="${k}" class="${k === 'switch' ? 'wide' : ''}"><b>${esc(l.split('\n')[0])}</b><small>${esc(l.split('\n')[1])}</small></button>`).join('')}</div>
+          <h2 class="sh">The plan</h2>
+          <div class="mp-legs">${legs.map((l, li) => `<div class="${li < w.li ? 'done' : li === w.li ? 'now' : ''}"><span class="n">${li + 1}</span><span><b>${esc(l.name)}</b><small>${esc(l.note || '')}</small></span><em>${li < w.li ? icon('check') : li === w.li ? 'Now' : ''}</em></div>`).join('')}</div>
+          ${next.length ? `<h2 class="sh">Up next</h2><div class="mp-next">${next.map(({ x }) => `<div>${img(x.t.art, 'mp-art s')}<span><b>${esc(x.t.title)}</b><small>${esc(artistOf(x.t))}${x.why ? ` · ${esc(why(x))}` : ''}</small></span></div>`).join('')}</div>` : ''}`
+        : `<div class="mp-pitch"><p>About an hour of your music in four legs: favourites, new finds, forgotten saves and throwbacks. He types a line between legs.</p>
+            <button class="btn primary" data-start ${planning ? 'disabled' : ''}>${icon('play')} ${planning ? 'Planning…' : 'Start a broadcast'}</button></div>`}
+        <h2 class="sh">His settings</h2>
+        <div class="mp-set">
+          ${[['humour', 'Humour'], ['honesty', 'Honesty']].map(([k, l]) => `<label class="mp-row"><span>${l}</span><input type="range" min="0" max="100" step="5" value="${S[k]}" data-set="${k}" style="--p:${S[k]}%" aria-label="${l}"><em data-v="${k}">${S[k]}%</em></label>`).join('')}
+          <div class="mp-row talk"><span>He talks</span><div class="chips wrap">${[['song', 'Every song'], ['leg', 'Every leg'], ['rare', 'Rarely']].map(([k, l]) => `<button class="chip ${S.talk === k ? 'on' : ''}" data-talk="${k}">${l}</button>`).join('')}</div></div>
+          <p class="mp-note">He only beeps while this page is open. Everywhere else his lines pop up silently.</p>
         </div>
-        ${T.onAir ? '<div class="mz-end"><button class="btn" data-end>' + icon('close') + ' End broadcast</button></div>' : ''}
+        ${T.onAir ? `<div class="mp-end"><button class="btn" data-end>${icon('close')} End broadcast</button></div>` : ''}
       </div>`;
-    const s2 = z.querySelector('.mz-scr'); if (s2) s2.scrollTop = top;
+    const s2 = el.querySelector('.mp-scr'); if (s2) s2.scrollTop = top;
     progress(); tick();
   }
   function progress() {
-    const e = el && el.querySelector('[data-prog]'); if (!e) return;
-    const f = P.duration ? Math.max(0, Math.min(1, P.position / P.duration)) : 0, n = Math.round(f * 16);
-    e.textContent = `[${'■'.repeat(n)}${'□'.repeat(16 - n)}] ${clock(P.position)} / ${clock(P.duration)}`;
+    if (!el || el.hidden) return;
+    const f = P.duration ? Math.max(0, Math.min(1, P.position / P.duration)) : 0;
+    const b = el.querySelector('[data-prog]'); if (b) b.style.width = `${f * 100}%`;
+    const a = el.querySelector('[data-pos]'), d = el.querySelector('[data-dur]');
+    if (a) a.textContent = clock(P.position); if (d) d.textContent = clock(P.duration);
   }
 
   function onClick(e) {
     const b = e.target.closest('button'); if (!b) return;
     if (b.hasAttribute('data-close')) close();
-    else if (b.hasAttribute('data-zoom')) zoomIn();
-    else if (b.hasAttribute('data-back')) zoomOut();
     else if (b.hasAttribute('data-start')) startBroadcast();
     else if (b.hasAttribute('data-end')) endBroadcast();
-    else if (b.hasAttribute('data-steer')) openSteer();
     else if (b.dataset.steerK) steer(b.dataset.steerK);
-    else if (b.dataset.cmd2) { buzz('light'); send(b.dataset.cmd2); setTimeout(draw, 250); }
-    else if (b.dataset.talk) { S.talk = b.dataset.talk; saveS(); buzz('selection'); say(pick(L.talkAck[S.talk])); reword(); draw(); }
+    else if (b.dataset.cmd2) { buzz('light'); send(b.dataset.cmd2); setTimeout(() => { built = ''; draw(); }, 250); }
+    else if (b.dataset.talk) { S.talk = b.dataset.talk; saveS(); buzz('selection'); say(pick(L.talkAck[S.talk])); reword(); built = ''; draw(); }
   }
-
-  // drag (or tap) along a settings row: 0-100 in steps of 5; he answers when you let go
-  let dragging = null;
-  function onDown(e) {
-    const row = e.target.closest('[data-set]'); if (!row) return;
-    e.preventDefault();
-    const k = row.dataset.set;
-    const at = x => { const r = row.querySelector('.cells').getBoundingClientRect(); return Math.max(0, Math.min(100, Math.round(((x - r.left) / r.width) * 20) * 5)); };
-    const before = S[k];
-    dragging = k; row.classList.add('on'); row.setPointerCapture(e.pointerId);
-    const move = ev => { const v = at(ev.clientX); if (v !== S[k]) { S[k] = v; if (NATIVE) send('haptic'); draw(); } };
-    const up = () => {
-      row.removeEventListener('pointermove', move); row.removeEventListener('pointerup', up); row.removeEventListener('pointercancel', up);
-      dragging = null; saveS();
-      if (S[k] !== before) { say(ack(k === 'humour' ? L.humourAck : L.honestyAck, S[k])); reword(); }
-      draw();
-    };
-    move(e);
-    row.addEventListener('pointermove', move); row.addEventListener('pointerup', up); row.addEventListener('pointercancel', up);
+  // humour / honesty: Orbit-style sliders, 0-100 in steps of 5; he answers when you let go
+  let sliding = null;
+  function onInput(e) {
+    const r = e.target.closest('[data-set]'); if (!r) return;
+    const k = r.dataset.set, v = Number(r.value);
+    if (!sliding) sliding = { k, before: S[k] };
+    if (v !== S[k]) { S[k] = v; if (NATIVE) send('haptic'); }
+    r.style.setProperty('--p', `${v}%`);
+    const lab = el.querySelector(`[data-v="${k}"]`); if (lab) lab.textContent = `${v}%`;
   }
-  document.addEventListener('keydown', e => {
-    const row = e.target.closest && e.target.closest('#tars [data-set]'); if (!row) return;
-    const d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 5 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -5 : 0; if (!d) return;
-    const k = row.dataset.set; S[k] = Math.max(0, Math.min(100, S[k] + d)); saveS(); draw(); e.preventDefault();
-  });
+  function onChange(e) {
+    const r = e.target.closest('[data-set]'); if (!r) return;
+    const k = r.dataset.set, before = sliding && sliding.k === k ? sliding.before : null;
+    sliding = null; S[k] = Number(r.value); saveS();
+    if (S[k] !== before) { say(ack(k === 'humour' ? L.humourAck : L.honestyAck, S[k])); reword(); }
+  }
 
   // ---------------------------------------------------------------- Home: header button and card; the pop-up line
   function drawHeads() {
@@ -445,15 +405,21 @@
   }
   window.tarsHead = () => `<button class="tars-head" data-tars-open aria-label="MARS">${ART.mini}</button>`;
   window.marsCard = () => '<div id="mars-card"></div>';
+  // the card is a cousin of Home's "pick up where you left off" card: same shape, his lime, his figure on the right
   function drawCard(c) {
     const w = where(), on = onAirNow(), legs = plan ? plan.legs : [];
     const k = `${on}|${w.li}|${planning}|${legs.length}`;
     if (c.dataset.k === k) return; c.dataset.k = k;
-    c.className = `mcard ${on ? 'on' : ''}`;
-    c.innerHTML = `<button class="fig" data-mars-open aria-label="Open MARS">${on ? ART.talk[0] : ART.stand}</button>
-      ${on ? `<div class="k"><i></i>ON AIR · LEG ${w.li + 1} OF ${legs.length}</div><h3>MARS</h3><div class="mc-legs">${legs.map((l, li) => `<i class="${li < w.li ? 'd' : li === w.li ? 'n' : ''}"></i>`).join('')}</div><small class="mc-leg">${esc(w.leg.name.toUpperCase())} · ${esc((w.leg.note || '').toUpperCase())}</small>
-            <div class="row"><button class="go" data-mars-steer>${icon('shuffle')} Switch it up</button><button class="ghost" data-mars-open>Open</button></div>`
-          : `<span class="stk">new</span><div class="k">YOUR AI DJ</div><h3>MARS</h3><p>An hour of your music: favourites, new finds, forgotten saves, throwbacks.</p><div class="row"><button class="go" data-mars-start ${planning ? 'disabled' : ''}>${icon('play')} ${planning ? 'Planning…' : 'Tune in'}</button></div>`}`;
+    c.className = `hero-card mcard ${on ? 'on' : ''}`;
+    c.setAttribute('data-mars-open', '');
+    c.innerHTML = on
+      ? `<span class="hand hc-k">mars is on air</span><b class="hc-t">${esc(w.leg.name)}</b>
+         <div class="mc-legs">${legs.map((l, li) => `<i class="${li < w.li ? 'd' : li === w.li ? 'n' : ''}"></i>`).join('')}</div>
+         <div class="hc-row"><button class="hc-play" data-mars-steer aria-label="Switch it up">${icon('swap')}</button><span class="hc-a">Leg ${w.li + 1} of ${legs.length}</span></div>
+         <span class="fig">${ART.talk[0]}</span>`
+      : `<span class="hand hc-k">your ai dj</span><b class="hc-t">MARS</b>
+         <div class="hc-row"><button class="hc-play" data-mars-start aria-label="Tune in" ${planning ? 'disabled' : ''}>${icon('play')}</button><span class="hc-a">${planning ? 'Planning…' : 'Tune in'}</span></div>
+         <span class="fig">${ART.stand}</span>`;
   }
   document.addEventListener('click', e => {
     const t = e.target.closest && e.target.closest('[data-mars-start], [data-mars-steer], [data-mars-open], [data-tars-open], #mars-pop, .m-switch');
@@ -461,20 +427,22 @@
     e.stopPropagation(); e.preventDefault();
     if (t.matches('[data-mars-start]')) { startBroadcast(); }
     else if (t.matches('[data-mars-steer], .m-switch')) openSteer();
-    else if (t.matches('#mars-pop')) { open(); setTimeout(zoomIn, 300); }
     else open();
   }, true);
 
-  // his line over any screen while his page is closed (or not zoomed in): code-style, typing, tap to open his monitor
+  // his line over any screen while his page is closed: an Orbit banner (his face, his name, the line typing out),
+  // silent; tap it to open his monitor
   let cap = null, capSeq = -1;
   function drawCaption() {
     if (!cap) { cap = document.createElement('button'); cap.id = 'mars-pop'; cap.hidden = true; document.body.appendChild(cap); }
-    const show = T.speaking && T.text && !(el && el.classList.contains('open') && zoomed);
+    const show = T.speaking && T.text && !isOpen();
     cap.hidden = !show;
-    if (show && capSeq !== T.seq) { capSeq = T.seq; cap.innerHTML = `<span class="p">MARS&gt;</span> <span data-mars-type></span><span class="cur"></span><small>TAP TO OPEN HIS MONITOR</small>`; tick(); }
+    if (show && capSeq !== T.seq) { capSeq = T.seq; cap.innerHTML = `<span class="mp-face">${ART.miniTalk}</span><span class="mp-tx"><b>MARS</b><span><span data-mars-type></span><span class="cur"></span></span></span>`; tick(); }
   }
 
-  // ---------------------------------------------------------------- MARS mode: the bottom bar and Now Playing in lime
+  // ---------------------------------------------------------------- MARS mode: the bottom bar and Now Playing
+  // Quiet marks in Orbit's own controls: the leg progress under the bar, "MARS · leg" in place of the artist, the
+  // player's label says where it's playing from, and the shuffle button (legs play in order) becomes Steer.
   function decorate() {
     const on = onAirNow(), w = on ? where() : null, legs = plan ? plan.legs : [];
     document.documentElement.classList.toggle('mars-on', on);
@@ -492,11 +460,10 @@
       const meta = mini.querySelector('.meta');
       let sub = meta && meta.querySelector('.m-sub');
       if (on && meta) {
-        const tx = `MARS · LEG ${w.li + 1} · ${w.leg.name.toUpperCase()}`;
+        const tx = `MARS · ${w.leg.name}`;
         if (!sub) { meta.insertAdjacentHTML('beforeend', '<span class="m-sub"></span>'); sub = meta.querySelector('.m-sub'); }
         if (sub.textContent !== tx) sub.textContent = tx;
-        if (pill && !pill.querySelector('.m-badge')) pill.insertAdjacentHTML('beforeend', '<i class="m-badge" aria-hidden="true"></i>');
-      } else { if (sub) sub.remove(); const b = pill && pill.querySelector('.m-badge'); if (b) b.remove(); }
+      } else if (sub) sub.remove();
     }
     const pl = document.getElementById('player');
     if (pl && pl.dataset.built) {
@@ -504,12 +471,10 @@
       const q = s => pl.querySelector(s);
       const put = (cls, where, ref, html) => { let e = q('.' + cls); if (!e) { const r = q(ref); if (!r) return null; r.insertAdjacentHTML(where, `<div class="${cls}"></div>`); e = q('.' + cls); } if (e.innerHTML !== html) e.innerHTML = html; return e; };
       if (on) {
-        put('m-label', 'afterbegin', '.np-label', `<small>MARS BROADCAST</small><b>Leg ${w.li + 1} of ${legs.length} · ${esc(w.leg.name)}</b>`);
-        put('m-why', 'afterend', '.np-info', w.item && w.item.why ? `<span class="p">&gt;</span> ${esc(why(w.item))}` : '');
-        put('m-lbar', 'beforebegin', '.np-seekwrap', legs.map((l, li) => `<span class="${li < w.li ? 'd' : li === w.li ? 'n' : ''}">${esc(l.name.toUpperCase())}</span>`).join(''));
-        put('m-tag', 'afterbegin', '.np-stage', `<span><i></i>MARS PICK · ${esc(w.leg.name.toUpperCase())}</span><b>001</b>`);
-        if (!q('.m-switch')) { const v = q('.np-views'); if (v) v.insertAdjacentHTML('beforebegin', `<button class="m-switch" aria-label="Steer MARS">${icon('shuffle')} Switch it up</button>`); }
-      } else pl.querySelectorAll('.m-label, .m-why, .m-lbar, .m-tag, .m-switch').forEach(e => e.remove());
+        put('m-label', 'afterbegin', '.np-label', `<small>Playing from MARS</small><b>Leg ${w.li + 1} of ${legs.length} · ${esc(w.leg.name)}</b>`);
+        put('m-why', 'afterend', '.np-info', w.item && w.item.why ? esc(w.item.why) : '');
+        if (!q('.m-switch')) { const sh = q('.np-shuffle'); if (sh) sh.insertAdjacentHTML('beforebegin', `<button class="m-switch" aria-label="Steer MARS">${icon('swap')}</button>`); }
+      } else pl.querySelectorAll('.m-label, .m-why, .m-switch').forEach(e => e.remove());
     }
   }
 
@@ -527,8 +492,8 @@
   let lastCur = null;
   setInterval(() => {
     const c = current(), id = c && c.id;
-    if (id !== lastCur) { lastCur = id; if (el && !el.hidden && !dragging) draw(); else { drawHeads(); decorate(); } }
-    else { decorate(); if (zoomed) progress(); }
+    if (id !== lastCur) { lastCur = id; if (isOpen()) draw(); else { drawHeads(); decorate(); } }
+    else { decorate(); if (isOpen()) { draw(); progress(); } }
   }, 600);
   window.tarsOpen = open;
   window.tarsSync = () => { drawHeads(); decorate(); };

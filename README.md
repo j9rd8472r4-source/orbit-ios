@@ -12,17 +12,20 @@ A standalone music app: it works anywhere, with no PC. It searches and streams Y
 
 Screen changes now need a rebuild: `node ios/sync-web.js`, commit, push, then sideload the new `.ipa`. Try them in the laptop preview first.
 
-## MARS (Orbit 4.9)
+## MARS (Orbit 4.9.1)
 
 MARS is Orbit's AI DJ. Tune in from the MARS card on Home, or from his figure in the header, and he plans about an
 hour of your own music in four legs: familiar, explore, deep and home. Every pick comes with a reason.
 
-- **No voice.** His lines type out in code style, on his chest monitor and as a pop-up over any screen. Robot blips
-  play along (Orbit/Tars.swift makes them, so they work with the phone locked). The music dips while he "talks".
-- **His page.** Tap his monitor to zoom into the broadcast: his lines, now playing with back, pause and skip, steering,
-  the legs, up next with reasons, humour and honesty, and how often he talks.
-- **MARS mode.** While he's on air, the bottom bar glows lime and shows his leg, with a progress line split into the
-  legs. Now Playing shows MARS BROADCAST, his reason for the song, a leg bar and a "Switch it up" button.
+- **No voice.** His lines type out on his monitor, and as a silent Orbit-style banner over any other screen. Robot
+  blips play only while his page is open (Orbit/Tars.swift makes them; the page turns them on and off with
+  `tarsBeeps`), and only then does the music dip.
+- **His page.** The header figure, the Home card and his banner all open straight onto his monitor: his lines up top,
+  then now playing with back, pause and skip, steering, the legs, up next with reasons, humour and honesty sliders,
+  and how often he talks.
+- **MARS mode.** While he's on air the marks are quiet: the bottom bar shows "MARS · leg" and a thin progress line split
+  into the legs; Now Playing says "Playing from MARS", gives his reason for the song, and the shuffle button (the legs
+  play in order) becomes Steer.
 - **Steer him.** Switch it up (next leg), more like this, something new, deep cuts or throwback (Web/local.js marsLeg).
 
 Files: Web/mars.js, Web/mars.css, Web/mars-art.js (generated artwork), Orbit/Tars.swift.

@@ -235,7 +235,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         guard let body = message.body as? [String: Any], let cmd = body["cmd"] as? String else { return }
         let int = { (key: String) -> Int? in (body[key] as? NSNumber)?.intValue }
         switch cmd {
-        case "ready": sentQueue = "\u{0}"; pushState(); sendNet(); sendOffline(); sendSyncLog(); tars.push()
+        case "ready": sentQueue = "\u{0}"; pushState(); sendNet(); sendOffline(); sendSyncLog(); tars.beepsOn = false; tars.push()
         #if !SIGNAL && !VIDEOS
         case "lyricsLandscape":
             if !video.active { OrbitAppDelegate.allowLandscape(body["on"] as? Bool ?? false) }
@@ -274,6 +274,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "tarsEnd": tars.end(say: body["say"] as? String)
         case "tarsSay": if let text = body["text"] as? String { tars.say(text) }
         case "tarsHush": tars.stopSpeaking()
+        case "tarsBeeps": tars.beepsOn = (body["on"] as? Bool) ?? false   // only while MARS's page is open
         case "toggle": if !player.isPlaying { video.close() }; player.toggle()   // music starting ends a video
         case "next": player.next()
         case "previous": player.previous()

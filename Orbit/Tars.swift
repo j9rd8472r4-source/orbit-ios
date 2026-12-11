@@ -24,6 +24,9 @@ final class Tars: NSObject {
     private var speakingText = ""
     private var seq = 0
     private var ducked = false
+    /// Orbit 4.9.1: he only beeps while his page is open (the page says so with tarsBeeps). Everywhere else his lines
+    /// show silently, the music isn't ducked, and nothing breaks the flow.
+    var beepsOn = false { didSet { if !beepsOn { stopSound(); setDuck(false) } } }
     private var doneWork: DispatchWorkItem?
 
     private let engine = AVAudioEngine()
@@ -68,8 +71,10 @@ final class Tars: NSObject {
         seq += 1
         speakingText = text
         let (buffer, seconds) = Self.render(text, format: format)
-        setDuck(true)
-        playBuffer(buffer)
+        if beepsOn {
+            setDuck(true)
+            playBuffer(buffer)
+        }
         let mine = seq
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.seq == mine else { return }
