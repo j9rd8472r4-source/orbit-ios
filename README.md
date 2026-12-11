@@ -12,13 +12,20 @@ A standalone music app: it works anywhere, with no PC. It searches and streams Y
 
 Screen changes now need a rebuild: `node ios/sync-web.js`, commit, push, then sideload the new `.ipa`. Try them in the laptop preview first.
 
-## TARS (Orbit 4.8)
+## MARS (Orbit 4.9)
 
-TARS is Orbit's broadcast companion: tap the small monolith in the Home header, then **Start a broadcast**. He plans about an hour of your own music in four legs (Familiar, Explore, Deep, Home; `Web/local.js` tarsPlan, each pick with a real reason) and says one short line between legs, over the song's opening with the music ducked. His only settings are **humour** and **honesty**, dragged along the two rows of his display. No microphone and no chat.
+MARS is Orbit's AI DJ. Tune in from the MARS card on Home, or from his figure in the header, and he plans about an
+hour of your own music in four legs: familiar, explore, deep and home. Every pick comes with a reason.
 
-- `Web/tars.js` writes his lines from the plan and the two settings (nothing invented: every number comes from your history), and draws his body, display and the caption shown while he talks. `Web/tars.css` is his look: an original stepped graphite monolith (a wide core with the display between two hinged fins), not a copy of the film prop.
-- `Orbit/Tars.swift` speaks them with the best installed stock English voice (Settings › Accessibility › Spoken Content › Voices › English: download an Enhanced or Premium voice such as Evan or Nathan for a better one). It holds the lines by song, so a broadcast keeps talking with the phone locked. Playing anything else ends it; the music never stops.
-- Like the other screens, `tars.js` and `tars.css` belong in `orbit-app/phone/` too, so `sync-web.js` doesn't drop them.
+- **No voice.** His lines type out in code style, on his chest monitor and as a pop-up over any screen. Robot blips
+  play along (Orbit/Tars.swift makes them, so they work with the phone locked). The music dips while he "talks".
+- **His page.** Tap his monitor to zoom into the broadcast: his lines, now playing with back, pause and skip, steering,
+  the legs, up next with reasons, humour and honesty, and how often he talks.
+- **MARS mode.** While he's on air, the bottom bar glows lime and shows his leg, with a progress line split into the
+  legs. Now Playing shows MARS BROADCAST, his reason for the song, a leg bar and a "Switch it up" button.
+- **Steer him.** Switch it up (next leg), more like this, something new, deep cuts or throwback (Web/local.js marsLeg).
+
+Files: Web/mars.js, Web/mars.css, Web/mars-art.js (generated artwork), Orbit/Tars.swift.
 
 ## Link a PC (optional)
 

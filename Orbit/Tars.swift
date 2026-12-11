@@ -1,20 +1,19 @@
 import AVFoundation
 import Foundation
 
-// TARS, Orbit's broadcast companion (v1). The page (Web/tars.js) plans an hour-long broadcast from your own listening
-// (Web/local.js tarsPlan) and writes his lines; this file only carries them out, so a broadcast keeps talking with the
-// phone locked, when the page is asleep:
-//  - a line is attached to a song id; it is spoken once, over the opening of that song, with the music ducked
-//  - the sign-off is spoken when the first song after the plan starts (autoplay carries on; music never stops)
+// MARS, Orbit's AI DJ (4.9; the class keeps its 4.8 name). The page (Web/mars.js) plans an hour-long broadcast from your
+// own listening (Web/local.js tarsPlan) and writes his lines; this file carries them out, so a broadcast keeps going with
+// the phone locked, when the page is asleep:
+//  - a line is attached to a song id; it plays once, over the opening of that song, with the music ducked
+//  - the sign-off plays when the first song after the plan starts (autoplay carries on; music never stops)
 //  - playing anything else (a list, a radio) ends the broadcast quietly
-// Lines that can't be spoken in time are simply skipped: speech never holds a song back.
-// The voice is the best installed stock English voice (an Enhanced or Premium one if you downloaded it in iOS Settings ›
-// Accessibility › Spoken Content › Voices), slightly slow and low: calm and deadpan, no robot effects.
-final class Tars: NSObject, AVSpeechSynthesizerDelegate {
+// He doesn't speak. A line is robot blips: a chirp up, a blip every other letter at 30 letters a second (the page types
+// the text in code style at the same pace), a boop down at the end. The notes come from the letters, so the same line
+// always sounds the same. Made here as one short sound buffer per line (no files, no service, works offline).
+final class Tars: NSObject {
     weak var player: Player?
     var onState: (([String: Any]) -> Void)?
 
-    private let synth = AVSpeechSynthesizer()
     private var lines: [String: String] = [:]     // song id -> what he says as it starts
     private var planIds = Set<String>()
     private var lastPlanId: String?
@@ -23,16 +22,17 @@ final class Tars: NSObject, AVSpeechSynthesizerDelegate {
     private var lastHeard: String?
     private(set) var onAir = false
     private var speakingText = ""
+    private var seq = 0
     private var ducked = false
+    private var doneWork: DispatchWorkItem?
 
-    override init() {
-        super.init()
-        synth.delegate = self
-    }
+    private let engine = AVAudioEngine()
+    private let node = AVAudioPlayerNode()
+    private let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
+    private var attached = false
 
-    // MARK: page -> TARS
+    // MARK: page -> MARS
 
-    // A new broadcast: its songs (in order), the lines keyed by song id, the sign-off. The page then plays the songs.
     func start(ids: [String], lines: [String: String], signoff: String?) {
         stopSpeaking()
         planIds = Set(ids)
@@ -45,14 +45,12 @@ final class Tars: NSObject, AVSpeechSynthesizerDelegate {
         push()
     }
 
-    // New wording for the songs still to come (humour or honesty changed mid-broadcast).
     func update(lines: [String: String], signoff: String?) {
         guard onAir else { return }
         for (id, text) in lines where !spoken.contains(id) { self.lines[id] = text }
         self.signoff = signoff
     }
 
-    // You ended it, or played something else: music carries on, he goes quiet.
     func end(say farewell: String? = nil) {
         guard onAir else { return }
         onAir = false
@@ -62,33 +60,38 @@ final class Tars: NSObject, AVSpeechSynthesizerDelegate {
         push()
     }
 
-    // A one-off line (a settings change acknowledged). Never queued behind another: the newer one wins.
+    // A line: blips now, the page types it. The newer line always wins.
     func say(_ text: String) {
         let text = String(text.prefix(400)).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
-        try? AVAudioSession.sharedInstance().setActive(true)
-        let u = AVSpeechUtterance(string: text)
-        u.voice = Self.voice
-        u.rate = 0.47                 // a touch slower than normal speech: unhurried
-        u.pitchMultiplier = 0.88      // a little lower: mature, steady
-        u.preUtteranceDelay = 0.15
-        u.volume = 1
+        stopSound()
+        seq += 1
         speakingText = text
+        let (buffer, seconds) = Self.render(text, format: format)
         setDuck(true)
-        synth.speak(u)
+        playBuffer(buffer)
+        let mine = seq
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.seq == mine else { return }
+            self.speakingText = ""
+            self.setDuck(false)
+            self.push()
+        }
+        doneWork = work
+        // the text stays up a moment after the last boop so it can be read
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 1.6, execute: work)
         push()
     }
 
     func stopSpeaking() {
-        if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
+        stopSound()
+        doneWork?.cancel(); doneWork = nil
         speakingText = ""
         setDuck(false)
     }
 
-    // MARK: player -> TARS
+    // MARK: player -> MARS
 
-    // A song's audio actually started (Player.onSongAudible).
     func songStarted(_ track: Track) {
         guard onAir else { return }
         defer { lastHeard = track.id }
@@ -98,7 +101,6 @@ final class Tars: NSObject, AVSpeechSynthesizerDelegate {
             if let line = lines[track.id] { say(line) }
             push()
         } else if lastHeard != nil, lastHeard == lastPlanId {
-            // the last song of the plan finished and autoplay moved on: sign off, the music keeps going
             let bye = signoff
             onAir = false
             lines = [:]; planIds = []; signoff = nil
@@ -107,20 +109,70 @@ final class Tars: NSObject, AVSpeechSynthesizerDelegate {
         }
     }
 
-    // The queue was replaced by something you chose: the broadcast is over.
     func queueReplaced() { end() }
 
-    // MARK: speech
+    // MARK: sound
 
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { finished(utterance) }
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { finished(utterance) }
-    private func finished(_ u: AVSpeechUtterance) {
-        DispatchQueue.main.async {
-            guard u.speechString == self.speakingText else { return }   // a newer line took over
-            self.speakingText = ""
-            self.setDuck(false)
-            self.push()
+    private func playBuffer(_ buffer: AVAudioPCMBuffer) {
+        if !attached {
+            engine.attach(node)
+            engine.connect(node, to: engine.mainMixerNode, format: format)
+            attached = true
         }
+        do {
+            try AVAudioSession.sharedInstance().setActive(true)
+            if !engine.isRunning { try engine.start() }
+        } catch { return }   // no sound this time; the text still shows
+        node.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
+        node.volume = 0.55
+        node.play()
+    }
+
+    private func stopSound() {
+        if attached, node.isPlaying { node.stop() }
+    }
+
+    // The same timing and notes as Web/mars.js (typeTimes, previewBlips).
+    static func render(_ text: String, format: AVAudioFormat) -> (AVAudioPCMBuffer, Double) {
+        let sr = format.sampleRate
+        let notes: [Double] = [392, 440, 494, 523, 587, 659, 698, 784]
+        var tones: [(at: Double, f0: Double, f1: Double, dur: Double, vol: Float)] = [(0.12, 660, 990, 0.07, 0.30), (0.22, 990, 1320, 0.09, 0.30)]
+        var t = 0.55
+        for (i, ch) in text.enumerated() {
+            if i % 2 == 0, ch.isLetter || ch.isNumber, let v = String(ch).lowercased().unicodeScalars.first?.value {
+                var f = notes[Int((v &* 7) % 8)]
+                if ch.isUppercase { f *= 1.06 }
+                tones.append((t, f, f * 0.9, 0.042, 0.22))
+            }
+            t += 1.0 / 30
+            if ".!?".contains(ch) { t += 0.26 } else if ch == "," { t += 0.12 }
+        }
+        let end = t + 0.15
+        tones.append((end, 523, 392, 0.12, 0.30))
+        tones.append((end + 0.13, 392, 262, 0.22, 0.28))
+        let total = end + 0.45
+        let frames = AVAudioFrameCount(total * sr)
+        let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
+        buf.frameLength = frames
+        let out = buf.floatChannelData![0]
+        for i in 0..<Int(frames) { out[i] = 0 }
+        for tone in tones {
+            let start = Int(tone.at * sr), n = Int(tone.dur * sr)
+            var phase = 0.0
+            for k in 0..<n where start + k < Int(frames) {
+                let x = Double(k) / Double(n)
+                let f = tone.f0 + (tone.f1 - tone.f0) * x
+                phase += 2 * .pi * f / sr
+                let s = sin(phase)
+                let wave = 0.55 * (s >= 0 ? 1.0 : -1.0) + 0.45 * s           // square + sine: bright, not harsh
+                let tt = Double(k) / sr
+                let env = min(1, tt / 0.003) * exp(-tt / (tone.dur * 0.45))
+                let crushed = (wave * env * 16).rounded() / 16                  // a little 5-bit grit
+                out[start + k] += Float(crushed) * tone.vol
+            }
+        }
+        for i in 0..<Int(frames) { out[i] = max(-1, min(1, out[i])) }
+        return (buf, end + 0.35)
     }
 
     private func setDuck(_ on: Bool) {
@@ -130,26 +182,6 @@ final class Tars: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     func push() {
-        onState?(["onAir": onAir, "speaking": !speakingText.isEmpty, "text": speakingText, "spoken": Array(spoken)])
+        onState?(["onAir": onAir, "speaking": !speakingText.isEmpty, "text": speakingText, "spoken": Array(spoken), "seq": seq])
     }
-
-    // The steadiest stock voice installed: Premium, then Enhanced, then default quality; male US/UK voices first.
-    static let voice: AVSpeechSynthesisVoice? = {
-        let preferred = ["Evan", "Nathan", "Tom", "Aaron", "Alex", "Daniel", "Arthur", "Oliver", "Fred"]
-        let english = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en") }
-        func score(_ v: AVSpeechSynthesisVoice) -> Int {
-            var s = 0
-            switch v.quality {
-            case .premium: s += 300
-            case .enhanced: s += 200
-            default: s += 100
-            }
-            if let i = preferred.firstIndex(where: { v.name.hasPrefix($0) }) { s += 50 - i }
-            if v.gender == .male { s += 20 }
-            if v.language == "en-US" { s += 5 } else if v.language == "en-GB" { s += 3 }
-            if #available(iOS 17.0, *), v.voiceTraits.contains(.isNoveltyVoice) { s -= 1000 }
-            return s
-        }
-        return english.max { score($0) < score($1) } ?? AVSpeechSynthesisVoice(language: "en-US")
-    }()
 }

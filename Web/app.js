@@ -592,7 +592,7 @@ function HomeScreen(body) {
   body.innerHTML = `<div class="mhead home-mhead"><div class="head home-head"><div><span class="hand greet">${greeting}</span><h1 class="big">Orbit</h1></div>
       <div class="head-btns">${window.tarsHead ? window.tarsHead() : ''}<button class="rbtn" data-go="settings" aria-label="Settings">${icon('gear')}</button></div></div>
       <div class="chips" id="home-chips">${[['all', 'All'], ['mixes', 'Mixes'], ['new', 'New to you'], ['offline', 'Offline']].map(([k, l]) => `<button class="chip ${homeFilter === k ? 'on' : ''}" data-filter="${k}">${l}</button>`).join('')}</div></div>
-    <div class="home-feed"></div><div class="home-offline" hidden></div>`;
+    ${window.marsCard ? window.marsCard() : ''}<div class="home-feed"></div><div class="home-offline" hidden></div>`;
   const feedEl = $('.home-feed', body), offEl = $('.home-offline', body);
   if (window.tarsSync) setTimeout(window.tarsSync);
   $('#home-chips', body).onclick = e => {
