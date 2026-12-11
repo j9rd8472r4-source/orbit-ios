@@ -34,6 +34,8 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         var ad: Bool
         var event: String       // "tick", "playing", "pause", "ended", "error", "waiting"
         var message: String?
+        var playerState: Int = -9   // YouTube's own player state (0 = ended), -9 = unknown
+        var sampledAt = Date()      // when the page read `time` (its clock), so Orbit can work out where the song is now
     }
 
     var onState: ((State) -> Void)?
@@ -109,6 +111,11 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func play() { wantPlaying = true; run("window.__orbit && window.__orbit.play()") }
     func pause() { wantPlaying = false; run("window.__orbit && window.__orbit.pause()") }
     func seek(_ seconds: Double) { run("window.__orbit && window.__orbit.seek(\(seconds))") }
+    // TARS talking: the page's video plays quieter (0...1); its keep-alive loop holds this level instead of full volume.
+    func setVolume(_ level: Double) {
+        let v = min(1, max(0, level.isFinite ? level : 1))
+        run("window.__orbitVol = \(v); (function(){ const m = document.querySelector('video'); if (m) m.volume = \(v); })()")
+    }
     // Terminal failure or Orbit stopped: the page is told to pause and nothing is waiting any more.
     func stop() { pendingId = nil; wantPlaying = false; readyWait?.cancel(); run("window.__orbit && window.__orbit.pause()") }
 
@@ -314,7 +321,12 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let s = State(id: d["id"] as? String ?? "", time: num("t"), length: num("d"),
                       paused: d["paused"] as? Bool ?? true, ended: d["ended"] as? Bool ?? false, ad: d["ad"] as? Bool ?? false,
                       event: d["event"] as? String ?? "tick", message: d["message"] as? String)
-        onState?(s)
+        var state = s
+        if let ps = (d["ps"] as? NSNumber)?.intValue { state.playerState = ps }
+        // The page's sample time, trusted only when it is close to now (the same phone clock; anything else is a stale message).
+        let at = num("at") / 1000
+        if at > 0, abs(Date().timeIntervalSince1970 - at) < 2 { state.sampledAt = Date(timeIntervalSince1970: at) }
+        onState?(state)
     }
 
     private static func quote(_ s: String) -> String {
@@ -408,7 +420,8 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         const v = video();
         post(Object.assign({
           event, id: currentId(), t: v ? v.currentTime : 0, d: v ? v.duration : 0,
-          paused: v ? v.paused : true, ended: v ? v.ended : false, ad: adShowing()
+          paused: v ? v.paused : true, ended: v ? v.ended : false, ad: adShowing(), at: Date.now(),
+          ps: (() => { try { const p = player(); return p && p.getPlayerState ? p.getPlayerState() : -9; } catch (e) { return -9; } })()
         }, extra || {}));
       };
 
@@ -459,7 +472,8 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         adWas = ad;
         if (v && !ad) {
           if (v.muted) v.muted = false;
-          if (v.volume < 1) v.volume = 1;
+          const want = typeof window.__orbitVol === 'number' ? window.__orbitVol : 1;   // TARS ducks the music (setVolume)
+          if (Math.abs(v.volume - want) > 0.01) v.volume = want;
         }
         if (!readySent) { const p = player(); if (p && typeof p.loadVideoById === 'function') { readySent = true; post({ event: 'ready' }); } }
         if (++n % 2 === 0 && v) report('tick');

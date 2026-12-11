@@ -1,0 +1,17 @@
+{
+  "text": "Morning. I've already done the hard part. About an hour, three legs, zero filler. You'll probably skip one. I'd like to know which, for science.",
+  "samples": [
+    {"ref": "michael", "exaggeration": 0.65, "cfg": 0.35},
+    {"ref": "adam", "exaggeration": 0.65, "cfg": 0.35},
+    {"ref": "eric", "exaggeration": 0.65, "cfg": 0.35},
+    {"ref": "liam", "exaggeration": 0.65, "cfg": 0.35},
+    {"ref": "onyx", "exaggeration": 0.65, "cfg": 0.35},
+    {"ref": "fenrir", "exaggeration": 0.65, "cfg": 0.35},
+    {"ref": "puck", "exaggeration": 0.65, "cfg": 0.35},
+    {"ref": "echo", "exaggeration": 0.65, "cfg": 0.35},
+    {"ref": "michael", "exaggeration": 0.9, "cfg": 0.3},
+    {"ref": "adam", "exaggeration": 0.9, "cfg": 0.3},
+    {"exaggeration": 0.65, "cfg": 0.35},
+    {"exaggeration": 0.9, "cfg": 0.3}
+  ]
+}

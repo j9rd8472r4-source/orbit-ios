@@ -114,6 +114,9 @@ html[data-dock="glass"] #tabs button.on svg { stroke: #0d0c11; }
 
 /* ---- Home colour follows the song */
 html[data-hometint="song"] .home-mhead { background: radial-gradient(120% 90% at 20% 0%, color-mix(in srgb, var(--seam) 34%, transparent), transparent 70%), var(--bg); transition: background .6s; }
+/* Home on notch / Dynamic Island iPhones: the status-bar strip carries the same tint, drawn at the header's size, so
+   the colour runs right to the top of the screen instead of stopping under the clock */
+html[data-hometint="song"] .screen:not(.enter):has(> .body > .home-mhead)::before { background: radial-gradient(120% 90% at 20% 0%, color-mix(in srgb, var(--seam) 34%, transparent), transparent 70%) 0 0 / 100% var(--hmh, 190px) no-repeat, var(--bg); }
 
 /* ---- Settings: safe mode banner */
 .lab-safe { margin: 4px 16px 18px; padding: 14px 16px; border-radius: 14px; background: #2a1d10; border: 1px solid #ffb00055; display: grid; gap: 6px; }

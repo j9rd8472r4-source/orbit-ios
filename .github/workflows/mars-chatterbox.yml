@@ -1,0 +1,41 @@
+# Free MARS voice samples with Chatterbox (no key, no account). Runs when voice/chatterbox.json changes and commits
+# voice/chatterbox/*.mp3 back to the branch.
+name: MARS chatterbox
+
+on:
+  push:
+    paths: [voice/chatterbox.json]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mars-chatterbox-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  samples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Chatterbox (CPU)
+        run: |
+          pip install --quiet torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet chatterbox-tts
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+      - name: Make samples
+        run: python tools/chatterbox_samples.py
+      - name: Commit the samples
+        run: |
+          git config user.name "mars-voice"
+          git config user.email "mars-voice@users.noreply.github.com"
+          git add voice/chatterbox
+          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git commit -m "MARS voice: chatterbox samples"
+          git pull --rebase --quiet
+          git push
