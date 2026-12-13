@@ -387,7 +387,18 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
         urlAt = Date(); needsFresh = false; lastGoodPosition = 0
         let openingHeight = quality == .zero ? CellRoute.shared.openingHeight(cellular: hints?.cell == true) : 720
         let asset: AVURLAsset
-        if !plain, hints?.cell == true, CellRoute.shared.split,
+        // 3.22: a video downloaded for a playlist plays from the phone (VideoDownloads), whatever address the page sent
+        playingOffline = false
+        #if SIGNAL
+        let downloaded = VideoDownloads.shared.asset(for: info.id)
+        #else
+        let downloaded: AVURLAsset? = nil
+        #endif
+        if let local = downloaded {
+            asset = local
+            playingOffline = true
+            usedHDFirst = false
+        } else if !plain, hints?.cell == true, CellRoute.shared.split,
            let (proxy, route) = CellProxy.shared.begin(url, openingHeight: openingHeight, onEvent: { [weak self] stage, network, status in
                DispatchQueue.main.async {
                    guard let self, self.info?.id == info.id, self.info?.generation == info.generation else { return }
@@ -502,7 +513,9 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     // asked the dead address again, failed, and looked like a block. Now pressing play on an old address asks the page for
     // a fresh one first ("staleResume": one normal lookup, same position). Nothing happens until you press play.
     private var urlAt = Date(), needsFresh = false, playPressedAt = Date.distantPast
+    private var playingOffline = false   // 3.22: this video plays from its copy on the phone (never stale)
     private func streamStale() -> Bool {
+        if playingOffline { return false }
         if needsFresh { return true }
         if let u = currentURL?.absoluteString,
            let r = u.range(of: #"[?&/]expire[=/](\d{9,11})"#, options: .regularExpression),

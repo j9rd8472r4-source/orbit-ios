@@ -522,7 +522,7 @@
     'videoOpens', 'heldOpens', 'videoLookups', 'missingFormat', 'rateLimited', 'mediaForbidden', 'nativeStartFailed', 'nativeInterrupted',
     'reqStreams', 'reqPreviews', 'reqPages', 'reqTitles', 'reqFeeds', 'reqSegments', 'reqChat', 'sponsorSkips', 'watchSec',
     'reqFailed', 'reqDup', 'reqRetry', 'cacheHit', 'cacheMiss', 'reqOverlap',   // 3.2: request quality
-    'reqReports', 'reportsAccepted', 'reportsFailed', 'cellLookups', 'cellAll'];
+    'reqReports', 'reportsAccepted', 'reportsFailed', 'cellLookups', 'cellAll', 'downloads'];
   // 3.1: the phone's own calendar day (it was UTC, so Melbourne mornings counted as the day before)
   const dayKey = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   function bump(name, by = 1) {
@@ -675,6 +675,15 @@
   // marked on every card from then on, even where YouTube's list had no badge.
   const knownMembers = id => !!(D.vMembers && D.vMembers[id]);
   const vslim = v => ({ id: String(v.id), title: String(v.title || '').slice(0, 300), channel: String(v.channel || ''), channelId: v.channelId || null, channelArt: v.channelArt || null, art: v.art || null, duration: v.duration ?? null, views: v.views || '', ago: v.ago || '', live: !!v.live, members: !!v.members || knownMembers(v.id), soon: v.soon ? String(v.soon).slice(0, 80) : '' });
+  // 3.22: your playlists (D.vLists) and the videos the app has downloaded for them (the app says which: vOfflineState)
+  let offlineIds = new Set();
+  const vLists = () => (Array.isArray(D.vLists) ? D.vLists : (D.vLists = []));
+  const vListOf = id => vLists().find(l => l.id === id) || null;
+  const listName = n => String(n || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+  const listSummary = l => ({ id: l.id, name: l.name, count: l.videos.length, art: (l.videos[0] && l.videos[0].art) || null, firstId: (l.videos[0] && l.videos[0].id) || null,
+    arts: l.videos.slice(0, 4).map(v => v.id), offline: !!l.offline, saved: l.videos.filter(v => offlineIds.has(v.id)).length, seconds: l.videos.reduce((n, v) => n + (+v.duration || 0), 0), updated: l.updated || 0 });
+  // A downloaded video plays from the phone: no lookup. The app's player takes this address as "the copy on the phone".
+  const offlineUrl = id => `https://offline.signal.invalid/${id}`;
   const agoText = ms => { const m = (Date.now() - ms) / 60000; return !ms ? '' : m < 60 ? `${Math.max(1, Math.round(m))} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : m < 2 * 1440 ? 'yesterday' : m < 30 * 1440 ? `${Math.round(m / 1440)} days ago` : m < 365 * 1440 ? `${Math.round(m / 43200)} mo ago` : `${Math.round(m / 525600)} y ago`; };
   const watchedOf = id => D.watched.find(w => w.v.id === id);
   // Where to start: where you stopped, unless that was the very start or the end.
@@ -1282,6 +1291,15 @@
       };
       // 3.20: the wait applies only when every network is held, and never to a video whose stream is already on the
       // phone (it needs no request)
+      // 3.22: downloaded (a playlist you keep offline): it plays from the phone, with no request and no wait
+      if (offlineIds.has(v.id) && !v.live) {
+        logEv('play', { id: v.id, ok: true, player: 'offline' });
+        const old = watchedOf(v.id);
+        const w = { v: { ...(old ? old.v : {}), ...v }, at: Date.now(), pos: old ? old.pos : 0, dur: (old && old.dur) || v.duration || 0 };
+        D.watched = [w, ...D.watched.filter(x => x.v.id !== v.id)].slice(0, 500);
+        save();
+        return { url: offlineUrl(v.id), start: resumeAt(old), live: false, duration: w.dur, offline: true, storyboard: null, captions: null };
+      }
       syncHold();
       if (!why && holding() && !fresh('v:' + v.id)) { if (!how.continued) bump('heldOpens'); throw fail(problem('held', 'held')); }
       if (!why) try { s = await videoStream(v.id, how.auto ? 'Autoplay' : 'Play', how.attempt); } catch (e) {
@@ -1304,6 +1322,7 @@
     // cache as a play, so if you come back first and autoplay plays it, no second lookup is made
     async vAutoStream(v) {
       v = vslim(v);
+      if (offlineIds.has(v.id) && !v.live) return { url: offlineUrl(v.id), start: resumeAt(watchedOf(v.id)), live: false };
       syncHold();
       if (playerMode() === 'youtube' || wifiEmbed() || (holding() && !fresh('v:' + v.id))) return null;
       const s = await videoStream(v.id, 'Autoplay');
@@ -1345,6 +1364,57 @@
       const had = D.savedVideos.some(x => x.id === v.id);
       D.savedVideos = had ? D.savedVideos.filter(x => x.id !== v.id) : [v, ...D.savedVideos].slice(0, 500);
       save(); return !had;
+    },
+    // ---- 3.22: your own playlists, kept on this phone (D.vLists). No YouTube requests at all, except a stream lookup
+    // for each video of a playlist you download (vOfflineNext, one at a time, spaced out).
+    vLists: () => vLists().map(listSummary),
+    vList(id) { const l = vListOf(id); return l ? { ...listSummary(l), videos: l.videos.map(v => ({ ...v, offline: offlineIds.has(v.id) })) } : null; },
+    vListCreate(name, v) {
+      const l = { id: `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: listName(name) || 'New playlist', videos: v ? [vslim(v)] : [], offline: false, created: Date.now(), updated: Date.now() };
+      D.vLists = [l, ...vLists()].slice(0, 200);
+      save(); return l.id;
+    },
+    vListRename(id, name) { const l = vListOf(id), n = listName(name); if (!l || !n) return false; l.name = n; l.updated = Date.now(); save(); return true; },
+    vListDelete(id) { D.vLists = vLists().filter(l => l.id !== id); save(); return true; },
+    // true: added; false: it was already in the playlist
+    vListAdd(id, v) {
+      const l = vListOf(id); if (!l || !v || !v.id) return false;
+      if (l.videos.some(x => x.id === v.id)) return false;
+      l.videos = [...l.videos, vslim(v)].slice(0, 2000); l.updated = Date.now(); save(); return true;
+    },
+    vListRemove(id, videoId) { const l = vListOf(id); if (!l) return false; l.videos = l.videos.filter(x => x.id !== videoId); l.updated = Date.now(); save(); return true; },
+    vListMove(id, from, to) {
+      const l = vListOf(id); if (!l || from === to || from < 0 || to < 0 || from >= l.videos.length || to >= l.videos.length) return false;
+      const [v] = l.videos.splice(from, 1); l.videos.splice(to, 0, v); l.updated = Date.now(); save(); return true;
+    },
+    vListOrder(id, ids) {   // the whole new order after a drag
+      const l = vListOf(id); if (!l) return false;
+      const by = new Map(l.videos.map(v => [v.id, v])), next = (ids || []).map(x => by.get(x)).filter(Boolean);
+      if (next.length !== l.videos.length) return false;
+      l.videos = next; l.updated = Date.now(); save(); return true;
+    },
+    vListOffline(id, on) { const l = vListOf(id); if (!l) return false; l.offline = !!on; l.updated = Date.now(); save(); return true; },
+    vListsWith: videoId => vLists().filter(l => l.videos.some(v => v.id === videoId)).map(l => l.id),
+    // Downloads: the videos of every downloaded playlist, in order, and which are already on the phone (the app says,
+    // through window.signalOffline -> vOfflineState)
+    vOfflineWanted() { const seen = new Set(), out = []; for (const l of vLists()) if (l.offline) for (const v of l.videos) if (!seen.has(v.id)) { seen.add(v.id); out.push(v); } return out; },
+    vOfflineState(ids) { offlineIds = new Set((ids || []).map(String)); return true; },
+    vOfflineHas: id => offlineIds.has(String(id)),
+    vOfflineCellular: () => !!D.vOfflineCell,
+    vSetOfflineCellular(on) { D.vOfflineCell = !!on; save(); return D.vOfflineCell; },
+    // The next video to download: its stream address (one lookup, counted like a play's), or null when there's nothing to
+    // do or Signal is waiting after a refusal. `skip`: ids that failed this session.
+    async vOfflineNext(skip = []) {
+      const no = new Set(skip.map(String));
+      const v = calls.vOfflineWanted().find(x => !offlineIds.has(x.id) && !no.has(x.id) && !x.live);
+      if (!v) return null;
+      syncHold();
+      if (holding()) return { wait: Math.max(60e3, pausedUntil() - Date.now()) };
+      const s = await videoStream(v.id, 'Download');
+      if (s.live) return { skip: v.id };
+      bump('downloads');
+      logEv('download', { id: v.id });
+      return { v, url: s.url };
     },
     vClearHistory() { D.watched = []; delete D.cache.vHome; delete D.vShown; delete D.taste; delete D.vInv; delete D.vExposed; delete D.vLastTop; playing.clear(); clearRecommendations(); save(); },
     vResume: ids => Object.fromEntries((ids || []).map(id => [id, watchedOf(id)]).filter(([, w]) => w && w.dur).map(([id, w]) => [id, Math.min(1, w.pos / w.dur)])),
