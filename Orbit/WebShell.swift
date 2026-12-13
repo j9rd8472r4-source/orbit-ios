@@ -89,6 +89,9 @@ struct WebShell: UIViewRepresentable {
         backend.web = web
         Downloads.shared.backend = backend
         Downloads.shared.onChange = { [weak coordinator = context.coordinator] in coordinator?.sendOffline(); coordinator?.analyzeCachedVibe() }
+        #if SIGNAL
+        VideoDownloads.shared.onChange = { [weak coordinator = context.coordinator] state in coordinator?.sendVideoOffline(state) }
+        #endif
         web.load(URLRequest(url: URL(string: "orbit://app/index.html")!))
         return web
     }
@@ -189,6 +192,11 @@ final class Bridge: NSObject, WKScriptMessageHandler {
               let json = String(data: data, encoding: .utf8) else { return }
         web?.evaluateJavaScript("window.orbitOffline && window.orbitOffline(\(json))", completionHandler: nil)
     }
+    // 3.22: Signal's downloaded videos: window.signalOffline({ ids, active, progress, bytes, failed?, error? })
+    func sendVideoOffline(_ state: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: state), let json = String(data: data, encoding: .utf8) else { return }
+        web?.evaluateJavaScript("window.signalOffline && window.signalOffline(\(json))", completionHandler: nil)
+    }
     // 3.10: split = Wi-Fi and mobile data both up, so stream lookups go over mobile data (CellRoute.swift)
     private func sendNet() {
         guard !netKind.isEmpty else { return }
@@ -256,6 +264,13 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "save": if let data = body["data"] as? String { Library.save(data) }
         #if SIGNAL
         case "saveVolatile": if let data = body["data"] as? String { Library.saveVolatile(data) }
+        // 3.22: videos downloaded for playlists (VideoDownloads.swift; the page's playlists.js decides which)
+        case "videoDownload":
+            guard let id = body["id"] as? String, let s = body["url"] as? String, let url = URL(string: s) else { break }
+            VideoDownloads.shared.start(id: id, url: url, title: body["title"] as? String ?? "", cellular: body["cellular"] as? Bool ?? false)
+        case "videoDownloadsKeep":
+            if let ids = body["ids"] as? [String] { VideoDownloads.shared.keep(Set(ids)) }
+        case "videoDownloadsState": sendVideoOffline(VideoDownloads.shared.state())
         #endif
         case "play": if let tracks = decode([Track].self, body["tracks"]) { video.close(); player.play(tracks, at: int("index") ?? 0) }
         case "toggle": if !player.isPlaying { video.close() }; player.toggle()   // music starting ends a video

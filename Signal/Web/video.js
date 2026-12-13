@@ -1985,6 +1985,7 @@ async function playerPanel(redraw) {
 const LOG_TEXT = {
   launch: e => `App opened${e.version ? ` (${e.version})` : ''}`, net: e => (e.split != null ? (e.split ? 'Wi-Fi and mobile data both on: lookups and opening seconds use mobile data' : 'Lookups use the current connection') : `Connection: ${netName(e.from)} → ${netName(e.to)}`),
   cellAll: () => 'A Wi-Fi part was refused: playing this video fully over mobile data',
+  download: () => 'Playlist download: looked up one video (1 request)', downloadFailed: e => `Playlist download failed${e.msg ? `: ${e.msg}` : ''}`,
   routeFallback: () => 'Video startup failed through the network handoff. Retrying on the normal connection.',
   lookupOther: e => `Refused on ${netName(e.from)}: asked again over ${netName(e.to)} (no wait)`,
   startNudge: () => 'Ready but not playing: started it',
@@ -2003,7 +2004,7 @@ const LOG_TEXT = {
   lookup: e => (e.ok ? `Stream lookup OK${e.route === 'cell' ? ' over mobile data' : ''}${e.ms ? ` in ${e.ms} ms` : ''}${e.source ? ' (' + e.source + ')' : e.quiet ? ' (background)' : ''}` : `Stream lookup failed${e.route === 'cell' ? ' over mobile data' : ''}${e.source ? ' (' + e.source + ')' : e.quiet ? ' (background)' : ''}: ${DIAG_KIND[e.kind] || e.kind}${e.msg ? ` "${e.msg}"` : ''}`),
   staleResume: e => `Stream address expired after a long pause: fresh one asked for, from ${Math.floor((e.at || 0) / 60)}:${String((e.at || 0) % 60).padStart(2, '0')}`,
   settle: e => `First stream lookup waits ${(e.ms / 1000).toFixed(1)} s for startup requests to finish`,
-  hold: e => `Waiting ${e.minutes} min before asking again${e.net ? ` on ${netName(e.net)}` : ''} (refusal ${e.n} in a row)`, play: e => (e.ok ? `Played in ${e.player === 'youtube' ? "YouTube's player" : 'Signal'}` : `Couldn't play: ${DIAG_KIND[e.kind] || e.kind}`),
+  hold: e => `Waiting ${e.minutes} min before asking again${e.net ? ` on ${netName(e.net)}` : ''} (refusal ${e.n} in a row)`, play: e => (e.ok ? (e.player === 'offline' ? 'Played the copy on this phone (no request)' : `Played in ${e.player === 'youtube' ? "YouTube's player" : 'Signal'}`) : `Couldn't play: ${DIAG_KIND[e.kind] || e.kind}`),
   failed: e => `Shown as failed: ${e.msg || e.kind}`, wifiBack: () => 'Wi-Fi works again', wifiCheck: e => `Checked Wi-Fi with ${e.id}`, started: e => `First picture after ${(e.ms / 1000).toFixed(1)} s`,
   slowStart: e => `Nothing playing after 12 s${e.retried ? ' (second try)' : ''}`, playerError: e => `Signal's player stopped${e.afterStart ? ' during playback' : ' before starting'}${e.forbidden ? ' (403)' : ''}${e.msg ? `: ${e.msg}` : ''}`,
   youtubePlayerError: e => `YouTube's player error ${e.code}`,
@@ -2231,7 +2232,8 @@ function VYouScreen(body) {
     // 3.8: built hidden at launch, so only the history kept on the phone; YouTube's copy when you open You (switchTab)
     const historyRequest = call('vHistory', tab !== 'vyou').catch(() => []);
     const [S, history] = await Promise.all([call('vSettings').catch(() => ({})), call('vHistory', true).catch(() => [])]);
-    const playlistCount = acct ? await call('vPlaylistCount') : null;
+    // 3.22: Playlists is always here (your own, kept on this phone; your YouTube ones inside it when signed in)
+    const myLists = (await call('vLists').catch(() => [])).length;
     const historyContent = list => list.length ? `<div class="row-scroll">${vlist(list.slice(0, 12), vsmall, false)}</div>` : '<p class="hint">Videos you watch will appear here.</p>';
     body.innerHTML = `<div class="aero-ext" data-aero="profile"><div class="vhead"><div class="vtop signal-you-top"><button data-vaccount>${acct ? 'Accounts' : 'Sign in'} ${icon('back')}</button><span class="head-btns"><button data-go="vnotifications" aria-label="Notifications">${icon('bell')}</button><button data-vsearch aria-label="Search">${icon('search')}</button><button data-go="vsettings" aria-label="Settings">${icon('cog')}</button></span></div></div>
       <div class="signal-you-profile">${avatarImg(null, acct?.name || 'You')}<div><h1>${esc(acct?.name || 'You')}</h1><small>${acct ? 'YouTube account' : 'Watch as a guest'}</small></div></div>
@@ -2240,9 +2242,9 @@ function VYouScreen(body) {
       <section class="signal-you-library"><h2>Library</h2>
         <button class="vlink" data-go="vsaved">${icon('bookmark')}<span>Saved</span>${icon('back')}</button>
         <button class="vlink" data-go="vstats">${icon('stats')}<span>Statistics</span>${icon('back')}</button>
+        <button class="vlink" data-go="vplaylists">${icon('queue')}<span>Playlists</span><small class="vcount">${myLists || ''}</small>${icon('back')}</button>
         ${acct ? `<button class="vlink" data-go="vplaylist" data-arg="VLLL">${icon('heart')}<span>Liked videos</span>${icon('back')}</button>
-          <button class="vlink" data-go="vplaylist" data-arg="VLWL">${icon('clock')}<span>Watch later</span>${icon('back')}</button>
-          <button class="vlink" data-vplaylists>${icon('queue')}<span>Your playlists</span><small class="vcount"></small>${icon('back')}</button>` : '<p class="hint">Sign in for your YouTube playlists.</p>'}</section>
+          <button class="vlink" data-go="vplaylist" data-arg="VLWL">${icon('clock')}<span>Watch later</span>${icon('back')}</button>` : ''}</section>
       <p class="vyou-version">${esc(window.APP_INFO && window.APP_INFO.version ? `Signal ${window.APP_INFO.version}` : 'Signal preview')}</p>
 `;
     let checkingAccount = false;
@@ -2255,22 +2257,6 @@ function VYouScreen(body) {
         } else if (body.isConnected) send('googleSignIn');
       } finally { checkingAccount = false; }
     }; });
-    // Your playlists and the icon choices live behind one row each, so the whole screen fits without scrolling.
-    const pls = $('[data-vplaylists]', body);
-    if (pls) {
-      $('.vcount', pls).textContent = playlistCount ?? '';
-      pls.onclick = async () => {
-        if (pls.disabled) return;
-        pls.disabled = true;
-        let list;
-        try { list = (await call('vSignedPage', 'FEplaylist_aggregation')).playlists || []; }
-        catch { if (pls.isConnected) toast('Could not load playlists. Tap to retry.'); return; }
-        finally { pls.disabled = false; }
-        $('.vcount', pls).textContent = list.length;
-        if (!pls.isConnected || tab !== 'vyou') return;
-        openPanel('Your playlists', list.map(p => `<button class="vlink" data-go="vplaylist" data-arg="${esc(p.id)}">${icon('video')}<span>${esc(p.title)}</span>${icon('back')}</button>`).join('') || '<p class="hint">No playlists found.</p>');
-      };
-    }
     const historyElement = $('[data-profile-history]', body);
     let shownHistory = JSON.stringify(history.slice(0, 12).map(v => v.id)), refresh = 0;
     const updateHistory = async promise => {
@@ -2794,7 +2780,10 @@ function videoMenu(ref) {
   const v = r.track;
   // 2.38 (Nozza): no title, Autoplay, Save on this phone, Share, Go to channel or Open in YouTube here any more (each is
   // on the card, the watch page or the player already); the menu is drawn in the aerospace theme (app.css)
-  const items = [['Play next in queue', 'next'], ['Play last in queue', 'last'],
+  // 3.22: Save to playlist (your own playlists on this phone); in one of them, Remove from this playlist
+  const inList = r.ctx && r.ctx.myList;
+  const items = [['Play next in queue', 'next'], ['Play last in queue', 'last'], ['Save to playlist', 'playlist'],
+    ...(inList ? [['Remove from this playlist', 'unlist', 'danger']] : []),
     ...(window.VIDEO_ONLY ? [] : [['Save on this phone', 'save'], ['Share', 'share'], ...(v.channelId ? [['Go to channel', 'channel']] : [])]),
     ['Not interested', 'nope'], ...(v.channelId ? [["Don't recommend channel", 'nochannel']] : []),
     ...(v.pos != null || v.at ? [['Remove from history', 'forget', 'danger']] : []),
@@ -2807,6 +2796,8 @@ function videoMenu(ref) {
     if (act === 'next') { VS.queue.unshift(v); }   // 2.42: no "added to…" popups
     if (act === 'last') { VS.queue.push(v); }
     if (act === 'save') { const on = await call('vToggleSaved', v); showSaved(v.id, on); }
+    if (act === 'playlist' && window.signalSaveToPlaylist) window.signalSaveToPlaylist(v);
+    if (act === 'unlist' && inList && window.signalRemoveFromPlaylist) window.signalRemoveFromPlaylist(inList, v, card);
     if (act === 'share') send('share', { videoId: v.id });
     if (act === 'autoplay') { window.orbitVideo({ event: 'autoplay', on: !vAutoOn }); if (NATIVE) send('videoAutoplay', { on: vAutoOn }); toast(vAutoOn ? 'Autoplay is on' : 'Autoplay is off'); }
     if (act === 'channel') go('vchannel', v.channelId);

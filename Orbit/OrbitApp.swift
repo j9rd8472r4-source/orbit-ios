@@ -40,8 +40,20 @@ final class OrbitAppDelegate: NSObject, UIApplicationDelegate {
     // iOS's background refresh must be registered before launching finishes (only apps that list it: Orbit).
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         BackgroundSync.register()
+        #if SIGNAL
+        // 3.22 (Nozza): no "Undo Typing" alert when the phone is shaken (iOS's shake-to-undo; it popped up at random
+        // while walking or turning the phone during videos)
+        application.applicationSupportsShakeToEdit = false
+        #endif
         return true
     }
+
+    #if SIGNAL
+    // 3.22: iOS woke Signal because playlist downloads finished in the background (VideoDownloads.swift)
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        VideoDownloads.shared.backgroundDone = completionHandler
+    }
+    #endif
 
     static func allowLandscape(_ on: Bool) {
         landscape = on

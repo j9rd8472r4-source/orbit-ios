@@ -2496,3 +2496,70 @@ html.video-only .vsignal-card.vsignal-card { border-bottom-left-radius: 10px; bo
 .vlc-msg.member { padding: 8px; border-radius: var(--r-m, 12px); background: color-mix(in srgb, #2ba640 22%, transparent); }
 .vlc-msg.failed { opacity: .45; }
 .vlc-retry button { margin-left: 6px; color: var(--accent); font-weight: 600; }
+
+/* =====================================================================================================================
+   3.22 (Nozza): your own playlists (playlists.js). Only the approved Dark Aerospace pieces: Settings' bar, the channel
+   playlist tiles, the playlist header with the yellow Play all, the outlined round buttons (Search B's back button),
+   Settings' grouped yellow panels and the aerospace sheet/panel. */
+.video-only .vpl-new { width: calc(100% - 32px); margin: 14px 16px 6px; }
+.video-only .vpl-list { padding: 4px 0 2px; }
+.video-only .vpl-tile { padding: 8px 16px; }
+.video-only .vpl-tile .vtext { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-top: 2px; }
+.video-only .vpl-tile .vtext b { font: 700 16px/1.2 var(--sys); color: var(--text); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.video-only .vpl-tile .vtext small { color: var(--sub); font: 500 12.5px var(--sys); }
+.video-only .vpl-art { overflow: visible; }
+.video-only .vpl-art::before { content: ''; position: absolute; left: 8px; right: 8px; top: -5px; height: 5px; border-radius: 6px 6px 0 0; background: color-mix(in srgb, var(--aero-brand, #FFFF00) 55%, #13101E); }
+.video-only .vpl-art img, .video-only .vpl-art .noimg { border-radius: var(--r-s); }
+.video-only .vpl-empty, .video-only .vpl-cover-empty { display: grid; place-items: center; width: 100%; height: 100%; background: #13101E; border-radius: var(--r-s); box-shadow: inset 0 0 0 1px var(--glass-line); color: var(--aero-brand, #FFFF00); }
+.video-only .vpl-empty svg { width: 30px; height: 30px; }
+.video-only .vpl-cover-empty { aspect-ratio: 16 / 9; border-radius: var(--r-l); }
+.video-only .vpl-cover-empty svg { width: 48px; height: 48px; }
+.video-only .vpl-dlstate { display: inline-flex; align-items: center; gap: 5px; color: var(--sub); }
+.video-only .vpl-dlstate svg { width: 15px; height: 15px; flex: none; }
+.video-only .vpl-dlstate.done, .video-only .vpl-tile .vpl-dlstate.done { color: var(--aero-brand, #FFFF00); }
+.video-only .vpl-none { display: grid; justify-items: center; gap: 6px; padding: 34px 32px 26px; text-align: center; color: var(--sub); }
+.video-only .vpl-none svg { width: 40px; height: 40px; color: var(--aero-brand, #FFFF00); }
+.video-only .vpl-none b { font: 700 18px var(--sys); color: var(--text); }
+.video-only .vpl-none p { margin: 0; font-size: 14px; line-height: 1.4; }
+.video-only .vpl-settings { margin-top: 10px; }
+.video-only .vpl-space { pointer-events: none; }
+/* a playlist: Play all, then Shuffle, Download and ⋯ as Search B's outlined round buttons, on one row */
+.video-only .vpl-head .hint { margin-top: 10px; }
+.video-only .vpl-actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.video-only .vpl-actions .ch-sub { flex: 1; width: auto; margin: 0; }
+.video-only .vpl-actions .ch-sub[disabled], .video-only .vpl-icon[disabled] { opacity: .4; }
+.video-only .vpl-icon { display: grid; place-items: center; width: 46px; height: 46px; flex: none; border-radius: 50%; background: #080808; box-shadow: inset 0 0 0 1.5px var(--aero-brand, #FFFF00); color: var(--aero-brand, #FFFF00); }
+.video-only .vpl-icon svg { width: 22px; height: 22px; }
+.video-only .vpl-icon.on { background: var(--aero-brand, #FFFF00); color: #080808; box-shadow: none; }
+.video-only .vpl-icon.on svg circle { fill: #080808; }
+.video-only .vpl-icon.on svg path { stroke: var(--aero-brand, #FFFF00); }
+.video-only .vpl-icon:active, .video-only .vpl-del:active { transform: scale(.92); }
+.video-only .vpl-done { width: 100%; margin: 12px 0 0; }
+.video-only .vpl-saved { display: inline-grid; vertical-align: -3px; margin-right: 5px; color: var(--aero-brand, #FFFF00); }
+.video-only .vpl-saved svg { width: 16px; height: 16px; }
+.video-only .vpl-edit-hint { padding: 0 16px; margin: 4px 0 2px; }
+/* edit: ⊖ to remove on the left, ☰ to drag on the right, like iOS lists */
+.video-only .vpl-edit-row { align-items: center; transition: transform .18s var(--signal-motion-ease, ease-out), opacity .18s; }
+.video-only .vpl-edit-row.vpl-lift { z-index: 2; transition: none; background: #13101E; box-shadow: 0 8px 24px rgba(0, 0, 0, .55), inset 0 0 0 1px var(--aero-brand, #FFFF00); border-radius: var(--r-s); }
+.video-only .vpl-edit-row.vpl-gone { opacity: 0; transform: translateX(-30%); }
+.video-only .vpl-del { display: grid; place-items: center; width: 34px; height: 34px; flex: none; color: #FF2020; }
+.video-only .vpl-del svg { width: 24px; height: 24px; }
+.video-only .vpl-grip { display: grid; place-items: center; width: 44px; height: 44px; flex: none; color: var(--sub); touch-action: none; cursor: grab; }
+.video-only .vpl-grip svg { width: 24px; height: 24px; }
+/* Save to playlist (the aerospace panel): a small tile, the name and count, a ring that fills yellow with a tick */
+#vpanel .vpl-pick, #vpanel .vpl-pick-new { gap: 14px; padding: 8px 0; }
+#vpanel .vpl-pick .vpl-art { width: 92px; flex: none; }
+#vpanel .vpl-pick .vpl-art em { right: 4px; bottom: 4px; font-size: 11px; }
+#vpanel .vpl-pick span:not(.vpl-art):not(.vpl-art *) { font: 600 16px var(--sys); }
+#vpanel .vpl-pick small { font-weight: 500; }
+#vpanel .vpl-pick-new { font: 700 16px var(--sys); color: var(--aero-brand, #FFFF00); }
+#vpanel .vpl-pick-new svg { width: 24px; height: 24px; margin: 0 34px; }
+#vpanel .vpl-tick { display: grid; place-items: center; width: 26px; height: 26px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1.6px var(--sub); }
+#vpanel .vpl-tick svg { width: 26px; height: 26px; opacity: 0; transform: scale(.5); transition: opacity .12s, transform .2s var(--signal-motion-ease, ease-out); color: var(--aero-brand, #FFFF00); }
+#vpanel .vpl-pick.on .vpl-tick { box-shadow: none; }
+#vpanel .vpl-pick.on .vpl-tick svg { opacity: 1; transform: none; }
+#vpanel .vpl-pick.on .vpl-tick svg path { stroke: #080808; }
+.video-only .vpl-dialog input::placeholder { color: var(--sub); }
+.video-only .vrow.vpl-edit-row { grid-template-columns: 34px 120px minmax(0, 1fr) 44px; gap: 10px; align-items: center; padding: 6px 6px 6px 10px; content-visibility: visible; }
+.video-only .vpl-edit-row .vtext b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.video-only .vpl-edit-row .vtext small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

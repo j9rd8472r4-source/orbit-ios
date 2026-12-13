@@ -4,7 +4,7 @@ name: Build apps (Orbit, Videos, Signal)
 on:
   workflow_dispatch:      # the "Run workflow" button on the Actions tab
   push:
-    branches: [main, 'claude/project-thread-rrpp3n', 'claude/project-thread-ptvphp']
+    branches: [main, 'claude/project-thread-rrpp3n', 'claude/project-thread-ptvphp', 'claude/project-thread-zwud1t']
 
 jobs:
   build:
