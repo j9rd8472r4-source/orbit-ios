@@ -3,28 +3,32 @@ import SwiftUI
 import CoreText
 
 // The launch screen (Orbit 3.0 "Riot", launch B: torn poster). It stays while the page draws its first screen
-// ("shown", app.js), never less than 0.8 s (no flash) and never more than 3 s (a slow or offline start still opens).
-// It leaves by tearing: the poster splits along a jagged line, the top slides up and the bottom down (450 ms, ease-in,
-// no bounce). Reduce Motion: a 200 ms fade. All on the main thread (the page's messages arrive there).
+// ("shown", app.js), never less than 0.45 s (no flash) and never more than 2.2 s (a slow or offline start still opens).
+// A tap tears it at once. It leaves by tearing: the poster splits along a jagged line, the top slides up and the bottom
+// down (Orbit 5.1: 340 ms, fast start then easing out, so it answers at once; 3.0 eased in over 450 ms, which read as a
+// stall). Reduce Motion: a 200 ms fade. All on the main thread (the page's messages arrive there).
+// Orbit 5.1: iOS's own launch screen is the same magenta (project.yml UILaunchScreen), so no black frame comes first,
+// and the poster is flattened into one picture (drawingGroup) with a tiled halftone instead of ~9,000 dots drawn twice.
 final class LaunchSplash: ObservableObject {
     static let shared = LaunchSplash()
     @Published private(set) var visible = true
     @Published private(set) var torn = false
     private let started = Date()
-    private init() { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.hide() } }
+    private init() { DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in self?.hide() } }
 
     func pageShown() {
-        let wait = max(0, 0.8 - Date().timeIntervalSince(started))
+        let wait = max(0, 0.45 - Date().timeIntervalSince(started))
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.hide() }
     }
+    func tapped() { hide() }
     private func hide() {
         guard visible, !torn else { return }
         if UIAccessibility.isReduceMotionEnabled {
             withAnimation(.easeOut(duration: 0.2)) { visible = false }
             return
         }
-        withAnimation(.easeIn(duration: 0.45)) { torn = true }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.47) { [weak self] in self?.visible = false }
+        withAnimation(.timingCurve(0.3, 0.7, 0.2, 1, duration: 0.34)) { torn = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.36) { [weak self] in self?.visible = false }
     }
 }
 
@@ -86,13 +90,15 @@ struct LaunchGate: View {
             GeometryReader { geo in
                 let h = geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
                 ZStack {
-                    LaunchSplashView().clipShape(TearHalf(top: true, at: 0.56))
+                    LaunchSplashView().clipShape(TearHalf(top: true, at: 0.56)).drawingGroup()
                         .offset(y: splash.torn ? -h * 0.6 : 0)
-                    LaunchSplashView().clipShape(TearHalf(top: false, at: 0.56))
+                    LaunchSplashView().clipShape(TearHalf(top: false, at: 0.56)).drawingGroup()
                         .offset(y: splash.torn ? h * 0.5 : 0)
                 }
             }
             .ignoresSafeArea()
+            .contentShape(Rectangle())
+            .onTapGesture { splash.tapped() }
             .transition(.opacity)
             .zIndex(1)
             .accessibilityElement()
@@ -105,15 +111,15 @@ struct LaunchGate: View {
 // a torn dark strip along the bottom. Web/app.css .launch draws the same.
 struct LaunchSplashView: View {
     private let magenta = Color(hex: 0xff2e88), ink = Color(hex: 0x0d0c11)
+    static let dot: UIImage = UIGraphicsImageRenderer(size: CGSize(width: 6, height: 6)).image { c in
+        UIColor.white.withAlphaComponent(0.13).setFill()
+        c.cgContext.fillEllipse(in: CGRect(x: 2, y: 2, width: 2, height: 2))
+    }
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 magenta
-                Canvas { ctx, size in   // halftone: a dot every 6 pt
-                    var dots = Path()
-                    for y in stride(from: CGFloat(3), to: size.height, by: 6) { for x in stride(from: CGFloat(3), to: size.width, by: 6) { dots.addEllipse(in: CGRect(x: x - 1, y: y - 1, width: 2, height: 2)) } }
-                    ctx.fill(dots, with: .color(.white.opacity(0.13)))
-                }
+                Rectangle().fill(ImagePaint(image: Image(uiImage: Self.dot)))   // halftone: a dot every 6 pt, one 6 pt tile repeated
                 VStack(alignment: .leading, spacing: -18) {
                     Text("OR").font(PosterFont.display(110)).tracking(-2)
                     Text("BIT").font(PosterFont.display(110)).tracking(-2)

@@ -50,3 +50,9 @@ html, body { touch-action: manipulation; }
   #player.ly-view .lyx .rd-en { font-size:clamp(24px,5vw,42px); }
   #player.ly-view .lyx-bar { bottom:4px; right:8px; }
 }
+/* Orbit 5.1: the artist page's moving header (app.js heroClip): the clip sits on the photo and fades in once it plays */
+.ar-photo .ar-clip { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; opacity: 0; transition: opacity .6s ease; pointer-events: none; background: transparent; }
+.ar-hero.clip-on .ar-photo .ar-clip { opacity: 1; }
+.ar-hero.clip-on .ar-photo img { animation: none; }
+/* Orbit 5.1: the full player follows the finger on its own layer */
+#player.dragging { will-change: transform, opacity; }

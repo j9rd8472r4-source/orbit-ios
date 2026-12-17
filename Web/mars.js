@@ -130,19 +130,24 @@
     try { return (await call('marsLeg', kind, c ? slimT(c) : null, mix ? [...mix.ids] : [])) || []; } catch { return []; }
   }
   // keep a few songs ahead: from what's left of the plan first, then a new pick (kinds take turns)
-  async function ensureAhead() {
+  // 5.1: `want` songs ahead (leaving the app asks for 8, so the mix carries on while the page sleeps in the background)
+  async function ensureAhead(want = 2) {
     if (!T.onAir || !mix || busy || ensureAhead.going) return;
-    const ahead = P.queue.length - P.index - 1; if (ahead > 2) return;
+    let ahead = P.queue.length - P.index - 1; if (ahead > want) return;
     ensureAhead.going = true;
     try {
-      let items = mix.pool.splice(0, 4);
-      for (let tries = 0; !items.length && tries < KINDS.length; tries++) {
-        const got = await fetchKind(KINDS[mix.k++ % KINDS.length]);
-        items = byVibe(got.filter(x => !mix.ids.has(x.t.id)), mix.vibe).slice(0, 4);
+      for (let round = 0; ahead <= want && round < 3 && T.onAir; round++) {
+        let items = mix.pool.splice(0, 4);
+        for (let tries = 0; !items.length && tries < KINDS.length; tries++) {
+          const got = await fetchKind(KINDS[mix.k++ % KINDS.length]);
+          items = byVibe(got.filter(x => !mix.ids.has(x.t.id)), mix.vibe).slice(0, 4);
+        }
+        if (!items.length || !T.onAir) break;
+        const before = mix.ids.size; append(items); ahead += mix.ids.size - before;
       }
-      if (items.length && T.onAir) append(items);
     } finally { ensureAhead.going = false; }
   }
+  window.orbitWillBackground = () => ensureAhead(8);
   // start: he's on his way down; the plan loads meanwhile and the music starts when he lands
   async function begin() {
     if (busy) return; busy = true; pending = null;
