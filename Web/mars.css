@@ -159,3 +159,7 @@
 .screen.home-top:not(.enter)::before { background: transparent; }
 
 @media (prefers-reduced-motion: reduce) { #mars-np.on .np, #mars-np.off .np { animation-duration: .01s; } #mars-np .crtx .roll { animation: none; } }
+/* 5.0.1: the app styles every svg as a 22 px stroked line icon; his pixel icons and his body must not inherit that */
+#mars-np svg.px { width: auto; height: auto; stroke: none; fill: currentColor; }
+.m-actor svg, .tars-head svg, .mcard .fig svg, #mars-layer svg { stroke: none; stroke-width: 0; fill: initial; }
+#mars-np .np { touch-action: none; }

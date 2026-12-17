@@ -130,24 +130,23 @@
     try { return (await call('marsLeg', kind, c ? slimT(c) : null, mix ? [...mix.ids] : [])) || []; } catch { return []; }
   }
   // keep a few songs ahead: from what's left of the plan first, then a new pick (kinds take turns)
-  // 5.1: `want` songs ahead (leaving the app asks for 8, so the mix carries on while the page sleeps in the background)
-  async function ensureAhead(want = 2) {
+  // `want` (5.1) overrides how many songs to keep ahead; leaving the app asks for 16 (window.orbitWillBackground)
+  async function ensureAhead(want) {
     if (!T.onAir || !mix || busy || ensureAhead.going) return;
-    let ahead = P.queue.length - P.index - 1; if (ahead > want) return;
+    // keep plenty queued: once Orbit is in the background the page is frozen and can't add more, and the mix (and his
+    // screen) would end when the queue runs out. Going to the background tops it up to about an hour.
+    const ahead = P.queue.length - P.index - 1; want = want ?? (document.visibilityState === 'hidden' ? 16 : 8); if (ahead >= want) return;
     ensureAhead.going = true;
     try {
-      for (let round = 0; ahead <= want && round < 3 && T.onAir; round++) {
-        let items = mix.pool.splice(0, 4);
-        for (let tries = 0; !items.length && tries < KINDS.length; tries++) {
-          const got = await fetchKind(KINDS[mix.k++ % KINDS.length]);
-          items = byVibe(got.filter(x => !mix.ids.has(x.t.id)), mix.vibe).slice(0, 4);
-        }
-        if (!items.length || !T.onAir) break;
-        const before = mix.ids.size; append(items); ahead += mix.ids.size - before;
+      const need = want - ahead, items = mix.pool.splice(0, need), seen = new Set(items.map(x => x.t.id));
+      for (let tries = 0; items.length < need && tries < KINDS.length; tries++) {
+        const got = await fetchKind(KINDS[mix.k++ % KINDS.length]);
+        byVibe(got.filter(x => !mix.ids.has(x.t.id) && !seen.has(x.t.id)), mix.vibe).slice(0, need - items.length).forEach(x => { seen.add(x.t.id); items.push(x); });
       }
+      if (items.length && T.onAir) append(items);
     } finally { ensureAhead.going = false; }
   }
-  window.orbitWillBackground = () => ensureAhead(8);
+  window.orbitWillBackground = () => ensureAhead(16);
   // start: he's on his way down; the plan loads meanwhile and the music starts when he lands
   async function begin() {
     if (busy) return; busy = true; pending = null;
@@ -214,7 +213,7 @@
   // y stretched so his spot on Home and the top of the bar land where they really are (one affine map for everything).
   const GEO = { dx: 0, a: 1, b: 0, W: 390, H: 844, pillTop: 776, homeFx: 318 };
   const X = x => x + GEO.dx, Y = y => GEO.a * y + GEO.b, iX = x => x - GEO.dx, iY = y => (y - GEO.b) / GEO.a;
-  let HOME = { x: 296, y: 8, w: 44, h: 70 }, C1 = [349, 126];
+  let HOME = { x: 299.4, y: 8, w: 37.3, h: 70 }, C1 = [349, 126];
   const BAR = { x: 302, y: 652, w: 66, h: 124 };
   const boxAt = (fx, fy, k) => { const ww = lerp(HOME.w, BAR.w, k), hh = lerp(HOME.h, BAR.h, k); return { x: fx - ww / 2, y: fy - hh, w: ww, h: hh }; };
   const vis = r => r && r.width > 0 && r.bottom > 0 && r.top < innerHeight;
@@ -226,7 +225,7 @@
     const homeFy = vis(hr) ? hr.bottom - 1 : (GEO.homeFy || 70), homeFx = vis(hr) ? hr.left + hr.width / 2 : W - 72;
     GEO.homeFy = homeFy;
     GEO.a = clamp((GEO.pillTop - homeFy) / (776 - 78), .7, 1.6); GEO.b = GEO.pillTop - GEO.a * 776;
-    const fx = iX(homeFx); HOME = { x: fx - 22, y: 78 - 70, w: 44, h: 70 };
+    const fx = iX(homeFx); HOME = { x: fx - 70 * BAR.w / BAR.h / 2, y: 78 - 70, w: 70 * BAR.w / BAR.h, h: 70 };   // same shape as on the bar: he only scales on the way
     const card = document.querySelector('#mars-card'), cr = card && card.getBoundingClientRect();
     C1 = vis(cr) && cr.top > homeFy && cr.top < H * .45 ? [iX(cr.right) - 25, iY(cr.top)] : [fx + 31, 126];
   }
@@ -356,18 +355,23 @@
       }
       // arms: soft limit and smoothing, so they never snap
       { const tgt = (mv.arms || [0, 0]).map(a => clamp(a, -70, 150)), k = 1 - Math.exp(-dt * 16); this.arm = this.arm.map((v, i) => v + (tgt[i] - v) * k); mv = { ...mv, arms: this.arm }; }
-      this.box = box; this.mv = mv; const rb = this.rb = this.real(box);
-      const e = this.el.style; e.left = f1(rb.x) + 'px'; e.top = f1(rb.y) + 'px'; e.width = f1(rb.w) + 'px'; e.height = f1(rb.h) + 'px';
-      const h = rb.h;
+      // 5.0.1 smoothness: his element keeps one size (his size on the bar) and only moves and scales by transform, so
+      // a frame never relayouts the page, and his drawing space never changes, so a pose that repeats isn't redrawn.
+      const r0 = this.real(box), bw0 = BAR.w, bh0 = BAR.h, k = r0.h / bh0, rw = bh0 * k * bw0 / bh0;
+      this.box = box; this.mv = mv; const rb = this.rb = { x: r0.x + r0.w / 2 - rw / 2, y: r0.y, w: rw, h: r0.h };
+      const e = this.el.style; if (!this.sized) { this.sized = 1; e.left = e.top = '0px'; e.width = bw0 + 'px'; e.height = bh0 + 'px'; e.transformOrigin = '0 0'; }
+      e.transform = `translate3d(${f1(rb.x)}px,${f1(rb.y)}px,0) scale(${k.toFixed(4)})`;
       this.tf.style.transformOrigin = `${((mv.ox ?? .5) * 100).toFixed(0)}% 100%`; if (mv.shake) st.shk = max(st.shk || 0, mv.shake);
-      this.tf.style.transform = `translate(${((mv.x || 0) * h).toFixed(1)}px,${((mv.y || 0) * h).toFixed(1)}px) rotate(${(mv.r || 0).toFixed(1)}deg)`;
-      const asp = rb.w / rb.h; let fH = LB * 1.04, fW = fH * asp; if (fW < BW * 4.3) { fW = BW * 4.3; fH = fW / asp; }
+      this.tf.style.transform = `translate(${((mv.x || 0) * bh0).toFixed(1)}px,${((mv.y || 0) * bh0).toFixed(1)}px) rotate(${(mv.r || 0).toFixed(1)}deg)`;
+      const asp = bw0 / bh0; let fH = LB * 1.04, fW = fH * asp; if (fW < BW * 4.3) { fW = BW * 4.3; fH = fW / asp; }
       const vb = this.vb = [FG.cx - fW / 2, FG.ground + 8 - fH, fW, fH];
       const onBar = this.where === 'bar', face = mv.face && this.where !== 'bar' ? mv.face : mv.face === '!' ? '!' : '';
       this.sg.classList.toggle('face', !!face); if (this.sg.lastChild.textContent !== face) this.sg.lastChild.textContent = face;
-      this.svgw.innerHTML = M.render({ design: 'v1', pose: 'front', mode: T.speaking && onBar ? 'talk' : 'idle', arms: mv.arms, noGround: true, lite: true, W: 600, H: 900, L: LB, vb, par: 'none', overlay: true }, t);
+      // redraw only when the pose actually changed (arms to half a degree, his scanning bands at 20 steps a second)
+      const arms = (mv.arms || [0, 0]).map(a => Math.round(a * 2) / 2), mode = T.speaking && onBar ? 'talk' : 'idle', tq = Math.round(t * 20) / 20, key = `${arms}|${mode}|${tq}`;
+      if (key !== this.drawn) { this.drawn = key; this.svgw.innerHTML = M.render({ design: 'v1', pose: 'front', mode, arms, noGround: true, lite: true, W: 600, H: 900, L: LB, vb, par: 'none', overlay: true }, tq); }
       // his two live screens sit over the drawn glass (the inner pair never swings)
-      const s = rb.w / vb[2], jy = FG.ground - LB / 2;
+      const s = bw0 / vb[2], jy = FG.ground - LB / 2;
       [[this.sg, 'g'], [this.sb, 'b']].forEach(([d, k]) => { const sc = D.screens.find(x => x.k === k), bx = SBX[k];
         const y0 = jy + (sc.u[0] - .5) * LB, y1 = jy + (sc.u[1] - .5) * LB;
         d.style.left = f1((bx.x - vb[0]) * s) + 'px'; d.style.top = f1((y0 - vb[1]) * s) + 'px'; d.style.width = f1(bx.w * s) + 'px'; d.style.height = f1((y1 - y0) * s) + 'px'; });
@@ -616,19 +620,35 @@
   const ico = (n, s = 3) => { const g = PIX[n], hh = g.length, ww = g[0].length; let r = ''; g.forEach((row, y) => [...row].forEach((ch, x) => { if (ch === 'X') r += `<rect x="${x}" y="${y}" width="1" height="1"/>`; })); return `<svg class="px" viewBox="0 0 ${ww} ${hh}" width="${ww * s}" height="${hh * s}" shape-rendering="crispEdges" fill="currentColor">${r}</svg>`; };
   const KEYB = (attr, icon, lab, hold, cls = '') => `<span class="key ${cls}" ${attr}><i class="lamp"></i>${icon}<small>${lab}</small>${hold ? `<em>HOLD ${hold}</em>` : ''}</span>`;
   // the cover as two-tone ordered dither (needs the picture's pixels: through the app's relay, else CORS, else a tint)
+  // Sharper since 5.0.1: the cover is dithered at the size it is shown (the visible crop of the screen, about 3 css px a
+  // dot instead of 13), from a 600 px source, with the levels stretched first so the picture reads. Same two blues.
   const DITH = new Map();
+  const B8 = (() => { const m = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21]; return m.map(v => (v + .5) / 64); })();
+  const artMid = u => String(u || '').replace(/=w\d+-h\d+[^/?#]*$/, '=w600-h600-l90-rj').replace(/=s\d+[^/?#]*$/, '=s600').replace(/\/(\d{2,4})x(\d{2,4})(bb|cc|sr)?\.(jpg|png|webp)$/, '/600x600$3.$4');
   function dither(url, cb) {
     if (!url) return cb('');
-    if (DITH.has(url)) return cb(DITH.get(url));
-    const im = new Image(), n = 130;
-    const fail = () => { DITH.set(url, ''); cb(''); };
+    const W = innerWidth || 390, H = innerHeight || 844, cols = 132, rows = Math.round(cols * H / W), key = url + '|' + rows;
+    if (DITH.has(key)) return cb(DITH.get(key));
+    const im = new Image();
+    const fail = () => { DITH.set(key, ''); cb(''); };
     im.onload = () => {
       try {
-        const c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, n, n);
-        const d = x.getImageData(0, 0, n, n), B = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-        for (let i = 0; i < n * n; i++) { const p = i * 4, l = (d.data[p] * .3 + d.data[p + 1] * .59 + d.data[p + 2] * .11) / 255, th = (B[(i % n % 4) + (Math.floor(i / n) % 4) * 4] + .5) / 16, on = l > th;
-          d.data[p] = on ? 79 : 6; d.data[p + 1] = on ? 180 : 16; d.data[p + 2] = on ? 255 : 26; }
-        x.putImageData(d, 0, 0); const u = c.toDataURL(); DITH.set(url, u); if (DITH.size > 30) DITH.delete(DITH.keys().next().value); cb(u);
+        const c = document.createElement('canvas'); c.width = cols; c.height = rows; const x = c.getContext('2d', { willReadFrequently: true });
+        // object-fit: cover, centred, the same crop the screen shows
+        const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height, k = max(cols / iw, rows / ih), dw = iw * k, dh = ih * k;
+        x.imageSmoothingQuality = 'high'; x.drawImage(im, (cols - dw) / 2, (rows - dh) / 2, dw, dh);
+        const d = x.getImageData(0, 0, cols, rows), N = cols * rows, L = new Float32Array(N), hist = new Uint32Array(256);
+        for (let i = 0; i < N; i++) { const p = i * 4, l = d.data[p] * .3 + d.data[p + 1] * .59 + d.data[p + 2] * .11; L[i] = l; hist[l | 0]++; }
+        // stretch 2%..98% to full range, then a light unsharp so edges survive the dither
+        let lo = 0, hi = 255, acc = 0; for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc > N * .02) { lo = v; break; } }
+        acc = 0; for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc > N * .02) { hi = v; break; } }
+        const span = max(24, hi - lo);
+        for (let y = 0; y < rows; y++) for (let xx = 0; xx < cols; xx++) {
+          const i = y * cols + xx, l0 = L[i], nb = (L[i - (xx > 0)] + L[i + (xx < cols - 1)] + L[i - (y > 0) * cols] + L[i + (y < rows - 1) * cols]) / 4;
+          const l = clamp(((l0 + (l0 - nb) * .6) - lo) / span), on = l > B8[(xx & 7) + (y & 7) * 8], p = i * 4;
+          d.data[p] = on ? 79 : 6; d.data[p + 1] = on ? 180 : 16; d.data[p + 2] = on ? 255 : 26; d.data[p + 3] = 255;
+        }
+        x.putImageData(d, 0, 0); const u = c.toDataURL(); DITH.set(key, u); if (DITH.size > 30) DITH.delete(DITH.keys().next().value); cb(u);
       } catch { fail(); }
     };
     const viaCors = () => { im.crossOrigin = 'anonymous'; im.onerror = fail; im.src = url; };
@@ -669,6 +689,30 @@
       z.addEventListener('pointermove', e => { if (!scrub) return; if (abs(e.clientX - scrub.x) > 6) scrub.moved = true; scrub.f = at(e); });
       z.addEventListener('pointerup', e => { e.stopPropagation(); z.classList.remove('drag'); if (!scrub) return; const f = at(e); scrub = null; if (P.duration) send('seek', { seconds: f * P.duration }); });
       z.addEventListener('pointercancel', () => { scrub = null; z.classList.remove('drag'); });
+      // swipe down anywhere on his screen = back (capture phase, so a drag that starts on a key still counts; a moved
+      // drag never fires the key's tap). Follows the finger 1:1 and closes on distance or a flick.
+      let sw = null;
+      const swEnd = e => {
+        if (!sw) return; const s0 = sw; sw = null; if (!s0.on) return;
+        const dy = max(0, e.clientY - s0.y), v = (e.clientY - s0.vy) / max(1, performance.now() - s0.vt);
+        el.style.transition = 'translate .2s cubic-bezier(.2,.8,.2,1), opacity .2s';
+        if (dy > 120 || (v > .45 && dy > 36)) {
+          el.style.translate = `0 ${innerHeight}px`; el.style.opacity = '.4'; buzz('soft');
+          setTimeout(() => { close(true); el.style.transition = el.style.translate = el.style.opacity = ''; el.style.background = ''; }, 200);
+        } else { el.style.translate = '0 0'; el.style.opacity = ''; setTimeout(() => { if (!sw) { el.style.transition = el.style.translate = ''; el.style.background = ''; } }, 220); }
+      };
+      el.addEventListener('pointerdown', e => {
+        if (e.target.closest('[data-z]') || el.firstElementChild.classList.contains('menu-on')) return;
+        sw = { x: e.clientX, y: e.clientY, vy: e.clientY, vt: performance.now(), on: false };
+      }, true);
+      el.addEventListener('pointermove', e => {
+        if (!sw) return; const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+        if (!sw.on) { if (dy > 10 && dy > abs(dx) * 1.2) { sw.on = true; sw.y = e.clientY; el.style.transition = 'none'; el.style.background = 'transparent'; } else if (abs(dx) > 14 || dy < -14) { sw = null; } return; }
+        const d = max(0, e.clientY - sw.y); el.style.translate = `0 ${d.toFixed(1)}px`;
+        // velocity over the last stretch of the drag, not the whole of it
+        const now = performance.now(); if (now - sw.vt > 90) { sw.vy = e.clientY; sw.vt = now; }
+      }, true);
+      el.addEventListener('pointerup', swEnd, true); el.addEventListener('pointercancel', swEnd, true);
     }
     function refresh(force) {
       if (!el) return; const c = current(); if (!c) return;
@@ -679,7 +723,7 @@
         big.style.fontSize = min(74, 348 / (m * .62)).toFixed(0) + 'px'; big.innerHTML = ws.map(x => `<span>${esc(x)}</span>`).join('');
         qa('ar').forEach(e => { e.textContent = artistOf(c); }); const al = c.album && (c.album.name || c.album) || '';
         qa('al').forEach(e => { e.textContent = typeof al === 'string' ? al : ''; }); qa('dot').forEach(e => { e.hidden = !al || typeof al !== 'string'; });
-        const img0 = q('[data-r="dfull"]'), url = safeImg(c.art) ? smallArt(safeImg(c.art)) : '', id = c.id;
+        const img0 = q('[data-r="dfull"]'), url = safeImg(c.art) ? artMid(safeImg(c.art)) : '', id = c.id;
         img0.classList.remove('raw'); img0.removeAttribute('src');
         dither(url, u => { if (songId !== id) return; if (u) img0.src = u; else if (url) { img0.src = url; img0.classList.add('raw'); } });
         q('[data-album]').hidden = !c.albumId;
@@ -796,8 +840,19 @@
     const was = T.onAir;
     T = { ...T, ...patch };
     if (was && !T.onAir) { mix = null; vibes(false); if (stage) stage.home(); }   // the mix ended (or you played something else)
-    if (!was && T.onAir && stage && stage.actor.where === 'home') { measure(); stage.actor.where = 'bar'; stage.actor.el.hidden = false; stage.el.classList.add('on'); }   // e.g. the page reloaded mid-mix
+    if (T.onAir) resume();
     draw(); kick();
+  }
+  // Back on air without having travelled here: iOS reloaded the page while Orbit was in the background (it does that
+  // to save memory), or the state came before the page was ready. Put him straight back on the bar and pick the mix
+  // up from the queue that's playing, so his screen stays his screen.
+  const MIXKEY = 'orbit.mars.mix';
+  function resume() {
+    if (!mix && !pending && !busy) {
+      let sv = {}; try { sv = JSON.parse(localStorage.getItem(MIXKEY) || '{}'); } catch {}
+      mix = { ids: new Set(P.queue.map(t => t.id)), pool: [], k: sv.k | 0, vibe: sv.vibe || null, n: 0, seed: current() };
+    }
+    if (stage && stage.actor.where === 'home') { measure(); stage.actor.where = 'bar'; stage.actor.el.hidden = false; stage.el.classList.add('on'); }
   }
   window.orbitTars = s => state(s || {});
   function draw() { drawHome(); decorate(); }
@@ -818,7 +873,10 @@
     else raf = setTimeout(() => { raf = requestAnimationFrame(loop); }, max(0, 1000 / fps - 12));
   }
   function boot() {
-    if (stage) return; stage = new Stage(); measure(); draw();
+    if (stage) return; stage = new Stage(); measure(); if (T.onAir) resume(); draw();
+    // coming back to the app: ask for his state again (the page may have missed it) and catch up straight away
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') { ensureAhead(); return; } if (NATIVE) send('tarsState'); if (T.onAir) resume(); measure(); draw(); kick(); });
+    let savedMix = '';
     // the page follows the song that's playing
     let lastCur = null;
     setInterval(() => {
@@ -826,6 +884,7 @@
       if (id !== lastCur) { lastCur = id; ensureAhead(); }
       if (stage.actor.where !== 'travel') measure();
       draw(); if (T.onAir && stage.actor.where === 'bar') kick();
+      if (mix) { const m = JSON.stringify({ vibe: mix.vibe, k: mix.k }); if (m !== savedMix) { savedMix = m; try { localStorage.setItem(MIXKEY, m); } catch {} } }
     }, 600);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
