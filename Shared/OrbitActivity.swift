@@ -35,9 +35,22 @@ struct OrbitPlaybackAttributes: ActivityAttributes {
 // sets the handler; the widget extension never runs them. Lock Screen, Control Center and AirPods keep using
 // MPRemoteCommandCenter, as before.
 enum OrbitRemote {
-    enum Command { case toggle, next, previous }
-    static var handler: ((Command) -> Void)?
-    static func run(_ command: Command) async { await MainActor.run { handler?(command) } }
+    enum Command { case toggle, next, previous, play, pause }
+    static var handler: ((Command) -> Bool)?   // false: nothing to act on (no song loaded)
+    // Orbit 5.0: a button or Siri can wake Orbit from nothing (CarPlay, the watch); its player is made a moment after
+    // launch, so wait for it (up to 3 s) instead of dropping the press. nil: Orbit never got ready; false: no song loaded.
+    @discardableResult
+    static func run(_ command: Command) async -> Bool? {
+        for _ in 0..<30 {
+            let done = await MainActor.run { () -> Bool? in
+                guard let h = handler else { return nil }
+                return h(command)
+            }
+            if let done { return done }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return nil
+    }
 }
 
 #if canImport(AppIntents)

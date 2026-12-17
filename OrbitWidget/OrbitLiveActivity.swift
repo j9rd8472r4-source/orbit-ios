@@ -39,7 +39,7 @@ struct OrbitLiveActivityWidget: Widget {
         ActivityConfiguration(for: OrbitPlaybackAttributes.self) { context in
             let stale: Bool = { if #available(iOS 16.2, *) { return context.isStale }; return false }()
             let s = settled(context.state, stale: stale), pal = LivePalette(s.tint)
-            LockScreenBanner(s: s, pal: pal, stale: stale)
+            ActivityByFamily(s: s, pal: pal, stale: stale)
                 .activityBackgroundTint(pal.background)
                 .activitySystemActionForegroundColor(bone)
         } dynamicIsland: { context in
@@ -70,6 +70,81 @@ struct OrbitLiveActivityWidget: Widget {
             }
             .keylineTint(pal.light)
         }
+        // Orbit 5.0: the small size is what the Apple Watch Smart Stack (watchOS 11+) and the CarPlay Dashboard (iOS 26)
+        // show. Its own layout (SmallActivity); the watch's buttons work, CarPlay's are display-only (iOS rule).
+        .supplementalActivityFamilies([.small])
+    }
+}
+
+// MARK: - Lock Screen, or the watch and the car
+
+private struct ActivityByFamily: View {
+    @Environment(\.activityFamily) private var family
+    let s: OrbitPlaybackState
+    let pal: LivePalette
+    let stale: Bool
+    var body: some View {
+        switch family {
+        case .small: SmallActivity(s: s, pal: pal, stale: stale)
+        default: LockScreenBanner(s: s, pal: pal, stale: stale)
+        }
+    }
+}
+
+// Apple Watch Smart Stack and CarPlay Dashboard: cover, the song, the signal meter, and play/pause + next. Big targets
+// and few words: it's read at a glance on a wrist or while driving.
+private struct SmallActivity: View {
+    let s: OrbitPlaybackState
+    let pal: LivePalette
+    let stale: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                LiveCover(s: s, size: 38, shadow: nil)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(s.title.uppercased())
+                        .font(.system(size: 15, weight: .black)).fontWidth(.compressed)
+                        .foregroundColor(bone).lineLimit(1).minimumScaleFactor(0.75)
+                    Text(stale ? "Open Orbit" : s.artist)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(sub).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 2) {
+                    Button(intent: OrbitToggleIntent()) {
+                        Image(systemName: s.playing ? "pause.fill" : "play.fill")
+                            .font(.system(size: 14, weight: .black)).foregroundColor(ink)
+                            .frame(width: 34, height: 28).background(Slant().fill(pal.light))
+                    }.buttonStyle(.plain)
+                    Button(intent: OrbitNextIntent()) {
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: 13, weight: .bold)).foregroundColor(bone)
+                            .frame(width: 26, height: 28).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+            SmallMeter(s: s, pal: pal)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+    }
+}
+
+private struct SmallMeter: View {   // the signal meter, without the clocks
+    let s: OrbitPlaybackState
+    let pal: LivePalette
+    var body: some View {
+        ZStack {
+            if s.playing && s.duration > 0 {
+                ProgressView(timerInterval: s.start...s.end, countsDown: false, label: { EmptyView() }, currentValueLabel: { EmptyView() })
+            } else {
+                ProgressView(value: s.fraction)
+            }
+        }
+        .progressViewStyle(.linear)
+        .tint(pal.light)
+        .scaleEffect(x: 1, y: 2, anchor: .center)
+        .frame(height: 5)
+        .mask(HStack(spacing: 1.5) { ForEach(0..<24, id: \.self) { _ in Slant().frame(maxWidth: .infinity) } })
     }
 }
 

@@ -215,16 +215,41 @@ final class Player: ObservableObject {
         }
         // The Live Activity's buttons (OrbitActivity.swift); like the page's play button, music starting ends a video.
         OrbitRemote.handler = { [weak self] command in
-            guard let self else { return }
+            guard let self else { return false }
+            guard self.current != nil else { return false }   // nothing loaded yet (Orbit was just woken)
             switch command {
             case .toggle:
                 if !self.isPlaying, let v = self.video, v.active { v.close() }
                 self.toggle()
             case .next: self.next()
             case .previous: self.previous()
+            case .play:
+                if let v = self.video, v.active { v.close() }
+                if !self.isPlaying { self.toggle() }
+            case .pause: if self.isPlaying { self.pause() }
             }
+            return true
+        }
+        // Orbit 5.0: the car. CarPlay (or any car stereo) appearing or going away decides the car-only Live Activity.
+        NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            guard let self else { return }
+            // Bug fix (5.0): getting out of the car or pulling out headphones paused Orbit's own engine (AVPlayer does
+            // that itself) but not the hidden YouTube Music page, which carried on out of the phone's speaker. Now both stop.
+            if let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+               AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable,
+               self.ytmActive, self.isPlaying || self.wantPlay, self.video?.active != true {
+                self.pause()
+            }
+            self.syncActivity()
+        }
+        // ...and iOS Settings › Orbit › Live Activity changing while Orbit runs
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, PlaybackActivity.mode != self.liveMode else { return }
+            self.liveMode = PlaybackActivity.mode
+            self.syncActivity()
         }
     }
+    private var liveMode = PlaybackActivity.mode
 
     // MARK: - Queue
 
@@ -1156,16 +1181,15 @@ final class Player: ObservableObject {
     private func syncActivity() {
         // Orbit 4.2: no Live Activity any more (Nozza: the Lock Screen artwork carries everything). Any old one is ended
         // here and at launch (PlaybackActivity.init).
-        live.show(nil); return
-        #if false
-        guard let t = current else { return live.show(nil) }
+        // Orbit 5.0: it's back, but only where it earns its place: in the car by default (CarPlay Dashboard on iOS 26),
+        // or always (the Apple Watch Smart Stack), from iOS Settings › Orbit › Live Activity. "Off" keeps 4.2's choice.
+        guard let t = current, PlaybackActivity.wanted else { return live.show(nil) }
         let playing = (ytmActive ? isPlaying : av.timeControlStatus == .playing) && !isLoading   // a stall pauses its clock instead of letting it run ahead
         let hasCover = coverId == t.id
         live.show(OrbitPlaybackState(title: t.title, artist: t.artistLine, trackId: t.id, playing: playing,
                                      start: playing ? Date(timeIntervalSince1970: (Date().timeIntervalSince1970 - position).rounded()) : .distantPast,
                                      position: playing ? 0 : position.rounded(), duration: duration.rounded(),
                                      cover: hasCover, tint: hasCover ? coverTint : 0xff3322))
-        #endif
     }
 
     // MARK: - Orbit Lab: sleep timer and lyrics on the Lock Screen
