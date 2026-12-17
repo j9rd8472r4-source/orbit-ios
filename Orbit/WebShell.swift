@@ -270,6 +270,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 tars.start(ids: tracks.map(\.id), lines: body["lines"] as? [String: String] ?? [:], signoff: body["signoff"] as? String)
                 video.close(); player.play(tracks, at: 0)
             }
+        case "tarsState": tars.push()
         case "tarsAppend":
             if let tracks = decode([Track].self, body["tracks"]), !tracks.isEmpty, tars.onAir {
                 tars.append(ids: tracks.map(\.id), lines: body["lines"] as? [String: String] ?? [:])
