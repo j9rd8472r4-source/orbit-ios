@@ -40,7 +40,8 @@ extension NowPlaying {
 struct OrbitWidgets: WidgetBundle {
     var body: some Widget {
         NowPlayingWidget()
-        if #available(iOS 16.1, *) { OrbitLiveActivityWidget() }   // Lock Screen + Dynamic Island (OrbitLiveActivity.swift)
+        DriveWidget()                                                // Orbit 5.0: controls, for CarPlay (iOS 26) and the Home Screen
+        OrbitLiveActivityWidget()   // Lock Screen, Dynamic Island, CarPlay Dashboard, watch Smart Stack (OrbitLiveActivity.swift)
     }
 }
 
@@ -255,7 +256,7 @@ struct WidgetView: View {
         }
     }
 
-    private var poster: some View {
+    var poster: some View {
         VStack(alignment: .leading, spacing: 6) {
             Slab(text: "NOTHING PLAYING")
             Spacer(minLength: 0)
@@ -265,5 +266,61 @@ struct WidgetView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .widgetBackground(Backdrop())
+    }
+}
+
+// MARK: - Drive (Orbit 5.0)
+
+// "Orbit Drive": one small widget with real buttons (previous, play/pause, next) that run in Orbit without opening it.
+// Made for CarPlay: iOS 26 puts small widgets on the CarPlay Dashboard (CarPlay › Widgets in iOS Settings) for any app,
+// no CarPlay permission from Apple needed. Big targets, the cover, two lines of text. Works on the Home Screen too.
+struct DriveWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "OrbitDrive", provider: Provider()) { DriveView(entry: $0) }
+            .configurationDisplayName("Orbit Drive")
+            .description("Play, pause and skip. Made for CarPlay.")
+            .supportedFamilies([.systemSmall])
+    }
+}
+
+struct DriveView: View {
+    let entry: Entry
+    var body: some View {
+        if let now = entry.now {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .top, spacing: 8) {
+                    Group {
+                        if let art = entry.art { Image(uiImage: art).resizable().scaledToFill() }
+                        else { ZStack { panel; Text("◉").font(.system(size: 22, weight: .black)).foregroundColor(signal) } }
+                    }
+                    .frame(width: 52, height: 52).clipShape(Cut())
+                    Spacer(minLength: 0)
+                    Slab(text: now.playing ? "LIVE" : "PAUSED")
+                }
+                Spacer(minLength: 0)
+                Text(now.title.uppercased())
+                    .font(.system(size: 17, weight: .black)).fontWidth(.compressed)
+                    .foregroundColor(bone).lineLimit(1).minimumScaleFactor(0.7)
+                Text(now.artist).font(.system(size: 11, weight: .semibold)).foregroundColor(sub).lineLimit(1)
+                HStack(spacing: 0) {
+                    Button(intent: OrbitPreviousIntent()) { driveKey("backward.fill", main: false) }.buttonStyle(.plain)
+                    Button(intent: OrbitToggleIntent()) { driveKey(now.playing ? "pause.fill" : "play.fill", main: true) }.buttonStyle(.plain)
+                    Button(intent: OrbitNextIntent()) { driveKey("forward.fill", main: false) }.buttonStyle(.plain)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .widgetBackground(Backdrop(art: entry.art))
+        } else {
+            WidgetView(entry: entry).poster
+        }
+    }
+
+    private func driveKey(_ name: String, main: Bool) -> some View {
+        Image(systemName: name)
+            .font(.system(size: main ? 17 : 15, weight: .black))
+            .foregroundColor(main ? ink : bone)
+            .frame(maxWidth: .infinity).frame(height: 30)
+            .background(Slant().fill(main ? signal : Color.clear))
+            .contentShape(Rectangle())
     }
 }

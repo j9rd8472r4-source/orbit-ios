@@ -222,9 +222,24 @@ final class Player: ObservableObject {
                 self.toggle()
             case .next: self.next()
             case .previous: self.previous()
+            case .play:
+                if let v = self.video, v.active { v.close() }
+                if !self.isPlaying { self.toggle() }
+            case .pause: if self.isPlaying { self.pause() }
             }
         }
+        // Orbit 5.0: the car. CarPlay (or any car stereo) appearing or going away decides the car-only Live Activity.
+        NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.syncActivity()
+        }
+        // ...and iOS Settings › Orbit › Live Activity changing while Orbit runs
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, PlaybackActivity.mode != self.liveMode else { return }
+            self.liveMode = PlaybackActivity.mode
+            self.syncActivity()
+        }
     }
+    private var liveMode = PlaybackActivity.mode
 
     // MARK: - Queue
 
@@ -1156,16 +1171,15 @@ final class Player: ObservableObject {
     private func syncActivity() {
         // Orbit 4.2: no Live Activity any more (Nozza: the Lock Screen artwork carries everything). Any old one is ended
         // here and at launch (PlaybackActivity.init).
-        live.show(nil); return
-        #if false
-        guard let t = current else { return live.show(nil) }
+        // Orbit 5.0: it's back, but only where it earns its place: in the car by default (CarPlay Dashboard on iOS 26),
+        // or always (the Apple Watch Smart Stack), from iOS Settings › Orbit › Live Activity. "Off" keeps 4.2's choice.
+        guard let t = current, PlaybackActivity.wanted else { return live.show(nil) }
         let playing = (ytmActive ? isPlaying : av.timeControlStatus == .playing) && !isLoading   // a stall pauses its clock instead of letting it run ahead
         let hasCover = coverId == t.id
         live.show(OrbitPlaybackState(title: t.title, artist: t.artistLine, trackId: t.id, playing: playing,
                                      start: playing ? Date(timeIntervalSince1970: (Date().timeIntervalSince1970 - position).rounded()) : .distantPast,
                                      position: playing ? 0 : position.rounded(), duration: duration.rounded(),
                                      cover: hasCover, tint: hasCover ? coverTint : 0xff3322))
-        #endif
     }
 
     // MARK: - Orbit Lab: sleep timer and lyrics on the Lock Screen
