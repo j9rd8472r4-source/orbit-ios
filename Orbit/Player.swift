@@ -215,7 +215,8 @@ final class Player: ObservableObject {
         }
         // The Live Activity's buttons (OrbitActivity.swift); like the page's play button, music starting ends a video.
         OrbitRemote.handler = { [weak self] command in
-            guard let self else { return }
+            guard let self else { return false }
+            guard self.current != nil else { return false }   // nothing loaded yet (Orbit was just woken)
             switch command {
             case .toggle:
                 if !self.isPlaying, let v = self.video, v.active { v.close() }
@@ -227,10 +228,19 @@ final class Player: ObservableObject {
                 if !self.isPlaying { self.toggle() }
             case .pause: if self.isPlaying { self.pause() }
             }
+            return true
         }
         // Orbit 5.0: the car. CarPlay (or any car stereo) appearing or going away decides the car-only Live Activity.
-        NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.syncActivity()
+        NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            guard let self else { return }
+            // Bug fix (5.0): getting out of the car or pulling out headphones paused Orbit's own engine (AVPlayer does
+            // that itself) but not the hidden YouTube Music page, which carried on out of the phone's speaker. Now both stop.
+            if let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+               AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable,
+               self.ytmActive, self.isPlaying || self.wantPlay, self.video?.active != true {
+                self.pause()
+            }
+            self.syncActivity()
         }
         // ...and iOS Settings › Orbit › Live Activity changing while Orbit runs
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in

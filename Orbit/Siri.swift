@@ -6,8 +6,12 @@ import AppIntents
 // Player through OrbitRemote, the same way the Live Activity and widget buttons do. Orbit only (not Signal or Videos).
 #if !SIGNAL && !VIDEOS
 
-private func say(_ ok: Bool, _ done: String) -> IntentDialog {
-    IntentDialog(stringLiteral: ok ? done : "Orbit isn't ready. Open it once on your iPhone.")
+private func say(_ ok: Bool?, _ done: String) -> IntentDialog {
+    switch ok {
+    case true?: return IntentDialog(stringLiteral: done)
+    case false?: return IntentDialog(stringLiteral: "Nothing's loaded in Orbit yet. Pick something on your iPhone first.")
+    case nil: return IntentDialog(stringLiteral: "Orbit isn't ready. Open it once on your iPhone.")
+    }
 }
 
 struct SiriPlayIntent: AppIntent {

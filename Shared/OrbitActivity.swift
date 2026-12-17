@@ -36,20 +36,20 @@ struct OrbitPlaybackAttributes: ActivityAttributes {
 // MPRemoteCommandCenter, as before.
 enum OrbitRemote {
     enum Command { case toggle, next, previous, play, pause }
-    static var handler: ((Command) -> Void)?
+    static var handler: ((Command) -> Bool)?   // false: nothing to act on (no song loaded)
     // Orbit 5.0: a button or Siri can wake Orbit from nothing (CarPlay, the watch); its player is made a moment after
-    // launch, so wait for it (up to 3 s) instead of dropping the press. False: Orbit never got ready.
+    // launch, so wait for it (up to 3 s) instead of dropping the press. nil: Orbit never got ready; false: no song loaded.
     @discardableResult
-    static func run(_ command: Command) async -> Bool {
+    static func run(_ command: Command) async -> Bool? {
         for _ in 0..<30 {
-            let done = await MainActor.run { () -> Bool in
-                guard let h = handler else { return false }
-                h(command); return true
+            let done = await MainActor.run { () -> Bool? in
+                guard let h = handler else { return nil }
+                return h(command)
             }
-            if done { return true }
+            if let done { return done }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
-        return false
+        return nil
     }
 }
 
