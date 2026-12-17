@@ -105,7 +105,9 @@
         { n: [0, 0, 1], c: [[-W2, -L2, dd], [W2, -L2, dd], [W2, L2, dd], [-W2, L2, dd]], f: shade(fill, .8) },
       ];
       for (const fc of faces) { if (!vis(rn(...fc.n)) || (fc.sideFace && b.hideSide && fc.n[0] < 0 && b.i !== 0)) continue;
-        out += `<polygon points="${fc.c.map(q => Pp(...q).map(f1).join(',')).join(' ')}" fill="${fc.f}" stroke="${F.ln}" stroke-width="${f1(F.lw * .75)}" stroke-linejoin="miter"/>`;
+        const pts = fc.c.map(q => Pp(...q).map(f1).join(',')).join(' ');
+        out += `<polygon points="${pts}" fill="${fc.f}" stroke="${F.ln}" stroke-width="${f1(F.lw * .75)}" stroke-linejoin="miter"/>`;
+        if (fc.sideFace || fc.n[2]) out += `<polygon points="${pts}" fill="url(#ss)"/>`;
         if (fc.sideFace && fc.n[0] < 0) { const q = Pp(-W2, 0, dd / 2), R = dd * .34 * Math.hypot(ux, uy); out += `<circle cx="${f1(q[0])}" cy="${f1(q[1])}" r="${f1(R)}" fill="${shade(fill, .9)}" stroke="${F.ln}" stroke-width="${f1(F.fw * 1.6)}"/>`; } }
       b.mtx = [1, 0, ux * sn * KX, cs + uy * sn * KY, b.x, b.y];
       b.frontVis = vis(rn(0, 0, -1));
@@ -115,6 +117,7 @@
       if (e.long && b.hideSide) continue;
       const A = P(...e.a), B = P(...e.b);
       out += `<polygon points="${pt(A)} ${pt(B)} ${pt(add(B))} ${pt(add(A))}" fill="${e.long ? side : cap}" stroke="${F.ln}" stroke-width="${f1(F.lw * .75)}" stroke-linejoin="miter"/>`;
+      if (e.long) out += `<polygon points="${pt(A)} ${pt(B)} ${pt(add(B))} ${pt(add(A))}" fill="url(#ss)"/>`;
       if (F.halftone && e.long) out += `<polygon points="${pt(A)} ${pt(B)} ${pt(add(B))} ${pt(add(A))}" fill="url(#ht)" opacity=".5"/>`;
       const lerp = (u, v) => [A[0] + (B[0] - A[0]) * u + D[0] * v, A[1] + (B[1] - A[1]) * u + D[1] * v];
       if (e.long) {
@@ -135,6 +138,7 @@
     const Y = f => -L / 2 + f * L, X0 = -w / 2;
     let g = `<rect x="${f1(X0)}" y="${f1(-L / 2)}" width="${f1(w)}" height="${f1(L)}" fill="${F.smooth ? `url(#lg${b.i})` : fill}"/>`;
     if (F.grain) g += `<rect x="${f1(X0)}" y="${f1(-L / 2)}" width="${f1(w)}" height="${f1(L)}" fill="url(#gr)" opacity=".3"/>`;
+    g += `<rect x="${f1(X0)}" y="${f1(-L / 2)}" width="${f1(w)}" height="${f1(L)}" fill="url(#sf)"/><rect x="${f1(X0)}" y="${f1(-L / 2)}" width="${f1(w)}" height="${f1(L)}" fill="url(#se)"/>`;
     if (F.hi) g += `<rect x="${f1(X0 + w * .06)}" y="${f1(-L / 2 + 4)}" width="${f1(w * .07)}" height="${f1(L - 8)}" fill="#fff" opacity="${F.hi * .55}"/>`;
     const n = d.strips || 0;
     for (let k = 1; k < n; k++) { const x = X0 + w * k / n; g += `<line x1="${f1(x)}" y1="${f1(-L / 2)}" x2="${f1(x)}" y2="${f1(L / 2)}" stroke="${F.fn}" stroke-width="${F.fw}"/>`; }
@@ -236,6 +240,12 @@
   function defs(F, W) {
     let s = '<defs><pattern id="hz" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="12" height="12" fill="#d39b3a"/><rect width="6" height="12" fill="#161719"/></pattern><linearGradient id="du" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9a6a44" stop-opacity="0"/><stop offset="1" stop-color="#9a6a44" stop-opacity=".55"/></linearGradient>';
     if (F.grain) s += `<filter id="grf"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" seed="4"/><feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .5 0"/></filter><pattern id="gr" width="140" height="140" patternUnits="userSpaceOnUse"><rect width="140" height="140" filter="url(#grf)"/></pattern>`;
+    // 5.0.1 SOLID: one key light from the upper left. Faces get a light falloff (bright top-left, darker toward the floor),
+    // sides fall into shade toward the floor, and the contact shadow is soft. Pure gradients, so it stays cheap to draw.
+    s += '<linearGradient id="sf" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".38" stop-color="#fff" stop-opacity="0"/><stop offset=".78" stop-color="#000" stop-opacity=".12"/><stop offset="1" stop-color="#000" stop-opacity=".34"/></linearGradient>'
+      + '<linearGradient id="ss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".08"/><stop offset=".6" stop-color="#000" stop-opacity=".18"/><stop offset="1" stop-color="#000" stop-opacity=".42"/></linearGradient>'
+      + '<linearGradient id="se" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset=".82" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".22"/></linearGradient>'
+      + '<radialGradient id="cs"><stop offset="0" stop-color="#000" stop-opacity=".7"/><stop offset=".55" stop-color="#000" stop-opacity=".32"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>';
     if (F.halftone) s += `<pattern id="ht" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="2.5" cy="2.5" r="1.1" fill="#0d0c11"/></pattern>`;
     if (F.smooth) F.fills.forEach((c, i) => { s += `<linearGradient id="lg${i}" x1="0" x2="1"><stop offset="0" stop-color="${shade(c, 1.18)}"/><stop offset=".55" stop-color="${c}"/><stop offset="1" stop-color="${shade(c, .8)}"/></linearGradient>`; });
     if (F.glow) s += `<filter id="gl" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="14"/></filter>`;
@@ -274,7 +284,9 @@
       under += `<ellipse cx="${f1(shx)}" cy="${g.ground + 2}" rx="${f1(st.L * .42)}" ry="${f1(st.w * .2)}" fill="#000" opacity=".45"/>`;
     } else {
       list = front(g, t, st.mode, st.fth, st.arms, st.piv);
-      under += `<ellipse cx="${f1(g.cx - st.w * .2)}" cy="${g.ground + 2}" rx="${f1(st.w * 2.6)}" ry="${f1(st.w * .2)}" fill="#000" opacity=".45"/>`;
+      // soft shadow cast down-right from the key light, plus a tight dark line where the feet touch the floor
+      under += `<ellipse cx="${f1(g.cx + st.w * .35)}" cy="${f1(g.ground + st.w * .06)}" rx="${f1(st.w * 3.1)}" ry="${f1(st.w * .42)}" fill="url(#cs)"/>`
+        + `<rect x="${f1(g.cx - st.w * 2.05)}" y="${f1(g.ground - 1)}" width="${f1(st.w * 4.1)}" height="${f1(st.w * .07 + 2)}" fill="#000" opacity=".55"/>`;
       if (st.talkLines && st.mode === 'talk') {
         const x0 = g.cx - st.w * 2.25, x1 = g.cx + st.w * 2.1, y0 = g.ground - st.L * 1.02;
         [[x0, y0 + 10, -1], [x1, y0 + 6, 1], [x0 - 4, g.ground - 20, -1], [x1 + 4, g.ground - 26, 1]].forEach(([x, y, d], k) => {
@@ -311,7 +323,22 @@
       const x = g.cx - st.w * .5, y = g.ground - st.L * .985;
       s += `<g transform="rotate(-6 ${f1(x)} ${f1(y)})"><rect x="${f1(x - st.w * .4)}" y="${f1(y)}" width="${f1(st.w * .8)}" height="${f1(st.w * .3)}" fill="#e3a43a" stroke="#0d0c11" stroke-width="2"/><text x="${f1(x)}" y="${f1(y + st.w * .23)}" text-anchor="middle" font-family="Permanent Marker" font-size="${f1(st.w * .22)}" fill="#0d0c11">M-01</text></g>`;
     }
-    return s + extra + '</svg>';
+    return mergeLines(s + extra + '</svg>');
+  }
+  // 5.0.1: runs of <line>s with the same paint become one <path> (his ribs and seams were ~170 elements a frame; now
+  // about 20), so the phone has far less to parse and draw each frame. Looks identical.
+  const LINE = /<line x1="([^"]+)" y1="([^"]+)" x2="([^"]+)" y2="([^"]+)"([^>]*?)\/>/g;
+  function mergeLines(svg) {
+    let out = '', last = 0, run = null;
+    const flush = () => { if (run) { out += `<path d="${run.d}"${run.a} fill="none"/>`; run = null; } };
+    for (const m of svg.matchAll(LINE)) {
+      const gap = svg.slice(last, m.index);
+      if (gap) { flush(); out += gap; }
+      const seg = `M${m[1]} ${m[2]}L${m[3]} ${m[4]}`;
+      if (run && run.a === m[5]) run.d += seg; else { flush(); run = { a: m[5], d: seg }; }
+      last = m.index + m[0].length;
+    }
+    flush(); return out + svg.slice(last);
   }
 
   window.Mars7 = { render, FIN, DES, frontGeo, screenBox, braille };

@@ -199,6 +199,11 @@ final class Player: ObservableObject {
             self.startAudio()
         }
         registerRemoteCommands()
+        // Orbit 5.1: before iOS can put the page to sleep, the next songs are made ready while the app still runs freely
+        // (getReadyForBackground below), so the songs after this one start in the background without needing the page.
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.getReadyForBackground()
+        }
         ytm?.onState = { [weak self] s in self?.ytmState(s) }
         // Orbit 4.4: play and pause from the Lock Screen come here too (they went to the site's own handlers, which treated a
         // pause like a video closing, so iOS dropped the whole Now Playing card). Now they are Orbit's own pause and play.
@@ -484,12 +489,16 @@ final class Player: ObservableObject {
         }
         if let p = pendingRadio, p.seed == seed.id, p.session == session, take(p.tracks, seed.id) { return }
         let seeds = ([seed] + queue.reversed().filter { $0.id != seed.id }.prefix(4)).filter { !radioSeeds.contains($0.id) }
-        Task { [weak self] in
-            guard let self else { return }
-            for s in seeds {
-                let raw = try? await self.backend.call("radio", [s.id])
-                let more = self.backend.decode(raw, as: [Track].self) ?? []
-                if await MainActor.run(body: { take(more, s.id) }) { return }
+        // 5.1: each call has a time limit (the page may be asleep in the background), and an empty round tries again a
+        // few times, so the music doesn't just stop at the end of the list.
+        Task { @MainActor [weak self] in
+            for round in 0..<4 {
+                guard let self, self.queueSession == session, self.current?.id == seed.id else { return }
+                for s in seeds {
+                    let more = self.backend.decode(await self.callPage("radio", [s.id], within: 10), as: [Track].self) ?? []
+                    if take(more, s.id) { return }
+                }
+                try? await Task.sleep(nanoseconds: UInt64(4e9 * Double(round + 1)))
             }
         }
     }
@@ -501,8 +510,7 @@ final class Player: ObservableObject {
         let session = queueSession
         Task { [weak self] in
             guard let self else { return }
-            let raw = try? await self.backend.call("radio", [seed.id])
-            let more = self.backend.decode(raw, as: [Track].self) ?? []
+            let more = self.backend.decode(await self.callPage("radio", [seed.id], within: 10), as: [Track].self) ?? []
             await MainActor.run {
                 guard self.queueSession == session, self.current?.id == seed.id else { return }
                 let known = Set(self.queue.map { $0.id })
@@ -699,20 +707,15 @@ final class Player: ObservableObject {
 
     private func warmNext() {
         guard current != nil, !isLoading else { return dropWarm() }
+        if inBackground, upNext.count < 2 { topUp() }   // 5.1: in the background the queue never runs dry
         if upNext.isEmpty, repeatMode == .off { prepareRadio() }
         if ytm != nil {
             // Orbit 3.0 (audit): the site has no second player, so no media is buffered ahead. The next song's verified
             // recording id is found now instead (keyed by song id, so a reordered queue can't play the wrong one), and the
             // next start hands it straight to the site. A song kept on the phone needs nothing.
-            if let next = nextUp, ytmIds[next.id] == nil, Downloads.shared.file(for: next.id) == nil {
-                let id = next.id
-                Task { @MainActor [weak self] in
-                    guard let self, let found = try? await self.backend.call("recordingFor", [Backend.json(next)]) as? String,
-                          found.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { return }
-                    if self.ytmIds.count > 300 { self.ytmIds.removeAll() }
-                    self.ytmIds[id] = found
-                }
-            }
+            // Orbit 5.1: the next three songs, one after another (was only the next one): a song that ends while the
+            // page is asleep in the background still has its recording ready.
+            resolveAhead(3)
             return
         }
         guard let next = nextUp else { return dropWarm() }
@@ -749,6 +752,89 @@ final class Player: ObservableObject {
         warmPlayer.cancelPendingPrerolls()
         warmPlayer.replaceCurrentItem(with: nil)
     }
+
+    // MARK: - Ready for the background (Orbit 5.1)
+    //
+    // In the background iOS may let the page (Orbit's backend, Web/local.js) sleep, and a call to it can then hang until
+    // the app is opened again: that was the next song that took ages or never came. So:
+    //  - the recordings of the next few songs are found ahead (resolveAhead), never only the next one;
+    //  - every call the player makes to the page has a time limit (callPage), so nothing waits forever;
+    //  - leaving the app asks iOS for extra time and uses it to find the next five recordings, to top the queue up with
+    //    similar songs when it is about to run out (topUp), and to let MARS pick his next songs (the page's
+    //    orbitWillBackground);
+    //  - in the background the queue is topped up whenever fewer than two songs are left, so it never runs dry.
+    private var resolving = false
+    private var inBackground: Bool { UIApplication.shared.applicationState == .background }
+
+    // A call to the page that gives up after `seconds` (nil = no answer in time, or an error).
+    @MainActor
+    private func callPage(_ name: String, _ args: [Any], within seconds: Double) async -> Any? {
+        await withTaskGroup(of: Any?.self) { group in
+            group.addTask { @MainActor [weak self] in try? await self?.backend.call(name, args) }
+            group.addTask { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)); return nil }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+    }
+
+    private func resolveAhead(_ count: Int, done: (() -> Void)? = nil) {
+        guard ytm != nil, !resolving else { done?(); return }
+        let want = upNext.prefix(count).filter { ytmIds[$0.id] == nil && Downloads.shared.file(for: $0.id) == nil }
+        guard !want.isEmpty else { done?(); return }
+        resolving = true
+        Task { @MainActor [weak self] in
+            for t in want {
+                guard let self else { return }
+                if let found = await self.callPage("recordingFor", [Backend.json(t)], within: 8) as? String,
+                   found.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil {
+                    if self.ytmIds.count > 300 { self.ytmIds.removeAll() }
+                    self.ytmIds[t.id] = found
+                }
+            }
+            self?.resolving = false
+            done?()
+        }
+    }
+
+    // Fewer than two songs after this one (repeat off): similar songs to the last one are added to the end now, marked
+    // as autoplay like the end-of-list ones, instead of waiting for the list to end with the page maybe asleep.
+    private var toppingUp = false
+    private func topUp(done: (() -> Void)? = nil) {
+        guard repeatMode == .off, upNext.count < 2, let seed = queue.last, !toppingUp else { done?(); return }
+        toppingUp = true
+        let session = queueSession
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.toppingUp = false; done?() }
+            for s in [seed] + self.queue.reversed().dropFirst().prefix(3) where !self.radioSeeds.contains(s.id) {
+                let more = self.backend.decode(await self.callPage("radio", [s.id], within: 10), as: [Track].self) ?? []
+                guard self.queueSession == session else { return }
+                let known = Set(self.queue.map { $0.id })
+                let fresh = more.filter { !known.contains($0.id) }
+                if fresh.isEmpty { continue }
+                self.radioSeeds.insert(s.id)
+                self.queue.append(contentsOf: fresh.prefix(10).map { var t = $0; t.source = "autoplay"; return t })
+                self.scheduleWarm(after: 0.3)
+                return
+            }
+        }
+    }
+
+    private func getReadyForBackground() {
+        guard current != nil else { return }
+        var task = UIBackgroundTaskIdentifier.invalid
+        let end = { if task != .invalid { UIApplication.shared.endBackgroundTask(task); task = .invalid } }
+        task = UIApplication.shared.beginBackgroundTask(withName: "orbit.next-songs") { end() }
+        // MARS: the page picks a few more songs for his mix while it still can (Web/mars.js)
+        onBackground?()
+        topUp { [weak self] in
+            guard let self else { return end() }
+            self.resolveAhead(5) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { end() } }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25) { end() }
+    }
+    var onBackground: (() -> Void)?
 
     // The next songs' addresses are found while this one plays, so they start at once.
     private func prefetchUpcoming() {
@@ -938,7 +1024,7 @@ final class Player: ObservableObject {
                 position = s.time
                 if !wantPlay { ytm.pause(); isPlaying = false }
                 updateNowPlaying()
-                scheduleWarm(after: 3)
+                scheduleWarm(after: 1.2)   // 5.1: the next songs' recordings are found early (was 3 s, one song)
             } else if s.paused, s.length > 0, !quiet {
                 if wantPlay { ytm.play() }   // ready but not started (the site waited): start it
                 else { ytmWatch?.cancel(); isLoading = false; isPlaying = false; historyPending = track; updateNowPlaying() }

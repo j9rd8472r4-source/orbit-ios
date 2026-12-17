@@ -224,6 +224,10 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             self?.sendSyncLog()
         }
+        // Orbit 5.1: leaving the app, the page gets one last chance to line up what plays next (MARS picks more songs)
+        player.onBackground = { [weak self] in
+            self?.web?.evaluateJavaScript("window.orbitWillBackground && window.orbitWillBackground()", completionHandler: nil)
+        }
     }
     // The background sync attempts (BackgroundSync.log) for Library › Your PC: window.orbitSyncLog([...]).
     func sendSyncLog() { web?.evaluateJavaScript("window.orbitSyncLog && window.orbitSyncLog(\(BackgroundSync.logJSON))", completionHandler: nil) }
@@ -256,7 +260,8 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             LaunchSplash.shared.pageShown()   // the first screen is drawn: the launch screen can go
             // then the hidden player's shell gets ready, silently, once the launch hand-off is over (a Play tap before
             // that does the same work itself; prepare is idempotent)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.player.prepareEngine() }
+            // Orbit 5.1: 2.5 s, not 1.2 s: making the hidden page right as Home appeared froze the first taps and scrolls
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.player.prepareEngine() }
         #endif
         // Songs to keep on the phone (Downloads.swift; the page's local.js decides which).
         case "offline":
@@ -270,6 +275,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 tars.start(ids: tracks.map(\.id), lines: body["lines"] as? [String: String] ?? [:], signoff: body["signoff"] as? String)
                 video.close(); player.play(tracks, at: 0)
             }
+        case "tarsState": tars.push()
         case "tarsAppend":
             if let tracks = decode([Track].self, body["tracks"]), !tracks.isEmpty, tars.onAir {
                 tars.append(ids: tracks.map(\.id), lines: body["lines"] as? [String: String] ?? [:])

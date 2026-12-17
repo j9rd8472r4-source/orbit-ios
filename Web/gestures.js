@@ -14,14 +14,16 @@
 // the finger lifts, so scrolling, seeking, skipping and closing never fight. Every gesture also has a button (close, ⋯,
 // next, Queue, ×, Move up/down), so VoiceOver and tap-only use lose nothing. Reduce Motion: finishes jump, no glide.
 (() => {
-  const AXIS = 10;      // px a finger moves before a drag picks its direction
-  const FLICK = 0.5;    // px/ms: a release this fast finishes the gesture even if it was short
-  const EDGE = 24;      // px from the left edge reserved for the back swipe
+  // Orbit 5.1 (Nozza: gestures more responsive everywhere): a drag picks its direction after 6 px (was 10), a lighter
+  // flick finishes it (0.35 px/ms, was 0.5), and the back swipe starts from a wider edge (32 px, was 24).
+  const AXIS = 6;       // px a finger moves before a drag picks its direction
+  const FLICK = 0.35;   // px/ms: a release this fast finishes the gesture even if it was short
+  const EDGE = 32;      // px from the left edge reserved for the back swipe
   const ease = 'cubic-bezier(.2, .9, .25, 1)';
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const haptic = (style = 'light') => { if (NATIVE) send('haptic', { style }); };
   // A faster release gets a shorter finish (velocity-aware), 160-420 ms.
-  const dur = v => (motion.matches ? 0 : Math.round(Math.max(160, Math.min(420, 380 - Math.abs(v) * 160))));
+  const dur = v => (motion.matches ? 0 : Math.round(Math.max(140, Math.min(320, 300 - Math.abs(v) * 160))));   // 5.1: was 160-420 ms
   // Resistance past a limit: the further you pull, the less it moves (iOS rubber band).
   const rubber = (d, limit) => Math.sign(d) * limit * (1 - 1 / (Math.abs(d) / limit * 0.55 + 1));
   function glide(el, transform, v, extra = '') {
@@ -39,7 +41,7 @@
   document.addEventListener('touchstart', () => { owner = null; }, { capture: true, passive: true });
   // The click a finished drag or hold would make is swallowed (it would otherwise tap whatever is under the finger).
   window.addEventListener('click', e => {
-    if (Date.now() - dragEnded < 350) { dragEnded = 0; e.stopPropagation(); e.preventDefault(); }
+    if (Date.now() - dragEnded < 250) { dragEnded = 0; e.stopPropagation(); e.preventDefault(); }   // 5.1: was 350 ms
   }, true);
 
   // begin(e, x, y) -> ctx | null; accept(ctx, axis 'x'|'y', dx, dy) -> claim?; move(ctx, dx, dy); end(ctx, dx, dy, vx, vy)
@@ -395,7 +397,9 @@
       return { base: at(player), list: e.target.closest('.np-list, .np-lyrics'), art: onSlab ? art : null, stage: $('.np-stage', player) };
     },
     accept(c, axis, dx, dy) {
-      if (c.art && !(window.coverIsHidden && window.coverIsHidden())) { c.mode = 'spin'; spin.grab(); return true; }   // the cover: turn it, any direction
+      // Orbit 5.1 (Nozza: "a scroll down being back"): pulling down closes the player from anywhere, the cover too. On the
+      // cover a sideways or upward drag still turns it.
+      if (c.art && !(axis === 'y' && dy > 0) && !(window.coverIsHidden && window.coverIsHidden())) { c.mode = 'spin'; spin.grab(); return true; }
       if (axis === 'x') return false;
       if (c.list && (dy < 0 || c.list.scrollTop > 0)) return false;   // the list scrolls
       if (c.list && npView !== 'art') { c.mode = 'stage'; return true; }   // pull the queue / lyrics down: back to the cover
@@ -416,7 +420,7 @@
     },
     end(c, dx, dy, vx, vy) {
       if (c.mode === 'close') {
-        const y = c.base + dy, close = (y > innerHeight * 0.25 && vy > -0.3) || vy > FLICK;
+        const y = c.base + dy, close = (y > innerHeight * 0.16 && vy > -0.2) || (vy > FLICK && dy > 24);   // 5.1: was a quarter of the screen
         if (close) haptic();
         settlePlayer(!close, vy);
         return;
@@ -447,7 +451,7 @@
     },
     end(c, dx, dy, vx, vy) {
       if (c.mode === 'open') {
-        const open = (-dy > 80 && vy < 0.3) || vy < -FLICK;
+        const open = (-dy > 56 && vy < 0.3) || (vy < -FLICK && dy < -16);   // 5.1: was 80 px
         if (open) haptic();
         settlePlayer(open, vy);
         return;
@@ -472,7 +476,7 @@
   // means something else: song rows (queue/like), shelves that scroll sideways, chips, sliders, inputs. From the very
   // edge it always goes back. While it is held, the page can't scroll under the finger.
   recognizer(document, {
-    soft: true, min: 18, ratio: 2.4,   // soft: never claims a touch once the page under it has begun to scroll
+    soft: true, min: 10, ratio: 1.8,   // soft: never claims a touch once the page under it has begun to scroll (5.1: was 18 px, 2.4:1)
     begin(e, x) {
       if (backFinish) { clearTimeout(backTimer); const f = backFinish; backFinish = null; f(); }
       const s = stacks[tab];
@@ -499,7 +503,7 @@
     },
     end(c, dx, dy, vx) {
       if (!c.shown) return;
-      const w = innerWidth, done = dx > w * 0.33 || vx > FLICK, u = c.under.el;
+      const w = innerWidth, done = dx > w * 0.28 || (vx > FLICK && dx > 30), u = c.under.el;
       const ms = glide(c.top.el, done ? `translateX(${w}px)` : '', vx);
       glide(u, done ? 'translateX(0)' : 'translateX(-28%)', vx, `, filter ${dur(vx)}ms`);
       u.style.filter = done ? 'brightness(1)' : 'brightness(.6)';

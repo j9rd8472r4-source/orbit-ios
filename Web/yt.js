@@ -205,6 +205,19 @@
         const pick = charts.find(c => c.title.toLowerCase().startsWith(trendingChart.toLowerCase())) || charts[0];
         return { charts, trending: pick ? await yt.playlist(pick.id, 25).catch(() => []) : [] };
       },
+      // Orbit 5.1: a short silent moving picture for artist pages: the video's own picture only (no sound track), at most
+      // 480p in H.264 (any iPhone decodes it in hardware), or the HLS stream when that's all there is.
+      // -> { url, expire (s), duration } or null.
+      async clip(id) {
+        const j = await player(id, "This video can't play");
+        const sd = j.streamingData || {}, fmts = (sd.adaptiveFormats || []).filter(x => x.url && /^video\/mp4/.test(x.mimeType || '') && /avc1/.test(x.mimeType || ''));
+        const pick = fmts.filter(x => (x.height || 0) <= 480).sort((a, b) => (b.height || 0) - (a.height || 0))[0] || fmts.sort((a, b) => (a.height || 0) - (b.height || 0))[0];
+        const url = pick ? pick.url : sd.hlsManifestUrl || null;
+        if (!url) return null;
+        const expire = +new URL(url).searchParams.get('expire') || Math.floor(Date.now() / 1000) + 3600;
+        const ms = pick && +pick.approxDurationMs, len = ms > 0 ? ms / 1000 : +((j.videoDetails || {}).lengthSeconds) || null;
+        return { url, expire, duration: len, hls: !pick };
+      },
       // The song's AAC audio address (AVPlayer plays it directly) -> { url, expire (s), duration }
       async resolve(id) {
         const j = await player(id, "This song can't play");

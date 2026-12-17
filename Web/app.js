@@ -1115,6 +1115,7 @@ function ArtistScreen(id) {
     const paintColour = c => { if (!c || !hero.isConnected) return; const h = seamHex(c); hero.style.setProperty('--c', h); pageColour(body, h); };
     if (ident.colour) paintColour(ident.colour); else tintOf(photo || (songs[0] && songs[0].art)).then(paintColour);
     heroScroll(body, hero, { photo: '.ar-photo', veil: '.ar-veil' });
+    if (moving) heroClip(hero, { ...a, id: a.id || id }, songs);
     { const im = $('.ar-photo img', hero); if (im) { const done = () => hero.classList.add('lit'); if (im.complete && im.naturalWidth) done(); else { im.addEventListener('load', done, { once: true }); im.addEventListener('error', () => { const lo = safeImg(a.art); if (lo && im.src !== lo) im.src = lo; else hero.classList.add('lit'); }, { once: true }); } } }
     // the name: wordmark or type, decided once
     let named = false;
@@ -1141,6 +1142,39 @@ function ArtistScreen(id) {
     $('[data-ax-info]', body).onclick = () => sheet(`<div class="sheet-title">${esc(a.name)}<small>${esc([a.listeners, info.genre, info.country, info.formed].filter(Boolean).join(' · '))}</small></div><p class="ax-bio">${esc(info.bio || 'No biography found.')}</p>`, [['Close', '']], () => {}, 'float tall');
     hero.dataset.arSongs = k;
   }, 'artist');
+}
+// Orbit 5.1: the artist page's header moves: a few silent seconds of the artist's music video, looping over the photo
+// (local.js artistClip). It fades in once it really plays, so a slow or missing clip just leaves the photo. It only
+// plays while the header is on screen, the full player is closed and the app is in front; leaving the page lets it go.
+// Off with Settings › Moving headers or Reduce Motion.
+function heroClip(hero, a, songs) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  call('artistClip', a.id, a.name || '', (songs || []).slice(0, 10).map(t => ({ id: t.id, title: t.title, kind: t.kind, artists: t.artists }))).then(c => {
+    const ph = $('.ar-photo', hero);
+    if (!c || !c.url || !ph || !hero.isConnected) return;
+    const LOOP = 7, start = +c.start || 0, v = document.createElement('video');
+    v.className = 'ar-clip'; v.muted = true; v.defaultMuted = true; v.playsInline = true; v.loop = !start; v.preload = 'auto';
+    for (const k of ['muted', 'playsinline', 'disablepictureinpicture', 'disableremoteplayback']) v.setAttribute(k, '');
+    v.setAttribute('aria-hidden', 'true');
+    let seen = true, io = null, mo = null;
+    const playerOpen = () => $('#player').classList.contains('open');
+    const sync = () => {
+      if (!hero.isConnected) { stop(); return; }
+      if (seen && !document.hidden && !playerOpen()) { const p = v.play(); if (p && p.catch) p.catch(() => {}); } else v.pause();
+    };
+    function stop() { v.pause(); v.removeAttribute('src'); try { v.load(); } catch { /* gone */ } if (io) io.disconnect(); if (mo) mo.disconnect(); document.removeEventListener('visibilitychange', sync); v.remove(); hero.classList.remove('clip-on'); }
+    v.addEventListener('loadedmetadata', () => { if (start) try { v.currentTime = start; } catch { /* not yet seekable */ } }, { once: true });
+    v.addEventListener('timeupdate', () => { if (!hero.isConnected) return stop(); if (start && (v.currentTime > start + LOOP || v.currentTime < start - 0.5)) v.currentTime = start; });
+    v.addEventListener('playing', () => hero.classList.add('clip-on'));
+    v.addEventListener('error', stop, { once: true });
+    v.src = c.url;
+    ph.appendChild(v);
+    io = new IntersectionObserver(es => { seen = es.some(e => e.isIntersecting); sync(); });
+    io.observe(hero);
+    mo = new MutationObserver(sync); mo.observe($('#player'), { attributes: true, attributeFilter: ['class'] });
+    document.addEventListener('visibilitychange', sync);
+    sync();
+  }).catch(() => {});
 }
 // the play button on an open artist page follows play/pause
 function syncArtistPlay() {

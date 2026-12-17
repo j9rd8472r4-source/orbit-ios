@@ -582,6 +582,40 @@
       if (c && c.a && Date.now() - c.at < 7 * 864e5) { fresh.catch(() => {}); return Promise.resolve(c.a); }
       return fresh;
     },
+    // Orbit 5.1: the artist page's moving header. A few seconds of the artist's own music video, silent and looping
+    // (like the moving artist pictures on music sites): one of their Popular songs that is a music video, else their
+    // best-matching official video from search. -> { url, start, hls } or null (the still photo stays). The video chosen
+    // is kept a week per artist; its address (~6 h) is asked for again after 4 h.
+    artistClip(id, name, songs) {
+      id = String(id || ''); name = String(name || '');
+      if (!id || !name) return Promise.resolve(null);
+      return remember(`clip:${id}`, 4 * 3600e3, async () => {
+        const KEY = 'orbit.artistClip.v1';
+        let saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { /* none */ }
+        const fold = x => Search.fold(String(x || ''));
+        const theirs = t => (t.artists || []).some(a => (a.id && a.id === id) || fold(a.name) === fold(name));
+        const bad = /\b(lyrics?|audio|visuali[sz]er|live|teaser|trailer|reaction|cover|karaoke|instrumental|8d|slowed|sped)\b/i;
+        const ids = [];
+        const keep = saved[id];
+        if (keep && Date.now() - keep.at < 7 * 864e5) ids.push(keep.v);
+        for (const t of (songs || []).slice(0, 10)) if (t && t.kind === 'video' && !bad.test(t.title || '')) ids.push(t.id);
+        if (ids.length < 2) {
+          const found = await yt.videos(`${name} official music video`).catch(() => []);
+          found.filter(t => theirs(t) && !bad.test(t.title || '')).slice(0, 3).forEach(t => ids.push(t.id));
+        }
+        for (const v of [...new Set(ids)].slice(0, 3)) {
+          const c = await yt.clip(v).catch(() => null);
+          if (!c || !c.url) continue;
+          saved[id] = { v, at: keep && keep.v === v ? keep.at : Date.now() };
+          const ks = Object.keys(saved); if (ks.length > 80) delete saved[ks[0]];
+          try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch { /* full */ }
+          // somewhere past the opening titles: a third of the way in, never in the last 20 s
+          const len = c.duration || 0, start = len > 40 ? Math.min(len * 0.33, len - 20) : 0;
+          return { url: c.url, start: Math.round(start * 10) / 10, hls: !!c.hls };
+        }
+        return null;
+      });
+    },
     album: id => remember(`album:${id}`, 60 * 60e3, () => yt.album(String(id))),
     radio: id => remember(`radio:${id}`, 10 * 60e3, () => yt.radio(String(id))).then(list => {
       const seed = list.find(t => t.id === id) || null, now = Date.now();
