@@ -8,7 +8,8 @@ import UIKit
 //  - a line is attached to a song id; it plays once, over the opening of that song, with the music ducked
 //  - the sign-off plays when the first song after the plan starts (autoplay carries on; music never stops)
 //  - playing anything else (a list, a radio) ends the broadcast quietly
-// He doesn't speak. A line is robot blips: a chirp up, a blip every other letter at 30 letters a second (the page types
+// Orbit 5.0: his lines are text only. The page never turns tarsEar on, so no blips play and the music is never ducked.
+// (Before 5.0:) He doesn't speak. A line is robot blips: a chirp up, a blip every other letter at 30 letters a second (the page types
 // the text in code style at the same pace), a boop down at the end. The notes come from the letters, so the same line
 // always sounds the same. Made here as one short sound buffer per line (no files, no service, works offline).
 final class Tars: NSObject {
@@ -50,6 +51,15 @@ final class Tars: NSObject {
         guard onAir else { return }
         for (id, text) in lines where !spoken.contains(id) { self.lines[id] = text }
         self.signoff = signoff
+    }
+
+    // Orbit 5.0: Mars is one endless mix. The page adds songs to the end as it goes (the next few, picked one at a
+    // time), each with its line if it has one; the broadcast now ends after the newest last song.
+    func append(ids: [String], lines: [String: String]) {
+        guard onAir, !ids.isEmpty else { return }
+        planIds.formUnion(ids)
+        lastPlanId = ids.last
+        for (id, text) in lines where !spoken.contains(id) { self.lines[id] = text }
     }
 
     func end(say farewell: String? = nil) {

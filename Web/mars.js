@@ -1,545 +1,830 @@
 'use strict';
-// MARS (Orbit 4.9): Orbit's AI DJ. An hour of your own music in four legs, like a radio DJ who knows your library.
-//  - the plan comes from your own listening (local.js tarsPlan / marsLeg): every pick has a real reason
-//  - he doesn't speak: his lines type out in code style (on his chest monitor and as a pop-up over any screen) to robot
-//    blips, a chirp up at the start and a boop at the end (Tars.swift makes the sound, so it works with the phone locked)
-//  - two settings shape his lines: humour and honesty (0-100, steps of 5), plus how often he talks
-//  - steer him any time: switch it up (next leg), more like this, something new, deep cuts, throwback
-// His body (mars-art.js) is a thick graphite slab with a standard monitor on his chest and two arms as long as he is.
-// Tap the monitor: the page zooms into it, and that's where the broadcast lives (now playing, controls, legs, settings).
-// While he's on air the app is in "MARS mode": the bottom bar, Now Playing and Home are marked in lime.
+// MARS (Orbit 5.0): Orbit's AI DJ, rebuilt from Nozza's beam sketches (design rounds 1-19).
+//  - His body: four flush beams of one metal on one continuous joint at their exact middle (mars-figure.js, design v1).
+//    The top two screens are his interface: green = Mars, blue = the music. He has no buttons; you touch his screens.
+//  - He lives top right on Home. Tap him (or Tune in on his card) and he slides down the edge of the screen to the
+//    bottom bar (with sparks, a scrape, a slam and a ta-da), and the mix starts when he lands.
+//  - One endless mix, Spotify DJ simple: songs picked a few at a time from your own listening (local.js tarsPlan,
+//    marsLeg), a short TEXT line every few songs (no voice, no blips, the music is never ducked or interrupted).
+//    Tap green: switch it up. Hold green: pick a vibe (Chill, Hype, Throwbacks, New to you, Focus) or Stop Mars.
+//    Tap blue: pause or play. Skips and saves teach the picks (local.js already learns from both).
+//  - On the bar he dances to the song's mood (VibeAnalyzer energy and tempo via OrbitSlabs): hype, upbeat, chill, sad.
+//    He stays rigid (no beam changes size): only whole-body moves, and his outer beams swing forward and back on the
+//    middle hinge as arms. Each mood brings a prop in front of him (DJ booth, pads, record player, umbrella) and,
+//    on Home, its own stage (concert lights, notes, amber haze, rain).
+//  - While he's on air the bar is his ("Mini Mars"), and Now Playing is his screen: the phosphor CRT player. Going
+//    from it to a normal page (artist, album) "unplugs": the tube switches off and the signal zips back into him.
+// Rules from the design rounds: one metal, sharp corners, beams flush; never the side-on walk; no typing.
 (function () {
-  const KEY = 'tars';   // settings kept from 4.8
-  const load = () => { try { return { humour: 75, honesty: 90, talk: 'leg', ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { return { humour: 75, honesty: 90, talk: 'leg' }; } };
-  let S = load();
-  const saveS = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { /* private mode */ } };
-  const ART = window.MARS_ART;
+  const M = window.Mars7; if (!M) return;
+  const D = M.DES.v1, LB = 700, BW = LB / D.ratio, FG = M.frontGeo(600, 900, LB, BW, 16);
+  const SBX = {}; D.screens.forEach(sc => { if (!sc.deco) SBX[sc.k] = M.screenBox(FG, sc); });
+  const { sin, cos, abs, PI, min, max } = Math;
+  const clamp = (x, a = 0, b = 1) => min(b, max(a, x));
+  const lerp = (a, b, k) => a + (b - a) * k;
+  const sm = x => x * x * (3 - 2 * x);
+  const pulse = (x, a, d) => { const k = (x - a) / d; return k < 0 || k > 1 ? 0 : sin(PI * k); };
+  const backOut = x => { const c = 1.9; x = clamp(x); return 1 + (c + 1) * (x - 1) ** 3 + c * (x - 1) ** 2; };
+  const f1 = x => (+x).toFixed(1);
+  const pts = a => a.map(q => f1(q[0]) + ',' + f1(q[1])).join(' ');
+  const rnd = Math.random;
 
-  // what the app last told us (Tars.swift push), plus the plan this page made
-  let T = { onAir: false, speaking: false, text: '', spoken: [], seq: 0 };
-  let plan = null, planning = false, lastLine = '';
-  const log = [];   // his lines this session, newest last (shown on his monitor)
+  // ---------------------------------------------------------------- settings (kept from 4.8/4.9: how often he talks)
+  const KEY = 'tars';
+  const load = () => { try { return { talk: 'leg', ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { return { talk: 'leg' }; } };
+  const SET = load();
+  const saveSet = () => { try { localStorage.setItem(KEY, JSON.stringify(SET)); } catch { /* private mode */ } };
+  const TALK = { rare: ['RARELY', 6], leg: ['SOMETIMES', 3], song: ['A LOT', 1] };
 
-  // ---------------------------------------------------------------- lines
-  const recentPicks = [];
-  const pick = list => {
-    const pool = list.filter(x => !recentPicks.includes(x));
-    const p = (pool.length ? pool : list)[Math.floor(Math.random() * (pool.length ? pool : list).length)];
-    recentPicks.push(p); if (recentPicks.length > 24) recentPicks.shift();
-    return p;
-  };
+  // ---------------------------------------------------------------- what the app told us (Tars.swift push)
+  let T = { onAir: false, speaking: false, text: '', seq: 0 };
+  // the mix this page is running: ids it has sent, songs waiting to be added, which kind of pick comes next, the vibe
+  let mix = null, busy = false, pending = null;
+
+  // ---------------------------------------------------------------- his lines (text only, short, his voice)
+  const recent = [];
+  const pick = list => { const pool = list.filter(x => !recent.includes(x)); const p = (pool.length ? pool : list)[Math.floor(rnd() * (pool.length ? pool : list).length)]; recent.push(p); if (recent.length > 24) recent.shift(); return p; };
   const fill = (s, f) => s.replace(/\{(\w+)\}/g, (_, k) => (f[k] == null ? '' : String(f[k])));
-  const lvl = v => (v < 35 ? 'low' : v < 70 ? 'mid' : 'high');
-  const joke = (chance = 1) => Math.random() < (S.humour / 100) * 0.85 * chance;
   const artistOf = t => ((t && t.artists) || []).map(a => a && a.name).filter(Boolean)[0] || 'someone';
-  const words = n => (n === 1 ? 'one' : n === 2 ? 'two' : n === 3 ? 'three' : n === 4 ? 'four' : String(n));
+  const why = x => String((x && x.why) || '').replace(/^./, c => c.toLowerCase()).replace(/\.$/, '');
   const daypart = h => (h < 5 ? 'late' : h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening');
-
-  // His voice: a cocky, competent radio host. Confident, a little smug, never mean, never inventing facts.
-  const L = {
-    open: {
-      late: ['It\'s late. Good. Fewer distractions, better music.', 'Late shift. Lucky for you, I don\'t sleep.'],
-      morning: ['Morning. I\'ve already done the hard part.', 'Good morning. Your soundtrack\'s ready.'],
-      afternoon: ['Afternoon. Let\'s fix the rest of your day.', 'Good afternoon. I\'ve got this.'],
-      evening: ['Evening. Let\'s make it a good one.', 'Good evening. Settle in.'],
-    },
-    brief: ['About {minutes} minutes, {legCount} legs: {legNames}. Trust me on the order.', 'Here\'s the plan. {minutes} minutes, {legCount} legs: {legNames}. Zero filler.'],
-    briefFirst: ['First up, {title}.', 'Opening with {title}, by {artist}.'],
-    observe: {
-      low: ['Your library\'s in great shape. I barely had to touch it.', 'Good taste. I\'m mostly here to press play.'],
-      mid: ['{topArtist} is your most played. I made room for a few others.', '{weekPlays} plays this week. I\'ve been paying attention.'],
-      high: ['{topArtist}: {topArtistPlays} plays. I\'m not judging. I am counting.', '{weekTopCount} of your plays this week were {weekTopTitle}. We\'ll talk about that later.', 'You play the same songs a lot. Consider this a gentle intervention.'],
-    },
-    quipBrief: {
-      mid: ['Sit back. I\'ve got the wheel.', 'Relax. This is what I\'m good at.'],
-      high: ['I ran the numbers. The numbers say I\'m great at this.', 'If anything goes wrong, blame the algorithm. I am the algorithm.', 'Hands off the skip button. I\'ve got this one.'],
-    },
-    explore: ['Leg {no}. Explore. {count} {artists} you\'ve never played{seedPart}.', 'Changing course. Leg {no}: {count} {artists} that {are} new to you{seedPart}.'],
-    exploreHonest: {
-      low: ['I think you\'ll like every one of them.', 'They\'ll fit right in.'],
-      mid: ['Give each one a minute before you decide.', 'One of these is going to stick. Maybe two.'],
-      high: ['You\'ll probably skip one. I\'d like to know which, for science.', 'Not all of them will land. That\'s what exploring is.'],
-    },
-    quipExplore: {
-      mid: ['Consider it a controlled experiment.', 'Mildly uncharted territory.'],
-      high: ['New music incoming. Stay calm.', 'I left your comfort zone running in the background. Just in case.', 'I\'m a tour guide who\'s never been here either. Confidently.'],
-    },
-    deep: ['Leg {no}. Deep. Songs you saved and never played. Starting with {title}.', 'Leg {no}. The back of the shelf: things you kept and then ghosted. First, {title}.'],
-    deepHonest: {
-      low: ['You clearly saved these for the right moment.', 'You\'ve got a good eye for saving things.'],
-      mid: ['{why}.', 'You saved it. Now you get to hear it.'],
-      high: ['{why}. I\'m pressing play for you.', '{why}. Saving a song isn\'t the same as listening to it.'],
-    },
-    quipDeep: { mid: ['Think of it as clearing your inbox.', 'Dusting off the archive.'], high: ['Opening the time capsule. Contents unverified.', 'Archive retrieval in progress. I\'m very good at retrieval.'] },
-    home: ['Leg {no}. Home. Songs you used to play all the time. {title}, last played {ago} days ago.', 'Final leg. Home. Old favourites, starting with {title}. Last heard {ago} days ago.'],
-    quipHome: { mid: ['Welcome back.', 'Some things are worth coming back to.'], high: ['Nostalgia. The only time travel I\'m cleared for.', 'Bringing you home. No detours. Probably.'] },
-    spot: {
-      low: ['{title}. A classic, rightly.', '{title}. Excellent choice. Yours, technically.'],
-      mid: ['{title}. One of your most played.', '{title}. {n} plays and counting.'],
-      high: ['{title}. {n} plays. At this point it\'s less a song and more a habit.', '{title}. {n} plays. I know the words and I don\'t have lungs.'],
-    },
-    song: ['{title}, {artist}. {why}.', 'Now: {title}. {why}.', '{title}. {why}. You\'re welcome.'],
-    signoff: ['That\'s the broadcast. {minutes} minutes{newPart}. The music keeps going from here.', 'Broadcast complete{newPart}. I\'ll let the music take it from here.'],
-    signoffHonest: { low: ['Great listening.', 'You did great.'], mid: ['Good session. I\'ll remember what you skipped.', 'Solid hour. You\'re welcome.'], high: ['If you skipped any of the new ones, I noticed. No action required.', 'Your skips have been logged. Discreetly. Mostly.'] },
-    quipSign: { mid: ['MARS, standing by.'], high: ['MARS, standing by. Not that I have anywhere else to stand.', 'Standing by. Mostly what I do. I do it very well.'] },
-    ended: ['Ending the broadcast. The music stays.', 'Broadcast over. The queue\'s all yours again.'],
-    endedQuip: { mid: ['Standing by.'], high: ['I\'ll be right here. I\'m always right here.', 'Understood. Going back to being a very handsome rectangle.'] },
-    empty: ['I need something to work with. Play a few songs, like a few, and ask me again.'],
-    offline: ['Leg {no}. I couldn\'t reach the catalogue, so no new artists this time. Here\'s stuff you saved and never played instead.'],
-    steer: {
-      switch: ['Switching it up. Keep up.', 'New direction. You\'ll thank me.'],
-      more: ['More like {title}. Easy. Here\'s {next}.', 'You liked that? Say no more. {next}, coming up.'],
-      new: ['Something new, off the back of {title}. Starting with {next}.', 'Fresh names, picked by me, so carefully. First, {next}.'],
-      deep: ['Deep cuts. Songs you saved and never played. {next} first.', 'Raiding your saves. {next}, you kept it for a reason.'],
-      home: ['Throwback time. {next}, last played {ago} days ago.', 'Taking you back. {next}.'],
-      none: ['I\'ve got nothing new for that right now. Carrying on.'],
-    },
-    humourAck: {
-      0: ['Humour off. Facts only.'], low: ['Humour {v}. Dry, and rare.', 'Humour {v}. I\'ll keep the jokes to a minimum.'],
-      mid: ['Humour {v}. I\'ll pick my moments.', 'Humour {v}. Occasional remarks, carefully placed.'], high: ['Humour {v}. You\'ll be hearing more of my material.', 'Humour {v}. Good call. I\'ve been saving some things.'],
-      100: ['Maximum humour. Professionalism is now optional.', 'Humour all the way up. You asked for this.'],
-    },
-    honestyAck: {
-      0: ['Honesty off. Everything you play is wonderful.'], low: ['Honesty {v}. I\'ll be very diplomatic.', 'Honesty {v}. I\'ll round the corners off.'],
-      mid: ['Honesty {v}. Tactful, mostly.', 'Honesty {v}. I\'ll tell you, gently.'], high: ['Honesty {v}. I\'ll tell you what your listening says about you.', 'Honesty {v}. Fewer cushions.'],
-      100: ['Full honesty. You might not enjoy this.', 'Honesty all the way up. Brace yourself.'],
-    },
-    talkAck: { song: ['Every song, then. You won\'t get bored.'], leg: ['Once a leg. Quality over quantity.'], rare: ['Fine. I\'ll mostly let the music talk.'] },
+  const LN = {
+    open: { late: ['It\'s late. Good. Fewer distractions.', 'Late shift. Lucky for you, I don\'t sleep.'], morning: ['Morning. I\'m Mars.', 'Good morning. I\'ve done the hard part.'],
+      afternoon: ['Afternoon. Let\'s fix the rest of your day.', 'Afternoon. I\'m Mars.'], evening: ['Evening. I\'m Mars.', 'Evening. Settle in.'] },
+    first: ['Starting with one you love: {title}.', 'First up, {title}. Trust me.', 'Opening with {title}, by {artist}.'],
+    song: ['{title}. {why}.', 'Next: {title}. {why}.', '{title}, {artist}. {why}.'],
+    fresh: ['New to you: {title}. Give it a minute.', 'Here\'s {title}. Never played it. Now you have.', '{title}. I ran the numbers. The numbers like this one.'],
+    switch: ['Switching it up. Keep up.', 'New direction. You\'ll thank me.', 'Changing lanes. Hold on.'],
+    switched: ['Here\'s {title}.', '{title}, coming up.', 'Starting with {title}.'],
+    vibe: { chill: ['Turning it down. Breathe.'], hype: ['Fine. Let\'s wake the neighbours.'], home: ['Back to when you had questionable taste.'], new: ['Brand new to you, coming up.'], focus: ['Heads down. I\'ll keep it steady.'] },
+    pause: ['Holding. I\'ll be right here.'], resume: ['Back on air.'],
+    saved: ['Saved. Good call.'], unsaved: ['Unsaved. Bold.'],
+    ended: ['Ending the mix. The music stays.', 'Mix over. The queue\'s all yours again.'],
+    empty: ['I need something to work with. Play a few songs, like a few, and tap me again.'],
+    none: ['I\'ve got nothing new for that right now. Carrying on.'],
+    failed: ['Couldn\'t reach the music. Try me again in a minute.'],
+    signoff: ['That\'s me for now. The music keeps going.'],
   };
-  const tierPick = (bank, v) => bank[lvl(v)] ? pick(bank[lvl(v)]) : '';
-  const quip = (bank, chance) => { if (!joke(chance)) return ''; return S.humour >= 70 ? pick(bank.high || bank.mid) : S.humour >= 35 && bank.mid ? pick(bank.mid) : ''; };
-  const join = (...parts) => parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
-  const line = (base, ...extras) => { let out = join(base, ...extras); while (extras.length && out.split(' ').length > 38) { extras.pop(); out = join(base, ...extras); } return out; };
-  const ack = (bank, v) => fill(pick(v === 0 ? bank[0] : v === 100 ? bank[100] : bank[lvl(v)]), { v });
-  const why = x => String((x && x.why) || '').replace(/^./, c => c.toLowerCase());
-
-  // Every line of the broadcast, keyed by song id, plus the sign-off. Rewritten when a setting changes.
-  function writeLines(p) {
-    const f = p.facts || {}, lines = {};
-    const legs = p.legs, first = legs[0] && legs[0].items[0];
-    const newCount = (legs.find(l => l.key === 'explore') || { items: [] }).items.filter(x => x.seed).length;
-    const names = legs.map(l => l.name.toLowerCase());
-    const legNames = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
-    if (first && !p.steered) {
-      let obs = tierPick(L.observe, S.honesty);
-      if (/\{topArtist\}/.test(obs) && !f.topArtist) obs = '';
-      if (/\{weekTop/.test(obs) && !(f.weekTopTitle && f.weekTopCount >= 3)) obs = '';
-      if (/\{weekPlays\}/.test(obs) && !f.weekPlays) obs = '';
-      const firstLine = legs[0].key === 'familiar' ? fill(pick(L.briefFirst), { title: first.t.title, artist: artistOf(first.t) }) : '';
-      lines[first.t.id] = join(line(join(pick(L.open[daypart(f.hour ?? new Date().getHours())]), fill(pick(L.brief), { ...f, legCount: words(legs.length), legNames })),
-        S.talk !== 'rare' && Math.random() < 0.75 ? fill(obs, f) : '', quip(L.quipBrief, 0.7)), firstLine);
-    }
-    if (p.steered && first) lines[first.t.id] = p.steered;
-    legs.forEach((leg, li) => {
-      const head = leg.items[0], no = words(li + 1);
-      if (S.talk === 'song') leg.items.forEach((x, i) => { if (i > 0 && x.why) lines[x.t.id] = fill(pick(L.song), { title: x.t.title, artist: artistOf(x.t), why: why(x) }); });
-      if (!head || head === first || S.talk === 'rare') {
-        const spot = leg.items[2];
-        if (S.talk !== 'rare' && leg.key === 'familiar' && spot && spot.n >= 5 && Math.random() < 0.5 + S.humour / 200) lines[spot.t.id] = fill(tierPick(L.spot, S.honesty), { title: spot.t.title, n: spot.n });
-        return;
-      }
-      const v = { no, title: head.t.title, artist: artistOf(head.t), count: words(leg.items.length), ago: head.ago || '', why: head.why || '' };
-      if (leg.key === 'explore') {
-        const found = leg.items.filter(x => x.seed).length;
-        if (!found) { lines[head.t.id] = fill(pick(L.offline), v); return; }
-        const seedPart = f.exploreSeed ? `, found through ${f.exploreSeed}` : '';
-        lines[head.t.id] = line(fill(pick(L.explore), { ...v, count: words(found), artists: found === 1 ? 'artist' : 'artists', are: found === 1 ? 'is' : 'are', seedPart }), tierPick(L.exploreHonest, S.honesty), quip(L.quipExplore));
-      } else if (leg.key === 'deep') {
-        lines[head.t.id] = line(fill(pick(L.deep), v), fill(tierPick(L.deepHonest, S.honesty), v), quip(L.quipDeep, 0.8));
-      } else if (leg.key === 'home') {
-        lines[head.t.id] = line(fill(head.ago ? pick(L.home) : 'Leg {no}. Home. Old favourites, starting with {title}.', v), quip(L.quipHome));
-      } else {
-        lines[head.t.id] = `Leg ${no}. ${leg.name}. ${head.t.title}. ${why(head)}.`;
-      }
-    });
-    const newPart = newCount ? `, ${words(newCount)} new ${newCount === 1 ? 'artist' : 'artists'}` : '';
-    const signoff = line(fill(pick(L.signoff), { minutes: f.minutes || 60, newPart }), newCount ? tierPick(L.signoffHonest, S.honesty) : '', quip(L.quipSign, 0.9));
-    return { lines, signoff };
+  function lineFor(x) {
+    const t = x.t, f = { title: t.title, artist: artistOf(t), why: why(x) };
+    if (x.seed || /^new to you/i.test(x.why || '')) return fill(pick(LN.fresh), f);
+    return f.why ? fill(pick(LN.song), f) : fill('{title}, {artist}.', f);
   }
 
-  // ---------------------------------------------------------------- his "voice": code-style typing + blips
-  // The same timing as Tars.swift: 30 letters a second after a 0.55 s chirp, a pause at commas and full stops.
-  function typeTimes(text) {
-    const out = []; let t = 0.55;
-    for (const ch of text) { out.push(t); t += 1 / 30; if ('.!?'.includes(ch)) t += 0.26; else if (ch === ',') t += 0.12; }
-    return { times: out, end: t + 0.15 };
-  }
-  let typing = { text: '', start: 0, times: [] };
-  function startTyping(text) { typing = { text, start: performance.now(), ...typeTimes(text) }; tick(); }
-  function typedNow() {
-    if (!typing.text) return '';
-    const t = (performance.now() - typing.start) / 1000;
-    let n = 0; while (n < typing.times.length && typing.times[n] <= t) n++;
-    return typing.text.slice(0, n);
-  }
-  let raf = 0;
-  function tick() {
-    cancelAnimationFrame(raf);
-    const txt = typedNow();
-    document.querySelectorAll('[data-mars-type]').forEach(e => { if (e.textContent !== txt) e.textContent = txt; });
-    if (typing.text && txt.length < typing.text.length) raf = requestAnimationFrame(tick);
-  }
-  // the laptop preview has no app: the page makes the blips itself (Web Audio), same notes as Tars.swift
-  let actx = null;
-  function previewBlips(text) {
-    try {
-      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
-      const t0 = actx.currentTime + 0.02, { times, end } = typeTimes(text);
-      const NOTES = [392, 440, 494, 523, 587, 659, 698, 784];
-      const tone = (at, f0, f1, dur, vol = 0.12) => { const o = actx.createOscillator(), g = actx.createGain(); o.type = 'square'; o.frequency.setValueAtTime(f0, t0 + at); o.frequency.linearRampToValueAtTime(f1, t0 + at + dur); g.gain.setValueAtTime(0, t0 + at); g.gain.linearRampToValueAtTime(vol, t0 + at + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + dur); o.connect(g).connect(actx.destination); o.start(t0 + at); o.stop(t0 + at + dur + 0.02); };
-      tone(0.12, 660, 990, 0.07); tone(0.22, 990, 1320, 0.09);
-      [...text].forEach((ch, i) => { if (/[a-z0-9]/i.test(ch) && i % 2 === 0) { const f = NOTES[(ch.toLowerCase().charCodeAt(0) * 7) % 8] * (ch === ch.toUpperCase() && /[a-z]/i.test(ch) ? 1.06 : 1); tone(times[i], f, f * 0.9, 0.042, 0.08); } });
-      tone(end, 523, 392, 0.12); tone(end + 0.13, 392, 262, 0.22);
-    } catch { /* no audio: the text still types */ }
-  }
+  // say: text only. In the app Tars.swift keeps the line (and shows it with the phone locked); here it's typed out.
   function say(text) {
     text = String(text || '').trim(); if (!text) return;
-    lastLine = text;
     if (NATIVE) return send('tarsSay', { text });
-    if (el && el.classList.contains('open')) previewBlips(text);   // 4.9.1: beeps only on his page (Tars.swift tarsEar)
     state({ speaking: true, text, seq: (T.seq || 0) + 1 });
-    clearTimeout(say.t); say.t = setTimeout(() => { if (T.text === text) state({ speaking: false }); }, typeTimes(text).end * 1000 + 1600);
+    clearTimeout(say.t); say.t = setTimeout(() => { if (T.text === text) state({ speaking: false }); }, (0.7 + text.length / 30 + 2.4) * 1000);
   }
-  function hush() { if (NATIVE) send('tarsHush'); else state({ speaking: false, text: '' }); }
 
-  // Preview only: what Tars.swift does when a song starts.
-  let pv = { lines: {}, ids: [], signoff: '', spoken: new Set(), last: null };
+  // Preview only (no app): what Tars.swift does when a song starts.
+  let pv = { lines: {}, ids: new Set(), last: null, lastId: null, spoken: new Set() };
   if (!NATIVE) setInterval(() => {
-    const t = current(); if (!T.onAir || !t || !P.playing || P.position < 0.3) return;
-    if (t.id === pv.last) return;
+    const t = current(); if (!T.onAir || !t || !P.playing || P.position < 0.3 || t.id === pv.last) return;
     const prev = pv.last; pv.last = t.id;
-    if (pv.ids.includes(t.id)) { if (!pv.spoken.has(t.id)) { pv.spoken.add(t.id); if (pv.lines[t.id]) say(pv.lines[t.id]); state({ spoken: [...pv.spoken] }); } }
-    else if (prev && prev === pv.ids[pv.ids.length - 1]) { state({ onAir: false }); say(pv.signoff); }
+    if (pv.ids.has(t.id)) { if (!pv.spoken.has(t.id)) { pv.spoken.add(t.id); if (pv.lines[t.id]) say(pv.lines[t.id]); } }
+    else if (prev && prev === pv.lastId) { state({ onAir: false }); say(pick(LN.signoff)); }
   }, 400);
 
-  // ---------------------------------------------------------------- broadcast
-  const savePlan = () => { try { localStorage.setItem('tarsPlan', JSON.stringify(plan)); } catch { /* fine */ } };
-  function go(p, lines, signoff) {
-    const tracks = p.legs.flatMap(l => l.items.map(x => x.t));
-    if (P.shuffle) send('shuffle');   // the legs play in order
-    if (NATIVE) send('tarsStart', { tracks, lines, signoff });
-    else { pv = { lines, ids: tracks.map(t => t.id), signoff, spoken: new Set(), last: null }; state({ onAir: true, spoken: [] }); play(tracks, 0); }
-    plan = p; savePlan();
+  // ---------------------------------------------------------------- the mix
+  const slimT = t => ({ id: t.id, title: t.title, artists: t.artists, album: t.album, albumId: t.albumId, duration: t.duration, art: t.art });
+  const KINDS = ['more', 'new', 'home', 'deep'];
+  // lines: every Nth song gets one (how often he talks); the first song of a start always does
+  function linesFor(items, firstLine) {
+    const every = (TALK[SET.talk] || TALK.leg)[1], lines = {};
+    items.forEach((x, i) => { mix.n++; if (i === 0 && firstLine) lines[x.t.id] = firstLine; else if (mix.n % every === 0) lines[x.t.id] = lineFor(x); });
+    return lines;
   }
-  async function startBroadcast() {
-    if (planning) return;
-    planning = true; draw();
+  // interleave the plan's legs (familiar, new, saves, throwbacks) so the mix moves between them a song at a time
+  function interleave(legs) {
+    const out = [], qs = legs.map(l => l.items.slice()); let left = true;
+    while (left) { left = false; for (const q of qs) if (q.length) { out.push(q.shift()); left = true; } }
+    return out;
+  }
+  // a vibe filters by measured energy where it's known (unknown songs sit in the middle)
+  const VIBE_E = { chill: .25, focus: .4, hype: .85 };
+  function byVibe(items, vibe) {
+    const target = VIBE_E[vibe]; if (target == null) return items;
+    const e = x => { const v = window.OrbitSlabs && OrbitSlabs.energy(x.t); return v == null ? .5 : v; };
+    return items.slice().sort((a, b) => abs(e(a) - target) - abs(e(b) - target));
+  }
+  function startWith(items, firstLine, keep = []) {
+    const tracks = items.map(x => x.t);
+    mix = { ids: new Set(tracks.map(t => t.id)), pool: keep, k: mix ? mix.k : 0, vibe: mix ? mix.vibe : null, n: 0, seed: tracks[0] };
+    const lines = linesFor(items, firstLine);
+    if (P.shuffle) send('shuffle');   // the mix plays in order
+    if (NATIVE) send('tarsStart', { tracks, lines, signoff: pick(LN.signoff) });
+    else { pv = { lines, ids: new Set(mix.ids), last: null, lastId: tracks[tracks.length - 1].id, spoken: new Set() }; state({ onAir: true }); play(tracks, 0); }
+  }
+  function append(items) {
+    items = items.filter(x => x && x.t && !mix.ids.has(x.t.id)); if (!items.length) return;
+    items.forEach(x => mix.ids.add(x.t.id));
+    const lines = linesFor(items), tracks = items.map(x => x.t);
+    if (NATIVE) send('tarsAppend', { tracks, lines });
+    else { tracks.forEach(t => { pv.ids.add(t.id); send('addToQueue', { track: t }); }); Object.assign(pv.lines, lines); pv.lastId = tracks[tracks.length - 1].id; }
+  }
+  async function fetchKind(kind, n = 5) {
+    const c = current();
+    try { return (await call('marsLeg', kind, c ? slimT(c) : null, mix ? [...mix.ids] : [])) || []; } catch { return []; }
+  }
+  // keep a few songs ahead: from what's left of the plan first, then a new pick (kinds take turns)
+  async function ensureAhead() {
+    if (!T.onAir || !mix || busy || ensureAhead.going) return;
+    const ahead = P.queue.length - P.index - 1; if (ahead > 2) return;
+    ensureAhead.going = true;
+    try {
+      let items = mix.pool.splice(0, 4);
+      for (let tries = 0; !items.length && tries < KINDS.length; tries++) {
+        const got = await fetchKind(KINDS[mix.k++ % KINDS.length]);
+        items = byVibe(got.filter(x => !mix.ids.has(x.t.id)), mix.vibe).slice(0, 4);
+      }
+      if (items.length && T.onAir) append(items);
+    } finally { ensureAhead.going = false; }
+  }
+  // start: he's on his way down; the plan loads meanwhile and the music starts when he lands
+  async function begin() {
+    if (busy) return; busy = true; pending = null;
     try {
       const p = await call('tarsPlan');
-      const tracks = p.legs.flatMap(l => l.items.map(x => x.t));
-      if (tracks.length < 3) { plan = null; say(pick(L.empty)); return; }
-      const { lines, signoff } = writeLines(p);
-      log.length = 0;
-      go(p, lines, signoff);
-    } catch (e) { toast(e.message || 'MARS couldn\'t plan a broadcast.'); }
-    finally { planning = false; draw(); }
+      const items = interleave(p.legs || []);
+      if (items.length < 3) { pending = { fail: pick(LN.empty) }; return; }
+      const first = items[0], hour = (p.facts && p.facts.hour) ?? new Date().getHours();
+      const open = `${pick(LN.open[daypart(hour)])} ${fill(pick(LN.first), { title: first.t.title, artist: artistOf(first.t) })}`;
+      mix = null;
+      pending = { go: () => startWith(items.slice(0, 6), open, items.slice(6)) };
+    } catch (e) { pending = { fail: pick(LN.failed) }; }
+    finally { busy = false; landedCheck(); }
   }
-  function endBroadcast() {
-    const bye = line(pick(L.ended), quip(L.endedQuip, 0.8));
-    if (NATIVE) send('tarsEnd', { say: bye });
-    else { state({ onAir: false }); say(bye); }
+  function landedCheck() {
+    if (!pending || !stage || stage.actor.where !== 'bar') return;
+    const p = pending; pending = null;
+    if (p.go) p.go();
+    else { say(p.fail); setTimeout(() => { if (!T.onAir) stage.home(); }, 2600); }
   }
-  function reword() {
-    if (!plan || !T.onAir) return;
-    const { lines, signoff } = writeLines(plan);
-    if (NATIVE) send('tarsUpdate', { lines, signoff });
-    else { for (const id of Object.keys(lines)) if (!pv.spoken.has(id)) pv.lines[id] = lines[id]; pv.signoff = signoff; }
-  }
-  try { plan = JSON.parse(localStorage.getItem('tarsPlan') || 'null'); } catch { plan = null; }
-
-  // where we are in the plan: the leg and item of the song that's playing
-  const onAirNow = () => !!(T.onAir && plan && current() && plan.legs.some(l => l.items.some(x => x.t.id === current().id)));
-  function where() {
-    const c = current(); if (!plan || !c) return { li: -1, ii: -1 };
-    for (let li = 0; li < plan.legs.length; li++) { const ii = plan.legs[li].items.findIndex(x => x.t.id === c.id); if (ii >= 0) return { li, ii, leg: plan.legs[li], item: plan.legs[li].items[ii] }; }
-    return { li: -1, ii: -1 };
-  }
-
-  // Steering: jump to the next leg, or replace what's left with a new leg (then the legs you hadn't reached yet).
-  const STEER = [['Switch it up\nNext leg, new direction', 'switch'], ['More like this\nStay close to this song', 'more'], ['Something new\nArtists you\'ve never played', 'new'], ['Deep cuts\nSaved, never played', 'deep'], ['Throwback\nOld favourites', 'home']];
-  const STEER_NAMES = { more: 'More like this', new: 'Something new', deep: 'Deep cuts', home: 'Throwback' };
-  async function steer(kind) {
-    if (!kind || planning) return;
-    if (!T.onAir || !plan) { if (kind === 'switch') return startBroadcast(); }
-    const w = where(), c = current();
-    if (kind === 'switch') {
-      const next = plan && w.li >= 0 && plan.legs[w.li + 1];
-      if (next && next.items[0]) {
-        const idx = P.queue.findIndex(t => t.id === next.items[0].t.id);
-        if (idx >= 0) { buzz('rigid'); say(pick(L.steer.switch)); setTimeout(() => send('jump', { index: idx }), 1400); return; }
-      }
-      kind = 'new';
-    }
-    planning = true; draw(); buzz('rigid');
+  // tap green: switch it up now (a new kind of pick, starting straight away)
+  async function switchUp(vibe) {
+    if (!T.onAir || busy) return;
+    busy = true; buzz('rigid'); stage.reacting = 1;
     try {
-      const items = await call('marsLeg', kind, c ? slimT(c) : null, plan ? plan.legs.flatMap(l => l.items.map(x => x.t.id)) : []);
-      if (!items || !items.length) { say(pick(L.steer.none)); return; }
-      const rest = plan && w.li >= 0 ? plan.legs.slice(w.li + 1).map(l => ({ ...l })) : [];
-      const leg = { key: kind, name: STEER_NAMES[kind], note: kind === 'more' ? `Like ${c ? c.title : 'this'}` : (STEER.find(s => s[1] === kind) || ['', ''])[0].split('\n')[1], items };
-      const p = { legs: [leg, ...rest], facts: plan ? plan.facts : {}, steered: '' };
-      p.steered = fill(pick(L.steer[kind]), { title: c ? c.title : 'that', next: items[0].t.title, ago: items[0].ago || 'a lot of' });
-      const { lines, signoff } = writeLines(p);
-      go(p, lines, signoff);
-    } catch (e) { toast(e.message || 'MARS couldn\'t change course.'); }
-    finally { planning = false; draw(); }
+      if (vibe !== undefined) mix.vibe = vibe === 'home' || vibe === 'new' ? null : vibe;
+      let items = [];
+      if (vibe === 'home' || vibe === 'new') items = await fetchKind(vibe);
+      else if (vibe) { const got = (await Promise.all(['more', 'deep', 'home'].map(k => fetchKind(k)))).flat(); items = byVibe([...new Map(got.map(x => [x.t.id, x])).values()], vibe); }
+      else for (let tries = 0; !items.length && tries < KINDS.length; tries++) items = await fetchKind(KINDS[++mix.k % KINDS.length]);
+      items = items.filter(x => !(current() && x.t.id === current().id)).slice(0, 5);
+      if (!items.length) { say(pick(LN.none)); return; }
+      const head = vibe ? pick(LN.vibe[vibe]) : pick(LN.switch);
+      startWith(items, `${head} ${fill(pick(LN.switched), { title: items[0].t.title })}`);
+    } finally { busy = false; }
   }
-  const slimT = t => ({ id: t.id, title: t.title, artists: t.artists, album: t.album, duration: t.duration, art: t.art });
-  function openSteer() {
-    if (!T.onAir) { open(); return; }
-    sheet(`<div class="mars-sh"><b>Steer MARS</b><small>// he'll say a line and change course</small></div>`, STEER, k => steer(k), 'mars-steer');
+  function stopMix() {
+    vibes(false);
+    const bye = pick(LN.ended);
+    if (NATIVE) send('tarsEnd', { say: bye }); else { state({ onAir: false }); say(bye); }
+    mix = null; pending = null;
   }
 
-  // ---------------------------------------------------------------- his page: the robot, and the broadcast inside his monitor
-  let el = null, zoomed = false;
-  const monRect = w => { const k = w / ART.W, [x, y, mw, mh] = ART.mon; return { x: x * k, y: y * k, w: mw * k, h: mh * k }; };
-  const cells = v => `<span class="cells">${Array.from({ length: 10 }, (_, i) => `<i class="${v >= (i + 1) * 10 ? 'on' : v > i * 10 ? 'half' : ''}"></i>`).join('')}</span>`;
-  const wave = n => `<span class="mw ${T.speaking ? 'live' : ''}">${'<i></i>'.repeat(n)}</span>`;
-  function monHtml() {
-    const w = where();
-    const status = planning ? 'PLANNING' : T.speaking ? 'TRANSMITTING' : T.onAir ? 'ON AIR' : 'STANDING BY';
-    return `<span class="mm-h"><b>MARS://</b><i class="${T.onAir ? 'on' : ''}"></i></span>${wave(14)}
-      <span class="mm-f">${esc(T.onAir && w.leg ? `LEG ${w.li + 1} · ${w.leg.name.toUpperCase()}` : status === 'STANDING BY' ? 'TAP TO TUNE IN' : status)}</span>`;
+  // ---------------------------------------------------------------- mood: the song's feel picks his dance and prop
+  const MOODS = { hype: ['rage', 128], upbeat: ['shuffle', 112], chill: ['chill', 88], sad: ['sad', 66] };
+  function moodOf(t) {
+    const S = window.OrbitSlabs; if (!t || !S) return mix && mix.vibe === 'chill' ? 'chill' : mix && mix.vibe === 'hype' ? 'hype' : 'upbeat';
+    const e = S.energy(t), tp = S.tempo(t);
+    let m = 'upbeat';
+    if (e != null) m = e > .68 && (!tp || tp.bpm >= 100) ? 'hype' : e < .28 ? 'sad' : e < .45 ? 'chill' : 'upbeat';
+    else if (tp) m = tp.bpm >= 132 ? 'hype' : tp.bpm < 84 ? 'chill' : 'upbeat';
+    if (mix && mix.vibe === 'chill' && m === 'hype') m = 'upbeat';
+    if (mix && mix.vibe === 'hype' && e == null) m = 'hype';
+    return m;
   }
-  function open() {
-    if (!el) {
-      el = document.createElement('section');
-      el.id = 'tars'; el.setAttribute('aria-label', 'MARS');
+  function bpmOf(t, mood) {
+    const tp = t && window.OrbitSlabs && OrbitSlabs.tempo(t); let b = tp && tp.confident ? tp.bpm : MOODS[mood][1];
+    if ((mood === 'chill' || mood === 'sad') && b > 120) b /= 2; if (mood === 'hype' && b < 90) b *= 2;
+    return clamp(b, 56, 176);
+  }
+
+  // ---------------------------------------------------------------- where he goes
+  // The moves were designed on a 390 x 844 phone. Here, design space maps to the screen with x anchored right and
+  // y stretched so his spot on Home and the top of the bar land where they really are (one affine map for everything).
+  const GEO = { dx: 0, a: 1, b: 0, W: 390, H: 844, pillTop: 776, homeFx: 318 };
+  const X = x => x + GEO.dx, Y = y => GEO.a * y + GEO.b, iX = x => x - GEO.dx, iY = y => (y - GEO.b) / GEO.a;
+  let HOME = { x: 296, y: 8, w: 44, h: 70 }, C1 = [349, 126];
+  const BAR = { x: 302, y: 652, w: 66, h: 124 };
+  const boxAt = (fx, fy, k) => { const ww = lerp(HOME.w, BAR.w, k), hh = lerp(HOME.h, BAR.h, k); return { x: fx - ww / 2, y: fy - hh, w: ww, h: hh }; };
+  const vis = r => r && r.width > 0 && r.bottom > 0 && r.top < innerHeight;
+  function measure() {
+    const W = innerWidth, H = innerHeight, pill = document.getElementById('pill'), dock = document.getElementById('dock');
+    GEO.W = W; GEO.H = H; GEO.dx = W - 390;
+    if (pill && !(dock && dock.classList.contains('dock-min'))) { const r = pill.getBoundingClientRect(); if (r.height) GEO.pillTop = r.top - (stage ? stage.barY || 0 : 0); }
+    const hb = document.querySelector('.tars-head'), hr = hb && hb.getBoundingClientRect();
+    const homeFy = vis(hr) ? hr.bottom - 1 : (GEO.homeFy || 70), homeFx = vis(hr) ? hr.left + hr.width / 2 : W - 72;
+    GEO.homeFy = homeFy;
+    GEO.a = clamp((GEO.pillTop - homeFy) / (776 - 78), .7, 1.6); GEO.b = GEO.pillTop - GEO.a * 776;
+    const fx = iX(homeFx); HOME = { x: fx - 22, y: 78 - 70, w: 44, h: 70 };
+    const card = document.querySelector('#mars-card'), cr = card && card.getBoundingClientRect();
+    C1 = vis(cr) && cr.top > homeFy && cr.top < H * .45 ? [iX(cr.right) - 25, iY(cr.top)] : [fx + 31, 126];
+  }
+
+  // ---------------------------------------------------------------- the moves (all from the design rounds)
+  // RULE: he is rigid. No beam changes length, nothing scales. Only whole-body moves (slide x, lift y, tip onto a foot
+  // corner: ox 0 = left corner, 1 = right) and the arms (outer beams) swinging forward/back on the middle hinge.
+  const MOVES = {
+    breathe: t => ({ r: 1.2 * sin(t * .8), ox: .5 }),
+    wait: t => { const c = t % 7, tip = c > 1 && c < 2.6 ? sin(PI * (c - 1) / 1.6) : 0, glance = c > 4 && c < 6 ? sm(clamp((c - 4) * 2)) * (1 - sm(clamp((c - 5.5) * 2))) : 0;
+      return tip ? { r: -2.2 * tip, ox: 0 } : { r: 3 * glance, ox: 1, x: .012 * glance }; },
+    shuffle: b => { const beat = Math.floor(b), ph = b - beat, dir = beat % 4 < 2 ? 1 : -1, go = sm(clamp(ph / .55)), snap = ph > .55 ? sin((ph - .55) * 22) * (1 - ph) * .9 : 0;
+      const pos = (beat % 4 < 2 ? (beat % 2) : 2 - (beat % 2)) * .05 - .05, x = pos + dir * .05 * go, hop = beat % 4 === 3 ? sin(PI * ph) : 0;
+      return { x, r: dir * (5 * sin(PI * clamp(ph / .55)) - 2.5 * snap), ox: dir > 0 ? 0 : 1, y: -.05 * hop }; },
+    chill: b => { const h = b / 2, ph = h % 1, side = Math.floor(h) % 2 ? 1 : -1, lean = sm(clamp(ph / .6)) * (1 - sm(clamp((ph - .75) / .25)));
+      return { r: side * 3.5 * lean, ox: side > 0 ? 0 : 1, x: .012 * side * lean }; },
+    sad: b => { const q = b / 4, ph = q % 1, side = Math.floor(q) % 2 ? 1 : -1, sw = sin(PI * clamp(ph / .7)) ** 2;
+      return { r: side * 2 * sw, ox: .5, x: .006 * side * sw, calm: 1 }; },
+    // Rage (hype): low, slouched swagger, tips onto a corner and hangs there, then jumps and stomps on beat 4
+    rage: b => { const beat = Math.floor(b), ph = b - beat, k = beat % 4, nod = -.014 * pulse(ph, 0, .22), side = Math.floor(b / 4) % 2 ? 1 : -1;
+      if (k < 2) return { r: side * (8 + 1.5 * sin(PI * ph)), ox: side > 0 ? 0 : 1, y: nod };
+      if (k === 2) return { r: side * 8 * (1 - sm(ph)) - side * 6 * sm(ph), ox: side > 0 ? 0 : 1, y: nod };
+      const hop = ph < .7 ? sin(PI * ph / .7) : 0; return { y: -.14 * hop, r: -side * 6 * (1 - ph), ox: .5, impact: ph > .7 && ph < .78 ? 1.6 : 0, ring: 1 }; },
+  };
+  MOVES.upbeat = MOVES.shuffle;
+  // with a prop in front of him: arms [left, right] in degrees, + = the bottom end swings forward toward you
+  const PROPMOVE = {
+    hype: b => { const beat = Math.floor(b), ph = b - beat, bar = Math.floor(b / 4) % 4, nod = -.016 * pulse(ph, 0, .25);
+      if (bar === 2) { const p = pulse(ph, 0, .5); return { y: nod - (beat % 4 === 3 ? .05 * sin(PI * ph) : 0), r: sin(PI * b), ox: .5, arms: [115 + 20 * p, 115 + 20 * p], impact: beat % 4 === 3 && ph > .9 ? 1.1 : 0, ring: 1 }; }
+      const sc = sin(2 * PI * b * 2); return { y: nod, r: -1 + .6 * sin(PI * b / 2), ox: .5, arms: [50 + 8 * sc, bar === 3 ? 40 + 70 * pulse(ph, 0, .4) : 38 + 6 * pulse(ph, 0, .3)], scratch: sc }; },
+    upbeat: b => { const beat = Math.floor(b), ph = b - beat, hit = pulse(ph, 0, .35), Lh = beat % 2 === 0;
+      return { y: -.022 * pulse(ph, .45, .5), r: .8 * sin(PI * b / 2), ox: .5, arms: [Lh ? 62 - 22 * hit : 50, Lh ? 50 : 62 - 22 * hit], pad: ph < .3 ? (Lh ? 0 : 1) : -1 }; },
+    chill: b => { const ph = b % 1; return { r: -1 + .7 * sin(PI * b / 4), ox: .5, y: -.004 * pulse(ph, 0, .4), arms: [42 - 5 * pulse(ph, 0, .3), 12 + 6 * sin(PI * b / 4)] }; },
+    sad: b => ({ r: 1.2 * sin(PI * b / 4), ox: .5, arms: [82 + 2 * sin(PI * b / 2), 4 + 3 * sin(PI * b / 4)], calm: 1 }),
+  };
+  const blendMv = (a, p, k) => ({ ...a, ...(k > .5 ? p : {}), x: lerp(a.x || 0, p.x || 0, k), y: lerp(a.y || 0, p.y || 0, k), r: lerp(a.r || 0, p.r || 0, k), ox: k > .5 ? (p.ox ?? .5) : (a.ox ?? .5),
+    arms: [(p.arms || [0, 0])[0] * k, (p.arms || [0, 0])[1] * k], impact: k > .5 ? p.impact : a.impact });
+
+  // ---------------------------------------------------------------- tap and hold (0.45 s) on his glass
+  function gest(el, h) {
+    let p = null;
+    el.addEventListener('pointerdown', e => { e.stopPropagation(); p = { x: e.clientX, y: e.clientY }; p.tm = setTimeout(() => { if (p) { p.held = true; buzz('rigid'); h.hold && h.hold(e); el.classList.add('held'); setTimeout(() => el.classList.remove('held'), 300); } }, 450); });
+    el.addEventListener('pointermove', e => { if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 10) { clearTimeout(p.tm); p.moved = true; } });
+    el.addEventListener('pointerup', e => { e.stopPropagation(); if (!p) return; clearTimeout(p.tm); const q = p; p = null; if (!q.held && !q.moved && h.tap) { h.tap(e); el.classList.add('tapd'); setTimeout(() => el.classList.remove('tapd'), 220); } });
+    el.addEventListener('pointercancel', () => { if (p) clearTimeout(p.tm); p = null; });
+    el.addEventListener('click', e => e.stopPropagation());
+    el.addEventListener('contextmenu', e => e.preventDefault());
+  }
+  const W7 = n => '<i></i>'.repeat(n);
+  function wave(el, t, amp) { el.querySelectorAll('.wv i').forEach((c, i) => { c.style.height = (12 + amp * 85 * (0.5 + 0.5 * sin(i * 1.7 + t * 11) * sin(i * .6 + t * 6.3))).toFixed(0) + '%'; }); }
+
+  // ---------------------------------------------------------------- him (the figure that travels and dances)
+  class Actor {
+    constructor(root, st) {
+      this.st = st; const el = this.el = document.createElement('div'); el.className = 'm-actor'; el.hidden = true;
+      el.innerHTML = '<div class="tf"><div class="svgw"></div><div class="scrn sg"><div class="wv">' + W7(7) + '</div><b class="gly"></b></div><div class="scrn sbl"><div class="ic"></div></div></div>';
+      root.appendChild(el); this.tf = el.firstChild; this.svgw = this.tf.firstChild; this.sg = this.tf.children[1]; this.sb = this.tf.children[2];
+      gest(this.sg, { tap: () => this.where === 'bar' && switchUp(), hold: () => this.where === 'bar' && T.onAir && vibes(true) });
+      gest(this.sb, { tap: () => { if (this.where !== 'bar' || !T.onAir) return; const was = P.playing; send('toggle'); say(pick(was ? LN.pause : LN.resume)); } });
+      this.where = 'home'; this.box = { ...HOME }; this.arm = [0, 0];
+    }
+    go(t) { this.ev1 = this.ev2 = 0; this.where = 'travel'; this.t0 = t; this.el.hidden = false; }
+    back(t) { this.where = 'back'; this.t0 = t; }
+    // THE EDGE SLIDE (~6 s), with weight and character; his green screen shows a glyph face the whole way.
+    // notice -> peek over the drop -> gulp -> wind up -> hop onto his card's corner -> teeter -> fall -> grind down the
+    // screen edge (sparks, a glowing scrape; he settles in, cool) -> brace -> kick off -> corner-first hit -> slam -> ta-da.
+    travel(t) { const r = this.travel0(t); if (r.mv && r.mv.arms) r.mv.arms = r.mv.arms.map(a => a * 1.3); return r; }
+    travel0(t) {
+      const k = t - this.t0, st = this.st, g = 2600;
+      const TT = [.32, .62, .3, .34, .44, .42, .26, 1.0, .26, .46, .13, .7, .9];
+      const C0 = [HOME.x + HOME.w / 2, 78], E = 372 - BAR.w * .32, W0 = max(C1[1] + 120, 262), W1 = 680, B = [335, 776];
+      let q = k, i = 0; while (i < TT.length && q > TT[i]) { q -= TT[i]; i++; }
+      const u = i < TT.length ? q / TT[i] : 1, Z = y => clamp((y - 78) / 698);
+      if (i === 0) return { box: { ...HOME }, mv: { y: -.1 * sin(PI * u), face: '!', arms: [-28 * sin(PI * u), -28 * sin(PI * u)] } };
+      if (i === 1) return { box: { ...HOME }, mv: { r: 12 * sm(clamp(u * 3)) - 2 * sm(clamp((u - .8) * 5)), ox: 1, face: u < .5 ? 'o_o' : 'O_O', arms: [8 * sm(u), -22 * sm(clamp(u * 2)) + 8 * sm(clamp((u - .7) * 4))] } };
+      if (i === 2) return { box: { ...HOME }, mv: { r: 10 + sin(u * 60) * 1.5, ox: 1, face: '…', arms: [-6 + sin(u * 70) * 2, -14 + sin(u * 70 + 1) * 2] } };
+      if (i === 3) return { box: { ...HOME }, mv: { r: lerp(10, -7, sm(u)), ox: u < .5 ? 1 : 0, face: '>_<', arms: [lerp(0, 34, sm(u)), lerp(-14, 34, sm(u))] } };
+      if (i === 4) { const x = lerp(C0[0], C1[0], u), y = lerp(C0[1], C1[1], u) - 4 * 34 * u * (1 - u);
+        if (!this.ev1) this.ev1 = 1; return { box: boxAt(x, y, Z(y)), mv: { r: lerp(-7, 4, sm(u)), ox: .5, face: '^o^', arms: [lerp(34, -30, sm(clamp(u * 2))), lerp(34, -30, sm(clamp(u * 2)))] } }; }
+      if (i === 5) { if (this.ev1 === 1) { this.ev1 = 2; st.impact(.25, C1[0], C1[1]); }
+        const wob = sin(u * PI * 3) * (1 - u) * 3, tip = 16 * u * u; return { box: boxAt(C1[0], C1[1], Z(C1[1])), mv: { r: tip + wob, ox: 1, face: u < .6 ? '-_-' : 'o_O', arms: [32 * sin(u * u * PI * 7), -32 * sin(u * u * PI * 7)] } }; }
+      if (i === 6) { const x = lerp(C1[0], E, sm(u)), y = C1[1] + .5 * g * (u * TT[6]) ** 2 + (W0 - C1[1] - .5 * g * TT[6] ** 2) * u; return { box: boxAt(x, y, Z(y)), mv: { r: lerp(16, -4, sm(u)), ox: .5, face: '!!', arms: [-30 + 7 * sin(t * 45), -30 + 7 * sin(t * 45 + 1.7)] } }; }
+      if (i === 7) { const e = 1 - (1 - u) * (1 - u) * (1 - .35 * u), y = lerp(W0, W1, e), v = (1 - u) * (1.4 - .4 * u), cool = sm(clamp((u - .25) * 3));
+        st.grind(E + BAR.w * .32, y, v); return { box: boxAt(E, y, Z(y)), mv: { r: -4 - 6 * cool + sin(t * 70) * .6 * v, ox: .5, shake: .9 * v, face: u < .25 ? 'x_x' : 'B)', arms: [lerp(-28 + 7 * sin(t * 40), -16, cool), lerp(-28 + 7 * sin(t * 40 + 2), 16, cool)] } }; }
+      if (i === 8) { const v = .25 * (1 - u); if (u < .5) st.grind(E + BAR.w * .32, W1, v);
+        return { box: boxAt(E, W1, Z(W1)), mv: { r: -10 - 3 * sm(u), ox: 1, shake: .4 * (1 - u), face: '>:)', arms: [lerp(-16, 20, sm(u)), lerp(16, 30, sm(u))] } }; }
+      if (i === 9) { if (!this.ev2) { this.ev2 = 1; st.kick(E + BAR.w * .32, W1 - 30); }
+        const x = lerp(E, B[0], sm(u)), y = lerp(W1, B[1], u * u) - 4 * 58 * u * (1 - u), z = Z(y);
+        st.streak(x, y - boxAt(x, y, z).h * .5, u); return { box: boxAt(x, y, z), mv: { r: lerp(-13, 14, sm(u)), ox: .5, face: 'YA', arms: [lerp(20, -32, sm(clamp(u * 3))), lerp(30, -32, sm(clamp(u * 3)))] } }; }
+      if (i === 10) { if (this.ev2 === 1) { this.ev2 = 2; st.impact(.55, B[0] + BAR.w * .45, B[1]); }
+        return { box: { ...BAR }, mv: { r: 14 * (1 - u * u), ox: 1, face: '>.<', arms: [lerp(-32, 34, sm(u)), lerp(-32, 34, sm(u))] } }; }
+      if (i === 11) { if (this.ev2 === 2) { this.ev2 = 3; st.impact(1.15, B[0] - BAR.w * .2, B[1], true); buzz('heavy'); }
+        const rock = sin(u * PI * 3.4) * (1 - u) ** 1.8 * 6; return { box: { ...BAR }, mv: { r: -rock, ox: rock > 0 ? 1 : 0, face: '@_@', arms: [34 * (1 - u) ** 1.4 * cos(u * PI * 4), 34 * (1 - u) ** 1.4 * cos(u * PI * 4 + .6)] } }; }
+      if (i === 12) { const hop = u < .6 ? sin(PI * u / .6) : 0;
+        if (u > .6 && this.ev2 === 3) { this.ev2 = 4; st.impact(.3, B[0], B[1]); st.sparkle(B[0] - 4, B[1] - BAR.h * .72); }
+        return { box: { ...BAR }, mv: { y: -.08 * hop, r: u < .6 ? 4 * sin(PI * u / .6) : 0, ox: .5, face: u > .6 ? '★' : '^_^', arms: [-30 * sm(clamp(u * 2.5)) * (1 - sm(clamp((u - .85) / .15))), -30 * sm(clamp(u * 2.5)) * (1 - sm(clamp((u - .85) / .15)))] } }; }
+      this.ev1 = this.ev2 = 0;
+      return { box: { ...BAR }, mv: { r: 0 }, done: true };
+    }
+    // design-space box -> screen box (his feet map through GEO; he keeps his size)
+    real(b) { const fx = X(b.x + b.w / 2), fy = Y(b.y + b.h); return { x: fx - b.w / 2, y: fy - b.h, w: b.w, h: b.h }; }
+    // a point in his own drawing space -> screen pixels (through his body transform)
+    map(lx, ly) { const b = this.rb, vb = this.vb, mv = this.mv || {}; if (!vb || !b) return [0, 0]; const s = b.w / vb[2];
+      const px = b.x + (lx - vb[0]) * s, py = b.y + (ly - vb[1]) * s, ox = b.x + (mv.ox ?? .5) * b.w, oy = b.y + b.h;
+      const r = (mv.r || 0) * PI / 180, c = cos(r), sn = sin(r), dx = px - ox, dy = py - oy;
+      return [ox + (mv.x || 0) * b.h + dx * c - dy * sn, oy + (mv.y || 0) * b.h + dx * sn + dy * c]; }
+    // the end of an arm: i = 0 (left) or 3 (right); end = 1 bottom, -1 top
+    hand(i, end) { const ar = (this.mv && this.mv.arms) || [0, 0], th = -(i === 0 ? ar[0] : ar[1]) * PI / 180, jx = FG.cx + (i - 1.5) * BW, jy = FG.ground - LB / 2, ly = end * LB / 2, Zl = ly * sin(th);
+      return this.map(jx + Zl * -.55 * .14, jy + ly * cos(th) + Zl * -.36 * .42); }
+    frame(t, dt) {
+      const st = this.st; let box, mv;
+      if (this.where === 'travel') { const r = this.travel(t); box = r.box; mv = r.mv; if (r.done) { this.where = 'bar'; st.arrived(); } }
+      else if (this.where === 'back') {
+        const k = t - this.t0;
+        if (k < .3) { box = { ...BAR }; mv = { r: 0, y: -.2 * sin(PI * k / .3), face: '-_-' }; this.el.style.opacity = 1 - k / .3; }
+        else if (k < .6) { box = { ...HOME }; mv = { r: 0 }; this.el.style.opacity = (k - .3) / .3; }
+        else { this.where = 'home'; this.el.hidden = true; this.el.style.opacity = ''; st.atHome(); return; }
+      } else if (this.where === 'home') return;
+      else {
+        box = { ...BAR };
+        const mood = st.mood, b = st.beat(t);
+        mv = !P.playing || !T.onAir ? MOVES.wait(t) : (MOVES[MOODS[mood][0]] || MOVES.shuffle)(b);
+        const pk = (st.pk || {})[mood] || 0; if (pk > 0 && P.playing) mv = blendMv(mv, PROPMOVE[mood](b), sm(pk));
+        if (T.speaking && P.playing) mv = { ...mv, x: (mv.x || 0) * .4, y: (mv.y || 0) * .4, r: (mv.r || 0) * .4, impact: 0 };   // calmer while a line is up
+        if (st.reacting > 0) { const k = st.reacting; mv = { ...mv, y: (mv.y || 0) - .06 * sin(PI * (1 - k)), face: '!' }; st.reacting = max(0, k - dt * 2.2); }
+        if (mv.impact && !this.imp) { this.imp = 1; st.impact(mv.impact * .5, BAR.x + BAR.w * (mv.ox ?? .5), BAR.y + BAR.h, mv.ring); } if (!mv.impact) this.imp = 0;
+      }
+      // arms: soft limit and smoothing, so they never snap
+      { const tgt = (mv.arms || [0, 0]).map(a => clamp(a, -70, 150)), k = 1 - Math.exp(-dt * 16); this.arm = this.arm.map((v, i) => v + (tgt[i] - v) * k); mv = { ...mv, arms: this.arm }; }
+      this.box = box; this.mv = mv; const rb = this.rb = this.real(box);
+      const e = this.el.style; e.left = f1(rb.x) + 'px'; e.top = f1(rb.y) + 'px'; e.width = f1(rb.w) + 'px'; e.height = f1(rb.h) + 'px';
+      const h = rb.h;
+      this.tf.style.transformOrigin = `${((mv.ox ?? .5) * 100).toFixed(0)}% 100%`; if (mv.shake) st.shk = max(st.shk || 0, mv.shake);
+      this.tf.style.transform = `translate(${((mv.x || 0) * h).toFixed(1)}px,${((mv.y || 0) * h).toFixed(1)}px) rotate(${(mv.r || 0).toFixed(1)}deg)`;
+      const asp = rb.w / rb.h; let fH = LB * 1.04, fW = fH * asp; if (fW < BW * 4.3) { fW = BW * 4.3; fH = fW / asp; }
+      const vb = this.vb = [FG.cx - fW / 2, FG.ground + 8 - fH, fW, fH];
+      const onBar = this.where === 'bar', face = mv.face && this.where !== 'bar' ? mv.face : mv.face === '!' ? '!' : '';
+      this.sg.classList.toggle('face', !!face); if (this.sg.lastChild.textContent !== face) this.sg.lastChild.textContent = face;
+      this.svgw.innerHTML = M.render({ design: 'v1', pose: 'front', mode: T.speaking && onBar ? 'talk' : 'idle', arms: mv.arms, noGround: true, lite: true, W: 600, H: 900, L: LB, vb, par: 'none', overlay: true }, t);
+      // his two live screens sit over the drawn glass (the inner pair never swings)
+      const s = rb.w / vb[2], jy = FG.ground - LB / 2;
+      [[this.sg, 'g'], [this.sb, 'b']].forEach(([d, k]) => { const sc = D.screens.find(x => x.k === k), bx = SBX[k];
+        const y0 = jy + (sc.u[0] - .5) * LB, y1 = jy + (sc.u[1] - .5) * LB;
+        d.style.left = f1((bx.x - vb[0]) * s) + 'px'; d.style.top = f1((y0 - vb[1]) * s) + 'px'; d.style.width = f1(bx.w * s) + 'px'; d.style.height = f1((y1 - y0) * s) + 'px'; });
+      const c = current(), art = c && safeImg(c.art) ? smallArt(safeImg(c.art)) : '';
+      if (this.sbArt !== art) { this.sbArt = art; this.sb.style.backgroundImage = art ? `url("${art}")` : ''; }
+      wave(this.sg, t, T.speaking ? .9 : P.playing && T.onAir ? (st.mood === 'sad' ? .18 : st.mood === 'chill' ? .3 : .45) : .1);
+      const ic = onBar && !P.playing ? '▶' : ''; if (this.sb.firstChild.textContent !== ic) this.sb.firstChild.textContent = ic;
+      this.el.classList.toggle('live', onBar);
+    }
+  }
+
+  // ---------------------------------------------------------------- props: one per mood, standing in front of him
+  const INK = '#17171c', MET = '#b9b7b2', MT = '#d4d2cd', MS = '#8b8883', GOLD = '#d9a441';
+  function box3(x, y, wd, h, d, f = MET, ft = MT, fs = MS, sw = 1.3) { const [dx, dy] = d, y0 = y - h;
+    return `<polygon points="${pts([[x, y0], [x + dx, y0 + dy], [x + dx, y + dy], [x, y]])}" fill="${fs}" stroke="${INK}" stroke-width="${sw}"/>` +
+      `<polygon points="${pts([[x, y0], [x + wd, y0], [x + wd + dx, y0 + dy], [x + dx, y0 + dy]])}" fill="${ft}" stroke="${INK}" stroke-width="${sw}"/>` +
+      `<rect x="${f1(x)}" y="${f1(y0)}" width="${f1(wd)}" height="${f1(h)}" fill="${f}" stroke="${INK}" stroke-width="${sw}"/>`; }
+  function platter(cx, cy, rx, ry, th, lab) {
+    let s = `<ellipse cx="${f1(cx)}" cy="${f1(cy + 1)}" rx="${f1(rx + 2.5)}" ry="${f1(ry + 1.2)}" fill="${MS}" stroke="${INK}" stroke-width="1.2"/><ellipse cx="${f1(cx)}" cy="${f1(cy)}" rx="${f1(rx)}" ry="${f1(ry)}" fill="#0b0b0e" stroke="${INK}" stroke-width="1"/>`;
+    for (const k of [.82, .64]) s += `<ellipse cx="${f1(cx)}" cy="${f1(cy)}" rx="${f1(rx * k)}" ry="${f1(ry * k)}" fill="none" stroke="#ffffff22" stroke-width=".7"/>`;
+    s += `<ellipse cx="${f1(cx)}" cy="${f1(cy)}" rx="${f1(rx * .34)}" ry="${f1(ry * .34)}" fill="${lab}"/>`;
+    const mx = cx + rx * .72 * cos(th), my = cy + ry * .72 * sin(th); return s + `<rect x="${f1(mx - 1.6)}" y="${f1(my - .8)}" width="3.2" height="1.6" fill="#f6f2ea"/>`; }
+  function deck(k, st) { // hype: a DJ booth rises out of the bar in front of him
+    const oy = (1 - backOut(k)) * 46; let s = `<g clip-path="url(#m-barclip)"><g transform="translate(0 ${f1(oy)})">`;
+    s += box3(290, 776, 90, 38, [-10, -6]) + platter(305, 735, 13, 2.4, st.th0, '#c8ff2e') + platter(350, 735, 13, 2.4, st.th1, '#ff2e88');
+    for (const [x, y] of [[324, 733.5], [331, 733.5], [324, 736.5], [331, 736.5]]) s += `<ellipse cx="${x}" cy="${y}" rx="1.8" ry=".9" fill="${INK}"/>`;
+    s += `<rect x="298" y="742" width="74" height="16" fill="#0b0b0e" stroke="${INK}" stroke-width="1"/>`;
+    for (let c = 0; c < 8; c++) for (let i = 0; i < 4; i++) { const lv = c % 2 ? st.lev[1] : st.lev[0], on = i < lv * (3 + (c * 7 % 3)); s += `<rect x="${302 + c * 8.5}" y="${754 - i * 3.5}" width="6" height="2.4" fill="${on ? (i > 2 ? '#ff2e88' : i > 1 ? '#ffd23a' : '#c8ff2e') : '#24242a'}"/>`; }
+    s += `<text x="335" y="770" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-weight="600" font-size="8" fill="${GOLD}" letter-spacing=".3em">MARS</text>`;
+    return s + `<rect x="290" y="773" width="90" height="2" fill="#ff2e88" opacity="${f1(.5 + .5 * st.beatP)}"/></g></g>`; }
+  function pads(k, st) { // upbeat: a pad controller in front of him
+    const sy = max(.02, backOut(k)); let s = `<g transform="translate(0 776) scale(1 ${f1(sy)}) translate(0 -776)">`;
+    s += box3(292, 776, 86, 34, [-8, -5]) + `<rect x="296" y="746" width="78" height="26" fill="#0b0d10" stroke="${INK}" stroke-width="1"/>`;
+    const cols = ['#c8ff2e', '#ff2e88', '#4fb4ff', '#ffd23a'];
+    for (let r = 0; r < 2; r++) for (let c = 0; c < 4; c++) { const hit = (st.pad === 0 && c < 2 && r === (st.pb % 2)) || (st.pad === 1 && c >= 2 && r === (st.pb % 2)), seq = st.seq === r * 4 + c;
+      const col = cols[(c + r) % 4], op = hit ? 1 : seq ? .75 : k < 1 && abs(k * 8 - c - r * 2) < 1.2 ? .9 : .18;
+      s += `<rect x="${298 + c * 19}" y="${748 + r * 12}" width="17" height="10" fill="${hit ? '#ffffff' : col}" opacity="${f1(op)}"/>`;
+      if (hit) s += `<rect x="${295 + c * 19}" y="${745 + r * 12}" width="23" height="16" fill="${col}" opacity=".35"/>`; }
+    return s + '</g>'; }
+  function vinyl(t, k, st) { // chill: a crate with a record player and a mug
+    const ox = -(1 - sm(clamp(k))) * 80; let s = `<g transform="translate(${f1(ox)} 0)" opacity="${f1(clamp(k * 3))}">`;
+    s += box3(290, 776, 90, 24, [-10, -6], '#7a5232', '#94683f', '#5e3e25');
+    for (const x of [312, 335, 358]) s += `<line x1="${x}" y1="752" x2="${x}" y2="776" stroke="#3e2816" stroke-width="1"/>`;
+    s += box3(294, 752, 60, 7, [-7, -4]) + platter(318, 743, 12, 2.2, st.th0, '#ffb35a');
+    const nd = st.needle; s += `<line x1="345" y1="742" x2="${f1(lerp(338, 326, nd))}" y2="${f1(lerp(738, 743, nd))}" stroke="${INK}" stroke-width="1.4"/><circle cx="345" cy="742" r="1.8" fill="${MS}" stroke="${INK}" stroke-width=".8"/>`;
+    s += box3(362, 752, 10, 11, [-3, -2], '#f2efe8', '#fffdf8', '#cfcac0', 1) + `<path d="M372 744 q4 0 4 3 q0 3 -4 3" fill="none" stroke="${INK}" stroke-width="1.1"/>`;
+    for (let i = 0; i < 3; i++) { const ph = (t * .35 + i / 3) % 1, x0 = 365 + i * 2.5, y0 = 738 - ph * 40;
+      s += `<path d="M${f1(x0)} ${f1(y0 + 10)} q${f1(4 * sin(t + i))} -5 0 -10" fill="none" stroke="#ffffff" stroke-opacity="${f1(.45 * sin(PI * ph))}" stroke-width="1.6" stroke-linecap="round"/>`; }
+    return s + '</g>'; }
+  function umbrella(k, st) { // sad: an umbrella held out in front of him, over his head
+    const [hx, hy] = st.hand, e = backOut(k), R = 56 * max(.07, e), cx = hx + 20, cy = hy - 128, ry = 30 * max(.25, e);
+    let s = `<line x1="${f1(hx)}" y1="${f1(hy)}" x2="${f1(cx)}" y2="${f1(cy - ry)}" stroke="${INK}" stroke-width="2.2"/><path d="M${f1(hx)} ${f1(hy)} q-1 7 -6 6 q-4 -1 -3 -5" fill="none" stroke="${INK}" stroke-width="2.4" stroke-linecap="round"/>`;
+    let sc = ''; const n = 6; for (let i = n - 1; i >= 0; i--) { const x0 = cx - R + 2 * R * i / n, x1 = cx - R + 2 * R * (i + 1) / n; sc += ` Q${f1((x0 + x1) / 2)} ${f1(cy - 5 * e)} ${f1(x0)} ${f1(cy)}`; }
+    s += `<path d="M${f1(cx - R)} ${f1(cy)} A${f1(R)} ${f1(ry)} 0 0 1 ${f1(cx + R)} ${f1(cy)}${sc}Z" fill="#101a2e" stroke="${INK}" stroke-width="1.6"/>`;
+    for (let i = 1; i < n; i++) { const x = cx - R + 2 * R * i / n; s += `<line x1="${f1(cx)}" y1="${f1(cy - ry)}" x2="${f1(x)}" y2="${f1(cy)}" stroke="#4fb4ff" stroke-opacity=".35" stroke-width=".8"/>`; }
+    s += `<path d="M${f1(cx - R)} ${f1(cy)} A${f1(R)} ${f1(ry)} 0 0 1 ${f1(cx + R)} ${f1(cy)}" fill="none" stroke="#9fd6ff" stroke-opacity=".5" stroke-width="1" transform="translate(0 2)"/>`;
+    s += `<line x1="${f1(cx)}" y1="${f1(cy - ry)}" x2="${f1(cx)}" y2="${f1(cy - ry - 7)}" stroke="${INK}" stroke-width="2"/>`;
+    st.umb = { x: cx, y: cy, R, ry };
+    return s; }
+
+  // ---------------------------------------------------------------- the stage: his layer over the app
+  class Stage {
+    constructor() {
+      const mf = this.moodfx = document.createElement('div'); mf.className = 'mars-moodfx'; const dock = document.getElementById('dock');
+      if (dock && dock.parentNode) dock.parentNode.insertBefore(mf, dock); else document.body.appendChild(mf);   // under the bar, over the page
+      const el = this.el = document.createElement('div'); el.id = 'mars-layer';
+      el.innerHTML = `<canvas class="m-pfx"></canvas><div class="m-grp"><svg class="m-props"></svg></div><div class="m-bub"><span class="p">&gt;</span> <span class="m-say"></span></div><b class="m-zip"></b>`;
       document.body.appendChild(el);
-      el.addEventListener('click', onClick);
-      el.addEventListener('pointerdown', onDown);
+      this.cv = el.querySelector('.m-pfx'); this.grp = el.querySelector('.m-grp'); this.propsEl = el.querySelector('.m-props'); this.bub = el.querySelector('.m-bub'); this.sayEl = el.querySelector('.m-say');
+      this.actor = new Actor(this.grp, this);
+      this.P = []; this.marks = []; this.shk = 0; this.barY = 0; this.barV = 0; this.mood = 'upbeat'; this.pk = { hype: 0, upbeat: 0, chill: 0, sad: 0 }; this.parr = {};
+      this.pst = { th0: 0, th1: 0, lev: [0, 0], needle: 0 }; this.reacting = 0; this.line = ''; this.ci = 0;
+      this.resize(); addEventListener('resize', () => { this.resize(); measure(); });
     }
-    el.hidden = false;
-    draw();
-    // 4.9.1: straight into his monitor (no robot page in between); the beeps play only while it's open
-    const z = el.querySelector('.m-zoom');
-    zoomed = true; el.classList.add('zooming', 'zoomed'); z.style.clipPath = ''; z.hidden = false; drawZoom();
-    if (NATIVE) send('tarsEar', { on: true });
-    requestAnimationFrame(() => { el.classList.add('open'); drawCaption(); });
-  }
-  function close() {
-    if (!el) return;
-    el.classList.remove('open'); drawCaption();
-    if (NATIVE) send('tarsEar', { on: false });
-    setTimeout(() => { if (!el.classList.contains('open')) { el.hidden = true; zoomOut(true); } }, 260);
-  }
-
-  function zoomIn() {
-    if (!el) open();
-    const art = el.querySelector('.m-art'), z = el.querySelector('.m-zoom'); if (!art || !z) return;
-    const r = art.getBoundingClientRect(), m = monRect(r.width);
-    const s = innerWidth / m.w, cx = r.left + m.x + m.w / 2, cy = r.top + m.y + m.h / 2;
-    art.style.transformOrigin = `${m.x + m.w / 2}px ${m.y + m.h / 2}px`;
-    art.style.transform = `translate(${innerWidth / 2 - cx}px, ${innerHeight / 2 - cy}px) scale(${s})`;
-    el.classList.add('zooming');
-    const band = Math.max(0, (innerHeight - m.h * s) / 2);
-    z.style.clipPath = `inset(${band}px 0 ${band}px 0)`;
-    zoomed = true; buzz('soft');
-    setTimeout(() => { el.classList.add('zoomed'); z.hidden = false; drawZoom(); requestAnimationFrame(() => requestAnimationFrame(() => { z.style.clipPath = 'inset(0 0 0 0)'; })); }, 380);
-  }
-  function zoomOut(instant) {
-    if (!el) return;
-    const art = el.querySelector('.m-art'), z = el.querySelector('.m-zoom');
-    zoomed = false; el.classList.remove('zoomed');
-    if (z) z.hidden = true;
-    if (art) { if (instant) art.style.transition = 'none'; art.style.transform = ''; if (instant) requestAnimationFrame(() => { art.style.transition = ''; }); }
-    el.classList.remove('zooming');
-  }
-
-  function draw() {
-    drawHeads(); drawCaption(); decorate();
-    if (!el || el.hidden) return;
-    if (dragging) { const r = el.querySelector(`[data-set="${dragging}"]`); if (r) { r.querySelector('.cells').outerHTML = cells(S[dragging]); r.querySelector('.m-v').textContent = `${S[dragging]}%`; r.setAttribute('aria-valuenow', S[dragging]); } return; }
-    if (!el.querySelector('.m-robot')) {
-      el.innerHTML = `<div class="t-top"><button class="icon-btn" data-close aria-label="Close">${icon('down')}</button><span class="kicker">MARS · Broadcast</span><span style="width:42px"></span></div>
-        <div class="m-robot"><div class="m-stage"><div class="m-art"><div class="m-svg"></div><button class="m-mon" data-zoom aria-label="Open his monitor"></button></div></div>
-          <p class="m-hint"><span class="hand">tap his screen to tune in</span><small></small></p><div class="m-acts"></div></div>
-        <div class="m-zoom" hidden></div>`;
+    resize() { const dpr = this.dpr = min(2, devicePixelRatio || 1); this.cv.width = Math.round(innerWidth * dpr); this.cv.height = Math.round(innerHeight * dpr); this.cx = this.cv.getContext('2d'); }
+    // a beat clock for the current song's mood (time based; the tempo comes from the song when it was measured)
+    beat(t) { return t * this.bpm / 60; }
+    // ---- weight: particles, the scrape mark, shake, the bar dipping under him (all in design space)
+    impact(str, x, y, ring) {
+      this.shk = max(this.shk, 7 * str); if (y > 700) this.barV += 260 * str;
+      if (ring) { this.P.push({ k: 'ring', x, y, rx: 10, ry: 3, gx: 340, gy: 26, life: .5, age: 0 }); this.flash = 1; }
+      const n = Math.round(26 * str + 4);
+      for (let i = 0; i < n; i++) { const d = i % 2 ? 1 : -1, sp = (40 + rnd() * 190) * (.4 + str); this.P.push({ k: 'dust', x: x + d * rnd() * 20, y: y - 2, vx: d * sp, vy: -rnd() * 60 * str - 10, r: 3 + rnd() * 6 * (.5 + str), life: .6 + rnd() * .7 * (.5 + str), age: 0 }); }
+      if (str > .8) for (let i = 0; i < 14; i++) { const a = -PI * rnd(); this.P.push({ k: 'chip', x, y: y - 3, vx: cos(a) * (120 + rnd() * 200), vy: sin(a) * (160 + rnd() * 200), life: .5 + rnd() * .4, age: 0 }); }
+      kick();
     }
-    const svgKey = T.onAir ? 'talk' : 'stand';
-    const sv = el.querySelector('.m-svg');
-    if (sv.dataset.k !== svgKey) { sv.dataset.k = svgKey; sv.innerHTML = svgKey === 'talk' ? ART.talk[0] : ART.stand; }
-    const art = el.querySelector('.m-art'), mon = el.querySelector('.m-mon'), m = monRect(art.clientWidth || 300);
-    mon.style.cssText = `left:${m.x}px;top:${m.y}px;width:${m.w}px;height:${m.h}px`;
-    mon.innerHTML = monHtml();
-    el.querySelector('.m-hint small').textContent = T.onAir ? 'He\'s on air. Tap his screen for the broadcast.' : 'About an hour of your music in four legs: favourites, new finds, forgotten saves and throwbacks. MARS types a line between legs, with beeps.';
-    el.querySelector('.m-acts').innerHTML = T.onAir
-      ? `<button class="btn primary" data-steer>${icon('shuffle')} Switch it up</button><button class="btn" data-end>${icon('close')} End</button>`
-      : `<button class="btn primary" data-start ${planning ? 'disabled' : ''}>${icon('play')} ${planning ? 'Planning…' : 'Start a broadcast'}</button>`;
-    if (zoomed) drawZoom();
-    tick();
+    grind(x, y, v) {
+      const n = Math.round(v * 5 + rnd() * 1.5);
+      for (let i = 0; i < n; i++) { const a = -PI / 2 - .25 - rnd() * 1.1, sp = 160 + rnd() * 420 * v; this.P.push({ k: 'spark', x: x - 1, y: y - 2, px: x, py: y, vx: cos(a) * sp, vy: sin(a) * sp * .8, life: .25 + rnd() * .5, age: 0 }); }
+      if (rnd() < v) this.P.push({ k: 'smoke', x: x - 4, y: y - 6, vx: -10 - rnd() * 20, vy: -30 - rnd() * 30, r: 4, life: 1 + rnd() * .6, age: 0 });
+      const last = this.marks[this.marks.length - 1]; if (!last || abs(last.y - y) > 2) this.marks.push({ x: x + 1, y, heat: 1 });
+    }
+    kick(x, y) { this.shk = max(this.shk, 4);
+      for (let i = 0; i < 18; i++) this.P.push({ k: 'dust', x, y: y + (rnd() - .5) * 60, vx: -(40 + rnd() * 160), vy: (rnd() - .5) * 80, r: 2 + rnd() * 4, life: .6, age: 0 });
+      for (let i = 0; i < 8; i++) { const a = PI + (rnd() - .5) * 1.4; this.P.push({ k: 'chip', x, y, vx: cos(a) * 220, vy: sin(a) * 220 - 80, life: .5, age: 0 }); }
+      this.P.push({ k: 'ring', x, y, rx: 4, ry: 30, gx: 40, gy: 120, life: .4, age: 0 }); }
+    streak(x, y, u) { if (u > .92 || rnd() > .8) return; for (let i = 0; i < 2; i++) this.P.push({ k: 'streak', x: x + (rnd() - .5) * 30, y: y + (rnd() - .5) * 60, life: .22, age: 0 }); }
+    sparkle(x, y) { for (let i = 0; i < 14; i++) { const a = rnd() * 2 * PI, sp = 40 + rnd() * 120; this.P.push({ k: 'star', x, y, vx: cos(a) * sp, vy: sin(a) * sp - 40, s: 3 + rnd() * 4, life: .7 + rnd() * .4, age: 0 }); } }
+    // ---- the mood stages (on Home only): drawn behind the particles, driven by the beat
+    env(c, dt, t, onHome) {
+      const on = onHome && this.actor.where === 'bar' && P.playing && T.onAir, mood = this.mood;
+      const md = this.bpm, b = t * md / 60, beat = Math.floor(b), nb = beat !== this.lastBeat; this.lastBeat = beat;
+      this.strobe = max(0, (this.strobe || 0) - dt * 6); this.envA = clamp((this.envA || 0) + (on ? dt : -dt) * 1.5); const A = this.envA;
+      const mf = this.moodfx; if (mf.dataset.mood !== (A > 0 ? mood : '')) mf.dataset.mood = A > 0 ? mood : ''; mf.style.opacity = A.toFixed(3); mf.style.setProperty('--st', this.strobe.toFixed(3));
+      if (A <= 0) return false;
+      const x0 = iX(0), x1 = iX(GEO.W), y0 = iY(0), y1 = iY(GEO.H), ww = x1 - x0, mx = BAR.x + BAR.w / 2, my = BAR.y + BAR.h * .4;
+      if (mood === 'hype') {
+        if (on && nb) { this.strobe = beat % 4 === 3 ? 1 : .35; this.hue = (this.hue || 0) + 1; if (beat % 8 === 7) for (const x of [x0 + 24, x1 - 24]) for (let i = 0; i < 26; i++) { const a = -PI / 2 + (rnd() - .5) * .5, sp = 380 + rnd() * 320; this.P.push({ k: 'spark', x, y: 790, px: x, py: 790, vx: cos(a) * sp, vy: sin(a) * sp, life: .6 + rnd() * .4, age: 0 }); } }
+        const cols = [[255, 46, 136], [200, 255, 46], [79, 180, 255]];
+        c.save(); c.globalCompositeOperation = 'lighter';
+        [[x0 + ww * .13, 0], [x0 + ww * .5, 1], [x0 + ww * .87, 2]].forEach(([x, n]) => { const col = cols[(n + (this.hue || 0)) % 3], ang = PI / 2 + .55 * sin(t * (1.1 + n * .3) + n * 2), len = 900, sp = .16, top = y0 - 10;
+          const gr = c.createLinearGradient(x, top, x + cos(ang) * len, top + sin(ang) * len); gr.addColorStop(0, `rgba(${col},${.42 * A})`); gr.addColorStop(1, `rgba(${col},0)`);
+          c.fillStyle = gr; c.beginPath(); c.moveTo(x, top); c.lineTo(x + cos(ang - sp) * len, top + sin(ang - sp) * len); c.lineTo(x + cos(ang + sp) * len, top + sin(ang + sp) * len); c.closePath(); c.fill();
+          c.fillStyle = `rgba(${col},${.9 * A})`; c.fillRect(x - 9, top + 6, 18, 10); });
+        c.restore();
+        if (on && rnd() < dt * 5) this.P.push({ k: 'smoke', x: x0 + rnd() * ww, y: 768, fog: 1, vx: (rnd() - .5) * 30, vy: -8 - rnd() * 14, r: 30 + rnd() * 30, life: 2.5, age: 0 });
+      } else if (mood === 'upbeat') {
+        if (on && nb && beat % 2 === 0) this.P.push({ k: 'note', x: mx + (rnd() - .5) * 50, y: my - 60, vx: (rnd() - .5) * 40, vy: -50 - rnd() * 30, ch: '♪♫♬'[beat % 3], col: beat % 4 ? '200,255,46' : '255,46,136', life: 2, age: 0 });
+        if (on && rnd() < dt * 3) this.P.push({ k: 'star', x: x0 + 20 + rnd() * (ww - 40), y: 400 + rnd() * 340, vx: 0, vy: -10, s: 2 + rnd() * 3, life: 1, age: 0 });
+      } else if (mood === 'chill') {
+        this.orbs = this.orbs || Array.from({ length: 16 }, () => ({ x: x0 + rnd() * ww, y: y0 + rnd() * (y1 - y0), r: 14 + rnd() * 40, v: 6 + rnd() * 12, ph: rnd() * 6 }));
+        c.save(); c.globalCompositeOperation = 'lighter';
+        for (const o of this.orbs) { o.y -= o.v * dt; if (o.y < y0 - o.r) { o.y = y1 + o.r; o.x = x0 + rnd() * ww; } const x = o.x + 14 * sin(t * .4 + o.ph);
+          const gr = c.createRadialGradient(x, o.y, 0, x, o.y, o.r); gr.addColorStop(0, `rgba(255,190,120,${.22 * A})`); gr.addColorStop(1, 'rgba(255,190,120,0)'); c.fillStyle = gr; c.beginPath(); c.arc(x, o.y, o.r, 0, 2 * PI); c.fill(); }
+        c.restore();
+      } else if (mood === 'sad') {
+        if (on) for (let i = 0; i < dt * 90; i++) this.P.push({ k: 'rain', x: x0 - 20 + rnd() * (ww + 40), y: y0 - 20 - rnd() * 40, vx: -40, vy: 620 + rnd() * 160, life: 2, age: 0, floor: rnd() < .75 ? 784 : 300 + rnd() * 480 });
+      }
+      return true;
+    }
+    // ---- props: the old one sinks when the mood changes (or he's paused), then the new one arrives
+    props(dt, t) {
+      const on = this.actor.where === 'bar' && P.playing && T.onAir, mood = this.mood, pk = this.pk, arr = this.parr;
+      const other = Object.keys(pk).some(m => m !== mood && pk[m] > 0);
+      for (const m in pk) { const tgt = on && m === mood && !other ? 1 : 0; pk[m] = clamp(pk[m] + (tgt ? dt / .8 : -dt / .35)); if (pk[m] === 0) arr[m] = 0; }
+      const any = Object.values(pk).some(v => v > .05); this.el.classList.toggle('propon', any);
+      if (!any) { if (this.propsHad) { this.propsEl.innerHTML = ''; this.propsHad = false; } return; }
+      this.propsHad = true;
+      const b = this.beat(t), beat = Math.floor(b), ph = b - beat, mv = this.actor.mv || {}, st = this.pst;
+      st.beatP = pulse(ph, 0, .35); st.th0 += dt * 3.5; st.th1 += mv.scratch != null && pk.hype > .9 ? (mv.scratch - (st.lsc || 0)) * 9 : dt * 3.5; st.lsc = mv.scratch || 0;
+      st.lev = [.4 + .6 * st.beatP, .3 + .7 * pulse((b + .5) % 1, 0, .35)];
+      st.pad = mv.pad ?? -1; st.pb = Math.floor(beat / 2); st.seq = Math.floor(b * 2) % 8; st.needle = clamp(st.needle + (pk.chill > .9 ? dt * 1.5 : -dt * 3));
+      let front = '';
+      if (pk.hype) front += deck(pk.hype, st);
+      if (pk.upbeat) front += pads(pk.upbeat, st);
+      if (pk.chill) front += vinyl(t, pk.chill, st);
+      if (pk.sad) { const h = this.actor.hand(0, 1); st.hand = [iX(h[0]), iY(h[1])]; front += umbrella(pk.sad, st); } else st.umb = null;
+      this.propsEl.setAttribute('viewBox', `0 0 ${GEO.W} ${GEO.H}`);
+      this.propsEl.innerHTML = `<defs><clipPath id="m-barclip"><rect x="-400" y="-200" width="1200" height="976"/></clipPath></defs><g transform="matrix(1 0 0 ${GEO.a.toFixed(4)} ${f1(GEO.dx)} ${f1(GEO.b)})">${front}</g>`;
+      for (const m in pk) if (pk[m] >= 1 && !arr[m]) { arr[m] = 1;
+        if (m === 'hype') { this.impact(.7, 335, 776, true); for (const x of [292, 378]) for (let i = 0; i < 18; i++) { const a = -PI / 2 + (rnd() - .5) * .8, sp = 220 + rnd() * 260; this.P.push({ k: 'spark', x, y: 738, px: x, py: 738, vx: cos(a) * sp, vy: sin(a) * sp, life: .5 + rnd() * .4, age: 0 }); } }
+        if (m === 'upbeat') { this.impact(.25, 335, 776); this.sparkle(335, 742); }
+        if (m === 'chill') this.impact(.15, 335, 776);
+        if (m === 'sad' && st.umb) for (let i = 0; i < 24; i++) { const a = PI + PI * rnd(); this.P.push({ k: 'chip', x: st.umb.x + cos(a) * st.umb.R, y: st.umb.y + sin(a) * st.umb.ry, vx: cos(a) * 160, vy: sin(a) * 120 - 40, life: .5, age: 0, blue: 1 }); } }
+      if (pk.upbeat > .9 && st.pad >= 0 && st.lpad !== beat) { st.lpad = beat; this.P.push({ k: 'note', x: st.pad ? 360 : 308, y: 742, vx: (rnd() - .5) * 50, vy: -70, ch: '♪♫♬'[beat % 3], col: beat % 2 ? '255,46,136' : '200,255,46', life: 1.6, age: 0 }); }
+      if (pk.hype > .9 && mv.scratch != null && rnd() < dt * 14) { const hx = rnd() < .5 ? 305 : 350, hy = 734; this.P.push({ k: 'spark', x: hx, y: hy - 2, px: hx, py: hy, vx: (rnd() - .5) * 160, vy: -120 - rnd() * 160, life: .3, age: 0 }); }
+    }
+    // ---- particles (design space through the GEO map)
+    pstep(dt, t, onHome) {
+      const c = this.cx, d = this.dpr, Gv = 1500;
+      if (!this.P.length && !this.marks.length && !this.envA && !(onHome && T.onAir && P.playing && this.actor.where === 'bar')) { if (this.drawn) { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, this.cv.width, this.cv.height); this.drawn = false; } return false; }
+      this.drawn = true;
+      c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, this.cv.width, this.cv.height);
+      c.setTransform(d, 0, 0, d * GEO.a, d * GEO.dx, d * GEO.b);
+      this.env(c, dt, t, onHome);
+      for (let i = 1; i < this.marks.length; i++) { const a = this.marks[i - 1], b = this.marks[i]; b.heat -= dt * .55; const h = max(0, b.heat); if (b.heat <= -.6) continue;
+        c.strokeStyle = h > .55 ? `rgba(255,${200 + 55 * h | 0},${120 + 120 * h | 0},${.4 + .6 * h})` : h > 0 ? `rgba(255,${110 + 160 * h | 0},40,${.25 + .7 * h})` : `rgba(40,36,34,${.7 + b.heat})`;
+        c.lineWidth = h > 0 ? 2.4 : 1.6; c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke(); }
+      if (this.marks.length && this.marks.every(p => p.heat <= -.6)) this.marks = [];
+      const rx = iX(GEO.W) - 4;
+      c.save(); c.globalCompositeOperation = 'lighter';
+      for (const p of this.P) { p.age += dt; const f = p.age / p.life; if (f >= 1) continue;
+        if (p.k === 'spark') { p.px = p.x; p.py = p.y; p.vy += Gv * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.x > rx) { p.x = rx; p.vx *= -.4; }
+          const hot = 1 - f; c.strokeStyle = `rgba(255,${180 + 75 * hot | 0},${60 + 150 * hot * hot | 0},${hot})`; c.lineWidth = 1.6 * hot + .4; c.beginPath(); c.moveTo(p.px, p.py); c.lineTo(p.x, p.y); c.stroke(); }
+        else if (p.k === 'chip') { p.vy += Gv * dt; p.x += p.vx * dt; p.y += p.vy * dt; c.fillStyle = p.blue ? `rgba(170,210,255,${.8 * (1 - f)})` : `rgba(255,210,140,${1 - f})`; c.fillRect(p.x, p.y, 2, 2); } }
+      c.restore();
+      const U = this.pst.umb;
+      for (const p of this.P) { const f = p.age / p.life; if (f >= 1) continue;
+        if (p.k === 'ring') { c.strokeStyle = `rgba(233,230,223,${.55 * (1 - f) ** 1.5})`; c.lineWidth = 3 * (1 - f) + .5; c.beginPath(); c.ellipse(p.x, p.y, p.rx + p.gx * sm(f), p.ry + p.gy * sm(f), 0, 0, 2 * PI); c.stroke(); }
+        if (p.k === 'star') { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 1 - dt * 2; p.vy *= 1 - dt * 2; const a = (1 - f) * (.6 + .4 * sin(p.age * 30)), r = p.s * (1 - f * .5); c.fillStyle = `rgba(255,226,150,${a})`; c.fillRect(p.x - r, p.y - .7, 2 * r, 1.4); c.fillRect(p.x - .7, p.y - r, 1.4, 2 * r); }
+        if (p.k === 'note') { p.x += p.vx * dt + sin(p.age * 5) * .6; p.y += p.vy * dt; c.font = '700 20px sans-serif'; c.fillStyle = `rgba(${p.col},${1 - f})`; c.fillText(p.ch, p.x, p.y); }
+        if (p.k === 'rain') { p.x += p.vx * dt; p.y += p.vy * dt;
+          if (U && !p.drip && abs(p.x - U.x) < U.R) { const yc = U.y - U.ry * Math.sqrt(max(0, 1 - ((p.x - U.x) / U.R) ** 2)); if (p.y >= yc && p.y < U.y + 6) { p.age = p.life; this.P.push({ k: 'chip', x: p.x, y: yc, vx: (p.x - U.x) * 2 + (rnd() - .5) * 40, vy: -50 - rnd() * 40, life: .25, age: 0, blue: 1 }); if (rnd() < .12) this.P.push({ k: 'rain', drip: 1, x: U.x + (p.x > U.x ? U.R - 2 : -U.R + 2), y: U.y + 2, vx: 0, vy: 260, life: 2, age: 0, floor: 784 }); } }
+          if (p.y >= p.floor) { p.age = p.life; if (p.floor > 760) { this.P.push({ k: 'ring', x: p.x, y: p.floor + 2, rx: 1, ry: .4, gx: 9, gy: 2.5, life: .35, age: 0 }); for (let j = 0; j < 2; j++) this.P.push({ k: 'chip', x: p.x, y: p.floor, vx: (rnd() - .5) * 90, vy: -60 - rnd() * 60, life: .25, age: 0, blue: 1 }); } }
+          c.strokeStyle = 'rgba(160,200,255,.45)'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(p.x - p.vx * .025, p.y - p.vy * .025); c.stroke(); }
+        if (p.k === 'streak') { c.strokeStyle = `rgba(233,230,223,${.35 * (1 - f)})`; c.lineWidth = 1.5; c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(p.x + 18, p.y - 26); c.stroke(); } }
+      for (const p of this.P) { const f = p.age / p.life; if (f >= 1 || (p.k !== 'dust' && p.k !== 'smoke')) continue;
+        p.vx *= 1 - dt * (p.k === 'dust' ? 3.2 : 1); p.vy = p.k === 'dust' ? p.vy * (1 - dt * 3) - 18 * dt : p.vy * (1 - dt * 1.5); p.x += p.vx * dt; p.y += p.vy * dt; p.r += dt * (p.k === 'dust' ? 16 : 22);
+        c.fillStyle = p.k === 'dust' ? `rgba(206,200,190,${.32 * (1 - f) ** 1.4})` : `rgba(${p.fog ? '150,120,170' : '120,115,110'},${(p.fog ? .08 : .22) * (1 - f)})`; c.beginPath(); c.arc(p.x, p.y, p.r, 0, 2 * PI); c.fill(); }
+      this.P = this.P.filter(p => p.age < p.life); if (this.P.length > 900) this.P.splice(0, this.P.length - 900);
+      return true;
+    }
+    weight(dt) {
+      this.barV += (-this.barY * 900 - this.barV * 18) * dt; this.barY += this.barV * dt; if (abs(this.barY) < .05 && abs(this.barV) < .5) { this.barY = 0; this.barV = 0; }
+      this.flash = max(0, (this.flash || 0) - dt * 2.5);
+      const pill = document.getElementById('pill');
+      if (pill) { const tr = this.barY ? `0 ${this.barY.toFixed(2)}px` : ''; if (pill.style.translate !== tr) pill.style.translate = tr; pill.style.setProperty('--mfl', this.flash.toFixed(3)); }
+      this.shk = max(0, this.shk - dt * 22);
+      const sx = (rnd() - .5) * this.shk, sy = (rnd() - .5) * this.shk, tf = this.shk ? `translate(${sx.toFixed(1)}px,${sy.toFixed(1)}px)` : '';
+      if (this.grp.style.transform !== tf) this.grp.style.transform = tf;
+      return !!(this.barY || this.shk || this.flash);
+    }
+    // ---- his line: typed out in the bubble by him (and on his player's line), 30 letters a second
+    typeStep(dt) {
+      if (this.line !== (T.speaking ? T.text : this.line)) { this.line = T.text; this.ci = 0; }
+      const show = T.speaking && !!this.line && this.actor.where === 'bar' && !np.isOpen();
+      this.el.classList.toggle('talking', show);
+      if (this.ci <= this.line.length) { this.ci += dt * 30; const txt = this.line.slice(0, Math.floor(this.ci)); if (this.sayEl.textContent !== txt) this.sayEl.textContent = txt; np.line(txt, this.ci <= this.line.length); return true; }
+      return false;
+    }
+    place() { // the bubble sits to his left, above the bar (higher when a prop is up)
+      const prop = this.el.classList.contains('propon'), right = GEO.W - X(prop ? 278 : 296), bottom = GEO.H - Y(prop ? 698 : 766);
+      const s = this.bub.style, r = f1(right) + 'px', bt = f1(bottom) + 'px'; if (s.right !== r) s.right = r; if (s.bottom !== bt) s.bottom = bt;
+    }
+    // ---- moments
+    go() { measure(); this.actor.go(now()); this.el.classList.add('on'); vibes(false); kick(); draw(); }
+    arrived() { buzz('soft'); landedCheck(); draw(); }
+    home() { if (this.actor.where === 'home' || this.actor.where === 'back') return; vibes(false); np.close(true); this.actor.back(now()); kick(); }
+    atHome() { this.el.classList.remove('on'); draw(); }
+    // ---- one frame
+    frame(t, dt) {
+      const a = this.actor, onHome = homeVisible(), c = current();
+      if (c && c.id !== this.songId) { this.songId = c.id; this.mood = moodOf(c); this.bpm = bpmOf(c, this.mood); this.orbs = null; }
+      if (!this.bpm) this.bpm = MOODS[this.mood][1];
+      this.el.classList.toggle('away', a.where === 'bar' && dockAway());
+      const npOpen = np.isOpen();
+      if (!npOpen && a.where !== 'home') a.frame(t, dt);
+      let busyNow = a.where === 'travel' || a.where === 'back' || (a.where === 'bar' && !npOpen);
+      this.props(dt, t);
+      busyNow = this.pstep(dt, t, onHome && !npOpen) || busyNow;
+      busyNow = this.weight(dt) || busyNow;
+      busyNow = this.typeStep(dt) || busyNow;
+      this.place();
+      if (npOpen) { np.tick(); busyNow = true; }
+      return busyNow;
+    }
   }
 
-  function drawZoom() {
-    const z = el && el.querySelector('.m-zoom'); if (!z || z.hidden) return;
-    const scroll = z.querySelector('.mz-scr'), top = scroll ? scroll.scrollTop : 0;
-    const legs = plan ? plan.legs : [], w = where(), c = current(), spoken = new Set(T.spoken || []);
-    const live = T.onAir && w.li >= 0;
-    const status = planning ? 'PLANNING' : T.speaking ? 'TRANSMITTING' : T.onAir ? 'ON AIR' : 'STANDING BY';
-    const past = log.slice(-3, T.speaking ? -1 : undefined).slice(-2);
-    const nowText = T.speaking ? '' : (live ? '' : 'ready when you are.');
-    const next = live ? legs.slice(w.li).flatMap((l, k) => l.items.slice(k === 0 ? w.ii + 1 : 0).map(x => ({ x, leg: l }))).slice(0, 3) : [];
-    z.innerHTML = `<div class="mz-bez"><button data-close aria-label="Close">${icon('down')}</button><span>MARS · OR-001</span></div>
-      <div class="mz-scr">
-        <div class="mz-hd"><b>MARS://BROADCAST</b><span class="${T.onAir ? 'on' : ''}"><i></i>${status}</span></div>
-        ${wave(26)}
-        <div class="mz-log">${past.map(t => `<span class="ln dim">// ${esc(t)}</span>`).join('')}<span class="ln"><span class="p">&gt;</span> ${T.speaking ? '<span data-mars-type></span>' : esc(nowText)}<span class="cur"></span></span></div>
-        ${live ? `<div class="mz-np"><small>NOW PLAYING · LEG ${w.li + 1} OF ${legs.length} · ${esc(w.leg.name.toUpperCase())}</small><b>${esc(c.title)}</b><small>${esc(artistLine(c))}</small>
-            ${w.item && w.item.why ? `<em><span class="p">&gt;</span> ${esc(why(w.item))}</em>` : ''}<div class="mz-prog" data-prog></div></div>
-          <div class="mz-ctl"><button data-cmd2="previous" aria-label="Previous">${icon('prev')}</button><button class="big" data-cmd2="toggle">${icon(P.playing ? 'pause' : 'play')} ${P.playing ? 'PAUSE' : 'PLAY'}</button><button data-cmd2="next" aria-label="Skip">${icon('next')}</button></div>
-          <div class="mz-steer">${STEER.map(([l, k], i) => `<button data-steer-k="${k}" class="${i ? '' : 'wide'}">${esc(l.split('\n')[0])}<small>${esc(l.split('\n')[1])}</small></button>`).join('')}</div>
-          <div class="mz-legs">${legs.map((l, li) => `<span class="${li < w.li ? 'done' : li === w.li ? 'now' : ''}">0${li + 1} ${esc(l.name.toUpperCase())}${li < w.li ? ' ✓' : li === w.li ? ' ◉' : ''} <small>${esc(l.note || '')}</small></span>`).join('')}</div>
-          ${next.length ? `<div class="mz-next"><small>UP NEXT</small>${next.map(({ x }) => `<span>› ${esc(x.t.title)} · ${esc(artistOf(x.t))}<em>${esc(why(x))}</em></span>`).join('')}</div>` : ''}`
-        : `<div class="mz-go"><button class="btn primary" data-start ${planning ? 'disabled' : ''}>${icon('play')} ${planning ? 'Planning…' : 'Start a broadcast'}</button></div>`}
-        <div class="mz-set">
-          ${[['humour', 'HUMOUR'], ['honesty', 'HONESTY']].map(([k, l]) => `<div class="m-row" data-set="${k}" role="slider" tabindex="0" aria-label="${l === 'HUMOUR' ? 'Humour' : 'Honesty'}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${S[k]}"><span class="m-l">${l}</span>${cells(S[k])}<span class="m-v">${S[k]}%</span></div>`).join('')}
-          <div class="mz-talk"><span class="m-l">HE TALKS</span><span class="seg">${[['song', 'EVERY SONG'], ['leg', 'EVERY LEG'], ['rare', 'RARELY']].map(([k, l]) => `<button data-talk="${k}" class="${S.talk === k ? 'on' : ''}">${l}</button>`).join('')}</span></div>
-        </div>
-        ${T.onAir ? '<div class="mz-end"><button class="btn" data-end>' + icon('close') + ' End broadcast</button></div>' : ''}
-      </div>`;
-    const s2 = z.querySelector('.mz-scr'); if (s2) s2.scrollTop = top;
-    progress(); tick();
-  }
-  function progress() {
-    const e = el && el.querySelector('[data-prog]'); if (!e) return;
-    const f = P.duration ? Math.max(0, Math.min(1, P.position / P.duration)) : 0, n = Math.round(f * 16);
-    e.textContent = `[${'■'.repeat(n)}${'□'.repeat(16 - n)}] ${clock(P.position)} / ${clock(P.duration)}`;
-  }
-
-  function onClick(e) {
-    const b = e.target.closest('button'); if (!b) return;
-    if (b.hasAttribute('data-close')) close();
-    else if (b.hasAttribute('data-zoom')) zoomIn();
-    else if (b.hasAttribute('data-back')) zoomOut();
-    else if (b.hasAttribute('data-start')) startBroadcast();
-    else if (b.hasAttribute('data-end')) endBroadcast();
-    else if (b.hasAttribute('data-steer')) openSteer();
-    else if (b.dataset.steerK) steer(b.dataset.steerK);
-    else if (b.dataset.cmd2) { buzz('light'); send(b.dataset.cmd2); setTimeout(draw, 250); }
-    else if (b.dataset.talk) { S.talk = b.dataset.talk; saveS(); buzz('selection'); say(pick(L.talkAck[S.talk])); reword(); draw(); }
-  }
-
-  // drag (or tap) along a settings row: 0-100 in steps of 5; he answers when you let go
-  let dragging = null;
-  function onDown(e) {
-    const row = e.target.closest('[data-set]'); if (!row) return;
-    e.preventDefault();
-    const k = row.dataset.set;
-    const at = x => { const r = row.querySelector('.cells').getBoundingClientRect(); return Math.max(0, Math.min(100, Math.round(((x - r.left) / r.width) * 20) * 5)); };
-    const before = S[k];
-    dragging = k; row.classList.add('on'); row.setPointerCapture(e.pointerId);
-    const move = ev => { const v = at(ev.clientX); if (v !== S[k]) { S[k] = v; if (NATIVE) send('haptic'); draw(); } };
-    const up = () => {
-      row.removeEventListener('pointermove', move); row.removeEventListener('pointerup', up); row.removeEventListener('pointercancel', up);
-      dragging = null; saveS();
-      if (S[k] !== before) { say(ack(k === 'humour' ? L.humourAck : L.honestyAck, S[k])); reword(); }
-      draw();
+  // ---------------------------------------------------------------- his player: the phosphor CRT screen
+  const PIX = {
+    play: ['X....', 'XX...', 'XXX..', 'XXXX.', 'XXX..', 'XX...', 'X....'], pause: ['XX.XX', 'XX.XX', 'XX.XX', 'XX.XX', 'XX.XX', 'XX.XX', 'XX.XX'],
+    next: ['X...X', 'XX..X', 'XXX.X', 'XXXXX', 'XXX.X', 'XX..X', 'X...X'], prev: ['X...X', 'X..XX', 'X.XXX', 'XXXXX', 'X.XXX', 'X..XX', 'X...X'],
+    hfull: ['.X.X.', 'XXXXX', 'XXXXX', 'XXXXX', '.XXX.', '..X..', '.....'], hollow: ['.X.X.', 'X.X.X', 'X...X', 'X...X', '.X.X.', '..X..', '.....'],
+    down: ['.....', 'X...X', '.X.X.', '..X..', '.....', '.....', '.....'], dots: ['.....', '.....', 'X.X.X', '.....', '.....', '.....', '.....'],
+  };
+  const ico = (n, s = 3) => { const g = PIX[n], hh = g.length, ww = g[0].length; let r = ''; g.forEach((row, y) => [...row].forEach((ch, x) => { if (ch === 'X') r += `<rect x="${x}" y="${y}" width="1" height="1"/>`; })); return `<svg class="px" viewBox="0 0 ${ww} ${hh}" width="${ww * s}" height="${hh * s}" shape-rendering="crispEdges" fill="currentColor">${r}</svg>`; };
+  const KEYB = (attr, icon, lab, hold, cls = '') => `<span class="key ${cls}" ${attr}><i class="lamp"></i>${icon}<small>${lab}</small>${hold ? `<em>HOLD ${hold}</em>` : ''}</span>`;
+  // the cover as two-tone ordered dither (needs the picture's pixels: through the app's relay, else CORS, else a tint)
+  const DITH = new Map();
+  function dither(url, cb) {
+    if (!url) return cb('');
+    if (DITH.has(url)) return cb(DITH.get(url));
+    const im = new Image(), n = 130;
+    const fail = () => { DITH.set(url, ''); cb(''); };
+    im.onload = () => {
+      try {
+        const c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, n, n);
+        const d = x.getImageData(0, 0, n, n), B = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+        for (let i = 0; i < n * n; i++) { const p = i * 4, l = (d.data[p] * .3 + d.data[p + 1] * .59 + d.data[p + 2] * .11) / 255, th = (B[(i % n % 4) + (Math.floor(i / n) % 4) * 4] + .5) / 16, on = l > th;
+          d.data[p] = on ? 79 : 6; d.data[p + 1] = on ? 180 : 16; d.data[p + 2] = on ? 255 : 26; }
+        x.putImageData(d, 0, 0); const u = c.toDataURL(); DITH.set(url, u); if (DITH.size > 30) DITH.delete(DITH.keys().next().value); cb(u);
+      } catch { fail(); }
     };
-    move(e);
-    row.addEventListener('pointermove', move); row.addEventListener('pointerup', up); row.addEventListener('pointercancel', up);
+    const viaCors = () => { im.crossOrigin = 'anonymous'; im.onerror = fail; im.src = url; };
+    if (NATIVE) fetch(`net?r=${encodeURIComponent(JSON.stringify({ url: url.split('#')[0], method: 'GET', headers: {}, timeout: 15 }))}`)
+      .then(r => (r.ok ? r.blob() : Promise.reject(new Error('no picture')))).then(b => { const u = URL.createObjectURL(b); im.onloadend = () => URL.revokeObjectURL(u); im.onerror = viaCors; im.src = u; }).catch(viaCors);
+    else viaCors();
   }
-  document.addEventListener('keydown', e => {
-    const row = e.target.closest && e.target.closest('#tars [data-set]'); if (!row) return;
-    const d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 5 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -5 : 0; if (!d) return;
-    const k = row.dataset.set; S[k] = Math.max(0, Math.min(100, S[k] + d)); saveS(); draw(); e.preventDefault();
-  });
+  const fm = x => { x = max(0, x || 0); return `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, '0')}`; };
+  const np = (() => {
+    let el = null, open = false, songId = null, scrub = null, lastLed = -1;
+    const q = s => el.querySelector(s), qa = r => el.querySelectorAll(`[data-r="${r}"]`);
+    function build() {
+      el = document.createElement('section'); el.id = 'mars-np'; el.hidden = true; el.setAttribute('aria-label', 'MARS');
+      el.innerHTML = `<div class="np n-fn2" data-fr="phos"><img class="full" data-r="dfull" alt=""><div class="shade"></div><div class="pzd">PAUSED</div>
+        <div class="ptop"><b data-close aria-label="Close">${ico('down', 3)}</b><span>MARS · <em data-r="st">ON AIR</em></span><b data-menu aria-label="More">${ico('dots', 3)}</b></div>
+        <div class="stack"><div class="m-big" data-r="tibig"></div><span class="by"><span data-r="ar" data-artist></span><span data-r="dot"> · </span><span data-r="al"></span></span>
+          <div class="line" data-g><div class="l1"><span class="p">$</span> <span data-r="say"></span></div><div class="l2"><span>NEXT ▸ <b data-r="nx"></b></span><em>TAP: SWITCH · HOLD: VIBE</em></div></div>
+          <div class="led" data-z><span data-r="led"></span><b class="bubt" data-r="bubt"></b></div><div class="tm"><span data-r="pos"></span><span data-r="dur"></span></div>
+          <div class="row">${KEYB('data-pv', ico('prev', 2), 'BACK', '−10S')}${KEYB('data-pp', '<i data-r="ppi"></i>', '<span data-r="ppl">PAUSE</span>', '', 'main')}${KEYB('data-nx', ico('next', 2), 'NEXT', '+10S')}${KEYB('data-save', '<i data-r="svi"></i>', '<span data-r="svt">SAVE</span>', '', 'sv')}${KEYB('data-g', '<b class="mk">M</b>', 'SWITCH', 'VIBE', 'mars')}</div></div>
+        <div class="menu"><div class="h"><span>MARS@ORBIT:~$ MENU</span><span data-menu>✕</span></div><span data-artist>&gt; GO TO ARTIST</span><span data-album>&gt; GO TO ALBUM</span><span data-talk>&gt; HE TALKS: <b data-r="talkf"></b></span><span data-stopm>&gt; STOP MARS</span></div>
+        <div class="scanl"></div><div class="frm"></div><div class="crtx"><i class="roll"></i><i class="glare"></i></div></div>`;
+      document.body.appendChild(el);
+      const all = (s, h) => el.querySelectorAll(s).forEach(x => gest(x, h));
+      const seek = d => { if (P.duration) send('seek', { seconds: clamp(P.position + d, 0, P.duration - 1) }); };
+      all('[data-g]', { tap: () => switchUp(), hold: () => vibes(true) });
+      all('[data-pp]', { tap: () => send('toggle') });
+      all('[data-nx]', { tap: () => send('next'), hold: () => seek(10) });
+      all('[data-pv]', { tap: () => send('previous'), hold: () => seek(-10) });
+      all('[data-save]', { tap: async () => { const c = current(); if (!c) return; await toggleLike(c); say(pick(liked.has(c.id) ? LN.saved : LN.unsaved)); refresh(true); } });
+      all('[data-close]', { tap: () => close() });
+      all('[data-menu]', { tap: () => { q('.np').classList.toggle('menu-on'); refresh(true); } });
+      all('[data-artist]', { tap: () => { const c = current(); q('.np').classList.remove('menu-on'); if (c && (c.artists || []).some(a => a && a.id)) unplug(() => pickArtist(c)); } });
+      all('[data-album]', { tap: () => { const c = current(); q('.np').classList.remove('menu-on'); if (c && c.albumId) unplug(() => go('album', c.albumId)); } });
+      all('[data-talk]', { tap: () => { const ks = Object.keys(TALK); SET.talk = ks[(ks.indexOf(SET.talk) + 1) % ks.length]; saveSet(); refresh(true); } });
+      all('[data-stopm]', { tap: () => { q('.np').classList.remove('menu-on'); stopMix(); } });
+      const z = q('[data-z]'), at = e => { const r = z.getBoundingClientRect(); return clamp((e.clientX - r.left) / r.width, 0, .999); };
+      z.addEventListener('pointerdown', e => { e.stopPropagation(); scrub = { x: e.clientX, f: at(e) }; z.setPointerCapture && z.setPointerCapture(e.pointerId); z.classList.add('drag'); });
+      z.addEventListener('pointermove', e => { if (!scrub) return; if (abs(e.clientX - scrub.x) > 6) scrub.moved = true; scrub.f = at(e); });
+      z.addEventListener('pointerup', e => { e.stopPropagation(); z.classList.remove('drag'); if (!scrub) return; const f = at(e); scrub = null; if (P.duration) send('seek', { seconds: f * P.duration }); });
+      z.addEventListener('pointercancel', () => { scrub = null; z.classList.remove('drag'); });
+    }
+    function refresh(force) {
+      if (!el) return; const c = current(); if (!c) return;
+      const n = el.firstElementChild;
+      if (force || songId !== c.id) {
+        songId = c.id; lastLed = -1;
+        const ws = String(c.title || '').split(/\s+/).filter(Boolean).slice(0, 6), m = max(4, ...ws.map(x => x.length)), big = q('[data-r="tibig"]');
+        big.style.fontSize = min(74, 348 / (m * .62)).toFixed(0) + 'px'; big.innerHTML = ws.map(x => `<span>${esc(x)}</span>`).join('');
+        qa('ar').forEach(e => { e.textContent = artistOf(c); }); const al = c.album && (c.album.name || c.album) || '';
+        qa('al').forEach(e => { e.textContent = typeof al === 'string' ? al : ''; }); qa('dot').forEach(e => { e.hidden = !al || typeof al !== 'string'; });
+        const img0 = q('[data-r="dfull"]'), url = safeImg(c.art) ? smallArt(safeImg(c.art)) : '', id = c.id;
+        img0.classList.remove('raw'); img0.removeAttribute('src');
+        dither(url, u => { if (songId !== id) return; if (u) img0.src = u; else if (url) { img0.src = url; img0.classList.add('raw'); } });
+        q('[data-album]').hidden = !c.albumId;
+      }
+      const nx = P.queue[P.index + 1]; qa('nx').forEach(e => { const tx = nx ? nx.title : '…'; if (e.textContent !== tx) e.textContent = tx; });
+      const pk = P.playing ? 'pause' : 'play'; qa('ppi').forEach(e => { if (e.dataset.k !== pk) { e.dataset.k = pk; e.innerHTML = ico(pk); } }); qa('ppl').forEach(e => { e.textContent = P.playing ? 'PAUSE' : 'PLAY'; });
+      const sv = liked.has(c.id); qa('svi').forEach(e => { const k = sv ? 'hfull' : 'hollow'; if (e.dataset.k !== k) { e.dataset.k = k; e.innerHTML = ico(k, 2); } }); qa('svt').forEach(e => { e.textContent = sv ? 'SAVED' : 'SAVE'; });
+      qa('st').forEach(e => { e.textContent = P.playing ? 'ON AIR' : 'PAUSED'; }); qa('talkf').forEach(e => { e.textContent = (TALK[SET.talk] || TALK.leg)[0]; });
+      n.classList.toggle('paused', !P.playing); el.querySelectorAll('.key.sv').forEach(e => e.classList.toggle('lit', sv)); el.querySelectorAll('.key.main').forEach(e => e.classList.toggle('lit', P.playing));
+      n.dataset.m2 = stage ? stage.mood : 'upbeat';
+    }
+    function tick() {
+      if (!open) return; refresh();
+      const f = scrub ? scrub.f : P.duration ? clamp(P.position / P.duration) : 0, pct = (f * 100).toFixed(2) + '%', mm = 28, g = Math.round(f * mm);
+      if (g !== lastLed) { lastLed = g; qa('led').forEach(e => { e.innerHTML = Array.from({ length: mm }, (_, i) => `<i class="${i < g ? 'on' : ''}"></i>`).join(''); }); }
+      qa('bubt').forEach(e => { e.style.left = pct; e.textContent = fm(f * P.duration); });
+      qa('pos').forEach(e => { const tx = fm(scrub ? f * P.duration : P.position); if (e.textContent !== tx) e.textContent = tx; }); qa('dur').forEach(e => { const tx = fm(P.duration); if (e.textContent !== tx) e.textContent = tx; });
+      el.querySelectorAll('.key.mars').forEach(e => e.classList.toggle('lit', T.speaking && (performance.now() / 333 | 0) % 2 === 0));
+    }
+    function openIt() {
+      if (!current()) return; if (!el) build();
+      clearTimeout(openIt.t); el.hidden = false; el.classList.remove('off', 'unplug'); void el.offsetWidth; el.classList.add('on'); open = true;
+      buzz('soft'); refresh(true); np.line(stage ? stage.sayEl.textContent : '', false); kick();
+    }
+    function close(quick) {
+      if (!el || !open) return; open = false; el.classList.remove('on'); el.firstElementChild.classList.remove('menu-on');
+      if (quick) { el.hidden = true; return; }
+      el.classList.add('off'); clearTimeout(openIt.t); openIt.t = setTimeout(() => { if (!open) { el.hidden = true; el.classList.remove('off', 'unplug'); } }, 600); kick();
+    }
+    // leaving his screen for a normal page: the tube switches off, the signal zips back into him on the bar, his green
+    // screen blips, and the page is there underneath
+    function unplug(then) {
+      if (!el || !open) { then(); return; }
+      const zip = stage.el.querySelector('.m-zip'), a = stage.actor, r = a.sg.getBoundingClientRect();
+      zip.style.setProperty('--zx', f1(r.left + r.width / 2 - innerWidth / 2) + 'px'); zip.style.setProperty('--zy', f1(r.top + r.height / 2 - innerHeight / 2) + 'px');
+      el.classList.add('unplug'); close();
+      stage.el.classList.remove('zipping'); void stage.el.offsetWidth; stage.el.classList.add('zipping'); clearTimeout(unplug.t); unplug.t = setTimeout(() => stage.el.classList.remove('zipping'), 1400);
+      setTimeout(then, 380);
+    }
+    return { open: openIt, close, tick, unplug, isOpen: () => open, line: (txt, cur) => { if (el) el.querySelectorAll('[data-r="say"]').forEach(e => { e.innerHTML = esc(txt) + (cur ? '<span class="cur"></span>' : ''); }); } };
+  })();
 
-  // ---------------------------------------------------------------- Home: header button and card; the pop-up line
-  function drawHeads() {
-    const key = T.speaking || T.onAir ? 'miniTalk' : 'mini';
-    document.querySelectorAll('[data-tars-open].tars-head').forEach(b => {
-      if (b.dataset.k !== key) { b.dataset.k = key; b.innerHTML = ART[key]; }
-      b.classList.toggle('on-air', !!T.onAir); b.classList.toggle('talking', !!T.speaking); b.classList.toggle('thinking', planning);
-    });
-    document.querySelectorAll('#mars-card').forEach(drawCard);
+  // ---------------------------------------------------------------- vibes (hold his green screen)
+  const VIBES = [['chill', 'CHILL'], ['hype', 'HYPE'], ['home', 'THROWBACKS'], ['new', 'NEW TO YOU'], ['focus', 'FOCUS']];
+  let vEl = null;
+  function vibes(on) {
+    if (on && !vEl) {
+      vEl = document.createElement('div'); vEl.id = 'mars-vibes'; vEl.hidden = true;
+      vEl.innerHTML = `<div class="hd"><span>MARS@ORBIT:~$ PICK A VIBE</span><span data-vx>✕</span></div><div class="grid">${VIBES.map(([k, l]) => `<span data-v="${k}">${l}</span>`).join('')}</div><span class="stop" data-stop>STOP MARS</span>`;
+      document.body.appendChild(vEl);
+      gest(vEl.querySelector('[data-vx]'), { tap: () => vibes(false) });
+      vEl.querySelectorAll('[data-v]').forEach(b => gest(b, { tap: () => { vibes(false); switchUp(b.dataset.v); } }));
+      gest(vEl.querySelector('[data-stop]'), { tap: () => stopMix() });
+      vEl.addEventListener('pointerdown', e => e.stopPropagation());
+    }
+    if (!vEl) return;
+    if (on) { vEl.style.bottom = f1(np.isOpen() ? 120 : GEO.H - GEO.pillTop + 150) + 'px'; vEl.querySelectorAll('[data-v]').forEach(b => b.classList.toggle('on', !!mix && mix.vibe === b.dataset.v)); }
+    vEl.hidden = !on;
   }
-  window.tarsHead = () => `<button class="tars-head" data-tars-open aria-label="MARS">${ART.mini}</button>`;
+  // a tap anywhere else closes the vibes
+  document.addEventListener('pointerdown', e => { if (vEl && !vEl.hidden && !vEl.contains(e.target)) vibes(false); }, { passive: true });
+
+  // ---------------------------------------------------------------- Home: his spot top right, and his card
+  function headSvg(onAir) {
+    if (onAir) return '<span class="mh-air">● ON AIR</span>';
+    return `<span class="mh-fig">${M.render({ design: 'v1', pose: 'front', mode: 'idle', noGround: true, W: 600, H: 900, L: LB, vb: [FG.cx - BW * 2.6, FG.ground + 8 - LB * 1.04, BW * 5.2, LB * 1.04], par: 'xMidYMax meet' }, 0)}</span>`;
+  }
+  window.tarsHead = () => `<button class="tars-head" data-tars-open aria-label="MARS, your AI DJ">${headSvg(false)}</button>`;
   window.marsCard = () => '<div id="mars-card"></div>';
-  function drawCard(c) {
-    const w = where(), on = onAirNow(), legs = plan ? plan.legs : [];
-    const k = `${on}|${w.li}|${planning}|${legs.length}`;
-    if (c.dataset.k === k) return; c.dataset.k = k;
-    c.className = `mcard ${on ? 'on' : ''}`;
-    c.innerHTML = `<button class="fig" data-mars-open aria-label="Open MARS">${on ? ART.talk[0] : ART.stand}</button>
-      ${on ? `<div class="k"><i></i>ON AIR · LEG ${w.li + 1} OF ${legs.length}</div><h3>MARS</h3><div class="mc-legs">${legs.map((l, li) => `<i class="${li < w.li ? 'd' : li === w.li ? 'n' : ''}"></i>`).join('')}</div><small class="mc-leg">${esc(w.leg.name.toUpperCase())} · ${esc((w.leg.note || '').toUpperCase())}</small>
-            <div class="row"><button class="go" data-mars-steer>${icon('shuffle')} Switch it up</button><button class="ghost" data-mars-open>Open</button></div>`
-          : `<span class="stk">new</span><div class="k">YOUR AI DJ</div><h3>MARS</h3><p>An hour of your music: favourites, new finds, forgotten saves, throwbacks.</p><div class="row"><button class="go" data-mars-start ${planning ? 'disabled' : ''}>${icon('play')} ${planning ? 'Planning…' : 'Tune in'}</button></div>`}`;
+  let figCache = '';
+  const cardFig = () => figCache || (figCache = M.render({ design: 'v1', pose: 'front', mode: 'idle', noGround: true, W: 600, H: 900, L: LB, vb: [FG.cx - BW * 2.6, FG.ground + 8 - LB * 1.04, BW * 5.2, LB * 1.04], par: 'xMidYMax meet' }, 0));
+  function drawHome() {
+    const away = !!(stage && stage.actor.where !== 'home'), on = T.onAir || away, k = T.onAir ? 'on' : away ? 'away' : busy ? 'busy' : 'idle';
+    // his spot: him (idle), empty while he's out, "ON AIR" while the mix is on
+    document.querySelectorAll('.tars-head').forEach(b => { const hk = T.onAir ? 'on' : away ? 'away' : 'idle'; if (b.dataset.k !== hk) { b.dataset.k = hk; b.innerHTML = hk === 'away' ? '' : headSvg(T.onAir); b.classList.toggle('on-air', on); } });
+    document.querySelectorAll('#mars-card').forEach(c => {
+      if (c.dataset.k === k) return; c.dataset.k = k; c.className = `mcard ${on ? 'on' : ''}`;
+      c.innerHTML = on
+        ? `<div class="k"><i></i>YOUR AI DJ · ON AIR</div><h3>MARS</h3><p>He&rsquo;s down on the bar. Tap his green screen to switch it up, or hold it to pick a vibe. Tap his blue screen to pause.</p>`
+        : `<span class="fig" aria-hidden="true">${cardFig()}</span><div class="k">YOUR AI DJ</div><h3>MARS</h3><p>One endless mix of your music, picked a song at a time. He&rsquo;ll drop a line now and then.</p><div class="row"><button class="go" data-mars-tune>${icon('play')} Tune in</button></div>`;
+    });
+  }
+  function homeVisible() { const h = document.querySelector('.tars-head'); if (!h) return false; const r = h.getBoundingClientRect(); return r.width > 0 && r.right > 0 && r.left < innerWidth && r.bottom > -200 && !document.querySelector('#player.open'); }
+  const dockAway = () => { const d = document.getElementById('dock'); return !!(d && d.classList.contains('dock-min')); };
+  function tuneIn() {
+    if (T.onAir || busy || !stage) return;
+    if (stage.actor.where !== 'home') return;
+    buzz('rigid'); begin(); stage.go();
   }
   document.addEventListener('click', e => {
-    const t = e.target.closest && e.target.closest('[data-mars-start], [data-mars-steer], [data-mars-open], [data-tars-open], #mars-pop, .m-switch');
+    const t = e.target.closest && e.target.closest('[data-tars-open], [data-mars-tune]');
     if (!t) return;
     e.stopPropagation(); e.preventDefault();
-    if (t.matches('[data-mars-start]')) { startBroadcast(); }
-    else if (t.matches('[data-mars-steer], .m-switch')) openSteer();
-    else if (t.matches('#mars-pop')) open();
-    else open();
+    tuneIn();
   }, true);
 
-  // his line over any screen while his page is closed (or not zoomed in): code-style, typing, tap to open his monitor
-  let cap = null, capSeq = -1;
-  function drawCaption() {
-    if (!cap) { cap = document.createElement('button'); cap.id = 'mars-pop'; cap.hidden = true; document.body.appendChild(cap); }
-    const show = T.speaking && T.text && !(el && el.classList.contains('open') && zoomed);
-    cap.hidden = !show;
-    if (show && capSeq !== T.seq) { capSeq = T.seq; cap.innerHTML = `<span class="mp-fig" aria-hidden="true">${ART.mini}</span><span class="mp-t"><b>MARS</b><span data-mars-type></span></span>`; tick(); }
-  }
-
-  // ---------------------------------------------------------------- MARS mode: the bottom bar and Now Playing in lime
+  // ---------------------------------------------------------------- Mini Mars: the bar is his while he's on air
   function decorate() {
-    const on = onAirNow(), w = on ? where() : null, legs = plan ? plan.legs : [];
+    const on = !!(T.onAir && stage && stage.actor.where === 'bar') || !!(stage && stage.actor.where === 'travel');
     document.documentElement.classList.toggle('mars-on', on);
     const pill = document.getElementById('pill'), mini = document.getElementById('mini');
-    if (pill) {
-      pill.classList.toggle('mars', on);
-      let segs = pill.querySelector('.m-segs');
-      if (on) {
-        const html = legs.map((l, li) => `<i class="${li < w.li ? 'd' : li === w.li ? 'n' : ''}" style="${li === w.li ? `--f:${Math.round(((w.ii + (P.duration ? P.position / P.duration : 0)) / Math.max(1, w.leg.items.length)) * 100)}%` : ''}"></i>`).join('');
-        if (!segs) { pill.insertAdjacentHTML('beforeend', '<div class="m-segs" aria-hidden="true"></div>'); segs = pill.querySelector('.m-segs'); }
-        if (segs.innerHTML !== html) segs.innerHTML = html;
-      } else if (segs) segs.remove();
-    }
-    if (mini) {
-      const meta = mini.querySelector('.meta');
-      let sub = meta && meta.querySelector('.m-sub');
-      if (on && meta) {
-        const tx = `MARS · LEG ${w.li + 1} · ${w.leg.name.toUpperCase()}`;
-        if (!sub) { meta.insertAdjacentHTML('beforeend', '<span class="m-sub"></span>'); sub = meta.querySelector('.m-sub'); }
-        if (sub.textContent !== tx) sub.textContent = tx;
-        if (pill && !pill.querySelector('.m-badge')) pill.insertAdjacentHTML('beforeend', '<i class="m-badge" aria-hidden="true"></i>');
-      } else { if (sub) sub.remove(); const b = pill && pill.querySelector('.m-badge'); if (b) b.remove(); }
-    }
-    const pl = document.getElementById('player');
-    if (pl && pl.dataset.built) {
-      pl.classList.toggle('mars', on);
-      const q = s => pl.querySelector(s);
-      const put = (cls, where, ref, html) => { let e = q('.' + cls); if (!e) { const r = q(ref); if (!r) return null; r.insertAdjacentHTML(where, `<div class="${cls}"></div>`); e = q('.' + cls); } if (e.innerHTML !== html) e.innerHTML = html; return e; };
-      if (on) {
-        put('m-label', 'afterbegin', '.np-label', `<small>MARS BROADCAST</small><b>Leg ${w.li + 1} of ${legs.length} · ${esc(w.leg.name)}</b>`);
-        put('m-why', 'afterend', '.np-info', w.item && w.item.why ? `<span class="p">&gt;</span> ${esc(why(w.item))}` : '');
-        put('m-lbar', 'beforebegin', '.np-seekwrap', legs.map((l, li) => `<span class="${li < w.li ? 'd' : li === w.li ? 'n' : ''}">${esc(l.name.toUpperCase())}</span>`).join(''));
-        if (!q('.m-switch')) { const v = q('.np-views'); if (v) v.insertAdjacentHTML('afterbegin', `<button class="m-switch" aria-label="Steer MARS">${ART.mini}</button>`); }
-      } else pl.querySelectorAll('.m-label, .m-why, .m-lbar, .m-switch').forEach(e => e.remove());
-    }
+    if (pill) pill.classList.toggle('mars', on);
+    const meta = mini && mini.querySelector('.meta');
+    let sub = meta && meta.querySelector('.m-sub');
+    if (on && meta) { const tx = T.onAir ? (P.playing ? '● MARS · ON AIR' : '○ MARS · PAUSED') : '● MARS · TUNING IN'; if (!sub) { meta.insertAdjacentHTML('beforeend', '<span class="m-sub"></span>'); sub = meta.querySelector('.m-sub'); } if (sub.textContent !== tx) sub.textContent = tx; }
+    else if (sub) sub.remove();
   }
+  // Now Playing is his screen while he's on air
+  const normalOpen = window.openPlayer;
+  window.openPlayer = function () { if (T.onAir && stage && stage.actor.where === 'bar') return np.open(); return normalOpen.apply(this, arguments); };
 
+  // ---------------------------------------------------------------- state from the app
   function state(patch) {
-    const wasText = T.speaking ? T.text : '', wasSeq = T.seq;
+    const was = T.onAir;
     T = { ...T, ...patch };
-    if (T.speaking && T.text && (T.text !== wasText || T.seq !== wasSeq)) {
-      lastLine = T.text; if (log[log.length - 1] !== T.text) log.push(T.text); if (log.length > 20) log.shift();
-      startTyping(T.text);
-    }
-    draw();
+    if (was && !T.onAir) { mix = null; vibes(false); if (stage) stage.home(); }   // the mix ended (or you played something else)
+    if (!was && T.onAir && stage && stage.actor.where === 'home') { measure(); stage.actor.where = 'bar'; stage.actor.el.hidden = false; stage.el.classList.add('on'); }   // e.g. the page reloaded mid-mix
+    draw(); kick();
   }
   window.orbitTars = s => state(s || {});
-  // the page follows the song that's playing; MARS mode follows the bar and the player as they redraw
-  let lastCur = null;
-  setInterval(() => {
-    const c = current(), id = c && c.id;
-    if (id !== lastCur) { lastCur = id; if (el && !el.hidden && !dragging) draw(); else { drawHeads(); decorate(); } }
-    else { decorate(); if (zoomed) progress(); }
-  }, 600);
-  window.tarsOpen = open;
-  window.tarsSync = () => { drawHeads(); decorate(); };
-  window.marsSteer = openSteer;
-  window.tarsPreviewLines = (h, o) => { if (h != null) S.humour = h; if (o != null) S.honesty = o; return plan && writeLines(plan); };
+  function draw() { drawHome(); decorate(); }
+
+  // ---------------------------------------------------------------- the frame loop (only while there's something to move)
+  let stage = null, raf = 0, lastT = 0, scrollAt = 0;
+  const now = () => performance.now() / 1000;
+  function kick() { if (!raf && stage) raf = requestAnimationFrame(loop); }
+  document.addEventListener('scroll', () => { scrollAt = performance.now(); }, { capture: true, passive: true });
+  // 60 fps while he travels; 30 while he dances; 20 while he waits; 10 while a page is scrolling (the page comes first).
+  // Below 60 the next frame is asked for by a timer, so the phone isn't woken every refresh for nothing.
+  function fpsNow() { const w = stage.actor.where; return w === 'travel' || w === 'back' ? 60 : performance.now() - scrollAt < 250 ? 10 : P.playing || np.isOpen() ? 30 : 20; }
+  function loop(ms) {
+    raf = 0; const t = ms / 1000, dt = clamp(t - (lastT || t), 0, .1); lastT = t;
+    if (!stage.frame(t, dt)) { lastT = 0; return; }
+    const fps = fpsNow();
+    if (fps >= 60) raf = requestAnimationFrame(loop);
+    else raf = setTimeout(() => { raf = requestAnimationFrame(loop); }, max(0, 1000 / fps - 12));
+  }
+  function boot() {
+    if (stage) return; stage = new Stage(); measure(); draw();
+    // the page follows the song that's playing
+    let lastCur = null;
+    setInterval(() => {
+      const c = current(), id = c && c.id;
+      if (id !== lastCur) { lastCur = id; ensureAhead(); }
+      if (stage.actor.where !== 'travel') measure();
+      draw(); if (T.onAir && stage.actor.where === 'bar') kick();
+    }, 600);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+  window.tarsSync = () => { if (stage) { measure(); draw(); } };
+  window.tarsOpen = () => np.open();
+  window.marsSteer = () => switchUp();
 })();
