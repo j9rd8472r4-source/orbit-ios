@@ -78,31 +78,52 @@
     panel.addEventListener('pointermove', e => { const r = panel.getBoundingClientRect(); mx = (e.clientX - r.left) / C; my = (e.clientY - r.top) / C; over = true; go(); }); panel.addEventListener('pointerleave', () => { over = false; go(); }); return (u, p) => { waves.push({ x: u * W, a: 0, p }); if (waves.length > 5) waves.shift(); go(); };
   }
 
-  // the words of the song, large in the picture: each one lands as it is sung, in the emptier side of the sky, and the line falls
-  // apart into pixels when the next one starts. Backing words come in smaller underneath, and a pause of more than three seconds
-  // shows a bar that fills until the next line. Never shown together with the lyrics view.
+  // the words of the song, as a poster in the picture. A line is set a few words at a time, in capitals, every row as wide as the
+  // picture allows, so short rows are huge. A word falls in just ahead of its moment and lands on it; the words that carry the line
+  // land hard: they come from closer, shake the picture and throw off an echo. A held word keeps swelling until it ends. The set
+  // falls apart into pixels when the next one starts. Backing words come in smaller underneath, and a pause of more than three
+  // seconds shows a bar that fills until the next line. Never shown together with the lyrics view.
+  const SMALL = new Set("a an and are as at be been but by can cause cuz did do for from get got had has have he her his i i'd i'll i'm im in is it it's its just let like me my no not of oh on or our out she so than that that's the their them then there they this to too up us was we were what when who will with you you're your ya yeah uh de der die das und ich du ist la le les el los las un une ein eine y et en que es".split(' ')), AHEAD = .1;
+  function sets(l) {   // the line in sets of a few words, and which of them land hard
+    if (l.sets) return l.sets; const W = l.words.map((w, k) => { const c = w.w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, ''); return { w: w.w.toUpperCase(), t: w.t, d: w.d, k, small: SMALL.has(c) || c.length < 2, n: [...w.w].length }; }), out = []; let q = [], n = 0;
+    W.forEach((w, i) => { q.push(w); n += w.n + 1; const left = W.length - i - 1; if (left && ((q.length >= 3 && left > 1 && /[,.!?;:]$/.test(w.w)) || (q.length >= 4 && left > 1 && !w.small && n > 13) || q.length >= 6 || n > 26)) { out.push(q); q = []; n = 0; } }); if (q.length) out.push(q);
+    const hard = []; W.map(w => [(w.small ? 0 : 1) * (.5 + Math.min(w.d, 1)) + w.n * .04 + (w.k === W.length - 1 ? .25 : 0), w]).sort((x, y) => y[0] - x[0]).forEach(([v, w]) => { if (v > .55 && hard.every(h => Math.abs(h.t - w.t) > .42)) { hard.push(w); w.hard = true; } }); if (!hard.length && W.length) W[W.length - 1].hard = true;
+    return (l.sets = out);
+  }
+  function rows(ws, w, h, cap) {   // where to break: the biggest lettering, with a hard word alone in its row when that helps
+    const N = ws.length, A = .56; let best = null;
+    for (let m = 0; m < 1 << (N - 1); m++) { const R = [[ws[0]]]; for (let i = 1; i < N; i++) if (m >> (i - 1) & 1) R.push([ws[i]]); else R[R.length - 1].push(ws[i]); if (R.length > 4) continue;
+      const f = R.map(r => Math.min(cap, w / (A * r.reduce((a, x) => a + x.n + .5, -.5)))), H = f.reduce((a, x) => a + x * .84, 0), z = Math.min(1, h / H); let v = 0; R.forEach((r, i) => { const F = f[i] * z; for (const x of r) v += Math.sqrt(x.n) * F * (x.hard ? 2.3 : x.small ? .35 : 1); if (r.length === 1 && r[0].small) v *= .8; }); if (!best || v > best.v) best = { v, R, f: f.map(x => x * z) }; }
+    return best;
+  }
   function pop(stage, art, S) {
-    const el = document.createElement('div'); el.className = 'fp-pop'; el.setAttribute('aria-hidden', 'true'); stage.append(el); let li = -1, W = [], B = [], side = 1, gone = 0, shape = -1, bar = null;
+    const el = document.createElement('div'); el.className = 'fp-pop'; el.setAttribute('aria-hidden', 'true'); stage.append(el); let li = -1, si = -1, W = [], B = [], gone = 0, bar = null, turn = 0;
     const clear = burst => { if (burst && !still.matches) { const r0 = stage.getBoundingClientRect(); for (const n of [...W, ...B]) if (n.className.includes('in')) { const r = n.getBoundingClientRect(); S.crumble({ left: r.left - r0.left, top: r.top - r0.top, width: r.width, height: r.height }); } } el.innerHTML = ''; W = []; B = []; bar = null; };
-    const room = () => {   // the free part of the sky: beside the planet, above the ridges
-      const e = art.art, w = stage.clientWidth, h = stage.clientHeight, sky = e?.kind === 'ridges'; el.classList.toggle('plain', !sky); const m = Math.max(24, w * .035); if (!sky || !e.sun) return [m, w - m, h * .1, h * .8];
-      const x = e.sun.x * e.c, r = e.sun.r * e.c * 1.75, L = [m, x - r], R = [x + r, w - m - 40], a = L[1] - L[0], b = R[1] - R[0], [l, q] = Math.min(a, b) > w * .34 ? ((side = -side) > 0 ? R : L) : a > b ? L : R; return [l, q, h * .07, h * .58];
+    const room = () => { const w = stage.clientWidth, h = stage.clientHeight, m = Math.max(24, w * .035); el.classList.toggle('plain', art.art?.kind !== 'ridges'); return [m, w - m - 30, h * .06, h * .92]; };
+    const lay = (l, i, j) => {
+      const ws = sets(l)[j], last = j === sets(l).length - 1, [x0, x1, y0, y1] = room(), bv = last && l.bv, w = Math.min(x1 - x0, (y1 - y0) * 4.4), h = (y1 - y0) * (bv ? .8 : 1), best = rows(ws, w, h, h * .8), side = ['s0', 's1', 's2'][turn = (turn + 1) % 3];
+      el.innerHTML = `<div data-i="${i}" class="${side}"><p dir="auto">${best.R.map((r, a) => `<em style="font-size:${best.f[a].toFixed(1)}px">${r.map(x => `<span data-k="${x.k}" data-w="${esc(x.w)}" class="${x.hard ? 'hard' : ''}">${[...x.w].map((c, n) => `<i style="--k:${n}">${esc(c)}</i>`).join('')}</span>`).join(' ')}</em>`).join('')}${bv ? `<small>${bv.words.map(q => `<b>${esc(q.w)}</b>`).join(' ')}</small>` : ''}</p></div>`;
+      const box = el.firstChild; W = [...box.querySelectorAll('span')]; B = [...box.querySelectorAll('small > b')]; Object.assign(box.style, { left: `${x0}px`, width: `${x1 - x0}px`, top: `${y0}px`, height: `${y1 - y0}px` });
+      for (const e of box.querySelectorAll('em')) { const r = e.scrollWidth / w; if (r > 1) e.style.fontSize = `${parseFloat(e.style.fontSize) / r - .5}px`; }
     };
-    const lay = (l, i) => {
-      const big = l.words.reduce((a, w, k) => (w.w.length > l.words[a].w.length ? k : a), 0), [x0, x1, y0, y1] = room(); shape = (shape + 1) % 3;
-      el.innerHTML = `<div data-i="${i}" class="s${shape}"><p dir="auto">${l.words.map((w, k) => `<span class="${l.words.length > 2 && k === big ? 'hero' : ''}">${[...w.w].map((c, n) => `<i style="--k:${n}">${esc(c)}</i>`).join('')}</span>`).join(' ')}${l.bv ? `<small>${l.bv.words.map(w => `<b>${esc(w.w)}</b>`).join(' ')}</small>` : ''}</p></div>`;
-      const box = el.firstChild, p = box.firstChild; W = [...p.querySelectorAll(':scope > span')]; B = [...p.querySelectorAll('small > b')]; Object.assign(box.style, { left: `${x0}px`, width: `${x1 - x0}px`, top: `${y0}px`, height: `${y1 - y0}px` }); let f = Math.min(132, (y1 - y0) * .62); const fits = () => p.scrollHeight <= y1 - y0 && [...W, ...B].every(n => n.offsetWidth <= x1 - x0);
-      for (p.style.fontSize = `${f}px`; f > 22 && !fits(); p.style.fontSize = `${f}px`) f = Math.max(22, f * .9); if (!fits()) clear();
+    // it lands: the picture takes the blow and an echo of the word flies out
+    const land = (n, hard) => {
+      if (still.matches || !P.playing) return; const dx = (Math.random() < .5 ? -1 : 1) * (hard ? 5 : 1.5), dy = hard ? 9 : 2.5;
+      stage.animate([{ transform: 'none' }, { transform: `translate(${dx}px,${dy}px)` }, { transform: `translate(${-dx * .6}px,${-dy * .5}px)` }, { transform: `translate(${dx * .3}px,${dy * .2}px)` }, { transform: 'none' }], { duration: hard ? 260 : 130, easing: 'linear' });
+      if (!hard) return; const g = document.createElement('u'); g.textContent = n.dataset.w; n.append(g); g.animate([{ transform: 'scale(1)', opacity: .9 }, { transform: 'scale(1.55,1.9)', opacity: 0 }], { duration: 420, easing: 'cubic-bezier(.1,.7,.3,1)' }).onfinish = () => g.remove();
+      const r = n.getBoundingClientRect(), r0 = stage.getBoundingClientRect(), y = r.bottom - r0.top - r.height * .12; for (const u of [.04, .5, .96]) S.burst(r.left - r0.left + r.width * u, y, 16, null, 70);
     };
     // nothing is sung for a while: how long until the next line
     const wait = (from, next, t) => {
-      if (!bar) { const [x0, x1, y0, y1] = room(), w = Math.min(420, x1 - x0), c = Math.max(6, Math.floor(w / 24)); bar = document.createElement('div'); bar.className = 'fp-wait'; bar.innerHTML = '<b></b><i></i>'; Object.assign(bar.style, { left: `${Math.round((x0 + x1 - c * 24) / 2)}px`, width: `${c * 24}px`, top: `${y0}px`, height: `${y1 - y0}px` }); bar.style.setProperty('--c', `${c}px`); el.append(bar); }
-      bar.style.setProperty('--n', Math.round(clamp((t - from) / (next - from)) * 24)); const x = `${Math.max(1, Math.ceil(next - t))} s`; if (bar.firstChild.textContent !== x) bar.firstChild.textContent = x;
+      if (!bar) { const [x0, x1, y0, y1] = room(), c = Math.max(8, Math.floor(Math.min(720, x1 - x0) / 24)); bar = document.createElement('div'); bar.className = 'fp-wait'; bar.innerHTML = '<b></b><i></i>'; Object.assign(bar.style, { left: `${Math.round((x0 + x1 - c * 24) / 2)}px`, width: `${c * 24}px`, top: `${y0}px`, height: `${y1 - y0}px` }); bar.style.setProperty('--c', `${c}px`); el.append(bar); }
+      bar.style.setProperty('--n', Math.round(clamp((t - from) / (next - from)) * 24)); const x = `${Math.max(1, Math.ceil(next - t))}`; if (bar.firstChild.textContent !== x) { bar.firstChild.textContent = x; if (+x <= 3 && !still.matches) bar.firstChild.animate([{ transform: 'scale(1.7)' }, { transform: 'scale(1)' }], { duration: 200, easing: 'cubic-bezier(.2,.8,.3,1)' }); }
     };
-    return { el, clear, step(M, t) {
-      let i = -1; while (i + 1 < M.lines.length && M.lines[i + 1].t <= t) i++; const l = M.lines[i]; const next = M.lines[i + 1], from = l ? Math.max(l.end ?? 0, l.t) : 0, pause = !!next && next.t - from > 3, over = !l || t > from + (pause ? .7 : 1.6);
-      if (over) { if (W.length) clear(P.playing); li = i; gone = 1; if (pause && next.t - t > .25) wait(from, next.t, t); else if (bar) clear(); return; } if (i !== li || (gone && !W.length)) { clear(i === li + 1 && P.playing); li = i; gone = 0; lay(l, i); }
-      let now = -1; l.words.forEach((w, k) => { if (t >= w.t) now = k; }); W.forEach((n, k) => { const w = l.words[k], c = `${n.classList.contains('hero') ? 'hero ' : ''}${k <= now ? 'in' : ''}${k === now ? ' hit' : ''}${k === now && w.d > .75 ? ' long' : ''}`; if (n.className !== c) n.className = c; if (k === now) n.style.setProperty('--p', clamp((t - w.t) / w.d).toFixed(2)); }); B.forEach((n, k) => { const c = t >= l.bv.words[k].t ? 'in' : ''; if (n.className !== c) n.className = c; });
+    return { el, clear, step(M, t0) {
+      const t = t0 + (still.matches ? 0 : AHEAD); let i = -1; while (i + 1 < M.lines.length && M.lines[i + 1].t <= t) i++; const l = M.lines[i]; const next = M.lines[i + 1], from = l ? Math.max(l.end ?? 0, l.t) : 0, pause = !!next && next.t - from > 3, over = !l || t > from + (pause ? .7 : 1.6);
+      if (over) { if (W.length) clear(P.playing); li = i; si = -1; gone = 1; if (pause && next.t - t > .25) wait(from, next.t, t0); else if (bar) clear(); return; }
+      const G = sets(l); let j = 0; while (j + 1 < G.length && G[j + 1][0].t <= t) j++; if (i !== li || j !== si || (gone && !W.length)) { clear((i === li ? j === si + 1 : i === li + 1) && P.playing); li = i; si = j; gone = 0; lay(l, i, j); }
+      G[j].forEach((w, k) => { const n = W[k]; if (!n) return; const inn = t >= w.t, hit = t0 >= w.t && (k + 1 >= G[j].length ? j + 1 >= G.length || t0 < G[j + 1][0].t : t0 < G[j][k + 1].t), c = `${w.hard ? 'hard' : ''}${inn ? ' in' : ''}${inn && t0 < w.t ? ' aim' : ''}${hit ? ' hit' : ''}${hit && w.d > .6 && t0 < w.t + w.d ? ' long' : ''}`; if (n.className !== c) { if (hit && !n.landed) { n.landed = true; if (t0 < w.t + .2) land(n, w.hard); } n.className = c; } if (hit) n.style.setProperty('--p', clamp((t0 - w.t) / w.d).toFixed(2)); });
+      B.forEach((n, k) => { const c = t0 >= l.bv.words[k].t ? 'in' : ''; if (n.className !== c) n.className = c; });
     } };
   }
 
@@ -119,7 +140,7 @@
       let i = -1; while (i + 1 < M.lines.length && M.lines[i + 1].t <= t) i++; const l = M.lines[i]; let k = -1; l?.words.forEach((w, n) => { if (t >= w.t) k = n; }); const jump = Math.abs(t - lt) > 1; lt = t; if (i === li && k === wi) return; const line = i !== li, was = li; li = i; wi = k; if (jump || !P.playing || k < 0) return;
       const r0 = stage.getBoundingClientRect(), rel = n => { const r = n.getBoundingClientRect(); return { left: r.left - r0.left, top: r.top - r0.top, width: r.width, height: r.height }; };
       if (line && el && was >= 0) for (const n of el.querySelectorAll(`[data-i="${was}"] p > span`)) S.crumble(rel(n));
-      const n = el?.querySelectorAll(`[data-i="${i}"] p > span`)[k], r = n && rel(n), u = r ? (r.left + r.width / 2) / r0.width : .08 + .84 * (l.words.length > 1 ? k / (l.words.length - 1) : .5); me.sung++; me.hit(clamp(u), clamp(.45 + (l.words[k].d || .3) * .7, .45, 1), r ? (r.top + r.height / 2) / r0.height : .5); if (r) S.burst(r.left + r.width / 2, r.top + r.height * .5, 12, null, 40); const name = named(l.words[k].w); if (name) S.scene(name);
+      const n = el && (el.querySelector(`[data-i="${i}"] span[data-k="${k}"]`) || el.querySelectorAll(`[data-i="${i}"] p > span`)[k]), r = n && rel(n), u = r ? (r.left + r.width / 2) / r0.width : .08 + .84 * (l.words.length > 1 ? k / (l.words.length - 1) : .5); me.sung++; me.hit(clamp(u), clamp(.45 + (l.words[k].d || .3) * .7, .45, 1), r ? (r.top + r.height / 2) / r0.height : .5); if (r) S.burst(r.left + r.width / 2, r.top + r.height * .5, 12, null, 40); const name = named(l.words[k].w); if (name) S.scene(name);
     };
     me.like = b => { const r = b.getBoundingClientRect(), r0 = stage.getBoundingClientRect(); S.hearts(r.left + r.width / 2 - r0.left, r0.height - 6); me.hit(.3, 1); };
     // the picture: a click sends a wave, the record planet can be dragged through the song, and the wheel turns the volume
