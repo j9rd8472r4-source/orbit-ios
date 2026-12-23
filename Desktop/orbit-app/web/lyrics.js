@@ -73,8 +73,8 @@
       W.forEach((w, q) => { const nx = W[q + 1]; w.d = Math.max(.08, nx ? (nx.t - w.e < .4 ? nx.t - w.t - .01 : w.e - w.t + .15) : w.e - w.t + .3); });
       l.t = Math.max(0, W[0].t - .02); l.heard = true; if (l.bv) { const d = l.t - was; l.bv.t += d; l.bv.end += d; l.bv.words.forEach(w => { w.t += d; }); }
     });
-    M.lines.forEach((l, n) => { const nx = M.lines[n + 1]; if (nx && nx.t <= l.t) nx.t = l.t + .05; if (nx) l.next = nx.t; const w = l.words[l.words.length - 1]; if (w) { l.sungEnd = w.t + w.d; l.end = Math.max(l.sungEnd, l.bv ? l.bv.end : 0); } if (l.sets) for (const g of l.sets) for (const x of g) { const q = l.words[x.k]; x.t = q.t; x.d = q.d; x.s = q.s; } });
-    M.exact = true; return old;
+    M.lines.forEach((l, n) => { const nx = M.lines[n + 1]; if (nx && nx.t <= l.t) nx.t = l.t + .05; if (nx) l.next = nx.t; const w = l.words[l.words.length - 1]; if (w) { l.sungEnd = w.t + w.d; l.end = Math.max(l.sungEnd, l.bv ? l.bv.end : 0); } l.sets = null; for (const w of l.words) w.sy = null; });
+    M.exact = true; M.version = (M.version || 0) + 1; return old;
   }
   function shift(l, d) { l.t += d; l.end += d; l.sungEnd += d; l.words.forEach(w => { w.t += d; }); if (l.bv) { l.bv.t += d; l.bv.end += d; l.bv.words.forEach(w => { w.t += d; }); } }
   const recording = track => (window.OrbitRecording ? window.OrbitRecording(track.id) : track.id);

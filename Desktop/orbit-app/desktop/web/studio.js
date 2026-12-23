@@ -268,7 +268,7 @@
         utilityState();
       });
     }
-    if (e.key === 'Escape' && bigOpen && !playerOpen()) { e.preventDefault(); closeBig(); return; }
+    if (e.key === 'Escape' && bigOpen && !playerOpen() && !$('.fp-look-all')) { e.preventDefault(); closeBig(); return; }
     if (e.key === 'Escape' && !medium.matches && narrowOpen) { e.preventDefault(); closeInspector(); }
     else if (e.key === 'Escape' && playerOpen() && !document.fullscreenElement) { e.preventDefault(); closePlayer(); navChanged(); }
   }

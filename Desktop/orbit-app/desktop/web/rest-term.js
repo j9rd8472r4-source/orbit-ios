@@ -65,7 +65,7 @@
   }
 
   // ======== Settings
-  const PHONE = ['lockStyle', 'dockHide', 'homeTint'], HOMES = [['Look', ['albumArt', 'soundMotion', 'coverMotion', 'nightstand']], ['Lyrics', ['lyrics', 'wordSync', 'skyLyrics']], ['Library', ['sp', 'store']], ['iPhone', ['pc']], ['App', ['hud', 'reset', 'version', 'timings']]]; let keepAt = '';
+  const PHONE = ['lockStyle', 'dockHide', 'homeTint'], HOMES = [['Look', ['albumArt', 'playerArt', 'soundMotion', 'coverMotion', 'nightstand']], ['Lyrics', ['lyrics', 'wordSync', 'skyLyrics']], ['Library', ['sp', 'store']], ['iPhone', ['pc']], ['App', ['hud', 'reset', 'version', 'timings']]]; let keepAt = '';
   function settings(h1) {
     const body = h1.closest('.body'), Lab = window.OrbitLab, R = {}, row = s => $(s, body); h1.classList.add('rt-done'); body.classList.add('pg', 'rt-set'); const safe = $('.lab-safe', body);
     $$('[data-lab]', body).forEach(b => { R[b.dataset.lab] = [b]; }); $$('[data-sw]', body).forEach(b => { R[b.dataset.sw] = [b]; }); R.sp = $$('[data-sp]', body); R.pc = [row('.set-pc')]; R.reset = [row('[data-lab-reset]')]; R.timings = [row('[data-timings]')]; const stat = $$('.set-row.static', body); R.store = [stat[0], row('.store-bar')]; R.version = [stat[1]];

@@ -47,6 +47,7 @@
     };
     const titleOk = r => { const n = norm(r.trackName); return n === t || n.startsWith(t) || t.startsWith(n) || n.includes(t); };
     const hit = rs.filter(r => artistOk(r) && titleOk(r)).sort((x, y) => score(x) - score(y))[0];
+    const g = (hit || rs.find(artistOk) || {}).primaryGenreName; if (g) C['g:' + a + '|' + t] = g;   // the song's genre comes with the same answer
     return hit && hit.artworkUrl100 ? big(hit.artworkUrl100) : '';
   }
   const sized = (url, n) => url.replace(/\/1200x1200bb\./, `/${n}x${n}bb.`);
@@ -91,6 +92,12 @@
     return list;
   }
 
+  // what kind of music a song is, as Apple files it; '' when it isn't known
+  async function genre(t) {
+    const artist = firstArtist(t), title = clean(t.title); if (!artist || !title) return ''; const key = 'g:' + norm(artist) + '|' + norm(title); if (typeof C[key] === 'string') return C[key];
+    await queued(() => lookupCover(artist, title)); if (typeof C[key] !== 'string') C[key] = ''; save(); return C[key];
+  }
+
   // ---- artists: picture, logo (TheAudioDB) and discography (iTunes)
   async function artistInfo(name) {
     const key = 'a:' + norm(name); const hit = C[key];
@@ -128,5 +135,5 @@
     return v;
   }
 
-  window.OrbitMeta = { fix, isThumb, artistInfo, discography, clean, norm };
+  window.OrbitMeta = { fix, genre, isThumb, artistInfo, discography, clean, norm };
 })();

@@ -28,11 +28,22 @@
       <div class="fp-next">${upcoming()}</div></div></div>`);
     const fp = $('.fp', box); $('.fp-by', fp).append(...names.childNodes); if (more) { more.classList.add('pg-dots'); $('.pg-btns', fp).append(more); } fp.append(x);
     const mc = $('.fp-cov canvas', fp); live(mc, () => paint(mc, 5, (u, v, th) => (Math.pow(v, 1.5) > th ? RED : null))); L.refit(fp); paintLike(fp);
-    const ts = P.queue.slice(P.index, P.index + 18), i0 = P.index; fp.ts = ts; fp.nextKey = nextKey(); const fx = window.OrbitPlayerFx(fp, { track: t, fresh: lastDrawn !== t.id }); lastDrawn = t.id; window.OrbitAlbumArt($('.fp-art', fp), ts, safeImg(t.art), '', h => h && send('jump', { index: i0 + h })).then(() => fx.ready());
+    const ts = P.queue.slice(P.index, P.index + 18), i0 = P.index; fp.ts = ts; fp.nextKey = nextKey(); const fx = window.OrbitPlayerFx(fp, { track: t, fresh: lastDrawn !== t.id }); lastDrawn = t.id; window.OrbitAlbumArt($('.fp-art', fp), ts, safeImg(t.art), '', h => h && send('jump', { index: i0 + h }), scene).then(() => fx.ready()); looks(fp, t);
     call('playCounts').then(c => { const d = $('[data-fp=plays]', fp); if (d) d.textContent = (c?.[t.id] || 0).toLocaleString(); }).catch(() => {});
     let ly = lyricsCache.get(t.id); if (ly === undefined) { ly = await call('lyrics', t).catch(() => null); lyricsCache.set(t.id, ly); } if (!fp.isConnected) return;
     const M = ly && window.OrbitLyrics?.model(ly, t.duration || P.duration, t), b = $('[data-fp=words]', fp); if (M?.lines.length) { b.hidden = false; fp.lyr = [M, t]; follow(fp, fx); if (showWords) sing(fp, true); }
   }
+  // the picture follows the song's look (vibes-term.js), unless Settings says to use the one from the album pages. The button in its
+  // corner names that look and gives this song another one
+  const scene = () => (window.OrbitLab?.raw('playerArt') === 'album' ? null : window.OrbitVibe.of(current()));
+  function looks(fp, t) {
+    const V = window.OrbitVibe, d = document.createElement('div'); d.className = 'fp-look'; $('.fp-stage', fp).append(d); const open = () => $('.fp-look-all', d);
+    const draw = (all = !!open()) => { const mine = V.chosen(t.id); d.innerHTML = `${btn(`data-look="" aria-expanded="${all}" title="Change how this song looks"`, `Look: ${V.NAMES[V.kind]}`)}${all ? `<div class="fp-look-all" role="group" aria-label="Look for this song">${[['', 'Auto'], ...V.KINDS.map(k => [k, V.NAMES[k]])].map(([k, n]) => `<button type="button" class="pg-b" data-look-to="${k}" aria-pressed="${(mine || '') === k}"><span>${n}</span></button>`).join('')}</div>` : ''}`; };
+    draw(false); const off = V.on(() => { if (!fp.isConnected) return off(); $('.fp-art', fp).lay?.(); draw(); });
+    d.onclick = e => { const b = e.target.closest('button'); if (!b) return; if ('look' in b.dataset) { draw(!open()); $('button', d).focus({ preventScroll: true }); return; } V.choose(t, b.dataset.lookTo || null); draw(); $(`[data-look-to="${b.dataset.lookTo}"]`, d)?.focus({ preventScroll: true }); };
+    d.onkeydown = e => { if (e.key === 'Escape' && open()) { e.stopPropagation(); draw(false); $('button', d).focus(); } };
+  }
+  window.OrbitLab?.on(k => { if (k === 'playerArt' || k === '*') $('.fp-art')?.lay?.(); });
   // the picture answers each word as it is sung, whether or not the words are showing
   function follow(fp, fx) { const [M, t] = fp.lyr, np = fp.closest('.studio-np'), loop = () => { if (!fp.isConnected) return; const live = P.playing && !np?.hidden && !window.orbitAsleep; if (live) { const s = songClock() + window.OrbitLyrics.offOf(t.id), open = words && words.w.isConnected && !words.w.hidden ? words.w : null; let el = open; if (open) fx.unpop(); else el = fx.pop(M, s); fx.words(M, s, el); } window.OrbitBeat(loop, live ? 24 : 200); }; loop(); }
   function sing(fp, yes) {

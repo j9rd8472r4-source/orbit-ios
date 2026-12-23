@@ -8,6 +8,12 @@ This is the editable source for the installed Windows Orbit app. The approved na
 - Run `npm install` and `npm start` from this directory.
 - The music engine uses `yt-dlp[default]` and `ytmusicapi`. The in-app engine update installs these packages.
 
+## A look for every song (23 December 2026)
+
+`desktop/web/vibes-term.js` gives each song one of seven looks: quiet, acoustic, dreamy, pop, rap, rock or electronic. A look is a moving picture for the full player plus the lettering of the words that pop up in it and on the side cover (`vibes-term.css`). The look comes from the genre Apple lists for the song (`meta.js`, kept with the cover lookup), what the music does (`music-ear.js`) and the words. The button in the corner of the picture changes it for one song. Settings, Look, "Full player picture" goes back to the album page picture.
+
+Every syllable is its own element with the classes `in`, `now` and `was`, set by `pop()` in `player-fx.js`. Fonts (all SIL Open Font License 1.1, from Fontsource): Fraunces, Nanum Pen Script, Unbounded, Bagel Fat One, Anton, Protest Revolution, Anybody.
+
 ## Exact lyric timing (23 December 2026)
 
 `desktop/lyric-ear.js` listens to the playing song and matches the known lyrics to the voice, down to the syllable. It needs two models and onnxruntime, which are not in this repository. Put them in `%APPDATA%\orbit\ear\`:

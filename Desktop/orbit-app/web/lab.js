@@ -25,6 +25,7 @@
       ['planets', 'Solar system', 'The cover is a planet and the songs are its moons'],
       ['code', 'Cover in code', 'The cover written out of its song names'],
     ] } } : {}),
+    ...(DESK ? { playerArt: { group: 'Now playing', label: 'Full player picture', def: 'song', choices: [['song', 'Fits the song', 'Seven looks, from quiet to rock, picked for each song'], ['album', 'Same as album pages', 'The moving picture chosen above']] } } : {}),
     ...(DESK ? { soundMotion: { group: 'Now playing', label: 'React to the music', def: 'on', choices: [['on', 'On', 'Drums, bass, notes and choruses move the pictures'], ['off', 'Off', 'The pictures follow the lyrics and your mouse']] } } : {}),
     ...(DESK ? { wordSync: { group: 'Now playing', label: 'Exact lyric timing', def: 'on', choices: [['on', 'On', 'Your PC listens to each song and times every syllable'], ['off', 'Off', 'Word times are worked out from each line']] } } : {}),
     ...(DESK ? { skyLyrics: { group: 'Now playing', label: 'Lyrics in the picture', def: 'on', choices: [['on', 'On', 'Words pop up in the full player as they are sung'], ['off', 'Off', 'Only the picture']] } } : {}),
