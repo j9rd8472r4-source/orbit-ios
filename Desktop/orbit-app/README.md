@@ -8,6 +8,22 @@ This is the editable source for the installed Windows Orbit app. The approved na
 - Run `npm install` and `npm start` from this directory.
 - The music engine uses `yt-dlp[default]` and `ytmusicapi`. The in-app engine update installs these packages.
 
+## A look for every song (23 December 2026)
+
+`desktop/web/vibes-term.js` gives each song one of seven looks: quiet, acoustic, dreamy, pop, rap, rock or electronic. A look is a moving picture for the full player plus the lettering of the words that pop up in it and on the side cover (`vibes-term.css`). The look comes from the genre Apple lists for the song (`meta.js`, kept with the cover lookup), what the music does (`music-ear.js`) and the words. The button in the corner of the picture changes it for one song. Settings, Look, "Full player picture" goes back to the album page picture.
+
+Every syllable is its own element with the classes `in`, `now` and `was`, set by `pop()` in `player-fx.js`. Fonts (all SIL Open Font License 1.1, from Fontsource): Fraunces, Nanum Pen Script, Unbounded, Bagel Fat One, Anton, Protest Revolution, Anybody.
+
+## Exact lyric timing (23 December 2026)
+
+`desktop/lyric-ear.js` listens to the playing song and matches the known lyrics to the voice, down to the syllable. It needs two models and onnxruntime, which are not in this repository. Put them in `%APPDATA%\orbit\ear\`:
+
+- `mms-int8.onnx`: Meta's MMS forced aligner, 8-bit (hears letters; runs on the processor).
+- `kim2.onnx`: Kim Vocal 2 (separates the voice; optional, runs on the graphics chip through DirectML).
+- `node_modules\onnxruntime-node` and `node_modules\onnxruntime-common`.
+
+Without them the lyrics keep their usual timing. The times found are kept in `%APPDATA%\orbit\lyric-times\`, one file per recording; the sound itself is never saved.
+
 ## iPhone access (21 November 2026)
 
 Settings › iPhone › **Let the Orbit iPhone app use this PC** starts `main/phone-server.js` on port 47800 (all network interfaces; off by default). The iPhone app (`../ios`) pairs with an address and the 10-character code shown there. Every request needs the code; 10 wrong codes from one address lock it out for 10 minutes; **New code** disconnects every phone. The phone may call only the catalogue, Home feed and library functions listed in `CALLS`, and every track it sends is cleaned (`cleanTrack`) before it reaches the database or the resolver. Streams for the phone are AAC (`engine.phoneResolver`, yt-dlp format 140) with their own stream cache (`aac:` keys) and their own loopback proxy; the desktop still plays Opus. Tests: `node --test tests/`.

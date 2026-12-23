@@ -1,30 +1,41 @@
 // Orbit desktop 4.0: the same screens as the iPhone app (web/, a copy of the repo's Web/), in an Electron window that
 // plays the part of the iPhone app's native side (ios/Orbit/WebShell.swift):
-//  - orbit://app/<file>  the bundled screens (index.html gets desktop.css and desktop.js added in front)
+//  - orbit://app/<file>  the bundled screens (index.html gets desktop.css and desktop.js added in front, and the
+//                        Studio layout last: studio.css/studio.js, the sidebar, player bar and Now playing panel, then
+//                        the terminal look of 5.0: PAGE_CSS and PAGE_JS below)
 //  - orbit://app/net     the page's HTTP requests (YouTube Music, lyrics, awards, news, the PC link), made here so the
 //                        browser's cross-site rules don't apply; https anywhere, plain http only to private addresses
 //  - orbit://app/spotify answers "iPhone only" (Spotify import is not part of the desktop app)
 //  - window.orbitDesktop (preload-app.js): the library file, the hidden YouTube Music player, files, clipboard, pairing
 // Sound comes from a hidden YouTube Music window (ytm.js), driven by web/desktop.js (a port of Player.swift).
-const { app, BrowserWindow, ipcMain, protocol, net, shell, clipboard, dialog, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, net, shell, clipboard, dialog, nativeImage, powerMonitor, utilityProcess } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const { createYTM } = require('./ytm');
+const { createLyricTimes } = require('./lyric-times');
 
 const WEB = path.join(__dirname, '..', 'web');
 const HERE = __dirname;
+// The files of desktop/web that make up the page, in the order they load. The look (5.0) is one file per part of the app:
+// home-* Home and the side panels, album-term the moving pictures, pages-term playlists, albums and artists, player-* the full
+// player, find-term search, Browse and the library, rest-term stats, settings, menus and the empty and error screens.
+const PAGE_CSS = ['desktop', 'studio', 'home-next', 'home-looks', 'home-term', 'pages-term', 'lists-term', 'player-term', 'vibes-term', 'find-term', 'rest-term'];
+const PAGE_JS = ['studio', 'home-next', 'home-looks', 'cover-load', 'home-term', 'vibes-term', 'album-term', 'pages-term', 'music-ear', 'player-fx', 'player-term', 'side-term', 'find-term', 'rest-term'];
+const OWN = new Set(['desktop.js', 'lyrics-term.js', 'mini-term.js', 'mini-term.css', 'pip.html', 'pip.js', 'orbit-mark.svg', 'CascadiaMono.woff2', 'CascadiaSym.woff2', 'DelaJP.woff2', 'Fraunces.woff2', 'NanumPen.woff2', 'Unbounded.woff2', 'BagelFat.woff2', 'Anton.woff2', 'Protest.woff2', 'Anybody.woff2',
+  ...PAGE_CSS.map(n => `${n}.css`), ...PAGE_JS.map(n => `${n}.js`)]);
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', png: 'image/png', woff2: 'font/woff2', jpg: 'image/jpeg' };
 const PRIVATE_HTTP = /^http:\/\/(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.|[\w-]+\.ts\.net)/i;
 
 // Must run before app ready: orbit:// behaves like https (fetch, storage, secure context for WebGL/workers).
 function registerScheme() {
-  protocol.registerSchemesAsPrivileged([{ scheme: 'orbit', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
+  protocol.registerSchemesAsPrivileged([{ scheme: 'orbit', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, codeCache: true } }]);
 }
 
-function createShell({ config, db, getPairing, phoneServer, onLog = () => {} }) {
+function createShell({ config, db, getPairing, linkPort, phoneServer, onLog = () => {} }) {
   const dataDir = app.getPath('userData');
   const LIB = path.join(dataDir, 'desktop-library.json');
-  let win = null, ytm = null;
+  let win = null, ytm = null, pip = null;
 
   // ---- the library (local.js's D): one JSON file, written atomically; a damaged file is set aside, never thrown away
   const loadLibrary = () => {
@@ -39,32 +50,69 @@ function createShell({ config, db, getPairing, phoneServer, onLog = () => {} }) 
     saveChain = saveChain.then(() => fs.promises.writeFile(`${LIB}.tmp`, s).then(() => fs.promises.rename(`${LIB}.tmp`, LIB))).catch(e => onLog(`library save: ${e.message}`));
   };
 
-  // ---- orbit://app/
-  const serveFile = async name => {
-    if (name === 'desktop.js' || name === 'desktop.css') return new Response(fs.readFileSync(path.join(HERE, 'web', name)), { headers: { 'Content-Type': TYPES[name.split('.').pop()], 'Cache-Control': 'no-store' } });
-    if (!/^[A-Za-z0-9_-]+\.[a-z0-9]+$/.test(name)) return new Response('Not found', { status: 404 });
-    const file = path.join(WEB, name);
-    if (!fs.existsSync(file)) return new Response('Not found', { status: 404 });
+  // ---- orbit://app/  (each file is read from disk once; Orbit is restarted by an update)
+  const files = new Map();
+  const readFile = name => {
+    if (files.has(name)) return files.get(name);
+    const file = OWN.has(name) ? path.join(HERE, 'web', name) : path.join(WEB, name);
+    if (!fs.existsSync(file)) return null;
     let body = fs.readFileSync(file);
     if (name === 'index.html') {
       body = body.toString('utf8')
-        .replace('</head>', '<link rel="stylesheet" href="desktop.css">\n</head>')
+        .replace('<html lang="en">', '<html lang="en" data-look="g" data-sides="on" data-list="editor">')
+        .replace('</head>', `${PAGE_CSS.map(n => `<link rel="stylesheet" href="${n}.css">\n`).join('')}</head>`)
+        .replace('</body>', `${PAGE_JS.map(n => `<script src="${n}.js"></script>\n`).join('')}</body>`)
         .replace('<script src="core-matcher.js">', '<script src="desktop.js"></script>\n<script src="core-matcher.js">')
+        .replace('<script src="lab.js">', '<script src="lyrics-term.js"></script>\n<script src="lab.js">')
         .replace(/<title>[^<]*<\/title>/, `<title>${config.brand.name}</title>`);
     }
+    files.set(name, body);
+    return body;
+  };
+  const serveFile = async name => {
+    const body = /^[A-Za-z0-9_-]+\.[a-z0-9]+$/.test(name) ? readFile(name) : null;
+    if (!body) return new Response('Not found', { status: 404 });
     return new Response(body, { headers: { 'Content-Type': TYPES[name.split('.').pop()] || 'application/octet-stream', 'Cache-Control': 'no-store' } });
   };
+  // Covers the page has read lately (their pixels are drawn in several places): kept here so each is downloaded once.
+  const COVER = /^https:\/\/([\w-]+\.)*(googleusercontent\.com|ggpht\.com|ytimg\.com|mzstatic\.com|scdn\.co)\//i, covers = new Map();
+  let coverBytes = 0;
+  const keepCover = (url, type, data) => {
+    if (covers.has(url) || data.length > 3e6) return;
+    covers.set(url, { type, data }); coverBytes += data.length;
+    for (const [k, c] of covers) { if (coverBytes <= 48e6 && covers.size <= 600) break; covers.delete(k); coverBytes -= c.data.length; }
+  };
+  // ...and on disk, so Home has its covers at once the next time Orbit opens. The oldest go when there are too many.
+  const COVERS = path.join(dataDir, 'covers'), KEEP = 3000;
+  const coverFile = url => path.join(COVERS, crypto.createHash('sha1').update(url).digest('hex'));
+  const imageType = b => (b[0] === 0xff && b[1] === 0xd8 ? 'image/jpeg' : b[0] === 0x89 && b[1] === 0x50 ? 'image/png' : b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp' : '');
+  const savedCover = async url => { try { const data = await fs.promises.readFile(coverFile(url)), type = imageType(data); return type ? { type, data } : null; } catch { return null; } };
+  const saveCover = (url, data) => { if (!imageType(data)) return; const f = coverFile(url), tmp = `${f}.${process.pid}.tmp`; fs.promises.mkdir(COVERS, { recursive: true }).then(() => fs.promises.writeFile(tmp, data)).then(() => fs.promises.rename(tmp, f)).catch(() => {}); };
+  const tidyCovers = async () => {
+    try {
+      const names = await fs.promises.readdir(COVERS); if (names.length <= KEEP) return;
+      const all = await Promise.all(names.map(async n => ({ f: path.join(COVERS, n), at: (await fs.promises.stat(path.join(COVERS, n))).mtimeMs })));
+      for (const x of all.sort((a, b) => a.at - b.at).slice(0, all.length - KEEP)) await fs.promises.unlink(x.f);
+    } catch { /* no covers yet */ }
+  };
+  setTimeout(tidyCovers, 60000).unref?.();
+  const coverReply = c => new Response(c.data, { headers: { 'Content-Type': c.type, 'Cache-Control': 'no-store' } });
   const relay = async (u, request) => {
     let r;
     try { r = JSON.parse(u.searchParams.get('r') || ''); } catch { return new Response('bad request', { status: 400 }); }
     if (!r || typeof r.url !== 'string' || !(/^https:\/\//i.test(r.url) || PRIVATE_HTTP.test(r.url))) return new Response('bad request', { status: 400 });
+    const isCover = r.method !== 'POST' && COVER.test(r.url), had = isCover && covers.get(r.url);
+    if (had) { covers.delete(r.url); covers.set(r.url, had); return coverReply(had); }   // most recent last
+    const saved = isCover && await savedCover(r.url);
+    if (saved) { keepCover(r.url, saved.type, saved.data); return coverReply(saved); }
     const headers = {};
     for (const [k, v] of Object.entries(r.headers || {})) if (typeof v === 'string' && !/^(host|content-length|connection)$/i.test(k)) headers[k] = v;
     try {
       const res = await net.fetch(r.url, { method: r.method === 'POST' ? 'POST' : 'GET', headers, body: r.method === 'POST' ? String(r.body ?? '') : undefined,
         signal: AbortSignal.timeout(Math.min(60, +r.timeout || 20) * 1000), bypassCustomProtocolHandlers: true, redirect: 'follow' });
-      const data = Buffer.from(await res.arrayBuffer());
-      return new Response(data, { status: res.status, headers: { 'Content-Type': res.headers.get('content-type') || 'application/octet-stream', 'Cache-Control': 'no-store' } });
+      const data = Buffer.from(await res.arrayBuffer()), type = res.headers.get('content-type') || 'application/octet-stream';
+      if (isCover && res.ok && /^image\//i.test(type)) { keepCover(r.url, type, data); saveCover(r.url, data); }
+      return new Response(data, { status: res.status, headers: { 'Content-Type': type, 'Cache-Control': 'no-store' } });
     } catch (e) {
       return new Response(e && e.name === 'TimeoutError' ? 'Timed out.' : 'No connection.', { status: 599, headers: { 'Content-Type': 'text/plain' } });
     }
@@ -80,8 +128,12 @@ function createShell({ config, db, getPairing, phoneServer, onLog = () => {} }) 
   // ---- IPC from the page (preload-app.js)
   const fromApp = e => win && !win.isDestroyed() && e.sender === win.webContents;
   ipcMain.on('orbit:library', e => { e.returnValue = fromApp(e) ? loadLibrary() : 'null'; });
-  ipcMain.on('orbit:info', e => { e.returnValue = { version: app.getVersion ? config.desktopVersion || app.getVersion() : '', build: config.desktopBuild || '', name: config.brand.name }; });
+  ipcMain.on('orbit:info', e => { e.returnValue = { version: app.getVersion ? config.desktopVersion || app.getVersion() : '', build: config.desktopBuild || '', name: config.brand.name, link: `127.0.0.1:${linkPort}` }; });
   ipcMain.on('orbit:save', (e, s) => { if (fromApp(e)) saveLibrary(s); });
+  const toWin = (ch, m) => { if (win && !win.isDestroyed()) win.webContents.send(ch, m); };
+  const lyrics = createLyricTimes({ dataDir, send: m => toWin('orbit:lyricTimes', m), log: onLog, onBattery: () => powerMonitor.isOnBatteryPower(), fork: (f, args) => utilityProcess.fork(f, args, { serviceName: 'Orbit lyrics', stdio: 'ignore' }) });
+  ipcMain.handle('orbit:lyricTimes', (e, id, lines) => (fromApp(e) ? lyrics.words(id, lines) : null));
+  ipcMain.handle('orbit:wordSync', (e, on) => { if (fromApp(e)) lyrics.off = !on; return lyrics.able; });
   ipcMain.on('orbit:ytm', (e, cmd, a, b) => { if (fromApp(e) && ytm) ytm.command(cmd, a, b); });
   ipcMain.handle('orbit:pairing', e => (fromApp(e) ? getPairing() : null));
   ipcMain.handle('orbit:pairingAction', async (e, action, on) => {
@@ -90,6 +142,14 @@ function createShell({ config, db, getPairing, phoneServer, onLog = () => {} }) 
     else if (action === 'access') { db.setPref('phoneAccess', !!on); await (on ? phoneServer.start() : phoneServer.stop()); }
     else if (action === 'restart') { await phoneServer.stop(); await phoneServer.start(); }
     return getPairing();
+  });
+  // Deleted playlists (Settings › Library): this PC's copies, never sent to the phone
+  const { choices } = config.deletedPlaylists;
+  ipcMain.handle('orbit:deleted', (e, action, n) => {
+    if (!fromApp(e)) return null;
+    if (action === 'restore') return db.restorePlaylist(+n);
+    if (action === 'keep' && choices.includes(+n)) db.setKeepDays(+n);
+    return { ...db.deletedPlaylists(), choices: [...choices] };
   });
   ipcMain.handle('orbit:open', (e, url) => { if (fromApp(e) && /^https:\/\//.test(String(url))) shell.openExternal(String(url)); });
   ipcMain.handle('orbit:copy', (e, text) => { if (fromApp(e)) clipboard.writeText(String(text).slice(0, 200000)); });
@@ -114,14 +174,43 @@ function createShell({ config, db, getPairing, phoneServer, onLog = () => {} }) 
   ipcMain.on('orbit:titleBar', (e, color, symbol) => {
     if (!fromApp(e) || !win.setTitleBarOverlay) return;
     const ok = c => /^#[0-9a-f]{6}$/i.test(String(c));
-    if (ok(color) && ok(symbol)) win.setTitleBarOverlay({ color, symbolColor: symbol, height: 34 });
+    if (ok(color) && ok(symbol)) win.setTitleBarOverlay({ color, symbolColor: symbol, height: 48 });
   });
 
+  // ---- the miniplayer (4.5): a small always-on-top window with the cover; buttons on hover; dragged by its picture
+  const toMain = (ch, m) => { if (win && !win.isDestroyed()) win.webContents.send(ch, m); };
+  const pipUp = () => pip && !pip.isDestroyed();
+  const fromPip = e => pipUp() && e.sender === pip.webContents;
+  function openPip() {
+    if (pipUp()) { pip.show(); return; }
+    pip = new BrowserWindow({
+      width: 300, height: 300, resizable: false, maximizable: false, minimizable: false, fullscreenable: false, frame: false,
+      alwaysOnTop: true, skipTaskbar: true, backgroundColor: '#0d0d0c', title: `${config.brand.name} miniplayer`, show: false,
+      icon: path.join(__dirname, '..', config.brand.icon),
+      webPreferences: { preload: path.join(HERE, 'preload-pip.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
+    });
+    pip.setAlwaysOnTop(true, 'floating');
+    pip.webContents.on('will-navigate', e => e.preventDefault());
+    pip.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    pip.once('ready-to-show', () => pip.show());
+    pip.on('closed', () => { pip = null; toMain('orbit:pipClosed'); });
+    pip.loadURL('orbit://app/pip.html');
+  }
+  ipcMain.on('orbit:pip', (e, open) => { if (!fromApp(e)) return; if (open) openPip(); else if (pipUp()) pip.close(); });
+  ipcMain.on('orbit:pipState', (e, s) => { if (fromApp(e) && pipUp()) pip.webContents.send('orbit:pipState', s); });
+  ipcMain.on('orbit:pipCmd', (e, cmd) => {
+    if (!fromPip(e)) return;
+    if (cmd === 'close') pip.close();
+    else if (cmd === 'show') { if (win && !win.isDestroyed()) { win.show(); win.focus(); } }
+    else if (/^(toggle|next|previous|ready)$/.test(cmd)) toMain('orbit:pipCmd', cmd);
+  });
+  ipcMain.on('orbit:pipMove', (e, x, y) => { if (fromPip(e) && Number.isFinite(x) && Number.isFinite(y)) pip.setPosition(Math.round(x), Math.round(y)); });
+
   function createWindow({ show = true, onClose } = {}) {
-    const ink = '#0d0c11';   // Riot --bg
+    const ink = '#050505';   // the look's darkest ground (home-term.css --studio-ground)
     win = new BrowserWindow({
       width: 1280, height: 860, minWidth: 900, minHeight: 640, backgroundColor: ink, title: config.brand.name, show: false,
-      titleBarStyle: 'hidden', titleBarOverlay: { color: ink, symbolColor: '#f2efe6', height: 34 },
+      titleBarStyle: 'hidden', titleBarOverlay: { color: ink, symbolColor: '#f3efe6', height: 48 },
       icon: path.join(__dirname, '..', config.brand.icon), autoHideMenuBar: true,
       webPreferences: { preload: path.join(HERE, 'preload-app.js'), contextIsolation: true, sandbox: true, nodeIntegration: false,
         autoplayPolicy: 'no-user-gesture-required', backgroundThrottling: false, spellcheck: false },
@@ -131,7 +220,11 @@ function createShell({ config, db, getPairing, phoneServer, onLog = () => {} }) 
     win.webContents.on('render-process-gone', () => { if (win && !win.isDestroyed()) win.reload(); });
     if (onClose) win.on('close', onClose);
     win.once('ready-to-show', () => { if (show) win.show(); });
-    if (!ytm) ytm = createYTM({ partition: 'persist:ytm', send: (ch, m) => { if (win && !win.isDestroyed()) win.webContents.send(ch, m); }, onLog });
+    // minimised or closed to the tray: the page stops drawing (web/desktop.js "resting"); the music goes on
+    const awake = () => { if (win && !win.isDestroyed()) win.webContents.send('orbit:awake', win.isVisible() && !win.isMinimized()); };
+    // A maximised window comes back with 'maximize', not 'restore', so every way back is listened for.
+    for (const ev of ['minimize', 'restore', 'hide', 'show', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen', 'focus']) win.on(ev, awake);
+    if (!ytm) ytm = createYTM({ partition: 'persist:ytm', lyrics, send: toWin, onLog });
     win.loadURL('orbit://app/index.html');
     if (process.env.APP_DEV_SCRIPT) win.webContents.once('did-finish-load', async () => {
       await new Promise(r => setTimeout(r, +(process.env.APP_DEV_WAIT || 4000)));
@@ -148,7 +241,7 @@ function createShell({ config, db, getPairing, phoneServer, onLog = () => {} }) 
     handleProtocol,
     createWindow,
     window: () => win,
-    destroy: () => { if (ytm) ytm.destroy(); },
+    destroy: () => { lyrics.stop(); if (ytm) ytm.destroy(); if (pipUp()) pip.destroy(); },
   };
 }
 

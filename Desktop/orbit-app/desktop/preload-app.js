@@ -8,14 +8,26 @@ contextBridge.exposeInMainWorld('orbitDesktop', {
   save: s => ipcRenderer.send('orbit:save', String(s)),
   ytm: (cmd, a, b) => ipcRenderer.send('orbit:ytm', String(cmd), a, b),
   onYtmState: cb => ipcRenderer.on('orbit:ytmState', (_e, s) => cb(s)),
+  onMusic: cb => ipcRenderer.on('orbit:ytmMusic', (_e, m) => cb(m)),   // what the hidden page hears in a song
+  lyricTimes: (id, lines) => ipcRenderer.invoke('orbit:lyricTimes', String(id), lines),   // the exact time of every syllable (lyric-times.js)
+  onLyricTimes: cb => ipcRenderer.on('orbit:lyricTimes', (_e, m) => cb(m)),
+  wordSync: on => ipcRenderer.invoke('orbit:wordSync', !!on),
   onYtmRemote: cb => ipcRenderer.on('orbit:ytmRemote', (_e, r) => cb(r)),
   showYtm: () => ipcRenderer.invoke('orbit:showYtm'),
   pairing: () => ipcRenderer.invoke('orbit:pairing'),
   pairingAction: (action, on) => ipcRenderer.invoke('orbit:pairingAction', String(action), !!on),
   onPairing: cb => ipcRenderer.on('orbit:pairingChanged', (_e, p) => cb(p)),
+  onLibraryChanged: cb => ipcRenderer.on('orbit:libraryChanged', () => cb()),   // the phone just synced a change
+  deleted: (action, n) => ipcRenderer.invoke('orbit:deleted', String(action || 'list'), +n || 0),   // playlists kept after deleting: list, restore, keep (days)
   open: url => ipcRenderer.invoke('orbit:open', String(url)),
   copy: text => ipcRenderer.invoke('orbit:copy', String(text)),
   savePng: (dataUrl, name) => ipcRenderer.invoke('orbit:savePng', String(dataUrl), String(name || '')),
   pickImage: () => ipcRenderer.invoke('orbit:pickImage'),
   titleBar: (color, symbol) => ipcRenderer.send('orbit:titleBar', String(color), String(symbol)),
+  onAwake: cb => ipcRenderer.on('orbit:awake', (_e, on) => cb(!!on)),   // false while the window is minimised or in the tray
+  // the miniplayer (preload-pip.js, web/pip.html): open or close it, send it the song, hear its buttons
+  pip: open => ipcRenderer.send('orbit:pip', !!open),
+  pipState: s => ipcRenderer.send('orbit:pipState', s),
+  onPipCmd: cb => ipcRenderer.on('orbit:pipCmd', (_e, c) => cb(String(c))),
+  onPipClosed: cb => ipcRenderer.on('orbit:pipClosed', () => cb()),
 });

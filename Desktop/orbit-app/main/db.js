@@ -19,10 +19,18 @@ CREATE TABLE IF NOT EXISTS matches (track_id TEXT PRIMARY KEY, recording TEXT NO
 CREATE TABLE IF NOT EXISTS bad_matches (track_id TEXT NOT NULL, recording TEXT NOT NULL, PRIMARY KEY (track_id, recording));
 CREATE TABLE IF NOT EXISTS streams (track_id TEXT PRIMARY KEY, json TEXT NOT NULL, expire INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, json TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS deleted_playlists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, cover TEXT, created_at INTEGER NOT NULL, tracks TEXT NOT NULL, source TEXT, deleted_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sync_ops (op_id TEXT PRIMARY KEY, result TEXT NOT NULL, at INTEGER NOT NULL);
 `;
 
-function openDb(file) {
+// What a playlist cover may be: a JPEG data URL (under 400 KB, as the phone keeps them) or an https picture.
+const okCover = c => typeof c === 'string' && ((c.length < 400000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(c)) || (c.length < 2000 && /^https:\/\/[^\s"'<>]+$/.test(c)));
+// The cover's fingerprint, the same function as web/local.js coverHash (FNV-1a over the text, and its length); '' = none.
+const coverHash = c => { if (!c) return ''; let h = 0x811c9dc5; for (let i = 0; i < c.length; i++) { h ^= c.charCodeAt(i); h = Math.imul(h, 16777619); } return `${(h >>> 0).toString(36)}.${c.length}`; };
+
+const DAY = 86400e3, RENAME_WINDOW = 10 * 60e3;
+
+function openDb(file, { keepDays = 30 } = {}) {
   const db = new DatabaseSync(file);
   db.exec(SCHEMA);
   // Older libraries have no listened_ms (how long a play really lasted): add it in place, nothing is lost.
@@ -31,6 +39,8 @@ function openDb(file) {
   if (!db.prepare('PRAGMA table_info(history)').all().some(c => c.name === 'device')) db.exec('ALTER TABLE history ADD COLUMN device TEXT');
   // A play's id from the device that made it (the iPhone's "<device>:<n>"): sending the same play twice adds it once.
   if (!db.prepare('PRAGMA table_info(history)').all().some(c => c.name === 'play_id')) db.exec('ALTER TABLE history ADD COLUMN play_id TEXT');
+  // A playlist's own cover (a 600 px JPEG data URL or an https picture; NULL = made from its songs), synced with the phone.
+  if (!db.prepare('PRAGMA table_info(playlists)').all().some(c => c.name === 'cover')) db.exec('ALTER TABLE playlists ADD COLUMN cover TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS history_play_id ON history (play_id) WHERE play_id IS NOT NULL');
   const q = sql => db.prepare(sql);
   const now = () => Date.now();
@@ -39,6 +49,30 @@ function openDb(file) {
 
   const saveTrack = t => q('INSERT INTO tracks (id, json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET json = excluded.json').run(t.id, JSON.stringify(t));
   const tracksFor = (sql, ...args) => q(sql).all(...args).map(parse);
+
+  // --- deleted playlists: a whole copy (songs, order, cover) stays on this PC until its time is up, whichever device
+  // deleted it. No phone call reads this, so the phone never sees that a copy exists.
+  const keepFor = () => { const r = q("SELECT value FROM prefs WHERE key = 'deletedKeepDays'").get(), n = r ? +JSON.parse(r.value) : keepDays; return n > 0 ? n : keepDays; };
+  const purgeDeleted = () => q('DELETE FROM deleted_playlists WHERE expires_at <= ?').run(now());
+  function removeList(id, source) {
+    const p = q('SELECT * FROM playlists WHERE id = ?').get(id);
+    if (p) {
+      const at = now();
+      q('INSERT INTO deleted_playlists (name, cover, created_at, tracks, source, deleted_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(p.name, p.cover ?? null, p.created_at, JSON.stringify(api.playlist(id).tracks), source ?? null, at, at + keepFor() * DAY);
+    }
+    q('DELETE FROM playlist_tracks WHERE playlist_id = ?').run(id);
+    q('DELETE FROM playlists WHERE id = ?').run(id);
+  }
+  // Sync matches playlists by name, so a rename arrives as "delete the old name, make the new one" with the same songs.
+  // That is not a deletion: its copy is dropped. (The songs can arrive in a later batch, so this looks back a few minutes.)
+  function dropRenamed() {
+    const since = now() - RENAME_WINDOW, gone = q("SELECT id, tracks FROM deleted_playlists WHERE deleted_at > ? AND tracks <> '[]'").all(since);
+    if (!gone.length) return;
+    const key = ts => ts.map(t => t.id).sort().join();
+    const fresh = new Set(q('SELECT id FROM playlists WHERE created_at > ?').all(since).map(p => key(api.playlist(p.id).tracks)));
+    for (const g of gone) if (fresh.has(key(JSON.parse(g.tracks)))) q('DELETE FROM deleted_playlists WHERE id = ?').run(g.id);
+  }
 
   const api = {
     // --- library
@@ -58,7 +92,28 @@ function openDb(file) {
     playlists: () => q(`SELECT p.id, p.name, COUNT(pt.track_id) AS count FROM playlists p LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id GROUP BY p.id ORDER BY p.created_at`).all(),
     createPlaylist: name => Number(q('INSERT INTO playlists (name, created_at) VALUES (?, ?)').run(String(name).slice(0, 100) || 'New playlist', now()).lastInsertRowid),
     renamePlaylist: (id, name) => q('UPDATE playlists SET name = ? WHERE id = ?').run(String(name).slice(0, 100), id),
-    deletePlaylist: id => tx(() => { q('DELETE FROM playlist_tracks WHERE playlist_id = ?').run(id); q('DELETE FROM playlists WHERE id = ?').run(id); }),
+    deletePlaylist: (id, source = 'desktop') => tx(() => removeList(id, source)),
+    deletedPlaylists() {
+      purgeDeleted();
+      return { keepDays: keepFor(), lists: q('SELECT * FROM deleted_playlists ORDER BY deleted_at DESC, id DESC').all().map(r => {
+        const ts = JSON.parse(r.tracks);
+        return { id: r.id, name: r.name, count: ts.length, art: r.cover || (ts.find(t => t.art) || {}).art || null, source: r.source, deletedAt: r.deleted_at, expiresAt: r.expires_at };
+      }) };
+    },
+    // Puts it back as it was, for every linked device (they pick it up at their next sync). If its name has been used
+    // again since, it comes back as "<name> (restored)", because sync would otherwise mix the two.
+    restorePlaylist: id => tx(() => {
+      const r = q('SELECT * FROM deleted_playlists WHERE id = ? AND expires_at > ?').get(+id, now());
+      if (!r) return null;
+      const taken = n => !!q('SELECT 1 FROM playlists WHERE name = ?').get(n);
+      let name = r.name;
+      for (let n = 1; taken(name); n++) { const end = n > 1 ? ` (restored ${n})` : ' (restored)'; name = r.name.slice(0, 100 - end.length) + end; }
+      const list = Number(q('INSERT INTO playlists (name, created_at, cover) VALUES (?, ?, ?)').run(name, r.created_at, r.cover ?? null).lastInsertRowid);
+      JSON.parse(r.tracks).forEach((t, i) => { saveTrack(t); q('INSERT INTO playlist_tracks VALUES (?, ?, ?)').run(list, i + 1, t.id); });
+      q('DELETE FROM deleted_playlists WHERE id = ?').run(r.id);
+      return { id: list, name };
+    }),
+    setKeepDays: n => api.setPref('deletedKeepDays', Math.min(365, Math.max(1, Math.round(+n) || keepDays))),   // for playlists deleted from now on
     playlist: id => ({ ...q('SELECT id, name FROM playlists WHERE id = ?').get(id),
       tracks: tracksFor('SELECT t.json FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id WHERE pt.playlist_id = ? ORDER BY pt.pos', id) }),
     addToPlaylist: (id, t) => tx(() => {
@@ -66,6 +121,8 @@ function openDb(file) {
       const max = q('SELECT COALESCE(MAX(pos), 0) AS m FROM playlist_tracks WHERE playlist_id = ?').get(id).m;
       q('INSERT INTO playlist_tracks VALUES (?, ?, ?)').run(id, max + 1, t.id);
     }),
+    playlistCover: id => (q('SELECT cover FROM playlists WHERE id = ?').get(id) || {}).cover || null,
+    setPlaylistCover: (id, cover) => q('UPDATE playlists SET cover = ? WHERE id = ?').run(okCover(cover) ? cover : null, id),
     removeFromPlaylist: (id, trackId) => q('DELETE FROM playlist_tracks WHERE rowid = (SELECT rowid FROM playlist_tracks WHERE playlist_id = ? AND track_id = ? LIMIT 1)').run(id, trackId),
 
     getTrack: id => parse(q('SELECT json FROM tracks WHERE id = ?').get(String(id))),
@@ -101,7 +158,8 @@ function openDb(file) {
     // --- iPhone sync v3: everything the phone compares against in one answer, and all its changes in one request.
     syncSnapshot(cursor, limit = 500) {
       const history = api.historyPage(cursor, limit + 1);
-      return { likes: api.likes(), playlists: api.playlists().map(p => ({ id: p.id, name: p.name, tracks: api.playlist(p.id).tracks })),
+      // coverHash, not the picture: a phone fetches a cover (playlistCover) only when it changed
+      return { likes: api.likes(), playlists: api.playlists().map(p => ({ id: p.id, name: p.name, tracks: api.playlist(p.id).tracks, coverHash: coverHash(api.playlistCover(p.id)) })),
         history: history.slice(0, limit), more: history.length > limit };
     },
     // ops: [{ opId, op, ... }] (shapes checked by main/phone-server.js cleanOp). In one transaction; an op already applied
@@ -118,13 +176,15 @@ function openDb(file) {
         if (o.op === 'play') { const id = api.addHistory(o.t, o.startup, o.at, o.device === 'desktop' ? 'desktop' : device, o.playId); if (o.listened != null) api.setListened(id, o.listened); r = { ok: true, id }; }
         else if (o.op === 'like') api.setLiked(o.t, o.on);
         else if (o.op === 'plCreate') { const id = api.createPlaylist(o.name); refs.set(`new:${o.opId}`, id); r = { ok: true, id }; }
-        else if (o.op === 'plDelete') { const id = list(o.id); if (id) { q('DELETE FROM playlist_tracks WHERE playlist_id = ?').run(id); q('DELETE FROM playlists WHERE id = ?').run(id); } }
+        else if (o.op === 'plDelete') { const id = list(o.id); if (id) removeList(id, device); }
         else if (o.op === 'plAdd') { const id = list(o.id); if (id) { saveTrack(o.t); const max = q('SELECT COALESCE(MAX(pos), 0) AS m FROM playlist_tracks WHERE playlist_id = ?').get(id).m; q('INSERT INTO playlist_tracks VALUES (?, ?, ?)').run(id, max + 1, o.t.id); } else r = { ok: false, error: 'no such playlist' }; }
+        else if (o.op === 'plCover') { const id = list(o.id); if (id) api.setPlaylistCover(id, o.cover); else r = { ok: false, error: 'no such playlist' }; }
         else if (o.op === 'plRemove') { const id = list(o.id); if (id) api.removeFromPlaylist(id, o.trackId); }
         else r = { ok: false, error: 'unknown op' };
         q('INSERT INTO sync_ops VALUES (?, ?, ?)').run(o.opId, JSON.stringify(r), now());
         return r;
       }));
+      if (ops.some(o => /^pl(Create|Add|Delete)$/.test(o.op))) tx(dropRenamed);
       q('DELETE FROM sync_ops WHERE at < ?').run(now() - 60 * 86400e3);
       return out;
     },
@@ -195,7 +255,7 @@ function openDb(file) {
       for (const t of data.tracks || []) if (t && typeof t.id === 'string') saveTrack(t);
       for (const l of data.likes || []) q('INSERT OR IGNORE INTO likes VALUES (?, ?)').run(String(l.track_id), Number(l.added_at));
       const ids = new Map();
-      for (const p of data.playlists || []) ids.set(p.id, api.createPlaylist(p.name));
+      for (const p of data.playlists || []) { ids.set(p.id, api.createPlaylist(p.name)); if (p.cover) api.setPlaylistCover(ids.get(p.id), p.cover); }
       for (const pt of data.playlistTracks || []) if (ids.has(pt.playlist_id)) q('INSERT INTO playlist_tracks VALUES (?, ?, ?)').run(ids.get(pt.playlist_id), Number(pt.pos), String(pt.track_id));
       for (const m of data.badMatches || []) api.addBad(String(m.track_id), String(m.recording));
       // listening history (so stats survive a restore); a play already present (same song, same moment) is not added twice
@@ -207,7 +267,8 @@ function openDb(file) {
     }),
     close: () => db.close(),
   };
+  purgeDeleted();
   return api;
 }
 
-module.exports = { openDb };
+module.exports = { openDb, coverHash };

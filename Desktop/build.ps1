@@ -41,11 +41,12 @@ foreach ($old in $cfg.previous) { Get-Process $old -ErrorAction SilentlyContinue
 Get-Process $name -ErrorAction SilentlyContinue | Stop-Process -Force
 for ($i = 0; $i -lt 20 -and (Get-Process $name -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
 Start-Sleep -Milliseconds 500   # let Windows release the exe's file lock
+# The old install is moved aside in one step, so if any of its files is still in use nothing has been deleted and it still runs.
 if (Test-Path $Dest) {
-  # Windows (or an antivirus scan) can keep the exe locked for a moment after it exits: retry before giving up.
-  for ($try = 1; $try -le 12; $try++) {
-    try { Remove-Item -Recurse -Force $Dest -ErrorAction Stop; break }
-    catch { if ($try -eq 12) { throw "Could not remove the old install at $Dest (is $name still open?): $($_.Exception.Message)" }; Get-Process $name -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Seconds 1 }
+  if (Test-Path "$Dest.old") { Remove-Item -Recurse -Force "$Dest.old" }
+  for ($try = 1; $try -le 20; $try++) {
+    try { Rename-Item $Dest "$(Split-Path $Dest -Leaf).old" -ErrorAction Stop; break }
+    catch { if ($try -eq 20) { throw "$Dest is still in use, so nothing was changed (is $name still open?): $($_.Exception.Message)" }; Get-Process $name -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Seconds 1 }
   }
 }
 Copy-Item -Recurse node_modules\electron\dist $Dest
@@ -54,7 +55,7 @@ Remove-Item "$Dest\resources\default_app.asar" -ErrorAction SilentlyContinue
 $app = New-Item -ItemType Directory -Force "$Dest\resources\app"
 foreach ($f in 'package.json', 'main.js', 'preload.js', 'app.config.js') { Copy-Item (Join-Path $src $f) $app }
 # phone\ is the iPhone app's screens, which the phone link (main\phone-server.js) serves for the iPhone preview
-# desktop\ and web\ are Orbit desktop 4.0: the window's bridge and player, and the iPhone app's screens (a copy of the repo's Web/)
+# desktop\ and web\ contain the window's bridge and player, and the iPhone app's screens (a copy of the repo's Web/)
 foreach ($d in 'core', 'main', 'renderer', 'worker', 'phone', 'desktop', 'web') { Copy-Item -Recurse (Join-Path $src $d) "$app\$d" }
 # Only the icon files the app uses (named in app.config.js), not the design-exploration material in assets\
 foreach ($f in @($cfg.icon, $cfg.mark)) {
@@ -64,19 +65,16 @@ foreach ($f in @($cfg.icon, $cfg.mark)) {
 }
 Copy-Item -Recurse $stage "$Dest\engine"
 Remove-Item -Recurse -Force $stage
+if (Test-Path "$Dest.old") { Remove-Item -Recurse -Force "$Dest.old" -ErrorAction SilentlyContinue }
 Copy-Item THIRD_PARTY_NOTICES.md $Dest -ErrorAction SilentlyContinue
 
 # 6. Shortcuts
-$ver = (Push-Location $src; node -e "console.log(require('./app.config.js').desktopVersion || 'app')"; Pop-Location)
-$icoCopy = Join-Path $Dest "$name-$ver.ico"
-Copy-Item (Join-Path $app $cfg.icon) $icoCopy -Force
 $shell = New-Object -ComObject WScript.Shell
 foreach ($folder in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
   $lnk = $shell.CreateShortcut("$folder\$name.lnk")
   $lnk.TargetPath = "$Dest\$name.exe"
   $lnk.WorkingDirectory = $Dest
-  # A file name per version: Windows caches shortcut icons by path, so a new icon under the old path keeps showing the old one
-  $lnk.IconLocation = $icoCopy
+  $lnk.IconLocation = Join-Path $app $cfg.icon
   $lnk.Description = $cfg.description
   $lnk.Save()
 }
