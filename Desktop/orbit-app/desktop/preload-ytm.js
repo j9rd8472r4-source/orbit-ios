@@ -3,7 +3,9 @@
 // state messages back (ytm:msg, checked again in ytm.js). Sandboxed preload: no Node here, only Electron's bridge.
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
-contextBridge.exposeInMainWorld('__orbitHost', { post: m => { try { ipcRenderer.send('ytm:msg', JSON.parse(JSON.stringify(m))); } catch { /* not cloneable */ } } });
+contextBridge.exposeInMainWorld('__orbitHost', {
+  sound: ipcRenderer.sendSync('ytm:wantsSound') === true ? (id, d, t, pcm) => { try { ipcRenderer.send('ytm:sound', { id: String(id), d: +d, t: +t, pcm }); } catch { /* not cloneable */ } } : null,
+  post: m => { try { ipcRenderer.send('ytm:msg', JSON.parse(JSON.stringify(m))); } catch { /* not cloneable */ } } });
 
 function inject() {
   if (window.__orbit) return;
@@ -139,7 +141,8 @@ function inject() {
 
 // Listening: the song's own sound, as the page loads it (about 20 seconds before it is heard, and all of the lined-up song's
 // start). It is decoded in memory, 50 times a second the loudness of 24 bands is measured, 25 times a second that of 49 notes,
-// and only those numbers go to Orbit (event 'music', web/music-ear.js finds the beats in them). The sound is never kept.
+// and those numbers go to Orbit (event 'music', web/music-ear.js finds the beats in them). When exact lyrics are on, the sound goes to
+// desktop/lyric-ear.js as well, on this PC and in memory only. The sound is never kept.
 function listen() {
   const MSP = window.MediaSource && window.MediaSource.prototype, SBP = window.SourceBuffer && window.SourceBuffer.prototype;
   if (!MSP || !SBP || !window.OfflineAudioContext || window.__orbitEar) return;
@@ -201,12 +204,18 @@ function listen() {
   async function next() {
     if (busy) return; busy = true;
     while (jobs.length) {
-      const j = jobs.shift(), s = j.song; s.id = s.id || videoId();
+      const j = jobs.shift(), s = j.song; s.id = s.id || videoId(); const copy = window.__orbitHost.sound && s.id ? j.data.slice().buffer : null;
       try {
         const a = await new OfflineAudioContext(1, 1, SR).decodeAudioData(j.data.buffer), x = a.getChannelData(0).slice();
         for (let c = 1; c < a.numberOfChannels; c++) { const y = a.getChannelData(c); for (let i = 0; i < x.length; i++) x[i] += y[i]; }
         if (a.numberOfChannels > 1) for (let i = 0; i < x.length; i++) x[i] /= a.numberOfChannels;
         measure(s, j.t, x);
+      } catch (e) { /* this part stays unheard */ }
+      // the sound itself, for matching the lyrics to the voice (desktop/lyric-ear.js); it stays in memory there too
+      if (copy) try {
+        const a = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(copy), l = a.getChannelData(0), r = a.getChannelData(a.numberOfChannels > 1 ? 1 : 0), o = new Int16Array(l.length * 2);
+        for (let i = 0; i < l.length; i++) { o[2 * i] = Math.max(-1, Math.min(1, l[i])) * 32767; o[2 * i + 1] = Math.max(-1, Math.min(1, r[i])) * 32767; }
+        window.__orbitHost.sound(s.id, s.dur, j.t, o);
       } catch (e) { /* this part stays unheard */ }
       await new Promise(r => setTimeout(r, 30));
     }

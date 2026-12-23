@@ -52,13 +52,50 @@
       const end = words.length ? words[words.length - 1].t + words[words.length - 1].d : t + dur;
       let bv = null;
       if (bvParts.length && main) { const bt = bvParts.join(' '), b0 = t + dur * 0.55, bws = bt.split(' '); bv = { text: bt, t: b0, end: Math.min(nextT, b0 + Math.max(1, dur * 0.6)), words: bws.map((w, k) => ({ w, t: b0 + k * 0.25, d: 0.3 })) }; }
-      lines.push({ t, end: Math.max(end, bv ? bv.end : 0), sungEnd: end, text: mainText, words, bv, next: nextT });
+      lines.push({ i, t, end: Math.max(end, bv ? bv.end : 0), sungEnd: end, text: mainText, words, bv, next: nextT });
     }
     return { lines, wordTimed, dur: duration || (lines.length ? lines[lines.length - 1].next + 4 : 0) };
   }
+  // ---------------------------------------------------------------- exact times (Orbit desktop hears them in the song, desktop/lyric-ear.js)
+  // A model's words are given their real times in place, so whatever is on screen follows at once. A word that wasn't heard clearly
+  // takes its place between its neighbours.
+  const models = new Map(), exact = new Map();   // recording id -> models on screen, times
+  function sharpen(M, T) {
+    if (M.wordTimed) return; const old = M.lines.map(l => l.t);
+    M.lines.forEach((l, n) => {
+      const R = T.lines[l.i], W = l.words; if (!R || R.length !== W.length) { if (T.off && l.off !== T.off) shift(l, T.off - (l.off || 0), l.off = T.off); return; }
+      const ok = R.filter(Boolean); if (ok.length < W.length * .5 || ok.reduce((a, r) => a + r[2], 0) / ok.length < .02) return;
+      const was = l.t; let k = 0;
+      while (k < W.length) {
+        if (R[k]) { W[k].t = R[k][0]; W[k].e = R[k][1]; W[k].s = R[k][3]; k++; continue; }
+        let z = k; while (z < W.length && !R[z]) z++; const a = k ? R[k - 1][1] : R[z][0] - .25 * z, b = z < W.length ? R[z][0] : a + .3 * (z - k); for (let q = k; q < z; q++) { W[q].t = a + (b - a) * (q - k) / (z - k); W[q].e = a + (b - a) * (q - k + 1) / (z - k); W[q].s = null; } k = z;
+      }
+      W.forEach((w, q) => { const nx = W[q + 1]; w.d = Math.max(.08, nx ? (nx.t - w.e < .4 ? nx.t - w.t - .01 : w.e - w.t + .15) : w.e - w.t + .3); });
+      l.t = Math.max(0, W[0].t - .02); l.heard = true; if (l.bv) { const d = l.t - was; l.bv.t += d; l.bv.end += d; l.bv.words.forEach(w => { w.t += d; }); }
+    });
+    M.lines.forEach((l, n) => { const nx = M.lines[n + 1]; if (nx && nx.t <= l.t) nx.t = l.t + .05; if (nx) l.next = nx.t; const w = l.words[l.words.length - 1]; if (w) { l.sungEnd = w.t + w.d; l.end = Math.max(l.sungEnd, l.bv ? l.bv.end : 0); } if (l.sets) for (const g of l.sets) for (const x of g) { const q = l.words[x.k]; x.t = q.t; x.d = q.d; x.s = q.s; } });
+    M.exact = true; return old;
+  }
+  function shift(l, d) { l.t += d; l.end += d; l.sungEnd += d; l.words.forEach(w => { w.t += d; }); if (l.bv) { l.bv.t += d; l.bv.end += d; l.bv.words.forEach(w => { w.t += d; }); } }
+  const recording = track => (window.OrbitRecording ? window.OrbitRecording(track.id) : track.id);
+  function listen(M, track) {   // ask for the real times, and take them as they come in
+    const D = window.orbitDesktop; if (!D || !D.lyricTimes || !track || M.wordTimed || !M.lines.length || (window.OrbitLab && window.OrbitLab.raw('wordSync') === 'off')) return;
+    const id = recording(track), set = models.get(id) || new Set(); models.set(id, set); for (const r of set) if (!r.deref()) set.delete(r); set.add(new WeakRef(M)); while (models.size > 12) { const k = models.keys().next().value; models.delete(k); exact.delete(k); }
+    if (exact.has(id)) sharpen(M, exact.get(id));
+    D.lyricTimes(id, M.lines.map(l => ({ i: l.i, t: l.t0, next: l.next0, words: l.words.map(w => w.w) }))).then(T => { if (T) take({ id, ...T }); }).catch(() => {});
+  }
+  function take(T) { const had = exact.get(T.id); if (had && had.all && !T.all) return; exact.set(T.id, T); for (const r of models.get(T.id) || []) { const M = r.deref(); if (M) sharpen(M, T); } }
+  if (window.orbitDesktop && window.orbitDesktop.onLyricTimes) window.orbitDesktop.onLyricTimes(take);
+  function model(ly, duration, track) { const M = build(ly, duration); for (const l of M.lines) { l.t0 = l.t; l.next0 = l.next; } listen(M, track); return M; }
+
   function lineAt(M, t) { let lo = 0, hi = M.lines.length; while (lo < hi) { const m = (lo + hi) >>> 1; if (M.lines[m].t <= t) lo = m + 1; else hi = m; } return lo - 1; }
   function gapInfo(M, t) { const i = lineAt(M, t), ln = M.lines[i], nx = M.lines[i + 1] || null; const ended = !ln || t > ln.end + 0.4; const toNext = nx ? nx.t - t : Infinity; return { i, ln, nx, inGap: ended && toNext > 2.2 && toNext !== Infinity, toNext, before: i < 0 && !!nx, over: !nx && ended }; }
-  const wp = (w, t) => clamp((t - w.t) / w.d);
+  // how much of a word has been sung, 0 to 1. With real times it goes syllable by syllable: each fills fast as it is hit
+  const wp = (w, t) => {
+    const s = w.s; if (!s || s.length < 1) return clamp((t - w.t) / w.d); if (t <= w.t) return 0;
+    let k = s.length - 1; while (k > 0 && t < s[k][1]) k--; const n = w.w.length, a = s[k][0], b = k + 1 < s.length ? s[k + 1][0] : n, end = k + 1 < s.length ? s[k + 1][1] : w.t + w.d, f = clamp((t - s[k][1]) / Math.max(.06, end - s[k][1]));
+    return (a + (b - a) * (1 - (1 - f) * (1 - f))) / n;
+  };
   const countdownHTML = () => '<span class="cd"><i></i><i></i><i></i></span>';
   function setCountdown(el, g) { if (!el) return; const k = clamp(1 - (g.toNext - 0.2) / 3); el.querySelectorAll('i').forEach((d, j) => { d.style.opacity = k * 3 > j ? 1 : 0.25; }); }
   function fitText(n, maxW, maxH, min, max) { let lo = min, hi = max; for (let k = 0; k < 9; k++) { const m = (lo + hi) / 2; n.style.fontSize = m + 'px'; if (n.scrollWidth <= maxW && n.scrollHeight <= maxH) lo = m; else hi = m; } n.style.fontSize = lo + 'px'; }
@@ -152,7 +189,7 @@
     mount(el) { el.innerHTML = `<div class="tt"><div class="tt-diag"></div><div class="tt-log"></div></div>`; this.log = el.querySelector('.tt-log'); this.diag = el.querySelector('.tt-diag'); this.cur = -2; },
     frame(t, M, o) {
       const g = gapInfo(M, t), pulse = window.stagePulse || {};
-      this.diag.textContent = `source: LRCLIB synced lyrics · words: ${M.wordTimed ? 'timed in the file' : 'estimated from line times'} · offset ${o.off >= 0 ? '+' : ''}${o.off.toFixed(2)} s · clock ${fmt(t)}.${Math.floor(t * 10 % 10)} · beat: ${pulse.measured ? 'measured tempo' : 'decorative'}`;
+      this.diag.textContent = `source: LRCLIB synced lyrics · words: ${M.wordTimed ? 'timed in the file' : M.exact ? 'heard in the song' : 'estimated from line times'} · offset ${o.off >= 0 ? '+' : ''}${o.off.toFixed(2)} s · clock ${fmt(t)}.${Math.floor(t * 10 % 10)} · beat: ${pulse.measured ? 'measured tempo' : 'decorative'}`;
       if (g.i !== this.cur) { this.cur = g.i; this.log.innerHTML = M.lines.slice(Math.max(0, g.i - 7), g.i + 1).map((l, k, arr) => `<p class="${k === arr.length - 1 ? 'now' : ''}"><span class="ts">[${fmt(l.t)}.${Math.round(l.t * 10 % 10) % 10}]</span> <span class="tx">${k === arr.length - 1 ? '' : esc(l.text)}</span>${l.bv && k !== arr.length - 1 ? ` <span class="bv">${esc(l.bv.text)}</span>` : ''}</p>`).join('') + (g.i < 0 ? '<p class="now"><span class="ts">[0:00.0]</span> <span class="tx">// intro, no vocals</span></p>' : ''); }
       const now = this.log.querySelector('.now .tx'); if (now && g.ln) { let s = ''; for (const w of g.ln.words) { if (t < w.t) break; const p = wp(w, t); s += w.w.slice(0, Math.ceil(w.w.length * p)) + (p >= 1 ? ' ' : ''); } now.textContent = s; now.classList.add('cur'); if (g.ln.bv && t >= g.ln.bv.t && !now.parentNode.querySelector('.bv')) now.insertAdjacentHTML('afterend', ` <span class="bv">${esc(g.ln.bv.text)}</span>`); }
       if (g.inGap) { const n = this.log.querySelector('.now .tx'); if (n && !n.parentNode.querySelector('.gapnote')) n.insertAdjacentHTML('afterend', `<br><span class="gapnote">// instrumental · next line in </span><span class="gapnote cdn"></span>`); const c = this.log.querySelector('.cdn'); if (c) c.textContent = g.toNext.toFixed(1) + ' s'; }
@@ -196,7 +233,7 @@
     mount(box, track, ly) {
       const L = window.OrbitLab, style = L ? L.get('lyrics') : 'classic';
       if (!L || style === 'classic' || !ST[style]) { cur = null; return false; }
-      const M = build(ly, track.duration || P.duration);
+      const M = model(ly, track.duration || P.duration, track);
       if (!M.lines.length) { cur = null; return false; }
       box.classList.add('theatre');
       const o = { off: offOf(track.id), rm: L.motion() === 'still' };
@@ -225,7 +262,8 @@
     offOf,
     active: () => !!(cur && cur.el.isConnected),
     kick,
-    model: build,   // exposed for tests
+    model, build, wp, sharpen,
+    prepare: (track, ly) => { if (ly && window.orbitDesktop?.lyricTimes) model(ly, track.duration, track); },   // the next song: find its times before it plays
   };
   if (window.OrbitLab) window.OrbitLab.on(k => { if (k === 'lyrics' && typeof npView !== 'undefined' && npView === 'lyrics') { const p = $('#player'); if (p) { p.dataset.track = ''; drawPlayer(); } } });
   window.OrbitLyrics = api;

@@ -31,7 +31,7 @@
     const ts = P.queue.slice(P.index, P.index + 18), i0 = P.index; fp.ts = ts; fp.nextKey = nextKey(); const fx = window.OrbitPlayerFx(fp, { track: t, fresh: lastDrawn !== t.id }); lastDrawn = t.id; window.OrbitAlbumArt($('.fp-art', fp), ts, safeImg(t.art), '', h => h && send('jump', { index: i0 + h })).then(() => fx.ready());
     call('playCounts').then(c => { const d = $('[data-fp=plays]', fp); if (d) d.textContent = (c?.[t.id] || 0).toLocaleString(); }).catch(() => {});
     let ly = lyricsCache.get(t.id); if (ly === undefined) { ly = await call('lyrics', t).catch(() => null); lyricsCache.set(t.id, ly); } if (!fp.isConnected) return;
-    const M = ly && window.OrbitLyrics?.model(ly, t.duration || P.duration), b = $('[data-fp=words]', fp); if (M?.lines.length) { b.hidden = false; fp.lyr = [M, t]; follow(fp, fx); if (showWords) sing(fp, true); }
+    const M = ly && window.OrbitLyrics?.model(ly, t.duration || P.duration, t), b = $('[data-fp=words]', fp); if (M?.lines.length) { b.hidden = false; fp.lyr = [M, t]; follow(fp, fx); if (showWords) sing(fp, true); }
   }
   // the picture answers each word as it is sung, whether or not the words are showing
   function follow(fp, fx) { const [M, t] = fp.lyr, np = fp.closest('.studio-np'), loop = () => { if (!fp.isConnected) return; const live = P.playing && !np?.hidden && !window.orbitAsleep; if (live) { const s = songClock() + window.OrbitLyrics.offOf(t.id), open = words && words.w.isConnected && !words.w.hidden ? words.w : null; let el = open; if (open) fx.unpop(); else el = fx.pop(M, s); fx.words(M, s, el); } window.OrbitBeat(loop, live ? 24 : 200); }; loop(); }

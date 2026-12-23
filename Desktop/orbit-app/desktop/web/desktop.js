@@ -215,14 +215,25 @@
     if (P.repeat === 'all' && P.queue.length > 1) return P.queue[0];
     return null;
   }
+  // the exact time of every syllable is found while the song loads (desktop/lyric-ear.js); it needs the words for that
+  window.OrbitRecording = id => P.ids.get(id) || id;
+  if (D.wordSync) { const tell = () => D.wordSync(window.OrbitLab?.raw('wordSync') !== 'off').catch(() => {}); tell(); window.OrbitLab?.on(k => { if (k === 'wordSync') tell(); }); }
+  const worded = new Set();
+  async function wordsFor(t) {
+    if (!D.lyricTimes || !t || window.OrbitLab?.raw('wordSync') === 'off' || worded.has(window.OrbitRecording(t.id))) return;
+    if (worded.size > 40) worded.clear(); worded.add(window.OrbitRecording(t.id));
+    let ly = lyricsCache.get(t.id); if (ly === undefined) { ly = await call('lyrics', t).catch(() => undefined); if (ly !== undefined) lyricsCache.set(t.id, ly); }
+    if (ly) window.OrbitLyrics?.prepare(t, ly);
+  }
   async function warmNext() {
     if (!current() || P.loading) return;
-    prepareRadio();
+    prepareRadio(); wordsFor(current());
     const n = nextUp();
     if (!n) return ytm('uncue');
     const my = P.attempt; await findRecording(n);
     if (my !== P.attempt || P.loading || nextUp() !== n) return;
     ytm('cue', P.ids.get(n.id) || n.id);   // loaded in the second hidden page, silent, so it starts at once
+    wordsFor(n);
     const after = upNext()[1]; if (after) findRecording(after);   // two quick skips in a row: at least its recording is known
   }
   async function findRecording(t) {

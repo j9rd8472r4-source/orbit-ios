@@ -19,7 +19,7 @@ const AD_PATTERNS = [
 ];
 const ALLOWED = ['youtube.com', 'google.com', 'gstatic.com', 'googleusercontent.com', 'ytimg.com', 'googlevideo.com', 'google.com.au', 'ggpht.com', 'youtube-nocookie.com'];
 
-function createYTM({ partition, send, onLog = () => {} }) {
+function createYTM({ partition, send, lyrics = null, onLog = () => {} }) {
   const ses = session.fromPartition(partition);
   // The page says which browser it really is. Until 5.1 it claimed to be Chrome 140; YouTube checks that, and when it didn't
   // believe it, it sent the first 20 seconds of a song and held back the rest (skipping hung, songs stopped part-way).
@@ -123,6 +123,12 @@ function createYTM({ partition, send, onLog = () => {} }) {
     if (!/^[A-Za-z0-9_-]{11}$/.test(String(m.id)) || !(n > 0 && n < 6000 && f >= 0 && f < 1e6) || typeof m.b !== 'string' || typeof m.m !== 'string' || m.b.length !== n * 24 || m.m.length !== n / 2 * 49) return;
     on(self, 'music', { id: m.id, d, f, n, b: m.b, m: m.m });
   }
+  // the sound of a part of the song, for the lyrics (desktop/lyric-times.js)
+  function sound(sender, m) {
+    if (!web || web.isDestroyed() || sender !== web.webContents) return;
+    if (!/^[A-Za-z0-9_-]{11}$/.test(String(m.id)) || !(m.t >= 0 && m.t < 36000) || !(m.pcm instanceof Int16Array) || m.pcm.length > 44100 * 2 * 60) return;
+    on(self, 'sound', { id: m.id, d: +m.d || 0, t: +m.t, pcm: m.pcm });
+  }
   function message(sender, m) {
     if (!web || web.isDestroyed() || sender !== web.webContents) return;
     if (m.remote === 'next' || m.remote === 'previous' || m.remote === 'play' || m.remote === 'pause') return on(self, 'remote', m.remote);
@@ -166,7 +172,7 @@ function createYTM({ partition, send, onLog = () => {} }) {
 
   const self = {
     command(cmd, a, b) { if (Object.hasOwn(commands, cmd)) try { commands[cmd](a, b); } catch (e) { onLog(`ytm ${cmd}: ${e.message}`); } },
-    message, show, mute,
+    message, sound, show, mute,
     has: id => ready === id,
     lineUp(id) {
       if (lineUp === id || ready === id) return;
@@ -185,8 +191,10 @@ function createYTM({ partition, send, onLog = () => {} }) {
 
   // ---- the two together
   let live = null, spare = null, playingId = null, volume = null, meta = null;
-  const on = (deck, kind, m) => { if (kind === 'remote') send('orbit:ytmRemote', m); else if (kind === 'music') send('orbit:ytmMusic', m); else if (deck === live) send('orbit:ytmState', m); };   // Windows may send a media key to either page
+  const on = (deck, kind, m) => { if (kind === 'remote') send('orbit:ytmRemote', m); else if (kind === 'music') send('orbit:ytmMusic', m); else if (kind === 'sound') lyrics && lyrics.sound(m); else if (deck === live) { if (lyrics && m.id && !m.ad) lyrics.now(m.id, m.t); send('orbit:ytmState', m); } };   // Windows may send a media key to either page
   live = createDeck(on);
+  ipcMain.on('ytm:wantsSound', e => { e.returnValue = !!(lyrics && lyrics.able); });
+  ipcMain.on('ytm:sound', (e, m) => { if (m && typeof m === 'object') { live.sound(e.sender, m); if (spare) spare.sound(e.sender, m); } });
   ipcMain.on('ytm:msg', (e, m) => { if (m && typeof m === 'object') { live.message(e.sender, m); if (spare) spare.message(e.sender, m); } });
 
   const isId = id => /^[A-Za-z0-9_-]{11}$/.test(String(id));

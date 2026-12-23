@@ -9,6 +9,9 @@ contextBridge.exposeInMainWorld('orbitDesktop', {
   ytm: (cmd, a, b) => ipcRenderer.send('orbit:ytm', String(cmd), a, b),
   onYtmState: cb => ipcRenderer.on('orbit:ytmState', (_e, s) => cb(s)),
   onMusic: cb => ipcRenderer.on('orbit:ytmMusic', (_e, m) => cb(m)),   // what the hidden page hears in a song
+  lyricTimes: (id, lines) => ipcRenderer.invoke('orbit:lyricTimes', String(id), lines),   // the exact time of every syllable (lyric-times.js)
+  onLyricTimes: cb => ipcRenderer.on('orbit:lyricTimes', (_e, m) => cb(m)),
+  wordSync: on => ipcRenderer.invoke('orbit:wordSync', !!on),
   onYtmRemote: cb => ipcRenderer.on('orbit:ytmRemote', (_e, r) => cb(r)),
   showYtm: () => ipcRenderer.invoke('orbit:showYtm'),
   pairing: () => ipcRenderer.invoke('orbit:pairing'),

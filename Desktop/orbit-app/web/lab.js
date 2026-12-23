@@ -26,6 +26,7 @@
       ['code', 'Cover in code', 'The cover written out of its song names'],
     ] } } : {}),
     ...(DESK ? { soundMotion: { group: 'Now playing', label: 'React to the music', def: 'on', choices: [['on', 'On', 'Drums, bass, notes and choruses move the pictures'], ['off', 'Off', 'The pictures follow the lyrics and your mouse']] } } : {}),
+    ...(DESK ? { wordSync: { group: 'Now playing', label: 'Exact lyric timing', def: 'on', choices: [['on', 'On', 'Your PC listens to each song and times every syllable'], ['off', 'Off', 'Word times are worked out from each line']] } } : {}),
     ...(DESK ? { skyLyrics: { group: 'Now playing', label: 'Lyrics in the picture', def: 'on', choices: [['on', 'On', 'Words pop up in the full player as they are sung'], ['off', 'Off', 'Only the picture']] } } : {}),
     coverMotion: { group: 'Now playing', label: 'Moving covers', def: 'on', choices: DESK ? [['on', 'On', 'Album pictures and genre tiles move while music plays'], ['off', 'Off', 'They stay still']] : [['on', 'On', 'Album and artist headers drift slowly with light passing over them'], ['off', 'Off', 'Still pictures']] },
     lyrics: { group: 'Lyrics', label: 'Lyrics style', def: DESK ? 'term' : 'auto', choices: [

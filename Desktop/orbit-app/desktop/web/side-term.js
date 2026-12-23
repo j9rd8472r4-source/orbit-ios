@@ -19,7 +19,7 @@
       g.putImageData(im, 0, 0);
     };
     const seen = () => el.offsetParent && !window.orbitAsleep && !document.hidden && !$('.studio-np:not([hidden])');
-    const lyrics = async () => { asked = true; let ly = lyricsCache.get(track.id); if (ly === undefined) { ly = await call('lyrics', track).catch(() => null); lyricsCache.set(track.id, ly); } const m = ly && window.OrbitLyrics?.model(ly, track.duration || P.duration); if (m?.lines.length) M = m; };
+    const lyrics = async () => { asked = true; let ly = lyricsCache.get(track.id); if (ly === undefined) { ly = await call('lyrics', track).catch(() => null); lyricsCache.set(track.id, ly); } const m = ly && window.OrbitLyrics?.model(ly, track.duration || P.duration, track); if (m?.lines.length) M = m; };
     const loop = () => {
       if (!el.isConnected) return; const lab = k => window.OrbitLab?.raw(k) !== 'off', live = P.playing && current()?.id === track.id && seen() && im && !still.matches && lab('soundMotion');
       if (!live) { mt = -1; beat = lift = 0; words.clear(); if (im && drawn !== 'rest') { bars.fill(.12); draw(); drawn = 'rest'; } return void window.OrbitBeat(loop, 220); }

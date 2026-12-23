@@ -8,11 +8,12 @@
 //  - orbit://app/spotify answers "iPhone only" (Spotify import is not part of the desktop app)
 //  - window.orbitDesktop (preload-app.js): the library file, the hidden YouTube Music player, files, clipboard, pairing
 // Sound comes from a hidden YouTube Music window (ytm.js), driven by web/desktop.js (a port of Player.swift).
-const { app, BrowserWindow, ipcMain, protocol, net, shell, clipboard, dialog, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, net, shell, clipboard, dialog, nativeImage, powerMonitor, utilityProcess } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { createYTM } = require('./ytm');
+const { createLyricTimes } = require('./lyric-times');
 
 const WEB = path.join(__dirname, '..', 'web');
 const HERE = __dirname;
@@ -129,6 +130,10 @@ function createShell({ config, db, getPairing, linkPort, phoneServer, onLog = ()
   ipcMain.on('orbit:library', e => { e.returnValue = fromApp(e) ? loadLibrary() : 'null'; });
   ipcMain.on('orbit:info', e => { e.returnValue = { version: app.getVersion ? config.desktopVersion || app.getVersion() : '', build: config.desktopBuild || '', name: config.brand.name, link: `127.0.0.1:${linkPort}` }; });
   ipcMain.on('orbit:save', (e, s) => { if (fromApp(e)) saveLibrary(s); });
+  const toWin = (ch, m) => { if (win && !win.isDestroyed()) win.webContents.send(ch, m); };
+  const lyrics = createLyricTimes({ dataDir, send: m => toWin('orbit:lyricTimes', m), log: onLog, onBattery: () => powerMonitor.isOnBatteryPower(), fork: (f, args) => utilityProcess.fork(f, args, { serviceName: 'Orbit lyrics', stdio: 'ignore' }) });
+  ipcMain.handle('orbit:lyricTimes', (e, id, lines) => (fromApp(e) ? lyrics.words(id, lines) : null));
+  ipcMain.handle('orbit:wordSync', (e, on) => { if (fromApp(e)) lyrics.off = !on; return lyrics.able; });
   ipcMain.on('orbit:ytm', (e, cmd, a, b) => { if (fromApp(e) && ytm) ytm.command(cmd, a, b); });
   ipcMain.handle('orbit:pairing', e => (fromApp(e) ? getPairing() : null));
   ipcMain.handle('orbit:pairingAction', async (e, action, on) => {
@@ -218,7 +223,7 @@ function createShell({ config, db, getPairing, linkPort, phoneServer, onLog = ()
     // minimised or closed to the tray: the page stops drawing (web/desktop.js "resting"); the music goes on
     const awake = () => { if (win && !win.isDestroyed()) win.webContents.send('orbit:awake', win.isVisible() && !win.isMinimized()); };
     for (const ev of ['minimize', 'restore', 'hide', 'show']) win.on(ev, awake);
-    if (!ytm) ytm = createYTM({ partition: 'persist:ytm', send: (ch, m) => { if (win && !win.isDestroyed()) win.webContents.send(ch, m); }, onLog });
+    if (!ytm) ytm = createYTM({ partition: 'persist:ytm', lyrics, send: toWin, onLog });
     win.loadURL('orbit://app/index.html');
     if (process.env.APP_DEV_SCRIPT) win.webContents.once('did-finish-load', async () => {
       await new Promise(r => setTimeout(r, +(process.env.APP_DEV_WAIT || 4000)));
@@ -235,7 +240,7 @@ function createShell({ config, db, getPairing, linkPort, phoneServer, onLog = ()
     handleProtocol,
     createWindow,
     window: () => win,
-    destroy: () => { if (ytm) ytm.destroy(); if (pipUp()) pip.destroy(); },
+    destroy: () => { lyrics.stop(); if (ytm) ytm.destroy(); if (pipUp()) pip.destroy(); },
   };
 }
 
