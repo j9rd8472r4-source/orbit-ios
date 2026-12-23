@@ -8,8 +8,8 @@
   // the tempo of the music around each moment, then the one path of beats that fits it best. env: how much starts, `fps` times a second
   function track(env, fps = 50) {
     const n = env.length; if (n < fps * 6) return { beats: [], sure: 0 }; let m = 0, d = 0; for (const v of env) m += v; m /= n; for (const v of env) d += (v - m) ** 2; d = Math.sqrt(d / n) || 1; const e = Float32Array.from(env, v => Math.max(-.5, Math.min(4, (v - m) / d)));
-    const lo = Math.round(fps * 60 / 190), hi = Math.round(fps * 60 / 58), score = new Float32Array(hi * 2 + 2); for (let L = lo; L <= hi * 2; L++) { let s = 0; for (let i = L; i < n; i++) s += e[i] * e[i - L]; score[L] = s / (n - L); }
-    const around = L => Math.max(score[L], score[L - 1] * .96, (score[L + 1] || 0) * .96), good = L => (around(L) + .5 * around(Math.min(hi * 2, L * 2))) * Math.exp(-.5 * (Math.log2(L / (fps * 60 / 112)) / .75) ** 2); let P = lo; for (let L = lo; L <= hi; L++) if (good(L) > good(P)) P = L;
+    const lo = Math.round(fps * 60 / 190), hi = Math.round(fps * 60 / 58), far = Math.min(hi * 4, n >> 1), score = new Float32Array(hi * 4 + 2); for (let L = lo; L <= far; L++) { let s = 0; for (let i = L; i < n; i++) s += e[i] * e[i - L]; score[L] = s / (n - L); }
+    const around = L => Math.max(score[L], score[L - 1] * .96, (score[L + 1] || 0) * .96), good = L => (around(L) + .5 * around(L * 2) + (L * 4 <= far ? Math.max(0, ...[-2, -1, 0, 1, 2].map(k => around(L * 4 + k))) : 0)) * Math.exp(-.5 * (Math.log2(L / (fps * 60 / 112)) / .75) ** 2); let P = lo; for (let L = lo; L <= hi; L++) if (good(L) > good(P)) P = L;
     // finer than one step: the peak of a curve through its neighbours
     const y0 = score[P - 1], y1 = score[P], y2 = score[P + 1], bend = y0 - 2 * y1 + y2, per = bend < 0 ? P + Math.max(-.5, Math.min(.5, .5 * (y0 - y2) / bend)) : P;
     const C = new Float32Array(n), B = new Int32Array(n).fill(-1); for (let i = 0; i < n; i++) { let b = 0, k = -1; for (let j = Math.max(0, Math.round(i - 2 * per)); j <= i - per / 2; j++) { const q = C[j] - 55 * Math.log((i - j) / per) ** 2; if (k < 0 || q > b) { b = q; k = j; } } C[i] = e[i] + .3 * ((e[i - 1] || 0) + (e[i + 1] || 0)) + Math.max(0, b); if (b > 0) B[i] = k; }
@@ -22,7 +22,10 @@
   function mend(beats, near = 8) {
     let T = [...beats].sort((a, b) => a - b).filter((t, i, a) => !i || t - a[i - 1] > .12); if (T.length < 6) return T; const gaps = () => T.slice(1).map((t, i) => t - T[i]);
     for (let pass = 0; pass < 2; pass++) { const g = gaps(), out = [T[0]]; for (let i = 0; i < g.length; i++) { const usual = median(g.slice(Math.max(0, i - near), i + near + 1)), k = Math.round(g[i] / usual); if (g[i] < usual * .62 && i + 1 < g.length && Math.abs(g[i] + g[i + 1] - usual) < usual * .25) continue; if (k > 1 && k <= 4 && Math.abs(g[i] / usual - k) < .22) for (let j = 1; j < k; j++) out.push(T[i] + g[i] * j / k); out.push(T[i + 1]); } T = out; }
-    return T;
+    // a listener may count twice as fast for a while: the whole song keeps the count that most of it has
+    const g = gaps(), by = [...g].sort((a, b) => a - b); let sum = by.reduce((a, b) => a + b, 0) / 2, most = by[0]; for (const v of by) { most = v; if ((sum -= v) <= 0) break; }
+    const out = [T[0]]; for (let i = 1; i < T.length; i++) { const d = T[i] - out[out.length - 1], half = v => Math.abs(v / most - .5) < .07; if (half(d) && i + 1 < T.length && half(T[i + 1] - T[i])) continue; if (Math.abs(d / most - 2) < .14 && Math.abs(g[i - 1] / most - 2) < .14) out.push((T[i] + T[i - 1]) / 2); out.push(T[i]); }
+    return out;
   }
 
   // which beat is the first of the bar. first(i): how much beat i sounds like it, 0 to 1. Bars of three or four; a change has to earn it

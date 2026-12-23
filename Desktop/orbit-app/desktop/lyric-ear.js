@@ -111,7 +111,7 @@ async function hear(s, k, sung) {   // what is sung in one part of the song
   };
   h.E = await listen(ear, LETTERS, (E, at, d, o, m, z) => { const q = Math.log(z) + m; for (let v = 0; v < LETTERS; v++) E[at + v] = d[o + v] - q; });
   // the 392 speech sounds of the second listener, gathered into the 39 of the dictionary
-  if (ear2 && !plain) h.P = await listen(ear2, COLS, (E, at, d, o, m, z) => { for (let c = 0; c < COLS; c++) { let q = 0; for (const v of groups[c]) q += Math.exp(d[o + v] - m); E[at + c] = Math.log(q / z + 1e-9); } });
+  if (ear2 && !plain && (sung || deaf)) h.P = await listen(ear2, COLS, (E, at, d, o, m, z) => { for (let c = 0; c < COLS; c++) { let q = 0; for (const v of groups[c]) q += Math.exp(d[o + v] - m); E[at + c] = Math.log(q / z + 1e-9); } });
   s.heard.set(k, h);
 }
 
@@ -122,10 +122,12 @@ function match(s) {
   for (const h of s.heard.values()) sung = sung && h.sung; const full = s.heard.size >= all;
   const key = `${full}:${[...s.heard].map(([k, h]) => k + (h.sung ? 's' : '') + (h.P ? 'p' : '')).join()}:${s.grid.length}`; if (key === s.sent) return;
   const shifted = (t, C = cuts) => { let d = 0; for (const c of C) if (t >= c.t) d = c.d; return t + d; };
-  for (let k = 0; k < all; k++) {
-    if (!s.heard.has(k)) continue; let z = k; while (s.heard.has(z + 1)) z++; const H = []; for (let i = k; i <= z; i++) H.push(s.heard.get(i));
-    const from = Math.round(k * PER / STEP) * STEP, a = k ? k * PER : -9, b = z + 1 >= all ? 1e9 : (z + 1) * PER, some = s.lines.filter(l => shifted(l.t) - .5 >= a && shifted(Math.min(l.next ?? 1e9, l.t + 12)) + .3 <= b); k = z; if (!some.length) continue; done += some.length;
-    const r = solve({ A: lay(H, 'E'), B: H.every(h => h.P) ? lay(H, 'P') : null, from, lines: some, shape: { from: H[0].t0, loud: lay(H, 'loud'), flux: lay(H, 'flux') }, pitch: H.every(h => h.hz) ? { step: STEP, from: Math.round(from / STEP), hz: lay(H, 'hz'), sure: lay(H, 'sure') } : null, beats: s.grid, cuts: s.cuts, whole: full });
+  // first everything that was heard, by the letters alone; then again where the second listener has been too, which is better
+  const two = [...s.heard.values()].filter(h => h.P).length, turns = !two ? [() => true] : two === s.heard.size ? [h => !!h.P] : [() => true, h => !!h.P];
+  for (const use of turns) for (let k = 0; k < all; k++) {
+    const ok = i => s.heard.has(i) && use(s.heard.get(i)); if (!ok(k)) continue; let z = k; while (ok(z + 1)) z++; const H = []; for (let i = k; i <= z; i++) H.push(s.heard.get(i));
+    const from = Math.round(k * PER / STEP) * STEP, a = k ? k * PER : -9, b = z + 1 >= all ? 1e9 : (z + 1) * PER, some = s.lines.filter(l => shifted(l.t) - .5 >= a && shifted(Math.min(l.next ?? 1e9, l.t + 12)) + .3 <= b); k = z; if (!some.length || (use !== turns[0] && !H.some(h => !h.empty))) continue; done += some.length;
+    const r = solve({ A: lay(H, 'E'), B: H.every(h => h.P) ? lay(H, 'P') : null, from, lines: some, shape: { from: H[0].t0, loud: lay(H, 'loud') }, pitch: H.every(h => h.hz) ? { step: STEP, from: Math.round(from / STEP), hz: lay(H, 'hz'), sure: lay(H, 'sure') } : null, beats: s.grid, cuts: s.cuts, whole: full });
     if (!s.cuts && some.length >= 8) s.cuts = r.cuts; if (!s.cuts && r.cuts.length) cuts = r.cuts; if (r.agree != null) agree.push(r.agree); const word = w => w && [+w.t.toFixed(3), +w.end.toFixed(3), +w.sure.toFixed(2), w.s.map(([c, t, v, e, n]) => [c, +t.toFixed(3), +v.toFixed(3), e ?? .5, ...(n ? [n] : [])])];
     for (const i in r.lines) { res[i] = r.lines[i].map(word); how[i] = r.how[i]; } for (const i in r.bv) bv[i] = r.bv[i].map(word);
   }
@@ -166,7 +168,7 @@ const AHEAD = 40, moved = (s, t) => { let d = 0; for (const c of s.cuts || []) i
 function skip(s) {
   for (let k = 0; k < parts(s); k++) if (!s.heard.has(k) && silent(s, k * PER, (k + 1) * PER)) {
     const n = Math.round((k + 1) * PER / STEP) - Math.round(k * PER / STEP), t0 = Math.round(k * PER / TICK), m = Math.round((k + 1) * PER / TICK) - t0, none = w => { const E = new Float32Array(n * w).fill(-8); for (let i = 0; i < E.length; i += w) E[i] = 0; return E; };
-    s.heard.set(k, { E: none(LETTERS), P: none(COLS), sung: true, empty: true, t0, loud: new Float32Array(m).fill(-100), flux: new Float32Array(m), hz: new Float32Array(n), sure: new Float32Array(n) });
+    s.heard.set(k, { E: none(LETTERS), P: none(COLS), sung: true, empty: true, t0, loud: new Float32Array(m).fill(-100), hz: new Float32Array(n), sure: new Float32Array(n) });
   } s.skipped = true;
 }
 let pace = null, job = null; const soon = () => !!job && job.s.id === now.id && !job.sung;

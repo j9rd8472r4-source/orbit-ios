@@ -1,11 +1,12 @@
 // From what the listeners heard to times that can be trusted. Two of them listen to the voice: one hears letters (A, Meta's MMS), one
 // hears speech sounds (B, wav2vec2 espeak). Their mistakes have almost nothing to do with each other, so where they agree both are
 // right, and where they don't something is wrong: those places are done again, and what still doesn't agree is shown more plainly.
-// Then every start is moved to the moment the voice really changes, and every syllable gets its weight (how hard it is sung).
+// Then every syllable gets its weight (how hard it is sung). Moving each start to the nearest jump in the voice was tried and measured: it
+// made the times worse, so it isn't done. The numbers below were set on 14 songs with hand-made times and checked on 10 others.
 // Only maths: no files, no network, no Electron. Tested in tests/lyric-solve.test.js.
 const { align, letters, phones, STEP, LETTERS, COLS } = require('./lyric-align'), { sounds, isVowel } = require('./lyric-sounds'), { TICK } = require('./lyric-shape');
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), median = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; };
-const AGREE = .06, APART = .16, TOWARDS = .6;   // seconds apart that counts as the same, and as a mistake; how far to lean to B
+const AGREE = .06, APART = .16, TOWARDS = .6, GLIDE = .02;   // seconds apart that counts as the same, and as a mistake; how far to lean to B; a word that opens on a vowel is heard this much late
 
 // ---- line times from the internet can belong to another version of the song: all late, or late from some point on
 function sections(lines, heard) {   // heard: [{ t: the line's time, d: how far off it was found, w: how sure }]
@@ -43,7 +44,7 @@ function solve({ A, B = null, from, lines, shape = null, pitch = null, beats = n
       n = z;
     }
   }
-  // 4. one time for every syllable, moved to where the voice changes
+  // 4. one time for every syllable
   const res = {}, how = {}, H = []; let sum = 0;
   L.forEach((l, n) => {
     let same = 0, seen = 0; const W = l.words.map((w, k) => {
@@ -55,7 +56,7 @@ function solve({ A, B = null, from, lines, shape = null, pitch = null, beats = n
       }
       seen++; if (d < .12 || !b) same++; return r;
     });
-    W.forEach((w, k) => { if (!w) return; const after = W.slice(k + 1).find(Boolean); w.end = Math.max(w.t + .05, Math.min(w.end, after ? Math.max(w.t + .05, after.t) : 1e9)); if (shape) snap(w, shape, W.slice(0, k).filter(Boolean).pop()); });
+    W.forEach((w, k) => { if (!w) return; const open = sounds(l.words[k], 0, foreign).sounds[0]?.p; if (w.s.length && (isVowel(open) || open === 'Y')) { w.t -= GLIDE; w.s[0][1] -= GLIDE; } const after = W.slice(k + 1).find(Boolean); w.end = Math.max(w.t + .05, Math.min(w.end, after ? Math.max(w.t + .05, after.t) : 1e9)); });
     order(W); res[l.i] = W; how[l.i] = !b ? 2 : !seen || same < seen * .34 ? 0 : same < seen * .67 ? 1 : 2; sum += same / Math.max(1, l.words.length); W.forEach((w, k) => w && H.push({ w, word: l.words[k], line: n }));
   });
   if (shape) weigh(H, shape, pitch, beats, foreign);
@@ -68,19 +69,6 @@ function solve({ A, B = null, from, lines, shape = null, pitch = null, beats = n
   return { lines: res, how, bv, cuts: cuts?.some(c => c.d) ? cuts : [], agree: b ? sum / Math.max(1, L.length) : null };
 }
 
-// A start is moved to the sharpest change in the voice close by, but only when that stands out. After a pause the listeners come in
-// late, so there the start is where the voice comes up out of the silence.
-function snap(w, S, before) {
-  const { flux, loud, from } = S, tick = t => Math.round(t / TICK) - from, time = i => (i + from) * TICK;
-  const near = (t, back, fwd) => { const c = tick(t); let b = -1; const lo = Math.max(1, c - Math.round(back / TICK)), hi = Math.min(flux.length - 2, c + Math.round(fwd / TICK)); for (let i = lo; i <= hi; i++) if (b < 0 || flux[i] > flux[b]) b = i; if (b < 0) return t; const around = median(flux.subarray(Math.max(0, c - 40), c + 40)); return flux[b] > around * 1.5 && flux[b] > .02 ? time(b) : t; };
-  w.s.forEach((s, i) => {
-    let t = s[1]; const v = s[2] - s[1];
-    if (!i && w.rest) { const c = tick(t + .03), top = Math.max(...loud.subarray(Math.max(0, c), c + 40)), lo = Math.max(0, tick(Math.max(before ? before.end : -1e9, t - .22))); let j = Math.min(c, loud.length - 1); while (j > lo && loud[j] > top - 26) j--; if (j > lo && c > 0 && j < c) t = Math.min(t + .03, time(j + 1)); else t = near(t, .03, .03); }
-    else t = near(t, .03, .03);
-    s[1] = t; s[2] = v < .015 ? t : Math.max(t, near(s[2], .03, .03));
-  });
-  w.t = w.s.length ? w.s[0][1] : w.t;
-}
 function order(W) { let t = -1; for (const w of W) { if (!w) continue; w.s = w.s.filter((s, i) => { s[1] = Math.max(s[1], t + .01); if (i && s[1] < t + .03) return false; s[2] = Math.max(s[1], s[2]); t = s[1]; return true; }); if (w.s.length) w.t = w.s[0][1]; w.end = Math.max(w.end, t + .05); } }
 
 // ---- how hard each syllable is sung, against the lines around it: loudness, length, pitch, and whether it lands on a beat
@@ -107,4 +95,4 @@ function turns(y) {
   for (const [t, f] of y.f) { const k = Math.round(f); if (cur != null && Math.abs(f - cur) < .8) { n++; if (n === 5 && (!out.length || out[out.length - 1][1] !== cur)) out.push([+t0.toFixed(2), cur]); } else { cur = k; n = 1; t0 = t; } }
   return out.length > 1 ? out.slice(0, 12) : null;
 }
-module.exports = { solve, sections, shiftAt, snap, weigh };
+module.exports = { solve, sections, shiftAt, weigh };

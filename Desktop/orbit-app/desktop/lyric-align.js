@@ -25,8 +25,8 @@ const syllables = word => sounds(word).cuts;
 // lines: [{ t, next, words: ['...'] }] with t good to within `slack` seconds. E: log-likelihoods, `width` for each step, starting at `from` s.
 // Gives for each line [{ t, end, s: [[place in the word, start, vowel]], p }] (null for a word nothing was heard for); p is how sure
 // the listener is, 0 to 1. star: between lines, anything else may be sung (ad-libs); the number is how much less likely that has to be.
-// Letters are heard as short spikes, a little late, so the silence between two of them is shared out: most of it goes to the second.
-const SHARE = .55, REST = .3;
+// Letters are heard as short spikes; measured on real songs, a sound starts where its spike does, and lasts until the next one.
+const REST = .3;
 function align(E, from, lines, { slack = .9, longest = 12, width = LETTERS, spell = letters, star = 0, way = 0, foreign = false } = {}) {
   const T = E.length / width | 0, S = [], words = [], none = () => lines.map(l => l.words.map(() => null));
   lines.forEach((l, n) => {
@@ -53,10 +53,10 @@ function align(E, from, lines, { slack = .9, longest = 12, width = LETTERS, spel
   let s = N - 1; if (A[N - 2] > A[s]) s = N - 2; if (!(A[s] > NO / 2)) return none();
   const at = new Float64Array(N).fill(-1), stop = new Float64Array(N).fill(-1), best = new Float64Array(N).fill(-50);
   for (let t = T - 1; t >= 0 && s >= 0; t--) { at[s] = t; if (stop[s] < 0) stop[s] = t; best[s] = Math.max(best[s], E[t * width + V[s]]); s -= back[t * N + s]; }
-  // share out the silence between two sounds; a long one is a real pause and stays one
+  // a sound lasts until the next one, unless there is a real pause between them
   let last = null; for (const x of words) for (let i = 0; i < x.ls.length; i++) {
     const q = x.p + 2 * i, z = { a: at[q] - .6, b: stop[q] + 1.6, rest: true }; if (at[q] < 0) continue;
-    if (last) { const gap = at[q] - last.stop - 1; if (gap <= REST / STEP) { z.a = at[q] - gap * SHARE; last.z.b = z.a; z.rest = false; } } x.ls[i].z = z; last = { stop: stop[q], z };
+    if (last) { const gap = at[q] - last.stop - 1; if (gap <= REST / STEP) { z.a = at[q]; last.z.b = z.a; z.rest = false; } } x.ls[i].z = z; last = { stop: stop[q], z };
   }
   const out = none(), time = f => from + f * STEP;
   for (const x of words) {
