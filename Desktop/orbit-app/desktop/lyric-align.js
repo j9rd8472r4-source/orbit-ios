@@ -25,13 +25,15 @@ const syllables = word => sounds(word).cuts;
 // lines: [{ t, next, words: ['...'] }] with t good to within `slack` seconds. E: log-likelihoods, `width` for each step, starting at `from` s.
 // Gives for each line [{ t, end, s: [[place in the word, start, vowel]], p }] (null for a word nothing was heard for); p is how sure
 // the listener is, 0 to 1. star: between lines, anything else may be sung (ad-libs); the number is how much less likely that has to be.
+// pull: how much a line would rather start near its own time, for each second away from it: a line that is sung again and again fits
+// every repeat about as well, and only its time says which one it is.
 // Letters are heard as short spikes; measured on real songs, a sound starts where its spike does, and lasts until the next one.
 const REST = .3;
-function align(E, from, lines, { slack = .9, longest = 12, width = LETTERS, spell = letters, star = 0, way = 0, foreign = false } = {}) {
+function align(E, from, lines, { slack = .9, longest = 12, width = LETTERS, spell = letters, star = 0, way = 0, foreign = false, pull = 0 } = {}) {
   const T = E.length / width | 0, S = [], words = [], none = () => lines.map(l => l.words.map(() => null));
   lines.forEach((l, n) => {
     const lo = (l.lo ?? l.t - slack), hi = l.hi ?? Math.min(l.next ?? 1e9, l.t + longest) + slack; let some = false;
-    l.words.forEach((w, k) => { const ls = spell(w, way, foreign), x = { n, k, w, ls, p: S.length + 1 }; words.push(x); ls.forEach((q, i) => { S.push({ v: 0, lo, hi, cost: some || i ? .05 : 0, star: !!star && !some && !i }); S.push({ v: q.c, lo, hi, cost: 0 }); some = true; }); });
+    l.words.forEach((w, k) => { const ls = spell(w, way, foreign), x = { n, k, w, ls, p: S.length + 1 }; words.push(x); ls.forEach((q, i) => { S.push({ v: 0, lo, hi, cost: some || i ? .05 : 0, star: !!star && !some && !i }); S.push({ v: q.c, lo, hi, cost: 0, home: some ? null : l.t }); some = true; }); });
   });
   if (!S.length || !T) return none();
   S.push({ v: 0, lo: -1e9, hi: 1e9, cost: 0, star: !!star });
@@ -42,8 +44,8 @@ function align(E, from, lines, { slack = .9, longest = 12, width = LETTERS, spel
     const now = from + t * STEP, o = t * width; while (first < N - 1 && HI[first] < now - 3) first++;
     const a = Math.max(0, first - 2), z = Math.min(N, end + 2); let top = end;
     for (let s = a; s < z; s++) {
-      const c = V[s]; if (LO[s] > now + .1 && c) { B[s] = NO; if (s >= end) break; continue; }
-      let v = A[s], k = 0; if (s > 0 && A[s - 1] > v) { v = A[s - 1]; k = 1; } if (s > 1 && c && V[s - 2] !== c && A[s - 2] > v) { v = A[s - 2]; k = 2; }
+      const c = V[s], P = pull && c && S[s].home != null ? pull * Math.min(3, Math.max(0, Math.abs(now - S[s].home) - .35)) : 0; if (LO[s] > now + .1 && c) { B[s] = NO; if (s >= end) break; continue; }
+      let v = A[s], k = 0; if (s > 0 && A[s - 1] - P > v) { v = A[s - 1] - P; k = 1; } if (s > 1 && c && V[s - 2] !== c && A[s - 2] - P > v) { v = A[s - 2] - P; k = 2; }
       if (v <= NO / 2) { B[s] = NO; continue; }
       const e = S[s].star ? Math.max(E[o], any[t]) : E[o + c]; B[s] = v + e - S[s].cost - (c && (now < LO[s] || now > HI[s]) ? 6 : 0); back[t * N + s] = k; if (s >= top) top = s + 1;
     }

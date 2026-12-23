@@ -14,3 +14,9 @@ test('where they hear different things, the line says so instead of pretending',
 test('line times from another version are moved, also when only the second half is off', () => {
   const L = Array.from({ length: 12 }, (_, i) => ({ t: i * 4, d: i < 6 ? 0 : 1.5, w: 1 })), c = sections(L, L); assert.equal(c.length, 2); assert.equal(c[0].d, 0); assert.equal(c[1].d, 1.5); assert.ok(c[1].t > 20 && c[1].t < 24);
 });
+test('a hook that is sung again and again stays at its own repeats', () => {
+  // each line is sung where it should be, and once more, clearer, a little later
+  const at = [2, 5, 8, 11, 14, 17], L = at.map((t, i) => ({ i, t: t + (i % 3 - 1) * .2, next: at[i + 1] ?? null, words: ['rock'] })), sung = at.flatMap(t => [['rock', t], ['rock', t + .8]]);
+  const make = (W, spell) => { const E = said(sung, W, spell, 20); for (const t of at) for (let k = Math.round(t / STEP) - 1; k < (t + .5) / STEP; k++) for (let c = 1; c < W; c++) if (E[k * W + c] > -1) E[k * W + c] = -.8; return E; }, x = { A: make(LETTERS, letters), from: 0 };
+  for (const B of [null, make(COLS, phones)]) { const r = solve({ ...x, B, lines: L, whole: true }); assert.deepEqual(r.cuts, []); at.forEach((t, i) => assert.ok(Math.abs(r.lines[i][0].t - t) < .1, `${i}: ${r.lines[i][0].t}`)); }
+});

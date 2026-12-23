@@ -189,7 +189,7 @@ function next() {
   }
   return null;
 }
-function bar(s, mine) { if (!beater) return null; const n = windows(s), at = mine ? Math.min(n - 1, Math.max(0, Math.floor(now.t * score.FPS / NEXT))) : 0; for (let i = 0; i < n; i++) { const w = (at + i) % n; if (s.beats.has(w)) continue; const [a, b] = wants(s, w); if (has(s, a, b)) return [s, w, a, b, 'beat']; } return null; }
+function bar(s, mine) { if (!beater) return null; const n = windows(s), at = mine ? Math.min(n - 1, Math.max(0, Math.floor((now.t + 10) * score.FPS / NEXT))) : 0; for (let i = 0; i < n; i++) { const w = (at + i) % n; if (s.beats.has(w)) continue; const [a, b] = wants(s, w); if (has(s, a, b)) return [s, w, a, b, 'beat']; } return null; }
 function finish(s) { match(s); s.finished = true; tell(s); s.L = s.R = s.V = s.got = s.clean = null; s.beats.clear(); for (const h of s.heard.values()) if (!worded(s)) h.E = h.P = null; }
 async function work() {
   if (busy || !(ear || beater)) return; busy = true;

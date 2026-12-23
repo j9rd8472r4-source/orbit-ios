@@ -6,7 +6,7 @@
 // Only maths: no files, no network, no Electron. Tested in tests/lyric-solve.test.js.
 const { align, letters, phones, STEP, LETTERS, COLS } = require('./lyric-align'), { sounds, isVowel } = require('./lyric-sounds'), { TICK } = require('./lyric-shape');
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), median = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; };
-const AGREE = .06, APART = .16, TOWARDS = .6, GLIDE = .02;   // seconds apart that counts as the same, and as a mistake; how far to lean to B; a word that opens on a vowel is heard this much late
+const AGREE = .06, APART = .16, TOWARDS = .6, GLIDE = .02, PULL = 6;   // seconds apart that counts as the same, and as a mistake; how far to lean to B; a word that opens on a vowel is heard this much late
 
 // ---- line times from the internet can belong to another version of the song: all late, or late from some point on
 function sections(lines, heard) {   // heard: [{ t: the line's time, d: how far off it was found, w: how sure }]
@@ -16,14 +16,16 @@ function sections(lines, heard) {   // heard: [{ t: the line's time, d: how far 
   if (best.cut.reduce((s, c) => s + c[1].n, 0) < H.length * .55) return null;
   return best.cut.map(([t, m]) => ({ t, d: Math.abs(m.d) > .3 ? +m.d.toFixed(2) : 0 }));
 }
+// a line with the same words as one close by says nothing about how far off the times are: it fits in several places
+const repeats = lines => { const W = lines.map(l => new Set(l.words.map(w => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean))); return W.map((a, n) => { for (let i = Math.max(0, n - 4); i <= Math.min(W.length - 1, n + 4); i++) if (i !== n) { let c = 0; for (const w of a) if (W[i].has(w)) c++; if (c >= Math.max(1, Math.min(a.size, W[i].size) * .6)) return true; } return false; }); };
 const shiftAt = (cuts, t) => { let d = 0; for (const c of cuts || []) if (t >= c.t) d = c.d; return d; };
 
 function solve({ A, B = null, from, lines, shape = null, pitch = null, beats = null, cuts: given = null, whole = false }) {
-  const ear = (L, which, o = {}) => (which === 'a' ? align(A, from, L, { foreign, ...o }) : align(B, from, L, { foreign, width: COLS, spell: phones, ...o }));
+  const ear = (L, which, o = {}) => (which === 'a' ? align(A, from, L, { foreign, pull: PULL, ...o }) : align(B, from, L, { foreign, pull: PULL, width: COLS, spell: phones, ...o })), again = repeats(lines);
   const text = lines.flatMap(l => l.words), foreign = text.filter(w => sounds(w).known).length < text.length * .7;
   // 1. where the lines are
   let cuts = given; if (!cuts && lines.length >= 4) {
-    const wide = (slack, star) => { const w = B && !foreign ? 'b' : 'a', L = lines.map(l => ({ ...l })); return ear(L, w, { slack, star }).map((r, n) => { const p = r.reduce((s, q) => s + (q?.p || 0), 0) / Math.max(1, r.length); return { t: lines[n].t, d: r[0] ? r[0].t - lines[n].t : 0, w: r[0] && p > .1 ? 1 : 0 }; }); };
+    const wide = (slack, star) => { const w = B && !foreign ? 'b' : 'a', L = lines.map(l => ({ ...l })); return ear(L, w, { slack, star, pull: 0 }).map((r, n) => { const p = r.reduce((s, q) => s + (q?.p || 0), 0) / Math.max(1, r.length); return { t: lines[n].t, d: r[0] ? r[0].t - lines[n].t : 0, w: r[0] && p > .1 && !again[n] ? 1 : 0 }; }); };
     cuts = sections(lines, wide(3.6, 2.5)); if (!cuts && whole) cuts = sections(lines, wide(14, 2.5));
   }
   const L = lines.map(l => ({ ...l, t: l.t + shiftAt(cuts, l.t), next: l.next == null ? null : l.next + shiftAt(cuts, l.next - .01) }));
@@ -40,7 +42,7 @@ function solve({ A, B = null, from, lines, shape = null, pitch = null, beats = n
       const box = some.map((l, i) => ({ ...l, lo: Math.max(lo, l.t - 2.5), hi: Math.min(hi, Math.max(l.next ?? 0, l.t + 2) + 2.5) }));
       const tries = [[{ star: 0 }, box], [{ star: 2 }, box], [{ star: 5 }, box], [{ star: 2, way: 1 }, box], [{ star: 2 }, some.map(l => ({ ...l, lo, hi }))]];
       let had = some.reduce((s, _, i) => s + apart(a[n + i], b[n + i]), 0), was = had;
-      for (const [o, ls] of tries) { const x = align(cutA, f, ls, { foreign, ...o }), y = align(cutB, f, ls, { foreign, width: COLS, spell: phones, ...o }), v = ls.reduce((s, _, i) => s + apart(x[i], y[i]), 0); if (v < had - .02 * some.length && v < was * .8) { had = v; x.forEach((r, i) => { a[n + i] = r; b[n + i] = y[i]; }); } }
+      for (const [o, ls] of tries) { const x = align(cutA, f, ls, { foreign, pull: PULL, ...o }), y = align(cutB, f, ls, { foreign, pull: PULL, width: COLS, spell: phones, ...o }), v = ls.reduce((s, _, i) => s + apart(x[i], y[i]), 0); if (v < had - .02 * some.length && v < was * .8) { had = v; x.forEach((r, i) => { a[n + i] = r; b[n + i] = y[i]; }); } }
       n = z;
     }
   }

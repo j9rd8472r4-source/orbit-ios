@@ -16,3 +16,8 @@ test('the singer is followed, and never more than three bright flashes a second'
   assert.ok(s.drive(15, .5).voice > .5); assert.ok(s.drive(5, .5).voice < .05);
   let n = 0, up = false; for (let t = 20; t < 24; t += .01) { const f = s.flash(t) > .5; if (f && !up) n++; up = f; } assert.ok(n <= 12, String(n));
 });
+test('where the score has no beat yet, the one worked out here carries on', () => {
+  const s = new w.OrbitEar.Song(40), n = 2000, b = new Uint8Array(n * 24).fill(120); for (let i = 0; i < n; i += 25) for (let k = 0; k < 24; k++) b[i * 24 + k] = 200; s.add(0, n, b, new Uint8Array(1000 * 49)); s.take({ beats: beats.slice(0, 40), all: false });
+  for (const t of [10, 30]) { let top = 0; for (let q = 0; q < .5; q += .02) top = Math.max(top, s.drive(t + q, .6).pulse); assert.ok(top > .3, `${t}: ${top}`); }
+});
+test('a calm song that is counted fast moves on every other beat', () => { const s = made(); assert.equal(s.pace(1).length, 40); assert.equal(s.pace(0).length, 80); });

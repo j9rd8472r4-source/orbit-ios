@@ -21,7 +21,7 @@
   Object.assign(Song.prototype, {
     // what the listening process found
     take(S) {
-      this.score = S; this.grid = S.beats?.length > 8 ? S.beats : null; this.gridSure = this.grid ? 1 : 0; this.sung = null; this.ownAt = 0;
+      this.score = S; this.grid = S.beats?.length > 8 ? S.beats : null; this.settled = !!S.all; this.both = this.slow = null; if (this.grid) this.gridSure = 1; this.sung = null;
       if (S.kicks) { const inside = t => S.clean.some(([a, b]) => t >= a && t < b), pick = (mine, theirs, make) => mine.filter(e => !e.clean && !inside(e.t)).concat(theirs.map(make)).sort((x, y) => x.t - y.t); this.pure = () => { this.kicks = pick(this.kicks, S.kicks, ([t, v]) => ({ t, v, clean: 1 })); this.snares = pick(this.snares, S.snares, ([t, v]) => ({ t, v, clean: 1 })); this.notes = pick(this.notes, S.notes, ([t, n, v]) => ({ t, n, v, clean: 1 })); }; this.pure(); }
       if (S.voice) { const v = bytes(S.voice), p = bytes(S.pitch), loud = [...v].filter(x => x > 90).sort((a, b) => a - b), top = loud[loud.length * .95 | 0] || 200, notes = [...p].filter(x => x).sort((a, b) => a - b), lo = notes[notes.length * .05 | 0] || 90, hi = Math.max(lo + 14, notes[notes.length * .95 | 0] || 130); let last = .4;
         const loudness = Float32Array.from(v, x => clamp((x - top + 84) / 84) ** 1.3), high = Float32Array.from(p, x => (last = x ? clamp((x - lo) / (hi - lo)) : last)); this.sung = { rate: S.rate, loud: smooth(loudness, 1), high: smooth(high, 3) }; }
@@ -29,9 +29,11 @@
     },
     // the beat, worked out here from how sharply the bands jump, until there is something better. Again every few seconds of new music
     beats() {
-      if (this.grid || (this.ownAt && this.version < this.ownAt + 3)) return this.grid || this.own; this.ownAt = this.version; const n = this.has.length; let end = n; while (end && !this.has[end - 1]) end--; if (end < 400) return null;
+      if (this.grid && this.settled) return this.grid; const n = this.has.length; let end = n; while (end && !this.has[end - 1]) end--;
+      // it takes a while, so not at every new piece: again when there is a third more
+      if (end < 400 || end < (this.ownAt || 0) * 1.33 && !(end === n && this.ownAt < n)) { if (!this.grid) return this.own || null; if (this.both) return this.both; const a = this.grid[0][0] - .3, z = this.grid[this.grid.length - 1][0] + .3; return (this.both = [...(this.own || []).filter(b => b[0] < a), ...this.grid, ...(this.own || []).filter(b => b[0] > z)]); } this.ownAt = end; this.both = this.slow = null;
       const env = new Float32Array(end), lows = new Float32Array(end); for (let i = 2; i < end; i++) if (this.has[i] && this.has[i - 2]) { let u = 0, l = 0; for (let k = 0; k < 24; k++) { const d = Math.max(0, this.at(i, k) - this.at(i - 2, k)); u += d * (k < 4 ? 2 : 1); if (k < 4) l += d; } env[i] = u; lows[i] = l; }
-      const { beats, sure } = G.track(env); this.gridSure = sure; const at = t => { const c = Math.round(t * 50); let m = 0; for (let j = c - 2; j <= c + 2; j++) m = Math.max(m, lows[j] || 0); return m; }, top = [...beats.map(at)].sort((a, b) => a - b)[beats.length * .9 | 0] || 1; return (this.own = sure > .3 ? G.bars(beats, i => clamp(at(beats[i]) / top) * .6) : null);
+      const { beats, sure } = G.track(env); if (!this.grid) this.gridSure = sure; const at = t => { const c = Math.round(t * 50); let m = 0; for (let j = c - 2; j <= c + 2; j++) m = Math.max(m, lows[j] || 0); return m; }, top = [...beats.map(at)].sort((a, b) => a - b)[beats.length * .9 | 0] || 1; this.own = sure > .3 ? G.bars(beats, i => clamp(at(beats[i]) / top) * .6) : null; return this.beats();
     },
     // where the scene changes: the openings, moved to the first beat of the bar they belong to, the biggest four of them full size
     sections() {
@@ -49,12 +51,14 @@
       const P = [['pulse', g ? .45 + .35 * this.gridSure * (1 - Math.abs(F - .5)) : 0], ['low', clamp(count('kicks') / 5) * .6 + mean(q => this.bass(q)) * .5 - (F < .35 ? .35 : 0)], ['voice', voice * 1.1 + (F < .4 ? .25 : 0)], ['snare', clamp(count('snares') / 4) * .75 * (.4 + F) - (F < .35 ? .4 : 0)], ['notes', clamp(count('notes') / 9) * .7 * (1 - .8 * voice)]].sort((x, y) => y[1] - x[1]);
       const r = { pulse: .25, low: .25, voice: .4, snare: .15, notes: .15 }; P.slice(0, 3).forEach(([k, v]) => { if (v > .12) r[k] = 1; }); if (plan.lead.size > 400) plan.lead.clear(); plan.lead.set(j, r); return r;
     },
+    // a calm song counted fast moves on every other beat
+    pace(calm) { const g = this.beats(); if (!g || calm < .6) return g; if (this.slow?.of !== g) { const iv = []; for (let i = 1; i < g.length; i++) iv.push(g[i][0] - g[i - 1][0]); this.slow = { of: g, g: G.median(iv) < .56 && g.some(b => b[1] === 4) ? g.filter(b => b[1] & 1) : g }; } return this.slow.g; },
     openings(a, b) { return this.sections().list.filter(e => e.t > a && e.t <= b); },
     singer(t) { const s = this.sung; if (!s) return { loud: 0, high: .4 }; const x = clamp(t * s.rate, 0, s.loud.length - 1.001), i = x | 0, k = x - i; return { loud: mixN(s.loud[i], s.loud[i + 1] ?? 0, k), high: mixN(s.high[i], s.high[i + 1] ?? 0, k) }; },
     // the strongest of the hits around t
     peak(kind, t, wind, fall) { let m = 0; for (const e of this.between(kind, t - fall * 4, t + wind)) m = Math.max(m, e.v * hit(t, e.t, wind, fall)); return m; },
     drive(t, F = .5) {
-      const calm = 1 - clamp((F - .2) / .45), wind = mixN(.06, .6, calm), fall = mixN(.12, 1.5, calm), g = this.beats(), at = G.place(g, t), A = this.lead(t - 1, F), B = this.lead(t + 1, F), u = (t - 1) / 2 % 1, w = k => mixN(A[k], B[k], clamp(u < 0 ? u + 1 : u)), d = { force: F, calm, lead: Object.fromEntries(Object.keys(A).map(k => [k, w(k)])) };
+      const calm = 1 - clamp((F - .2) / .45), wind = mixN(.06, .6, calm), fall = mixN(.12, 1.5, calm), g = this.pace(calm), at = G.place(g, t), A = this.lead(t - 1, F), B = this.lead(t + 1, F), u = (t - 1) / 2 % 1, w = k => mixN(A[k], B[k], clamp(u < 0 ? u + 1 : u)), d = { force: F, calm, lead: Object.fromEntries(Object.keys(A).map(k => [k, w(k)])) };
       d.pulse = 0; d.beat = at; d.step = 0; if (at) { const n = g[at.i + 1][0], p = g[at.i][0], win = Math.min(wind, at.len * .5), fa = Math.min(fall, at.len * .45); d.pulse = Math.max(hit(t, p, win, fa) * (g[at.i][1] === 1 ? 1 : .72), hit(t, n, win, fa) * (g[at.i + 1][1] === 1 ? 1 : .72)) * w('pulse') * mixN(1, .5, calm); const b = at.bar; d.step = b < .35 ? 1 - (1 - b / .35) ** 3 : 1; }
       const kick = this.peak('kicks', t, Math.min(wind, .12), Math.min(fall, .35)), bass = this.bass(t); d.low = clamp(kick * mixN(1, .22, calm) + bass * mixN(.22, .4, calm)) * w('low'); d.kick = kick * w('low') * (1 - calm); d.snare = this.flash(t) * w('snare') * (1 - calm) ** .7;
       const s = this.singer(t); d.voice = s.loud * w('voice'); d.pitch = s.high; d.sings = !!this.sung;
