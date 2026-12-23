@@ -26,6 +26,10 @@ jobs:
           if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
           xcodebuild -version
 
+      # A playlist cover syncs to the PC inside one request from the page: check WebKit passes one that big (5.1.1).
+      - name: Check cover-sized requests reach the app
+        run: swift tests/bridge-size.swift
+
       - name: Install XcodeGen
         run: brew install xcodegen
 

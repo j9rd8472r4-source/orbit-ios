@@ -105,6 +105,8 @@
     return arts;
   }
   const okCover = c => typeof c === 'string' && ((c.length < 2000 && /^https:\/\/[^\s"'<>]+$/.test(c)) || (c.length < 400000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(c)));
+  // A cover's fingerprint, the same function as the PC's (main/db.js coverHash): covers sync only when one side changed.
+  const coverHash = c => { if (!c) return ''; let h = 0x811c9dc5; for (let i = 0; i < c.length; i++) { h ^= c.charCodeAt(i); h = Math.imul(h, 16777619); } return `${(h >>> 0).toString(36)}.${c.length}`; };
   const slim = t => ({ id: String(t.id), title: String(t.title || ''), artists: (t.artists || []).map(a => ({ name: a.name, id: a.id || null })), album: t.album || null, albumId: t.albumId || null, duration: t.duration ?? null, explicit: !!t.explicit, art: t.art || null, kind: t.kind || 'official', source: t.source || 'ytmusic' });
   const playlistById = id => D.playlists.find(p => p.id === +id);
   // Your music taste (core/discover.js): plays you listened to (30 s, or half a short song), likes and playlists, fading
@@ -934,7 +936,7 @@
     }
     if (changed) { D.history.sort((a, b) => a.at - b.at); if (D.history.length > 10000) D.history.splice(0, D.history.length - 10000); }
     // 3. compare with what both had last time; change the phone now, and collect what the PC needs
-    const base = D.base || { likes: [], playlists: {} }, done = { likes: [], playlists: {} }, ops = [];
+    const base = D.base || { likes: [], playlists: {} }, done = { likes: [], playlists: {}, covers: {} }, ops = [];
     const pcLikes = snap.likes || [], pcIds = new Set(pcLikes.map(t => t.id)), myIds = new Set(D.likes.map(l => l.t.id));
     const m = merge(new Set(base.likes), myIds, pcIds);
     for (const id of m.addThere) ops.push({ opId: nextOp(), op: 'like', t: slim(D.likes.find(l => l.t.id === id).t), on: true });
@@ -951,6 +953,8 @@
     if (pm.delHere.length || pm.addHere.length) changed = true;
     D.playlists = D.playlists.filter(p => !pm.delHere.includes(p.name));
     for (const name of pm.addHere) D.playlists.push({ id: D.nextId++, name, at: Date.now(), tracks: [] });
+    const pcCovers = [...byName.values()].some(p => p.coverHash !== undefined);   // a PC from before 4.4 can't take covers
+    const covered = new Set();
     for (const p of D.playlists) {
       const there = byName.get(p.name); if (!there) continue;
       const pcTracks = there.tracks || [];
@@ -960,6 +964,24 @@
       if (tm.delHere.length || tm.addHere.length) changed = true;
       p.tracks = p.tracks.filter(t => !tm.delHere.includes(t.id)).concat(tm.addHere.map(id => slim(pcTracks.find(t => t.id === id))));
       done.playlists[p.name] = p.tracks.map(t => t.id);
+      if (pcCovers && !covered.has(p.name)) { covered.add(p.name); await syncCover(p, there); }   // two lists of one name: the first one's cover
+    }
+    // Its own cover: the side that changed since last time wins. When both did, the PC's; the first time (nothing in
+    // common yet), this one's. A PC without a cover only clears this one if it had this very cover and removed it.
+    async function syncCover(p, there) {
+      const mine = coverHash(p.cover), theirs = there.coverHash || '', was = (base.covers || {})[p.name];
+      if (p.cover && !okCover(p.cover)) return;   // the PC would refuse it: it stays here
+      done.covers[p.name] = mine;
+      if (mine === theirs) return;
+      if (theirs === was || (mine && (was === undefined || (!theirs && mine !== was)))) {
+        ops.push({ opId: nextOp(), op: 'plCover', id: there.id, cover: p.cover || null });
+        return;
+      }
+      const got = theirs ? await pc('playlistCover', [there.id]).catch(() => null) : null;
+      if (coverHash(p.cover) !== mine) { delete done.covers[p.name]; return; }   // changed here meanwhile: that one goes next time
+      if (theirs && !okCover(got)) { if (was === undefined) delete done.covers[p.name]; else done.covers[p.name] = was; return; }   // didn't arrive: next time
+      if (got) p.cover = got; else delete p.cover;
+      done.covers[p.name] = coverHash(p.cover); changed = true;
     }
     // 4. the phone's finished plays (the one playing now goes once it has ended)
     const plays = D.history.filter(x => !x.synced && x.device !== 'pc' && (x.listened != null || Date.now() - x.at > 3 * 3600e3));
@@ -970,12 +992,19 @@
     if (changed) window.dispatchEvent(new Event('orbit-synced'));   // app.js redraws the library
     await flushOutbox();
   }
-  // Sends what's waiting in D.outbox, 100 changes per request, saving progress after each.
+  // Sends what's waiting in D.outbox, up to 100 changes per request, saving progress after each.
   async function flushOutbox() {
     const box = D.outbox;
     if (!box) return;
     while (box.ops.length) {
-      const chunk = box.ops.slice(0, 100);
+      // 100 changes per request, fewer when covers make it big (the request travels to the app inside an address, see net)
+      let n = 0, size = 0;
+      while (n < Math.min(100, box.ops.length)) {
+        size += JSON.stringify(box.ops[n]).length;
+        if (n && size > 5e5) break;
+        n++;
+      }
+      const chunk = box.ops.slice(0, n);
       const results = await pc('syncApply', [chunk]);
       if (!Array.isArray(results) || results.length !== chunk.length) throw new Error('The PC gave an unexpected answer.');
       box.ops = box.ops.slice(chunk.length);
