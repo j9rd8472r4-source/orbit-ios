@@ -18,6 +18,8 @@ html[data-look="g"][data-sides="on"].studio {
   .fp-pop :is(.hit,.aim) { color:var(--red); z-index:3; text-shadow:.02em .02em 0 #0d0d0c,.04em .04em 0 #0d0d0c,.06em .06em 0 #0d0d0c; } .fp-pop span { scale:1; transition:scale .12s linear; } .fp-pop .long { scale:calc(1 + var(--p,0) * .13); } .fp-pop .long i { animation:fp-hold .22s steps(2) calc(var(--k) * -37ms) infinite; }
   @keyframes fp-hold { 0%,to { transform:none; } 50% { transform:translate(.012em,-.028em); } }
   .fp-pop u { position:absolute; inset:0; text-decoration:none; color:transparent; -webkit-text-stroke:.022em var(--red); text-shadow:none; pointer-events:none; }
+  /* the words jump with the kick drum, and glow while a big chorus lasts */
+  .fp-pop > div { scale:calc(1 + var(--b,0) * .05); transform-origin:50% 60%; } .fp-pop.holy span:not(.hit,.aim) { text-shadow:.02em .02em 0 var(--red),.04em .04em 0 var(--red),.06em .06em 0 var(--red),.08em .08em 0 #0d0d0c; }
   .fp-pop small { display:block; margin-top:.4em; font:600 clamp(18px,2.3cqi,34px)/1.2 Term,DelaJP; letter-spacing:-.03em; color:var(--red-t); } .fp-pop small b { display:inline-block; font:inherit; visibility:hidden; text-shadow:.05em .05em 0 #0d0d0c,0 0 .3em #0d0d0c,0 0 .3em #0d0d0c; } .fp-pop small .in { visibility:visible; }
   .fp-pop .fp-wait { flex-direction:column; justify-content:center; align-items:flex-start; gap:14px; } .fp-wait b { transform-origin:0 100%; font:700 clamp(64px,24cqh,190px)/.84 Term; letter-spacing:-.05em; color:var(--ink); text-shadow:.02em .02em 0 #7a2f1f,.04em .04em 0 #7a2f1f,.06em .06em 0 #0d0d0c; }
   .fp-pop.plain .fp-wait i { background-color:#0d0d0c; box-shadow:0 0 0 8px #0d0d0c; }

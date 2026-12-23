@@ -41,11 +41,12 @@ foreach ($old in $cfg.previous) { Get-Process $old -ErrorAction SilentlyContinue
 Get-Process $name -ErrorAction SilentlyContinue | Stop-Process -Force
 for ($i = 0; $i -lt 20 -and (Get-Process $name -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
 Start-Sleep -Milliseconds 500   # let Windows release the exe's file lock
+# The old install is moved aside in one step, so if any of its files is still in use nothing has been deleted and it still runs.
 if (Test-Path $Dest) {
-  # Windows (or an antivirus scan) can keep the exe locked for a moment after it exits: retry before giving up.
-  for ($try = 1; $try -le 12; $try++) {
-    try { Remove-Item -Recurse -Force $Dest -ErrorAction Stop; break }
-    catch { if ($try -eq 12) { throw "Could not remove the old install at $Dest (is $name still open?): $($_.Exception.Message)" }; Get-Process $name -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Seconds 1 }
+  if (Test-Path "$Dest.old") { Remove-Item -Recurse -Force "$Dest.old" }
+  for ($try = 1; $try -le 20; $try++) {
+    try { Rename-Item $Dest "$(Split-Path $Dest -Leaf).old" -ErrorAction Stop; break }
+    catch { if ($try -eq 20) { throw "$Dest is still in use, so nothing was changed (is $name still open?): $($_.Exception.Message)" }; Get-Process $name -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Seconds 1 }
   }
 }
 Copy-Item -Recurse node_modules\electron\dist $Dest
@@ -64,6 +65,7 @@ foreach ($f in @($cfg.icon, $cfg.mark)) {
 }
 Copy-Item -Recurse $stage "$Dest\engine"
 Remove-Item -Recurse -Force $stage
+if (Test-Path "$Dest.old") { Remove-Item -Recurse -Force "$Dest.old" -ErrorAction SilentlyContinue }
 Copy-Item THIRD_PARTY_NOTICES.md $Dest -ErrorAction SilentlyContinue
 
 # 6. Shortcuts

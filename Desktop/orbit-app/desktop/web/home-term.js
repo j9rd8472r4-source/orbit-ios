@@ -136,7 +136,7 @@
     line.insertAdjacentHTML('afterend', `<div class="tt-now"><div class="tt-prog"><span class="tt-bar" aria-hidden="true"><i></i></span><b data-tt="pct"></b><span data-tt="time"></span></div>
       <dl>${t.album ? `<dt>Album</dt><dd>${esc(t.album)}</dd>` : ''}<dt>Plays</dt><dd data-tt="plays">0</dd><dt>Queue</dt><dd>${P.index + 1} of ${P.queue.length}${mins ? `<i>${long} left</i>` : ''}</dd></dl></div>`);
     plays();
-    const art = $('.studio-visual', p); if (art && !$('.tt-melt', art)) { art.insertAdjacentHTML('beforeend', '<canvas class="tt-melt" aria-hidden="true"></canvas>'); rise($('.tt-melt', art), RED, 4, .1); }
+    const art = $('.studio-visual', p); if (art) window.OrbitSide?.(art, t);
     const next = $('.studio-next', p), card = next && next.closest('.studio-card');
     if (card) {
       card.classList.add('tt-queue'); $('h3', card).outerHTML = branch('Next in queue', rest.length);

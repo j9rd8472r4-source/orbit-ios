@@ -194,7 +194,6 @@
       if (a === 'lib-sort') { const k = Object.keys(SORTS); save({ libSort: k[(k.indexOf(prefs.libSort) + 1) % k.length] }); renderLib(); }
       if (a === 'showall') { const sec = b.closest('.sh-shelf'), open = sec.classList.toggle('open'); b.textContent = open ? 'Show less' : 'Show all'; }
       if (a === 'np-more' && track) songMenu(reg([track], {}) + ':0');
-      if (a === 'share' && track) { send('copyText', { text: 'https://music.youtube.com/watch?v=' + encodeURIComponent(track.id) }); toast('Song link copied'); }
       if (a === 'like' && track) likeTap(track, paintLike);
       if (a === 'lyrics-more') { save({ lyricsBig: !prefs.lyricsBig }); renderPanel(); }
       if (a === 'mute') toggleMute();
@@ -417,7 +416,7 @@
     const nextKey = [id, song?.art].join('|');
     if (nextKey !== trackKey) {
       trackKey = nextKey; renderKey = ''; if (bigOpen) paintBig(); peekKey = ''; lyricRows = []; activeLine = -1; queueShown = 40;
-      $('.studio-track-art').innerHTML = song ? img(song.art, '', true) : icon('music');
+      $('.studio-track-art').innerHTML = song ? img(song.art, '', 300) : icon('music');
     }
     setText($('.studio-current'), song?.title || 'Nothing playing');
     if (!tapped) paintLike();
@@ -473,10 +472,7 @@
         peekKey = ''; activeLine = -1;
         panel.innerHTML =
           // the moving cover: click it (or Expand) for the full player
-          '<div class="studio-visual" data-studio="expand"><div class="studio-visual-glow">' + img(track.art, '', true) + '</div>' +
-          '<div class="studio-visual-art">' + img(track.art, '', true) + '</div><div class="studio-visual-bar">' +
-          button('hide','close','','Hide Now playing') + '<i></i>' + button('np-more','more','','More options') + button('share','share','','Copy song link') +
-          button('expand','expand','','Expand') + '</div></div>' +
+          '<div class="studio-visual" data-studio="expand"><div class="studio-visual-art">' + img(track.art, '', 600) + '</div></div>' +
           '<div class="studio-now-line"><div><h2 class="studio-playing-title">' + esc(track.title) + '</h2><p class="studio-playing-artist">' + artistLinks(track) + '</p></div>' +
           '<button type="button" class="studio-like" data-studio="like"></button></div>' +
           '<section class="studio-card studio-lyrics-card' + (prefs.lyricsBig ? ' big' : '') + '" hidden><div class="studio-lyrics-head"><h3>Lyrics</h3>' +

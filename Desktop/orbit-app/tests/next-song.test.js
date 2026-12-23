@@ -78,3 +78,9 @@ test('media keys work whichever page Windows sends them to', t => {
   x.say(x.two, { remote: 'next' });
   assert.deepStrictEqual(x.sent.at(-1), ['orbit:ytmRemote', 'next']);
 });
+
+test('what a page hears in a song reaches Orbit from both pages, and only when it is complete', t => {
+  const { sent, say, one, two } = playingWithNext(t), m = id => ({ event: 'music', id, d: 200, f: 0, n: 4, b: 'x'.repeat(96), m: 'x'.repeat(98) });
+  sent.length = 0; say(one, m(A)); say(two, m(B)); say(one, { ...m(A), b: 'x' }); say(one, { ...m(A), id: '<b>' });
+  assert.deepStrictEqual(sent.map(([c, x]) => [c, x.id]), [['orbit:ytmMusic', A], ['orbit:ytmMusic', B]]);
+});

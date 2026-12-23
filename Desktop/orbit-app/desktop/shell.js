@@ -20,7 +20,7 @@ const HERE = __dirname;
 // home-* Home and the side panels, album-term the moving pictures, pages-term playlists, albums and artists, player-* the full
 // player, find-term search, Browse and the library, rest-term stats, settings, menus and the empty and error screens.
 const PAGE_CSS = ['desktop', 'studio', 'home-next', 'home-looks', 'home-term', 'pages-term', 'lists-term', 'player-term', 'find-term', 'rest-term'];
-const PAGE_JS = ['studio', 'home-next', 'home-looks', 'home-term', 'album-term', 'pages-term', 'player-fx', 'player-term', 'find-term', 'rest-term'];
+const PAGE_JS = ['studio', 'home-next', 'home-looks', 'cover-load', 'home-term', 'album-term', 'pages-term', 'music-ear', 'player-fx', 'player-term', 'side-term', 'find-term', 'rest-term'];
 const OWN = new Set(['desktop.js', 'lyrics-term.js', 'mini-term.js', 'mini-term.css', 'pip.html', 'pip.js', 'orbit-mark.svg', 'CascadiaMono.woff2', 'CascadiaSym.woff2', 'DelaJP.woff2',
   ...PAGE_CSS.map(n => `${n}.css`), ...PAGE_JS.map(n => `${n}.js`)]);
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', png: 'image/png', woff2: 'font/woff2', jpg: 'image/jpeg' };

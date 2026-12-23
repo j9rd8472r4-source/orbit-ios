@@ -28,8 +28,9 @@ const artistLinks = t => (t.artists || []).filter(a => a && a.name).map(a => (a.
 const clock = s => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 // Orbit 4.2: list and card pictures use a 300 px copy of an album cover (a 1200 px cover decoded for a 44 px row made
 // scrolling stutter); the big headers (eager) keep the full size.
-const smallArt = u => String(u || '').replace(/\/1200x1200bb\./, '/300x300bb.');
-const img = (url, cls = '', eager = false) => (safeImg(url) ? `<img src="${esc(eager ? safeImg(url) : smallArt(safeImg(url)))}" alt="" loading="${eager ? 'eager' : 'lazy'}" decoding="async" class="${cls}">` : `<div class="noimg ${cls}"></div>`);
+const smallArt = (u, n = 300) => String(u || '').replace(/\/1200x1200bb\./, `/${n}x${n}bb.`).replace(/(googleusercontent\.com\/[^#]*?)=w(\d+)-h\2(?=-)/, (all, a, w) => (+w > n ? `${a}=w${n}-h${n}` : all));
+// eager: true for the full picture, or a number for one that many pixels wide; without it, small and loaded when scrolled to
+const img = (url, cls = '', eager = false) => (safeImg(url) ? `<img src="${esc(eager === true ? safeImg(url) : smallArt(safeImg(url), eager || 300))}" alt="" loading="${eager ? 'eager' : 'lazy'}" decoding="async" class="${cls}">` : `<div class="noimg ${cls}"></div>`);
 // YouTube answers a missing thumbnail with its grey 120x90 "three dots" picture instead of an error. It is never shown:
 // any YouTube picture that arrives at exactly that size (other than the small default.jpg) becomes the plain blank tile.
 document.addEventListener('load', e => {
@@ -1582,7 +1583,7 @@ function songMenu(ref) {
     : [mi('Play next', 'next', 'playNext'), mi('Add to queue', 'queue', 'queue'), mi('Start radio', 'radio', 'live'), SEP,
       mi('Add to playlist', 'addto', 'plus'), ...(goArtist.length || goAlbum.length ? [SEP, ...goArtist, ...goAlbum] : []), SEP,
       ...(r.ctx.playlistId ? [mi('Remove from this playlist', 'remove', 'trash', 'danger')] : []),
-      mi('Not this version', 'wrong', 'swap'), ...(r.ctx.home ? [mi('Hide from Home', 'hide', 'eyeOff')] : [])];
+      ...(DESK ? [mi('Copy song link', 'link', 'share')] : []), mi('Not this version', 'wrong', 'swap'), ...(r.ctx.home ? [mi('Hide from Home', 'hide', 'eyeOff')] : [])];
   const head = `<div class="sheet-head">${img(t.art)}<span><b>${esc(t.title)}</b><small>${esc(artistLine(t))}</small></span>
     <button class="sh-like ${liked.has(t.id) ? 'on' : ''}" data-key="like" aria-label="${liked.has(t.id) ? 'Remove from Liked songs' : 'Like'}">${icon(liked.has(t.id) ? 'heartOn' : DESK ? 'plus' : 'heart')}</button></div>`;
   sheet(head, items, async act => {
@@ -1591,6 +1592,7 @@ function songMenu(ref) {
     if (act === 'next') { send('playNext', { track: t }); toast('Plays next'); }
     if (act === 'queue') { send('addToQueue', { track: t }); toast('Added to queue'); }
     if (act === 'radio') send('radio', { track: t });
+    if (act === 'link') { send('copyText', { text: 'https://music.youtube.com/watch?v=' + encodeURIComponent(t.id) }); toast('Song link copied'); }
     if (act === 'like') toggleLike(t);
     if (act === 'artist') pickArtist(t);
     if (act === 'album') go('album', t.albumId);

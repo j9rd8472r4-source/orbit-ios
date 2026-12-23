@@ -94,3 +94,11 @@ html.desktop.studio #app #screens .screen .body.hn-page { padding:0; container-t
 
 /* sections off screen are not laid out or painted until you get near them, so scrolling has less to do */
 .hn section.far { content-visibility:auto; }
+
+/* covers on their way in (cover-load.js) */
+@keyframes px-drift { to { background-position-y:-128px; } }
+@keyframes px-melt { 0%,30% { mask-image:var(--px-m1); } 31%,62% { mask-image:var(--px-m2); } 63%,to { mask-image:var(--px-m3); } }
+img.px-slow { background:var(--px-wait) 0 0/32px 128px !important; image-rendering:pixelated; animation:px-drift 1.6s steps(32) infinite !important; }
+img.px-slow.px-tiny { background-size:cover !important; background-position:50% 50% !important; background-repeat:no-repeat !important; animation:none !important; }
+img.px-in { animation:px-melt .24s steps(1) both !important; mask-size:32px 32px; }
+@media (prefers-reduced-motion:reduce) { img.px-slow { animation:none !important; } }

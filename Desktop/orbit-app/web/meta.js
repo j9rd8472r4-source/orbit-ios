@@ -49,9 +49,18 @@
     const hit = rs.filter(r => artistOk(r) && titleOk(r)).sort((x, y) => score(x) - score(y))[0];
     return hit && hit.artworkUrl100 ? big(hit.artworkUrl100) : '';
   }
+  const sized = (url, n) => url.replace(/\/1200x1200bb\./, `/${n}x${n}bb.`);
+  const arrives = src => new Promise(res => { const im = new Image(); im.onload = () => (im.decode ? im.decode().then(() => res(true), () => res(true)) : res(true)); im.onerror = () => res(false); im.src = src; });
+  // The cover on screen stays until the official one has fully arrived: the first request for a size can take Apple seconds.
   function swapInPage(oldUrl, url) {
     if (!oldUrl || !url) return;
-    document.querySelectorAll('img').forEach(im => { if (im.getAttribute('src') === oldUrl) im.src = im.loading === 'lazy' ? url.replace(/\/1200x1200bb\./, '/300x300bb.') : url; });
+    const want = new Map();   // address -> the pictures it goes into
+    document.querySelectorAll('img').forEach(im => {
+      if (im.getAttribute('src') !== oldUrl) return;
+      const w = im.clientWidth * (window.devicePixelRatio || 1), src = sized(url, im.loading === 'lazy' || (w && w <= 300) ? 300 : w && w <= 600 ? 600 : 1200);
+      if (want.has(src)) want.get(src).push(im); else want.set(src, [im]);
+    });
+    for (const [src, list] of want) arrives(src).then(ok => { if (ok) list.forEach(im => { if (im.getAttribute('src') === oldUrl) im.src = src; }); });
     document.querySelectorAll('[data-tint-art]').forEach(el => { if (el.dataset.tintArt === oldUrl) el.dataset.tintArt = url; });
   }
   function apply(t, url) {

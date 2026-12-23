@@ -1,6 +1,6 @@
 'use strict';
-// Orbit desktop, everything in the full player that reacts. Orbit can't hear the sound itself (YouTube Music plays it), so the
-// timing comes from what it does know: where the song is, when each word is sung, the volume, play and pause, and the mouse.
+// Orbit desktop, everything in the full player that reacts. Drums, notes and choruses come from music-ear.js; the
+// rest from what Orbit knows: where the song is, when each word is sung, the volume, play and pause, and the mouse.
 // OrbitPlayerFx(fp, { track, fresh }) is called by player-term.js each time the full player is drawn. Nothing moves on its own
 // when Windows is set to reduce motion.
 (() => {
@@ -12,8 +12,8 @@
   const named = w => { const k = w.toLowerCase().replace(/[^\p{L}]/gu, ''); return NAMES.find(n => n[1].test(k))?.[0]; };
 
   // pixels that fly over the picture, behind the words
-  function sparks(stage) {
-    const cv = document.createElement('canvas'); cv.className = 'fp-fx'; cv.setAttribute('aria-hidden', 'true'); $('.fp-art', stage).after(cv); const g = cv.getContext('2d'), C = 6; let P = [], raf = 0, last = 0, im = null, W = 0, H = 0, glow = 0; const sky = {};
+  function sparks(stage, after = $('.fp-art', stage), C = 6) {
+    const cv = document.createElement('canvas'); cv.className = 'fp-fx'; cv.setAttribute('aria-hidden', 'true'); after.after(cv); const g = cv.getContext('2d'); let P = [], raf = 0, last = 0, im = null, W = 0, H = 0, glow = 0; const sky = {};
     const size = () => { W = Math.ceil(stage.clientWidth / C); H = Math.ceil(stage.clientHeight / C); if (!W || !H) return; cv.width = W; cv.height = H; cv.style.width = W * C + 'px'; cv.style.height = H * C + 'px'; im = g.createImageData(W, H); }; new ResizeObserver(size).observe(stage); size();
     const put = (x, y, c, a) => { x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= W || y >= H || a <= B8[y & 7][x & 7]) return; const j = (y * W + x) * 4, d = im.data; d[j] = c[0]; d[j + 1] = c[1]; d[j + 2] = c[2]; d[j + 3] = 255; };
     const born = { rain: n => { for (let i = 0; i < n; i++) P.push({ k: 'drop', x: rnd(W + 20), y: -3, vx: -14, vy: rnd(120, 85), g: 0, life: 3, max: 3, c: BONE }); }, snow: n => { for (let i = 0; i < n * .5; i++) P.push({ k: 'dot', x: rnd(W), y: -1, vx: rnd(5, -5), vy: rnd(16, 8), g: 0, life: 9, max: 9, c: BONE, sway: rnd(6) }); }, fire: n => { for (let i = 0; i < n * 1.6; i++) P.push({ k: 'dot', x: rnd(W), y: H, vx: rnd(6, -6), vy: -rnd(44, 14), g: 0, life: rnd(2.2, .8), max: 2.2, c: Math.random() < .6 ? RED : Math.random() < .5 ? DEEP : [255, 190, 120], sway: rnd(6) }); }, hearts: n => { if (Math.random() < n * .16) P.push({ k: 'heart', x: rnd(W - 6, 2), y: H, vx: rnd(4, -4), vy: -rnd(34, 18), g: 0, life: 3.4, max: 3.4, c: Math.random() < .7 ? RED : BONE, sway: rnd(6) }); }, stars: n => { if (Math.random() < n * .055) P.push({ k: 'comet', x: rnd(W * 1.1, W * .25), y: rnd(H * .3), vx: -rnd(130, 80), vy: rnd(42, 24), g: 0, life: 1.1, max: 1.1, c: BONE }); }, light: () => {} };
@@ -21,7 +21,7 @@
       raf = 0; if (!cv.isConnected || !im) return; if (ms - last < 27) { raf = requestAnimationFrame(frame); return; } const dt = Math.min(.08, (ms - last) / 1000 || .03); last = ms; im.data.fill(0); glow = Math.max(0, glow - dt * .8);
       for (const k in sky) { sky[k] -= dt; if (sky[k] <= 0) delete sky[k]; else born[k](dt * 62); }
       if (glow > 0) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const q = Math.max(Math.abs(x / W - .5), Math.abs(y / H - .5)) * 2; put(x, y, RED, (q - .62) * 1.5 * glow); }
-      P = P.filter(p => { p.life -= dt; p.vy += p.g * dt; p.x += (p.vx + (p.sway ? Math.sin(ms / 500 + p.sway) * 6 : 0)) * dt; p.y += p.vy * dt; const a = clamp(p.life / p.max * 2.4); if (p.k === 'heart') HEART.forEach((r, y) => { for (let x = 0; x < 5; x++) if (r[x] === '#') put(p.x + x, p.y + y, p.c, a); }); else if (p.k === 'comet') for (let i = 0; i < 16; i++) put(p.x - p.vx * i * .008, p.y - p.vy * i * .008, i < 2 ? BONE : RED, a * (1 - i / 16)); else if (p.k === 'drop') { put(p.x, p.y, p.c, 1); put(p.x, p.y - 1, p.c, .6); put(p.x, p.y - 2, p.c, .4); } else { put(p.x, p.y, p.c, a); if (p.big) { put(p.x + 1, p.y, p.c, a); put(p.x, p.y + 1, p.c, a); put(p.x + 1, p.y + 1, p.c, a); } } return p.life > 0 && p.y < H + 6 && p.y > -12; });
+      P = P.filter(p => { p.life -= dt; p.vy += p.g * dt; p.x += (p.vx + (p.sway ? Math.sin(ms / 500 + p.sway) * 6 : 0)) * dt; p.y += p.vy * dt; const a = clamp(p.life / p.max * 2.4); if (p.k === 'heart') HEART.forEach((r, y) => { for (let x = 0; x < 5; x++) if (r[x] === '#') put(p.x + x, p.y + y, p.c, a); }); else if (p.k === 'comet') for (let i = 0; i < 16; i++) put(p.x - p.vx * i * .008, p.y - p.vy * i * .008, i < 2 ? BONE : RED, a * (1 - i / 16)); else if (p.k === 'key') { for (let i = 0; i < p.len; i++) for (let x = 0; x < 3; x++) put(p.x + x, p.y + i, i < 2 ? BONE : p.c, a * (1 - i / p.len * .85)); } else if (p.k === 'ring') { const r = (1 - p.life / p.max) * W * .7, n = Math.max(12, r * 5 | 0); for (let i = 0; i < n; i++) { const u = i / n * Math.PI * 2; for (let q = 0; q < 3; q++) put(p.x + Math.cos(u) * (r - q), p.y + Math.sin(u) * (r - q) * .6, q ? RED : BONE, a * .9); } } else if (p.k === 'drop') { put(p.x, p.y, p.c, 1); put(p.x, p.y - 1, p.c, .6); put(p.x, p.y - 2, p.c, .4); } else { put(p.x, p.y, p.c, a); if (p.big) { put(p.x + 1, p.y, p.c, a); put(p.x, p.y + 1, p.c, a); put(p.x + 1, p.y + 1, p.c, a); } } return p.life > 0 && p.y < H + 6 && p.y > -12; });
       g.putImageData(im, 0, 0); if (P.length || glow || Object.keys(sky).length) raf = window.OrbitBeat(frame, 20);
     };
     const go = () => { if (!raf && !still.matches) { last = 0; raf = requestAnimationFrame(frame); } }, add = p => { if (P.length < 900) P.push(p); };
@@ -29,6 +29,10 @@
       burst(x, y, n = 26, c, v = 46) { if (still.matches) return; for (let i = 0; i < n; i++) { const a = rnd(Math.PI * 2), s = rnd(v, v * .2); add({ k: 'dot', big: i % 4 === 0, x: x / C, y: y / C, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 12, g: 74, life: rnd(1, .45), max: 1, c: c ? c[i % c.length] : i % 3 ? RED : BONE }); } go(); },
       crumble(r) { if (still.matches) return; const w = r.width / C, h = r.height / C, n = Math.min(110, w * h * .2); for (let i = 0; i < n; i++) add({ k: 'dot', big: i % 5 === 0, x: r.left / C + rnd(w), y: r.top / C + rnd(h), vx: rnd(12, -4), vy: -rnd(26, 3), g: -10, life: rnd(1.2, .4), max: 1.2, c: i % 7 ? RED : BONE }); go(); },
       hearts(x, y) { if (still.matches) return; for (let i = 0; i < 14; i++) add({ k: 'heart', x: x / C + rnd(10, -10), y: y / C + rnd(4), vx: rnd(24, -24), vy: -rnd(62, 24), g: 16, life: rnd(2.4, 1.3), max: 2.4, c: i % 4 ? RED : BONE, sway: rnd(6) }); go(); },
+      // a struck note: a bar of light goes up where the note sits, low ones on the left
+      key(n, v) { if (still.matches) return; add({ k: 'key', x: W * (.04 + .9 * n), y: H * .6, vx: 0, vy: -rnd(46, 34) * (.6 + v * .7), g: 0, len: 4 + Math.round(v * 9), life: .55 + v * .5, max: 1, c: v > .8 ? [255, 190, 120] : RED }); go(); },
+      snare(v) { if (still.matches) return; for (let i = 0, n = 5 + v * 12; i < n; i++) add({ k: 'dot', big: i % 3 === 0, x: rnd(W), y: H * rnd(.7, .5), vx: rnd(10, -10), vy: -rnd(58, 22) * (.5 + v * .6), g: 120, life: rnd(.55, .25), max: .55, c: i % 3 ? BONE : RED }); go(); },
+      open(x, y) { if (still.matches) return; glow = 1; for (const d of [0, 1]) add({ k: 'ring', x: x / C, y: y / C, vx: 0, vy: 0, g: 0, life: 1.1 + d * .4, max: 1.1 + d * .4 }); for (let i = 0; i < 190; i++) add({ k: 'dot', big: i % 3 === 0, x: rnd(W), y: H + rnd(4), vx: rnd(18, -18), vy: -rnd(120, 40), g: 70, life: rnd(2, .8), max: 2, c: i % 4 === 0 ? BONE : i % 4 === 1 ? [255, 190, 120] : RED }); go(); },
       scene(k) { if (still.matches) return; if (k === 'light') glow = 1; else { sky[k] = 4.5; if (k === 'stars') for (let i = 0; i < 3; i++) add({ k: 'comet', x: rnd(W * 1.05, W * .4), y: rnd(H * .3), vx: -rnd(130, 80), vy: rnd(42, 24), g: 0, life: 1.1, max: 1.1, c: BONE }); } go(); } };
   }
 
@@ -36,9 +40,11 @@
   function sky(e, o) {
     const { w, h, A, t } = e, put = (x, y, c) => { x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= w || y >= h) return; const j = (y * w + x) * 4; o[j] = c[0]; o[j + 1] = c[1]; o[j + 2] = c[2]; };
     if (e.starsFor !== w + 'x' + h) { e.starsFor = w + 'x' + h; e.starry = Array.from({ length: w * h / 120 | 0 }, () => [rnd(w), rnd(h * .62), rnd(1, .25), rnd(6)]); }
-    const par = e.near * (e.mx / e.c / w - .5) * -9; for (const [x, y, z, p] of e.starry) put(((x + par * z + t * z * .9) % w + w) % w, y, mix(INK, BONE, z * (.36 + .26 * Math.sin(t * 2 + p))));
-    const p = e.drag ?? e.part, r = h * .16 * (1 + .1 * (e.kick || 0)), cx = r + (w - 2 * r) * p, cy = h * (.5 - .31 * Math.sin(Math.PI * p) ** .55), hot = e.drag != null || e.onSun; e.sun = { x: cx, y: cy, r: r * 1.15 };
-    const R = r * (hot ? 3.2 : 2.6), gl = A.show(A.glow), spin = t * 2.2 + (e.drag ?? 0) * 60, rim = A.ramp[4];
+    const par = e.near * (e.mx / e.c / w - .5) * -9; for (const [x, y, z, p] of e.starry) put(((x + par * z + t * z * .9 + e.fly * z) % w + w) % w, y, mix(INK, BONE, Math.min(1, z * (.36 + .26 * Math.sin(t * 2 + p) + .9 * e.flash))));
+    const p = e.drag ?? e.part, r = h * .16 * (1 + (e.ear ? .2 : .1) * (e.kick || 0)), cx = r + (w - 2 * r) * p, cy = h * (.5 - .31 * Math.sin(Math.PI * p) ** .55 - .05 * e.lift), hot = e.drag != null || e.onSun; e.sun = { x: cx, y: cy, r: r * 1.15 };
+    // a big chorus: beams of light turn around the planet and reach across the picture
+    if (e.lift > .12) { const far = w * .75, c = mix(INK, RED, .5), hi = mix(RED, BONE, .45), h0 = Math.min(h, h * .75 | 0), pw = e.lift * (.8 + .6 * e.kick), ray = Float32Array.from({ length: 256 }, (_, i) => { const a = i / 256 * Math.PI * 2; return pw * (Math.max(0, Math.cos(a * 6 + t * .5)) ** 5 + .6 * Math.max(0, Math.cos(a * 10 - t * .35)) ** 9); }); for (let y = 0; y < h0; y++) for (let x = 0; x < w; x++) { const dx = x - cx, dy = y - cy, q = Math.sqrt(dx * dx + dy * dy); if (q > far) continue; const l = ray[Math.atan2(dy, dx) * 40.7437 + 256 & 255] * Math.sqrt(1 - q / far); if (l > B8[y & 7][x & 7] + .06) put(x, y, l > .78 ? hi : c); } }
+    const R = r * (hot ? 3.2 : 2.6 + .8 * (e.lift || 0)), gl = A.show(A.glow), spin = t * 2.2 + (e.drag ?? 0) * 60, rim = A.ramp[4];
     for (let y = Math.max(0, cy - R | 0); y < Math.min(h, cy + R); y++) for (let x = Math.max(0, cx - R | 0); x < Math.min(w, cx + R); x++) { const q = Math.hypot(x - cx, y - cy) / R; if (q < 1 && (1 - q) ** 1.6 * .85 > B8[y & 7][x & 7]) put(x, y, mix(INK, gl, .42)); }
     const ring = front => { const n = r * 14 | 0; for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; if (Math.sin(a) > 0 !== front) continue; for (const k of [1.62, 1.8]) { const x = Math.cos(a) * r * k, y = Math.sin(a) * r * k * .26; put(cx + x * .95 + y * .3, cy + y * .95 - x * .3, k > 1.7 ? mix(INK, BONE, .55) : hot ? BONE : rim); } } };
     ring(false);
@@ -68,7 +74,8 @@
     const lift = (n, v) => { const s = v ? `${-v}px` : ''; if (n.style.top !== s) n.style.top = s; };
     if (fresh && !still.matches) { const t0 = performance.now(), iv = setInterval(() => { const k = (performance.now() - t0) / 420 * (L.length + 4); L.forEach((n, i) => { n.textContent = i < k - 4 || !/[\x21-\x7e]/.test(real[i]) ? real[i] : i < k ? G[Math.random() * G.length | 0] : G[(i * 7 + k | 0) % G.length]; }); if (k > L.length + 4 || !h.isConnected) { clearInterval(iv); L.forEach((n, i) => { n.textContent = real[i]; }); } }, 40); }
     panel.addEventListener('pointermove', e => { if (still.matches) return; const max = parseFloat(getComputedStyle(h).fontSize) * .24; for (const n of L) { const r = n.getBoundingClientRect(), q = Math.hypot(e.clientX - r.left - r.width / 2, (e.clientY - r.top - r.height / 2) * .7); lift(n, Math.round(Math.max(0, 1 - q / 90) * max / 4) * 4); } }); panel.addEventListener('pointerleave', () => L.forEach(n => lift(n, 0)));
-    return u => { if (still.matches || !L.length || panel.matches(':hover')) return; const n = L[clamp(Math.round(u * (L.length - 1)), 0, L.length - 1)]; lift(n, 8); setTimeout(() => lift(n, 0), 150); };
+    const hop = u => { if (still.matches || !L.length || panel.matches(':hover')) return; const n = L[clamp(Math.round(u * (L.length - 1)), 0, L.length - 1)]; lift(n, 8); setTimeout(() => lift(n, 0), 150); };
+    hop.beat = odd => { if (still.matches || panel.matches(':hover')) return; const q = L.filter((_, i) => i % 2 === odd); q.forEach(n => lift(n, 4)); setTimeout(() => q.forEach(n => lift(n, 0)), 110); }; return hop;
   }
 
   // the red panel: darker pixels follow the mouse, and a band crosses it with every word
@@ -99,7 +106,7 @@
   function pop(stage, art, S) {
     const el = document.createElement('div'); el.className = 'fp-pop'; el.setAttribute('aria-hidden', 'true'); stage.append(el); let li = -1, si = -1, W = [], B = [], gone = 0, bar = null, turn = 0;
     const clear = burst => { if (burst && !still.matches) { const r0 = stage.getBoundingClientRect(); for (const n of [...W, ...B]) if (n.className.includes('in')) { const r = n.getBoundingClientRect(); S.crumble({ left: r.left - r0.left, top: r.top - r0.top, width: r.width, height: r.height }); } } el.innerHTML = ''; W = []; B = []; bar = null; };
-    const room = () => { const w = stage.clientWidth, h = stage.clientHeight, m = Math.max(24, w * .035); el.classList.toggle('plain', art.art?.kind !== 'ridges'); return [m, w - m - 30, h * .06, h * .92]; };
+    const room = () => { const w = stage.clientWidth, h = stage.clientHeight, m = Math.max(24, w * .035); return [m, w - m - 30, h * .06, h * .92]; };
     const lay = (l, i, j) => {
       const ws = sets(l)[j], last = j === sets(l).length - 1, [x0, x1, y0, y1] = room(), bv = last && l.bv, w = Math.min(x1 - x0, (y1 - y0) * 4.4), h = (y1 - y0) * (bv ? .8 : 1), best = rows(ws, w, h, h * .8), side = ['s0', 's1', 's2'][turn = (turn + 1) % 3];
       el.innerHTML = `<div data-i="${i}" class="${side}"><p dir="auto">${best.R.map((r, a) => `<em style="font-size:${best.f[a].toFixed(1)}px">${r.map(x => `<span data-k="${x.k}" data-w="${esc(x.w)}" class="${x.hard ? 'hard' : ''}">${[...x.w].map((c, n) => `<i style="--k:${n}">${esc(c)}</i>`).join('')}</span>`).join(' ')}</em>`).join('')}${bv ? `<small>${bv.words.map(q => `<b>${esc(q.w)}</b>`).join(' ')}</small>` : ''}</p></div>`;
@@ -119,7 +126,7 @@
       bar.style.setProperty('--n', Math.round(clamp((t - from) / (next - from)) * 24)); const x = `${Math.max(1, Math.ceil(next - t))}`; if (bar.firstChild.textContent !== x) { bar.firstChild.textContent = x; if (+x <= 3 && !still.matches) bar.firstChild.animate([{ transform: 'scale(1.7)' }, { transform: 'scale(1)' }], { duration: 200, easing: 'cubic-bezier(.2,.8,.3,1)' }); }
     };
     return { el, clear, step(M, t0) {
-      const t = t0 + (still.matches ? 0 : AHEAD); let i = -1; while (i + 1 < M.lines.length && M.lines[i + 1].t <= t) i++; const l = M.lines[i]; const next = M.lines[i + 1], from = l ? Math.max(l.end ?? 0, l.t) : 0, pause = !!next && next.t - from > 3, over = !l || t > from + (pause ? .7 : 1.6);
+      el.classList.toggle('plain', art.art?.kind !== 'ridges'); const t = t0 + (still.matches ? 0 : AHEAD); let i = -1; while (i + 1 < M.lines.length && M.lines[i + 1].t <= t) i++; const l = M.lines[i]; const next = M.lines[i + 1], from = l ? Math.max(l.end ?? 0, l.t) : 0, pause = !!next && next.t - from > 3, over = !l || t > from + (pause ? .7 : 1.6);
       if (over) { if (W.length) clear(P.playing); li = i; si = -1; gone = 1; if (pause && next.t - t > .25) wait(from, next.t, t0); else if (bar) clear(); return; }
       const G = sets(l); let j = 0; while (j + 1 < G.length && G[j + 1][0].t <= t) j++; if (i !== li || j !== si || (gone && !W.length)) { clear((i === li ? j === si + 1 : i === li + 1) && P.playing); li = i; si = j; gone = 0; lay(l, i, j); }
       G[j].forEach((w, k) => { const n = W[k]; if (!n) return; const inn = t >= w.t, hit = t0 >= w.t && (k + 1 >= G[j].length ? j + 1 >= G.length || t0 < G[j + 1][0].t : t0 < G[j][k + 1].t), c = `${w.hard ? 'hard' : ''}${inn ? ' in' : ''}${inn && t0 < w.t ? ' aim' : ''}${hit ? ' hit' : ''}${hit && w.d > .6 && t0 < w.t + w.d ? ' long' : ''}`; if (n.className !== c) { if (hit && !n.landed) { n.landed = true; if (t0 < w.t + .2) land(n, w.hard); } n.className = c; } if (hit) n.style.setProperty('--p', clamp((t0 - w.t) / w.d).toFixed(2)); });
@@ -127,7 +134,7 @@
     } };
   }
 
-  window.OrbitPixels = { bits, letters, plate };   // for find-term.js
+  window.OrbitPixels = { bits, letters, plate, sparks, pop };   // for find-term.js and side-term.js
   window.OrbitPlayerFx = (fp, { track, fresh }) => {
     const stage = $('.fp-stage', fp), art = $('.fp-art', fp), S = sparks(stage), cover = bits($('.fp-cov', fp), fresh), hop = letters($('.fp-panel', fp), fresh), wave = plate($('.fp-panel', fp)), vol = document.createElement('div'); vol.className = 'fp-vol'; vol.hidden = true; vol.setAttribute('aria-hidden', 'true'); stage.append(vol);
     const at = ev => { const r = stage.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; }, volume = () => window.orbitDesktopPlayer?.volume ?? .8, me = { S, sung: 0 }, words = pop(stage, art, S);
@@ -153,6 +160,21 @@
     let vt = 0; art.addEventListener('wheel', ev => { ev.preventDefault(); const i = document.querySelector('.studio-volume input'); if (!i) return; i.value = clamp(+i.value - Math.sign(ev.deltaY) * 4, 0, 100); i.dispatchEvent(new Event('input', { bubbles: true })); const v = Math.round(+i.value); vol.innerHTML = `<b>Volume</b><i style="--n:${Math.round(v / 100 * 20)}"></i><span>${v}%</span>`; vol.hidden = false; art.art && (art.art.nudge = performance.now() + 600); clearTimeout(vt); vt = setTimeout(() => { vol.hidden = true; }, 1100); }, { passive: false });
     // pointing at a song in the queue lifts its line in the picture
     const list = $('.fp-next', fp), peek = ev => { const b = ev.target.closest?.('[data-studio-jump]'), e = art.art; if (e) { e.peek = b ? [...list.querySelectorAll('[data-studio-jump]')].indexOf(b) + 1 : -1; art.go?.(); } }; list.addEventListener('pointerover', peek); list.addEventListener('focusin', peek); list.addEventListener('pointerleave', () => { if (art.art) art.art.peek = -1; }); list.addEventListener('focusout', () => { if (art.art) art.art.peek = -1; });
+    // the music: every drum hit, struck note and opening chorus, as it is heard
+    const thump = $('.fp-cov', fp), np = fp.closest('.studio-np'); let mt = -1, beat = 0, holy = false, wasT = 0;
+    const music = () => {
+      if (!fp.isConnected) return; const e = art.art, s = P.playing && !np?.hidden && !window.orbitAsleep && !still.matches && window.OrbitEar?.now(); if (e) e.fly ??= 0;
+      if (!s || !e) { mt = -1; if (holy || beat) { holy = false; beat = 0; words.el.classList.remove('holy'); words.el.style.setProperty('--b', 0); } window.OrbitBeat(music, 200); return; }
+      const t = songClock() + .02, ms = performance.now(), dt = Math.min(.1, (ms - wasT) / 1000); wasT = ms; const a = mt; mt = t; e.fly += dt * e.lift * 14; const was = beat; beat = beat < .04 ? 0 : beat * Math.exp(-dt * 9);
+      if (a >= 0 && t > a && t - a < .4) {
+        for (const k of s.between('kicks', a, t)) { beat = Math.max(beat, k.v); e.kick = Math.max(e.kick, k.v); wave(.5, .25 + k.v * .45); hop.beat(0); if (k.v > .45) thump.animate([{ scale: 1 + .045 * k.v }, { scale: 1 }], { duration: 170, easing: 'cubic-bezier(.2,.7,.3,1)' }); }
+        for (const k of s.between('snares', a, t)) { e.flash = Math.max(e.flash, k.v); S.snare(k.v); hop.beat(1); }
+        for (const k of s.between('notes', a, t)) S.key(k.n, k.v);
+        for (const k of s.between('drops', a, t)) { const sun = e.kind === 'ridges' && e.sun, x = sun ? sun.x * e.c : stage.clientWidth / 2, y = sun ? sun.y * e.c : stage.clientHeight / 2; S.open(x, y); for (const u of [.1, .5, .9]) e.punch(u, .5, 1); for (const u of [.15, .5, .85]) wave(u, 1); cover.blast(24, 24, 130); stage.animate([{ transform: 'none' }, { transform: 'translate(-7px,12px)' }, { transform: 'translate(6px,-8px)' }, { transform: 'translate(-4px,5px)' }, { transform: 'translate(2px,-2px)' }, { transform: 'none' }], { duration: 480, easing: 'linear' }); }
+      }
+      if (beat !== was) words.el.style.setProperty('--b', beat.toFixed(2)); const h = e.lift > (holy ? .45 : .65); if (h !== holy) { holy = h; words.el.classList.toggle('holy', h); }
+      e.box && art.go?.(); window.OrbitBeat(music, 20);
+    }; music();
     fp.fx = me; return me;
   };
 })();

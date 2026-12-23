@@ -117,10 +117,17 @@ function createYTM({ partition, send, onLog = () => {} }) {
   function drop() { clearTimeout(lineUpTimer); lineUp = ready = null; pendingId = null; wantPlaying = false; run('window.__orbit && window.__orbit.pause()'); }
   function mute(v) { muted = v; if (web && !web.isDestroyed()) web.webContents.setAudioMuted(v); }
 
+  // what the page heard in the song (preload-ytm.js, listen): 24 bands and 49 notes, as numbers
+  function heard(m) {
+    const n = +m.n, f = +m.f, d = +m.d || 0;
+    if (!/^[A-Za-z0-9_-]{11}$/.test(String(m.id)) || !(n > 0 && n < 6000 && f >= 0 && f < 1e6) || typeof m.b !== 'string' || typeof m.m !== 'string' || m.b.length !== n * 24 || m.m.length !== n / 2 * 49) return;
+    on(self, 'music', { id: m.id, d, f, n, b: m.b, m: m.m });
+  }
   function message(sender, m) {
     if (!web || web.isDestroyed() || sender !== web.webContents) return;
     if (m.remote === 'next' || m.remote === 'previous' || m.remote === 'play' || m.remote === 'pause') return on(self, 'remote', m.remote);
     if (m.event === 'ready') return pageReady();
+    if (m.event === 'music') return heard(m);
     state({ id: String(m.id || ''), t: +m.t || 0, d: +m.d || 0, paused: m.paused !== false, ended: !!m.ended, ad: !!m.ad, event: String(m.event || 'tick'), message: m.message ? String(m.message).slice(0, 200) : undefined });
   }
 
@@ -178,7 +185,7 @@ function createYTM({ partition, send, onLog = () => {} }) {
 
   // ---- the two together
   let live = null, spare = null, playingId = null, volume = null, meta = null;
-  const on = (deck, kind, m) => { if (kind === 'remote') send('orbit:ytmRemote', m); else if (deck === live) send('orbit:ytmState', m); };   // Windows may send a media key to either page
+  const on = (deck, kind, m) => { if (kind === 'remote') send('orbit:ytmRemote', m); else if (kind === 'music') send('orbit:ytmMusic', m); else if (deck === live) send('orbit:ytmState', m); };   // Windows may send a media key to either page
   live = createDeck(on);
   ipcMain.on('ytm:msg', (e, m) => { if (m && typeof m === 'object') { live.message(e.sender, m); if (spare) spare.message(e.sender, m); } });
 
