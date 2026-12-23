@@ -18,7 +18,6 @@
   // Motion (always full), lyric typeface, and the Foil/Ransom/old split-flap/Classic lyric styles. Glass dock only.
   const DESK = !!window.OrbitTermLyrics;   // the Windows app: desktop/shell.js loads lyrics-term.js before this file
   const OPTIONS = {
-    look: { group: 'Look', label: 'Look', sub: 'Sets the background, object and lyrics together. Change any part after.', choices: [] },   // filled from LOOKS
     // Desktop 5.0 only (desktop/web/album-term.js): what moves on album pages and in the full player.
     ...(DESK ? { albumArt: { group: 'Now playing', label: 'Moving picture', def: 'ridges', choices: [
       ['ridges', 'Song ridges', 'Every song is a line shaped by the cover; the one playing rises'],
@@ -26,22 +25,7 @@
       ['planets', 'Solar system', 'The cover is a planet and the songs are its moons'],
       ['code', 'Cover in code', 'The cover written out of its song names'],
     ] } } : {}),
-    scene: { group: 'Now playing', label: 'Background', def: 'auto', choices: [
-      ['auto', 'Fits the song', 'Picked from the song\'s sound and cover (with the lyrics and Lock Screen)'],
-      ['pulsar', 'Pulsar waves', 'The ridges you kept from 3.0, on the beat'],
-      ['pigment', 'Pigment field', 'The cover, blurred and slowly stirred'],
-      ['dye', 'Liquid dye', 'Marbled ink in the cover colours; a ring drops on each bar'],
-      ['caustics', 'Pool caustics', 'Light through water on the floor, in the seam colour'],
-      ['haze', 'Beam in haze', 'One light through smoke; the beat breathes it'],
-      ['nebula', 'Palette nebula', 'Gas clouds in the cover colours over stars'],
-      ['mercury', 'Liquid metal', 'Chrome blobs reflecting a studio (heaviest)'],
-      ['shuffle', 'Shuffle per song', 'Each song keeps its own background'],
-    ] },
-    object: { group: 'Now playing', label: 'Object', def: 'monolith', choices: [
-      ['monolith', 'Monolith', 'The lit slab with liner notes on the back'],
-      ['jewel', 'Jewel case', 'Clear hinged case with the booklet inside'],
-    ] },
-    tilt: { group: 'Now playing', label: 'Tilt light', def: 'off', choices: [['off', 'Off', ''], ['on', 'On', 'Tilting the phone moves the light across the slab (never the slab)']] },
+    ...(DESK ? { skyLyrics: { group: 'Now playing', label: 'Lyrics in the picture', def: 'on', choices: [['on', 'On', 'Words pop up in the full player as they are sung'], ['off', 'Off', 'Only the picture']] } } : {}),
     coverMotion: { group: 'Now playing', label: 'Moving covers', def: 'on', choices: DESK ? [['on', 'On', 'Album pictures and genre tiles move while music plays'], ['off', 'Off', 'They stay still']] : [['on', 'On', 'Album and artist headers drift slowly with light passing over them'], ['off', 'Off', 'Still pictures']] },
     lyrics: { group: 'Lyrics', label: 'Lyrics style', def: DESK ? 'term' : 'auto', choices: [
       ...(DESK ? [['term', 'Terminal', 'Timed lines in type; each word fills in as it is sung']] : []),
@@ -78,27 +62,13 @@
     nightstand: { group: 'Interface', label: 'Nightstand', def: 'off', choices: [['off', 'Only when I open it', ''], ['auto', 'After 5 minutes untouched', 'Now playing turns into a dim clock while a song plays']] },
     hud: { group: 'Diagnostics', label: 'Performance meter', def: 'off', choices: [['off', 'Off', ''], ['on', 'On', 'Frame rate and frame time in the corner']] },
   };
-  // Looks: one tap for a whole direction. Each is only a set of the options above.
-  const LOOKS = [
-    ['riot', 'Orbit (default)', 'Everything fits each song', { scene: 'auto', object: 'monolith', lyrics: DESK ? 'term' : 'auto', lockStyle: 'auto' }],
-    ['classic', 'Pulsar', 'Pulsar waves, word-by-word lyrics', { scene: 'pulsar', object: 'monolith', lyrics: 'reading' }],
-    ['studio', 'Studio', 'Pigment field, Chrome lyrics', { scene: 'pigment', object: 'monolith', lyrics: 'chrome' }],
-    ['theatre', 'Theatre', 'Beam in haze, Projection lyrics', { scene: 'haze', object: 'monolith', lyrics: 'projection' }],
-    ['neon', 'Neon', 'Liquid dye, Neon sign lyrics', { scene: 'dye', object: 'monolith', lyrics: 'neon' }],
-    ['deep', 'Deep space', 'Palette nebula, Hologram lyrics', { scene: 'nebula', object: 'monolith', lyrics: 'hologram' }],
-    ['gold', 'Gold', 'Liquid metal, the jewel case, Liquid gold lyrics', { scene: 'mercury', object: 'jewel', lyrics: 'gold' }],
-    ['fire', 'Fire', 'Pool caustics, Inferno lyrics', { scene: 'caustics', object: 'monolith', lyrics: 'inferno' }],
-  ];
-  OPTIONS.look.choices = LOOKS.map(([id, label, sub]) => [id, label, sub]);
-  const GPU = ['scene', 'tilt'];
 
-  const defaults = () => Object.fromEntries(Object.entries(OPTIONS).filter(([k]) => k !== 'look').map(([k, o]) => [k, o.def]));
+  const defaults = () => Object.fromEntries(Object.entries(OPTIONS).map(([k, o]) => [k, o.def]));
   let prefs = defaults();
-  try { const saved = JSON.parse(ls.get(KEY) || 'null'); if (saved && saved.v === 3) for (const k in prefs) if (OPTIONS[k].choices.some(c => c[0] === saved.p[k])) prefs[k] = saved.p[k]; if (saved && saved.look) prefs.look = saved.look; } catch { /* defaults */ }
-  if (!prefs.look) prefs.look = 'riot';
+  try { const saved = JSON.parse(ls.get(KEY) || 'null'); if (saved && saved.v === 3) for (const k in prefs) if (OPTIONS[k].choices.some(c => c[0] === saved.p[k])) prefs[k] = saved.p[k]; } catch { /* defaults */ }
   // Desktop 5.0: the terminal lyrics replace "Fits the song" once; picking that style again afterwards sticks
   if (DESK && !ls.get('orbit.desk5')) { ls.set('orbit.desk5', '1'); if (prefs.lyrics === 'auto') prefs.lyrics = 'term'; }
-  const save = () => { const { look, ...p } = prefs; ls.set(KEY, JSON.stringify({ v: 3, p, look })); };
+  const save = () => { ls.set(KEY, JSON.stringify({ v: 3, p: prefs })); };
 
   // safe mode
   const boots = +(ls.get(BOOT) || 0);
@@ -173,55 +143,37 @@
     h.classList.add('lab');
   }
   const api = {
-    OPTIONS, LOOKS,
+    OPTIONS,
     get: k => {
-      if (safe && GPU.includes(k)) return k === 'scene' ? 'pulsar' : 'off';
       const v = prefs[k];
       return v === 'auto' && FIT_KEYS.includes(k) ? fit(typeof current === 'function' ? current() : null)[k] : v;
     },
     fit: t => fit(t),
     raw: k => prefs[k],
     set(k, v) {
-      if (k === 'look') return api.look(v);
       if (!OPTIONS[k] || !OPTIONS[k].choices.some(c => c[0] === v)) return;
       if (prefs[k] === v) return;
-      prefs[k] = v; prefs.look = 'custom'; save(); apply(); listeners.forEach(f => f(k, v));
+      prefs[k] = v; save(); apply(); listeners.forEach(f => f(k, v));
     },
-    look(id) {
-      const L = LOOKS.find(x => x[0] === id); if (!L) return;
-      const changed = [];
-      for (const [k, v] of Object.entries(L[3])) if (prefs[k] !== v) { prefs[k] = v; changed.push(k); }
-      prefs.look = id; save(); apply(); changed.forEach(k => listeners.forEach(f => f(k, prefs[k])));
-    },
-    lookName: () => (LOOKS.find(x => x[0] === prefs.look) || [0, 'Custom'])[1],
     on: f => listeners.add(f),
     motion: () => 'full',   // Lab round 2: motion is always full (Nozza)
     // the speed factor for anything that moves by itself
     pace: () => ({ full: 1, gentle: 0.5, still: 0 })[api.motion()],
     get safe() { return safe; },
-    leaveSafe() { safe = false; ls.set(BOOT, '0'); apply(); GPU.forEach(k => listeners.forEach(f => f(k, prefs[k]))); },
-    reset() { prefs = defaults(); prefs.look = 'riot'; save(); apply(); Object.keys(prefs).forEach(k => listeners.forEach(f => f(k, prefs[k]))); },
+    leaveSafe() { safe = false; ls.set(BOOT, '0'); apply(); },
+    reset() { prefs = defaults(); save(); apply(); Object.keys(prefs).forEach(k => listeners.forEach(f => f(k, prefs[k]))); },
     labelOf: k => {
-      if (k === 'look') return api.lookName();
       const c = OPTIONS[k] && OPTIONS[k].choices.find(x => x[0] === api.get(k));
       return prefs[k] === 'auto' && FIT_KEYS.includes(k) ? `Fits the song${c ? ` (now: ${c[1]})` : ''}` : c ? c[1] : '';
     },
     // ---- the Customise sheets (Settings › Lab and Now playing's ⋯ › Customise)
     pick(k, after) {
       const o = OPTIONS[k]; if (!o) return;
-      const cur = k === 'look' ? prefs.look : prefs[k];
+      const cur = prefs[k];
       sheet(`<div class="sheet-title">${esc(o.label)}${o.sub ? `<small>${esc(o.sub)}</small>` : ''}</div>`,
         o.choices.map(([id, label, sub]) => [sub ? `${label} · ${sub}` : label, id, id === cur ? 'checked' : '']), v => {
           if (v) { api.set(k, v); buzz('selection'); }
           if (after) after(v);
-        }, 'float tall');
-    },
-    customise() {
-      const keys = ['look', 'scene', 'object', 'lyrics', 'lockStyle', 'coverMotion'];
-      sheet(`<div class="sheet-title">Customise<small>Every choice applies at once and is kept. ${safe ? 'Safe mode is on: GPU effects paused.' : ''}</small></div>`,
-        [...keys.map(k => [`${OPTIONS[k].label}: ${api.labelOf(k)}`, k]), ['', '', 'sep'], ['More in Settings', '*']], k => {
-          if (k === '*') { closePlayer(); switchTab('library'); go('settings'); return; }
-          if (k) api.pick(k, () => api.customise());
         }, 'float tall');
     },
     // Settings › Lab: rows grouped like OPTIONS

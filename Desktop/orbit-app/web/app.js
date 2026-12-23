@@ -71,7 +71,6 @@ const I = {
   news: '<rect x="3" y="5" width="18" height="14" rx="1"/><path d="M7 9h6M7 13h10M7 16h10"/>',
   trophy: '<path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 20h8"/>',
   bulb: '<path d="M9 17h6M10 20h4M12 3a6 6 0 0 0-3.5 10.9V16h7v-2.1A6 6 0 0 0 12 3z"/>',
-  hanger: '<path d="M12 8a2 2 0 1 1 2-2M12 8v1L3 16h18l-9-7"/>',
   check: '<circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="m8 12.2 2.7 2.7L16.2 9.4" stroke="var(--bg)" stroke-width="2.2"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2"/>',
   stats: '<path d="M5 20V11M11 20V5M17 20v-7"/>',
@@ -146,7 +145,7 @@ function toast(msg, action, onAction) {
 let P = { queue: [], index: -1, playing: false, loading: false, position: 0, duration: 0, shuffle: false, repeat: 'off', error: null };
 // 3.0.2: a new song's player (and its slab, cover and back) is built while the player is closed, a moment after the
 // song changes, so tapping the mini player only slides it up.
-let prebuiltFor = null, prefetchedFor = null;
+let prefetchedFor = null;
 // Orbit Lab: the song's clock between the app's updates (lyric theatre, nightstand): the last position plus the time since,
 // while playing. Reset by every update that carries a position.
 let posAt = performance.now();
@@ -159,16 +158,11 @@ function setPlayer(patch) {
   P = { ...P, ...patch }; if (patch && patch.queue && window.OrbitMeta) window.OrbitMeta.fix(P.queue); syncSeam(); drawMini(); drawPlayer(); markPlaying(); if (window.stageSync) window.stageSync();
   const t = current();
   window.OrbitStudio?.sync(P, t);   // the Windows app's layout (desktop/web/studio.js); not on the phone
-  if (t && t.id !== prebuiltFor && !$('#player').classList.contains('open')) {
-    prebuiltFor = t.id;
-    setTimeout(() => { if (current() && current().id === t.id && !$('#player').classList.contains('open')) { drawPlayer(true); if (window.OrbitScenes && window.OrbitScenes.warm) setTimeout(() => window.OrbitScenes.warm(), 120); } }, 300);
-  }
   if (t && t.id !== prefetchedFor) {   // the next songs' liner notes (awards) are looked up while this one plays
     prefetchedFor = t.id;
     // Orbit 4.2: the artist page of the song playing is fetched ahead, so opening it from the player is instant
     const ar = (t.artists || []).find(x => x && x.id);
     setTimeout(() => { if (!current() || current().id !== t.id) return; if (ar) call('artist', ar.id).catch(() => {}); if (ar && ar.name && window.OrbitMeta) window.OrbitMeta.artistInfo(ar.name).catch(() => {}); }, 2500);
-    if (window.OrbitMonolith && window.OrbitMonolith.prefetch) window.OrbitMonolith.prefetch(P.queue.slice(P.index + 1, P.index + 3));
   }
 }
 // Orbit 3.0: --seam on the whole page is the playing song's cover colour, clamped like the slab's seam (saturation at
@@ -189,7 +183,6 @@ function syncSeam() {
   tintOf(t.art).then(c => {
     if (!current() || current().id !== id) return;
     document.documentElement.style.setProperty('--seam', seamHex(c));
-    if (window.OrbitMonolith) window.OrbitMonolith.setColour(c);
   });
 }
 window.orbitState = s => setPlayer(s);
@@ -460,9 +453,8 @@ function hideHeaderOnScroll(screen, header) {
     raf = requestAnimationFrame(() => {
       raf = 0;
       const h = el(); if (!h) return;
+      const y = Math.max(0, screen.scrollTop);
       const H = h.offsetHeight || 1;
-      const bottom = Math.max(0, screen.scrollHeight - screen.clientHeight);
-      const y = Math.max(0, Math.min(screen.scrollTop, bottom));
       const dy = y - lastY; lastY = y;
       shift = y <= 0 ? 0 : Math.max(-H, Math.min(0, shift - dy));
       if (y < H && dy > 0) shift = Math.max(shift, -y);   // near the top it can't leave faster than the page moves
@@ -1327,12 +1319,8 @@ function SettingsScreen(body, setTitle) {
   const mb = n => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`);
   const draw = async () => {
     const [sp, off, pc] = await Promise.all([NATIVE ? call('spotifyStatus').catch(() => ({ signedIn: false })) : null, call('offlineState').catch(() => ({ ids: [], bytes: 0 })), call('pcStatus')]);
-    const T = window.OrbitSlabs ? window.OrbitSlabs.tune : { auto: true, glow: 1 };
     body.innerHTML = `<h1 class="set-title">Settings</h1>
       ${window.OrbitLab ? window.OrbitLab.settingsHtml() : ''}
-      ${grp('Player', sw('glow', (T.glow == null ? 1 : T.glow) > 0, 'Beat light', "The slab's seam and pillars react to the music")
-        + sw('auto', T.auto !== false, 'Automatic slab metal', "Each song gets its metal, nudged by its measured sound. A metal you pick always wins.")
-        + sw('pop', popLyricsOn(), 'Pop-up lyrics', 'The line being sung, over the slab'))}
       ${grp('Library', (sp && sp.signedIn ? row('data-sp="all"', 'Import from Spotify', `Signed in as ${sp.name || 'you'}. Everything: playlists update, nothing doubles.`)
           + row('data-sp="pick"', 'Choose what to import…') + row('data-sp="out"', 'Sign out of Spotify', '', 'danger')
           : row('data-sp="in"', 'Import from Spotify', sp ? 'Sign in once; each song is matched on YouTube Music' : 'Works in the iPhone app'))
@@ -1345,9 +1333,6 @@ function SettingsScreen(body, setTitle) {
     body.querySelectorAll('[data-sw]').forEach(b => { b.onclick = () => {
       const k = b.dataset.sw, on = b.getAttribute('aria-checked') !== 'true';
       buzz('selection');
-      if (k === 'pop') setPopLyrics(on);
-      if (k === 'auto' && window.OrbitSlabs) window.OrbitSlabs.setTune('auto', on);
-      if (k === 'glow' && window.OrbitSlabs) window.OrbitSlabs.setTune('glow', on ? 1 : 0);
       b.setAttribute('aria-checked', on); $('.switch', b).classList.toggle('on', on);
     }; });
     body.querySelectorAll('[data-sp]').forEach(b => { b.onclick = async () => {
@@ -1591,30 +1576,22 @@ function songMenu(ref) {
   const t = r.track, withId = (t.artists || []).filter(a => a && a.id);
   const goArtist = withId.length ? [mi(withId.length > 1 ? 'Go to artist…' : 'Go to artist', 'artist', 'user')] : [];
   const goAlbum = t.albumId ? [mi('Go to album', 'album', 'disc')] : [];
-  const M = window.OrbitMonolith;
   const items = r.ctx.player
-    ? [mi('Customise look…', 'labCustom', 'hanger'), mi(window.labSleepLabel ? window.labSleepLabel() : 'Sleep timer…', 'labSleep', 'clock'), mi('Nightstand', 'labNight', 'bulb'), SEP,
-      mi('Add to queue', 'queue', 'queue'), mi('Add to playlist…', 'addto', 'plus'), SEP, ...goArtist, ...goAlbum, SEP,
-      mi(popLyricsOn() ? 'Turn off pop-up lyrics' : 'Turn on pop-up lyrics', 'pop', 'mic'),
-      ...(M && M.ok() ? [mi('Next metal', 'slabNext', 'swap'), ...(M.isManual(t) ? [mi('Automatic metal', 'slabAuto', 'refresh')] : []), mi(M.showingBack() ? 'Turn the slab to the front' : 'Turn the slab around', 'flip', 'flipIcon')] : [])]
+    ? [mi(window.labSleepLabel ? window.labSleepLabel() : 'Sleep timer…', 'labSleep', 'clock'), mi('Nightstand', 'labNight', 'bulb'), SEP,
+      mi('Add to queue', 'queue', 'queue'), mi('Add to playlist…', 'addto', 'plus'), ...(goArtist.length || goAlbum.length ? [SEP, ...goArtist, ...goAlbum] : [])]
     : [mi('Play next', 'next', 'playNext'), mi('Add to queue', 'queue', 'queue'), mi('Start radio', 'radio', 'live'), SEP,
       mi('Add to playlist', 'addto', 'plus'), ...(goArtist.length || goAlbum.length ? [SEP, ...goArtist, ...goAlbum] : []), SEP,
       ...(r.ctx.playlistId ? [mi('Remove from this playlist', 'remove', 'trash', 'danger')] : []),
       mi('Not this version', 'wrong', 'swap'), ...(r.ctx.home ? [mi('Hide from Home', 'hide', 'eyeOff')] : [])];
   const head = `<div class="sheet-head">${img(t.art)}<span><b>${esc(t.title)}</b><small>${esc(artistLine(t))}</small></span>
-    <button class="sh-like ${liked.has(t.id) ? 'on' : ''}" data-key="like" aria-label="${liked.has(t.id) ? 'Remove from Liked songs' : 'Like'}">${icon(liked.has(t.id) ? 'heartOn' : 'heart')}</button></div>`;
+    <button class="sh-like ${liked.has(t.id) ? 'on' : ''}" data-key="like" aria-label="${liked.has(t.id) ? 'Remove from Liked songs' : 'Like'}">${icon(liked.has(t.id) ? 'heartOn' : DESK ? 'plus' : 'heart')}</button></div>`;
   sheet(head, items, async act => {
-    if (act === 'labCustom' && window.OrbitLab) window.OrbitLab.customise();
     if (act === 'labSleep' && window.labSleep) window.labSleep();
     if (act === 'labNight' && window.labNightstand) window.labNightstand(true);
     if (act === 'next') { send('playNext', { track: t }); toast('Plays next'); }
     if (act === 'queue') { send('addToQueue', { track: t }); toast('Added to queue'); }
     if (act === 'radio') send('radio', { track: t });
     if (act === 'like') toggleLike(t);
-    if (act === 'pop') { setPopLyrics(!popLyricsOn()); toast(popLyricsOn() ? 'Pop-up lyrics on' : 'Pop-up lyrics off'); }
-    if (act === 'slabNext' && M) { const n = M.nextMaterial(); if (n) toast(n); }
-    if (act === 'slabAuto' && M) { const n = M.autoMaterial(); if (n) toast(`Automatic metal: ${n}`); }
-    if (act === 'flip' && M) M.flip();
     if (act === 'artist') pickArtist(t);
     if (act === 'album') go('album', t.albumId);
     if (act === 'addto') addToPlaylistSheet([t]);
@@ -1777,6 +1754,7 @@ function drawMini() {
 // Pop-up lyrics (stage.js shows each synced line over the cover, or over Pulsar when the cover is hidden): on unless turned off.
 const popLyricsOn = () => { try { return localStorage.getItem('popLyrics') !== 'off'; } catch { return true; } };
 const setPopLyrics = on => { try { localStorage.setItem('popLyrics', on ? 'on' : 'off'); } catch { /* private mode */ } };
+const DESK = !!window.OrbitTermLyrics;   // the Windows app: #player only ever shows lyrics there; the full player is OrbitStudio.openBig
 let npView = 'art', seeking = false, lyricsLines = [], lyricsLine = -2;
 let lyricsRequest = 0, lyricsScrollPending = 0, lyricsLastScrollAt = -Infinity;
 const lyricsCache = new Map();   // track id -> lyrics (or null when there are none)
@@ -1784,6 +1762,7 @@ const lyricsCache = new Map();   // track id -> lyrics (or null when there are n
 // is under way, so a tap on the mini player answers in the same frame instead of after the drawing work.
 function openPlayer() {
   if (!current()) return;
+  if (DESK && npView !== 'lyrics') { window.OrbitStudio?.openBig(); return; }
   buzz('soft');
   const el = $('#player'), mini = $('#mini');
   if (mini) { mini.classList.add('tapped'); setTimeout(() => mini.classList.remove('tapped'), 220); }
@@ -1791,14 +1770,14 @@ function openPlayer() {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (!el.classList.contains('open')) return;
     drawPlayer(true); if (window.stageIdle) window.stageIdle();
-    if (window.OrbitMonolith) requestAnimationFrame(() => { window.OrbitMonolith.layout(); window.OrbitMonolith.kick(); });
   }));
 }
-function closePlayer() { $('#player').classList.remove('open'); if (window.stageIdle) window.stageIdle(); }
+function closePlayer() { $('#player').classList.remove('open'); if (DESK) npView = 'art'; if (window.stageIdle) window.stageIdle(); }
 function drawPlayer(force) {
   const el = $('#player'), t = current();
   if (!el.classList.contains('open') && !force) return;
   if (!t) { closePlayer(); return; }
+  if (DESK && npView !== 'lyrics') { if (el.classList.contains('open')) { closePlayer(); window.OrbitStudio?.openBig(); } return; }
   if (!el.dataset.built) {
     el.dataset.built = '1';
     // Orbit 3.0 (Riot, Now playing A refitted): a column. The top bar; the slab area takes the free space (flex: 1) with the
@@ -1817,14 +1796,13 @@ function drawPlayer(force) {
         <span class="nps-c"><button data-cmd="previous" aria-label="Previous">${icon('prev')}</button><button data-cmd="toggle" class="nps-play" aria-label="Play or pause"></button><button data-cmd="next" aria-label="Next">${icon('next')}</button></span>
         <i class="nps-line"><b></b></i></div>
       <div class="np-views"><button data-view="lyrics" hidden aria-label="Lyrics">${icon('mic')}</button><button data-cmd="airplay" aria-label="AirPlay">${icon('airplay')}</button>
-          <button class="slab-switch" data-cmd="slab-switch" aria-label="Next metal">NEXT METAL</button><button data-view="queue" aria-label="Queue">${icon('queue')}</button></div>`;
+          <button data-view="queue" aria-label="Queue">${icon('queue')}</button></div>`;
     const seek = $('.np-seek', el);
     // the slab takes the card size that fits the free space (small phones shrink the slab, never the controls)
     const fit = () => {
       const st = $('.np-stage', el); if (!st) return;
       const h = st.clientHeight, w = st.clientWidth;
       if (h && w) el.style.setProperty('--np-card-size', `${Math.round(Math.max(120, Math.min(w - 44, 330, h / 1.5)))}px`);
-      if (window.OrbitMonolith) window.OrbitMonolith.layout();
     };
     if (window.ResizeObserver) new ResizeObserver(fit).observe($('.np-stage', el));
     addEventListener('resize', fit);
@@ -1875,12 +1853,7 @@ function drawPlayer(force) {
       stage.innerHTML = `<div class="np-lyrics">${spinner}</div>`;
       loadLyrics(t);
     } else {
-      // the cover is the Monolith (monolith.js, WebGL): the same canvas moves into each song's stage
-      stage.innerHTML = `<div class="np-art"></div>
-        <button class="np-uncover" data-cmd="uncover">${icon('music')}<span>Show cover</span></button>`;
-      const art = $('.np-art', stage);
-      if (!(window.OrbitMonolith && window.OrbitMonolith.attach(art, t))) art.innerHTML = `<div class="np-flat">${img(t.art, '', true)}</div>`;
-      if (seamFor === t.id) tintOf(t.art).then(c => window.OrbitMonolith && window.OrbitMonolith.setColour(c));
+      stage.innerHTML = '';   // the full player (desktop/web/player-term.js) shows the song; this page is only for lyrics
     }
     tintOf(t.art).then(c => { if (current() && current().id === t.id) el.style.setProperty('--tint', c || ''); });
     document.querySelectorAll('.np-views button').forEach(b => b.classList.toggle('on', b.dataset.view === npView));
@@ -2047,12 +2020,6 @@ document.addEventListener('click', e => {
     if (d.cmd === 'close') return closePlayer();
     if (d.cmd === 'like') return current() && toggleLike(current());
     if (d.cmd === 'np-more') { const k = reg([current()], { player: true }); return songMenu(`${k}:0`); }
-    if (d.cmd === 'uncover') return window.coverShown && window.coverShown(true);
-    if (d.cmd === 'slab-switch') {
-      const name = window.OrbitMonolith && window.OrbitMonolith.nextMaterial();
-      if (name) { buzz('medium'); toast(name); }
-      return null;
-    }
     if (d.cmd === 'airplay') { if (NATIVE) send('airplay'); else toast('AirPlay is in the iPhone app'); return null; }
     if (d.cmd === 'np-artist') { const a = current() && (current().artists || []).find(x => x && x.id); return a ? go('artist', a.id) : null; }
     return send(d.cmd);

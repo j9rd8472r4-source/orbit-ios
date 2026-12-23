@@ -7,6 +7,13 @@ html[data-look="g"][data-sides="on"].studio {
   .fp-art, .fp-words { position:absolute; inset:0; overflow:hidden; } .fp-art[hidden], .fp-words[hidden] { display:none; } .fp-art canvas { position:absolute; left:0; top:0; image-rendering:pixelated; }
   .fp.with-words .fp-art { opacity:.24; pointer-events:none; }
   .fp-fx { position:absolute; left:0; top:0; image-rendering:pixelated; pointer-events:none; } .fp-art { touch-action:none; user-select:none; }
+  .fp-pop { position:absolute; inset:0; overflow:hidden; pointer-events:none; z-index:1; } .fp-pop > div { position:absolute; display:flex; align-items:center; } .fp-pop p { margin:0; width:100%; font:700 80px/1.06 Term,DelaJP; letter-spacing:-.055em; color:var(--ink); text-wrap:balance; }
+  .fp-pop .s0 p { text-align:left; } .fp-pop .s1 p { text-align:center; } .fp-pop .s2 p { text-align:right; } .fp-pop .s2 span:nth-child(even) { top:.09em; } .fp-pop .s0 span:nth-child(3n+2) { top:-.07em; }
+  .fp-pop span { position:relative; display:inline-block; padding:0 .09em; visibility:hidden; white-space:nowrap; text-shadow:.03em .03em 0 #7a2f1f,.06em .06em 0 #7a2f1f,0 0 .18em #0d0d0c; } .fp-pop span i { font:inherit; font-style:normal; letter-spacing:inherit; position:relative; display:inline-block; }
+  .fp-pop .hero { color:var(--red); font-size:1.28em; line-height:1; text-shadow:.03em .03em 0 #f3efe6,0 0 .18em #0d0d0c; } .fp-pop .in { visibility:visible; animation:fp-land .22s steps(4) both; }
+  .fp-pop .hit { background:var(--red); color:#0d0d0c; text-shadow:none; } .fp-pop .hero.hit { background:#f3efe6; color:#0d0d0c; } .fp-pop .long i { animation:fp-hold .5s steps(4) calc(var(--k) * 50ms) infinite; } .fp-pop.plain span:not(.hit) { background:#0d0d0c; }
+  @keyframes fp-land { from { transform:translateY(-.5em) scale(1.7); opacity:0; } 60% { transform:translateY(.06em) scale(.94); opacity:1; } to { transform:none; } } @keyframes fp-hold { 50% { transform:translateY(-.09em); } }
+  @media (prefers-reduced-motion:reduce) { .fp-pop .in, .fp-pop .long i { animation:none; } }
   .fp-bits { opacity:0; } .fp-cov .fp-bits { inset:0; height:100%; } .fp-cov .fp-bits.on { opacity:1; } .fp-cov { cursor:pointer; }
   .fp-panel { position:relative; } .fp-panel > :not(.fp-plate) { position:relative; } .fp-plate { position:absolute; inset:0; width:100%; height:100%; image-rendering:pixelated; pointer-events:none; }
   .fp h1 i { position:relative; top:0; font:inherit; letter-spacing:inherit; transition:top .12s steps(3); }
@@ -42,6 +49,7 @@ html[data-look="g"][data-sides="on"].studio {
   .tl.pause .tl-l.now + .tl-l { margin-top:44px; }
 
   /* the lyrics page, over the page in the middle */
+  #player.term .np-fade { display:none !important; }
   #player.term { background:var(--bg); border-radius:6px; padding:0; } #player.term > .ly-bg { position:absolute; inset:0; width:100%; height:100%; image-rendering:pixelated; z-index:0; display:none; } #player.term.ly-view > .ly-bg { display:block; }
   #player.term.ly-view { display:grid; grid-template-rows:auto minmax(0,1fr); } #player.term.ly-view > :is(.np-lyrbg,.np-bottom,.np-strip,.np-views) { display:none !important; } #player.term.ly-view > canvas:not(.ly-bg), #player.term.ly-view > [class*=scene], #player.term.ly-view > .np-scene { visibility:hidden; }
   #player.term .np-top { position:relative; z-index:5; display:flex; align-items:center; gap:8px; height:auto; min-height:0; margin:0; padding:14px 18px; border:0; background:none; box-sizing:border-box; } #player.term .np-top .np-label { display:none; } #player.term.ly-view .np-top { border-bottom:2px solid var(--red); background:var(--bg); }
@@ -53,9 +61,6 @@ html[data-look="g"][data-sides="on"].studio {
   #player.term .lyx-bar { position:absolute; left:auto; right:18px; bottom:14px; top:auto; z-index:4; display:flex; gap:8px; padding:0; margin:0; background:none; border:0; width:auto; transform:none; } #player.term .lyx-bar :is(button,b) { height:32px; padding:0 11px; border:0; border-radius:0; background:var(--sf); color:var(--ink); font:600 13px/32px Term; min-width:0; width:auto; text-transform:none; letter-spacing:0; backdrop-filter:none; box-shadow:none; } #player.term .lyx-bar button:hover { background:#f3efe6; color:#0d0d0c; } #player.term .lyx-off { display:flex; padding:0; margin:0; background:none; border:0; border-radius:0; } #player.term .lyx-bar b { font-weight:400; color:var(--sub); padding:0 4px; }
   #player.term .lyx-style::before { content:"[\00A0"; color:var(--red-t); } #player.term .lyx-style::after { content:"\00A0]"; color:var(--red-t); }
 
-  /* the 3D cover page. The bar under it already has the seek line and the buttons, so they are not repeated */
-  #player.term.art-view { display:grid; grid-template:auto minmax(0,1fr) / minmax(0,1fr); } #player.term.art-view .np-top { grid-area:1/1; } #player.term.art-view .np-stage { grid-area:1/1/3/2; margin:0; } #player.term.art-view .np-bottom, #player.term.art-view .np-strip { display:none; } #player.term.art-view .np-views { position:absolute; right:18px; bottom:16px; z-index:4; display:block; width:auto; } #player.term.art-view .np-views button:not(.slab-switch) { display:none; }
-  #player.term .slab-switch { height:36px; padding:0 12px; border:0; border-radius:0; background:#0d0d0c; color:transparent; font-size:0 !important; } #player.term .slab-switch::before { content:"[\00A0" "Next metal" "\00A0]"; font:600 14px/36px Term; color:#f3efe6; text-transform:none; letter-spacing:0; } #player.term .slab-switch:hover { background:#f3efe6; } #player.term .slab-switch:hover::before { color:#0d0d0c; }
 
   /* the side panels */
   .studio-inspector .studio-queue-now span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

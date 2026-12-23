@@ -11,6 +11,7 @@
 const { app, BrowserWindow, ipcMain, protocol, net, shell, clipboard, dialog, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const { createYTM } = require('./ytm');
 
 const WEB = path.join(__dirname, '..', 'web');
@@ -80,6 +81,20 @@ function createShell({ config, db, getPairing, linkPort, phoneServer, onLog = ()
     covers.set(url, { type, data }); coverBytes += data.length;
     for (const [k, c] of covers) { if (coverBytes <= 48e6 && covers.size <= 600) break; covers.delete(k); coverBytes -= c.data.length; }
   };
+  // ...and on disk, so Home has its covers at once the next time Orbit opens. The oldest go when there are too many.
+  const COVERS = path.join(dataDir, 'covers'), KEEP = 3000;
+  const coverFile = url => path.join(COVERS, crypto.createHash('sha1').update(url).digest('hex'));
+  const imageType = b => (b[0] === 0xff && b[1] === 0xd8 ? 'image/jpeg' : b[0] === 0x89 && b[1] === 0x50 ? 'image/png' : b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp' : '');
+  const savedCover = async url => { try { const data = await fs.promises.readFile(coverFile(url)), type = imageType(data); return type ? { type, data } : null; } catch { return null; } };
+  const saveCover = (url, data) => { if (!imageType(data)) return; const f = coverFile(url), tmp = `${f}.${process.pid}.tmp`; fs.promises.mkdir(COVERS, { recursive: true }).then(() => fs.promises.writeFile(tmp, data)).then(() => fs.promises.rename(tmp, f)).catch(() => {}); };
+  const tidyCovers = async () => {
+    try {
+      const names = await fs.promises.readdir(COVERS); if (names.length <= KEEP) return;
+      const all = await Promise.all(names.map(async n => ({ f: path.join(COVERS, n), at: (await fs.promises.stat(path.join(COVERS, n))).mtimeMs })));
+      for (const x of all.sort((a, b) => a.at - b.at).slice(0, all.length - KEEP)) await fs.promises.unlink(x.f);
+    } catch { /* no covers yet */ }
+  };
+  setTimeout(tidyCovers, 60000).unref?.();
   const coverReply = c => new Response(c.data, { headers: { 'Content-Type': c.type, 'Cache-Control': 'no-store' } });
   const relay = async (u, request) => {
     let r;
@@ -87,13 +102,15 @@ function createShell({ config, db, getPairing, linkPort, phoneServer, onLog = ()
     if (!r || typeof r.url !== 'string' || !(/^https:\/\//i.test(r.url) || PRIVATE_HTTP.test(r.url))) return new Response('bad request', { status: 400 });
     const isCover = r.method !== 'POST' && COVER.test(r.url), had = isCover && covers.get(r.url);
     if (had) { covers.delete(r.url); covers.set(r.url, had); return coverReply(had); }   // most recent last
+    const saved = isCover && await savedCover(r.url);
+    if (saved) { keepCover(r.url, saved.type, saved.data); return coverReply(saved); }
     const headers = {};
     for (const [k, v] of Object.entries(r.headers || {})) if (typeof v === 'string' && !/^(host|content-length|connection)$/i.test(k)) headers[k] = v;
     try {
       const res = await net.fetch(r.url, { method: r.method === 'POST' ? 'POST' : 'GET', headers, body: r.method === 'POST' ? String(r.body ?? '') : undefined,
         signal: AbortSignal.timeout(Math.min(60, +r.timeout || 20) * 1000), bypassCustomProtocolHandlers: true, redirect: 'follow' });
       const data = Buffer.from(await res.arrayBuffer()), type = res.headers.get('content-type') || 'application/octet-stream';
-      if (isCover && res.ok && /^image\//i.test(type)) keepCover(r.url, type, data);
+      if (isCover && res.ok && /^image\//i.test(type)) { keepCover(r.url, type, data); saveCover(r.url, data); }
       return new Response(data, { status: res.status, headers: { 'Content-Type': type, 'Cache-Control': 'no-store' } });
     } catch (e) {
       return new Response(e && e.name === 'TimeoutError' ? 'Timed out.' : 'No connection.', { status: 599, headers: { 'Content-Type': 'text/plain' } });

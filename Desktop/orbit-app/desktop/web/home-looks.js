@@ -24,9 +24,9 @@
   function fit(root) {
     root.querySelectorAll('[data-fit]').forEach(b => {
       const t = b.firstElementChild, w = b.clientWidth, h = b.clientHeight; if (!w || !h) return;
-      let lo = 12, hi = Math.min(+b.dataset.fit || 170, h * 1.1);
+      let lo = 12, hi = Math.min(+b.dataset.fit || 170, h * 1.1); t.style.overflowWrap = 'normal'; t.style.wordBreak = 'normal';
       for (let i = 0; i < 9; i++) { const m = (lo + hi) / 2; t.style.fontSize = m + 'px'; if (t.scrollWidth <= w && t.offsetHeight <= h) lo = m; else hi = m; }
-      t.style.fontSize = Math.floor(lo) + 'px';
+      t.style.fontSize = Math.floor(lo) + 'px'; t.style.overflowWrap = t.style.wordBreak = '';
     });
   }
   const refit = el => { fit(el); document.fonts?.ready.then(() => el.isConnected && fit(el)); let w = el.clientWidth, t = 0; new ResizeObserver(() => { if (el.clientWidth === w) return; w = el.clientWidth; clearTimeout(t); t = setTimeout(() => fit(el), 80); }).observe(el); };
@@ -39,29 +39,36 @@
   const B8 = (() => { let m = [[0]]; for (let n = 1; n < 8; n *= 2) m = Array.from({ length: n * 2 }, (_, y) => Array.from({ length: n * 2 }, (_, x) => 4 * m[y % n][x % n] + [[0, 2], [3, 1]][+(y >= n)][+(x >= n)])); return m.map(r => r.map(v => (v + .5) / 64)); })();
   const TONES = { coral: [[13, 13, 12], [255, 98, 64], [243, 239, 230]], grey: [[13, 13, 12], [98, 97, 90], [243, 239, 230]] };
   const lums = new Map();   // each cover is read once, at 96 x 96
-  const lumOf = url => { if (!lums.has(url)) lums.set(url, window.OrbitPix.load(url).then(im => { if (!im) { lums.delete(url); return null; } try { const c = document.createElement('canvas'), n = 96; c.width = c.height = n; const g = c.getContext('2d', { willReadFrequently: true }); window.OrbitPix.square(g, im, n); const d = g.getImageData(0, 0, n, n).data, v = new Float32Array(n * n); for (let i = 0; i < v.length; i++) v[i] = (d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11) / 255;
+  // a few at a time (one while scrolling), and the small version of the picture: 96 x 96 is all that is read
+  let out = 0; const queue = [], slot = () => new Promise(ok => { queue.push(ok); pump(); }), pump = () => { if (window.OrbitScrolling() && out) return void setTimeout(pump, 80); while (out < 6 && queue.length) { out++; queue.shift()(); } }, free = () => { out--; pump(); };
+  const small = url => url.replace(/=w\d+-h\d+/, '=w120-h120');
+  const lumOf = url => { if (!lums.has(url)) lums.set(url, slot().then(() => window.OrbitPix.load(small(url))).finally(free).then(async im => { if (!im) { lums.delete(url); return null; } await new Promise(window.OrbitLater); try { const c = document.createElement('canvas'), n = 96; c.width = c.height = n; const g = c.getContext('2d', { willReadFrequently: true }); window.OrbitPix.square(g, im, n); const d = g.getImageData(0, 0, n, n).data, v = new Float32Array(n * n); for (let i = 0; i < v.length; i++) v[i] = (d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11) / 255;
     const s = [...v].sort((a, b) => a - b), lo = s[(v.length * .03) | 0], hi = s[(v.length * .97) | 0], mid = s[v.length >> 1], flat = hi - lo < .16;
     // a nearly blank cover keeps its own brightness (white stays white), with its faint print made stronger; every other cover is stretched to full contrast
     for (let i = 0; i < v.length; i++) v[i] = Math.max(0, Math.min(1, flat ? (mid > .5 ? 1 : .06) + (v[i] - mid) * 3.5 : (v[i] - lo) / (hi - lo))); return v; } catch { return null; } })); return lums.get(url); };
+  // willReadFrequently keeps a still picture off the graphics card, where each canvas is a layer of its own to move while scrolling
   function dots(cv, v, n, tone) {
-    cv.width = cv.height = n; const g = cv.getContext('2d'), im = g.createImageData(n, n), T = TONES[tone];
+    cv.width = cv.height = n; const g = cv.getContext('2d', { willReadFrequently: true }), im = g.createImageData(n, n), T = TONES[tone];
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const l = v[((y + .5) * 96 / n | 0) * 96 + ((x + .5) * 96 / n | 0)] * 2, b = Math.min(1, l | 0), c = T[b + (l - b > B8[y & 7][x & 7] ? 1 : 0)], i = (y * n + x) * 4; im.data[i] = c[0]; im.data[i + 1] = c[1]; im.data[i + 2] = c[2]; im.data[i + 3] = 255; }
-    g.putImageData(im, 0, 0);
+    g.putImageData(im, 0, 0); cv.parentElement?.classList.add('dz-on');
   }
   let seen = null;
   function ditherAll(root) {
-    seen?.disconnect(); seen = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { seen.unobserve(e.target); e.target._go(); } }), { rootMargin: '500px' });
+    const secs = [...root.querySelectorAll('.hn-sec')], tall = secs.map(x => x.offsetHeight);   // each keeps its real height, so the scroll bar stays true
+    secs.forEach((x, i) => { if (tall[i]) { x.style.containIntrinsicSize = `auto ${tall[i]}px`; x.classList.add('far'); } });
+    const parts = new Map();   // watched section by section: what is inside one that is off screen isn't laid out yet (content-visibility)
+    seen?.disconnect(); seen = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { seen.unobserve(e.target); for (const im of parts.get(e.target)) im._go(); } }), { root: root.closest('.screen'), rootMargin: '1200px 600px' });
     root.querySelectorAll('img').forEach(im => {
       if (im.closest('.hn-rart') || im.closest('.dz-art') || (im.closest('.hn-bigart') && im.previousElementSibling)) return;
       let host = im.parentElement; if (host.classList.contains('pl-mosaic')) { host = document.createElement('span'); im.replaceWith(host); host.append(im); }
       host.classList.add('dz'); const cv = document.createElement('canvas'); cv.setAttribute('aria-hidden', 'true'); im.after(cv);
-      const go = async () => { const v = await lumOf(im.currentSrc || im.src), w = im.clientWidth || 160; if (v && cv.isConnected) dots(cv, v, Math.max(12, Math.min(96, Math.round(w / (w > 90 ? 3.4 : 2)))), im.closest('.hn-rart,.hn-news,.hn-trend') ? 'grey' : 'coral'); };
-      im._go = go; im.addEventListener('load', () => { if (cv.width !== 300) go(); }); seen.observe(im);   // an artist's own picture can arrive later
+      const go = async () => { const v = await lumOf(im.currentSrc || im.src), w = im.clientWidth || 160; if (v && cv.isConnected) window.OrbitLater(() => dots(cv, v, Math.max(12, Math.min(96, Math.round(w / (w > 90 ? 3.4 : 2)))), im.closest('.hn-rart,.hn-news,.hn-trend') ? 'grey' : 'coral')); };
+      im._go = go; im.addEventListener('load', () => { if (cv.width !== 300) go(); }); const part = im.closest('section') || im; if (!parts.has(part)) { parts.set(part, []); seen.observe(part); } parts.get(part).push(im);   // an artist's own picture can arrive later
     });
   }
   // the two lit balls and the fading grid behind the top of the page
   function ground(cv) {
-    const W = cv.clientWidth, H = cv.clientHeight, s = 5, w = Math.ceil(W / s), h = Math.ceil(H / s); if (!w || !h) return; cv.width = w; cv.height = h; const g = cv.getContext('2d'), im = g.createImageData(w, h);
+    const W = cv.clientWidth, H = cv.clientHeight, s = 5, w = Math.ceil(W / s), h = Math.ceil(H / s); if (!w || !h) return; cv.width = w; cv.height = h; const g = cv.getContext('2d', { willReadFrequently: true }), im = g.createImageData(w, h);
     const balls = [[w * .43, h * .27, h * .36, 1], [w * .06, h * .12, h * .16, .45]];
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const th = B8[y & 7][x & 7], i = (y * w + x) * 4; let c = null; const px = (a, k = 1) => [a[0], a[1], a[2], 255 * k];
       if (.3 * (1 - x / w) * (y / h) + .16 * (1 - y / h) * (x / w) > th * .9) c = px([110, 44, 30]);
@@ -85,7 +92,8 @@
       const top = el.querySelector('.dz-top'), art = top.querySelector('.dz-art'), ring = top.querySelector('.dz-ring'), bg = top.querySelector('.dz-bg'); let seq = 0;
       const get = follow(top, R, async x => {
         const my = ++seq; top.querySelector('h1').textContent = x.title; top.querySelector('p').innerHTML = x.subHtml; fit(top);
-        const v = await lumOf(safeImg(x.pic)); if (my !== seq) return; art.innerHTML = img(x.pic, '', true); if (!v) return; const cv = document.createElement('canvas'); art.append(cv);
+        const pic = lumOf(safeImg(x.pic)), late = setTimeout(() => { if (my === seq) art.innerHTML = img(x.pic, '', true); }, 120);   // not here yet: the cover itself first, never an empty box
+        const v = await pic; clearTimeout(late); if (my !== seq) return; art.classList.remove('dz-on'); art.innerHTML = img(x.pic, '', true); if (!v) return; const cv = document.createElement('canvas'); art.append(cv);
         for (const n of still.matches ? [96] : [6, 12, 24, 48, 96]) { if (my !== seq) return; dots(cv, v, n, 'coral'); if (n < 96) await new Promise(r => setTimeout(r, 70)); }   // the picture sharpens, block by block
       });
       ground(bg); let w = bg.clientWidth, t = 0; new ResizeObserver(() => { if (bg.clientWidth === w) return; w = bg.clientWidth; clearTimeout(t); t = setTimeout(() => ground(bg), 90); }).observe(bg);

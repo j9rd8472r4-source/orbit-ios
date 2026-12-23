@@ -204,7 +204,7 @@
   // double tap (monolith.js flip). Reduce Motion: no flick spin.
   const spin = (() => {
     let rx = 0, ry = 0, wx = 0, wy = 0, base = { rx: 0, ry: 0 }, raf = 0;
-    const apply = moving => { if (window.OrbitMonolith && window.OrbitMonolith.turn) window.OrbitMonolith.turn(rx, ry, moving); };
+    const apply = moving => {  };
     window.orbitSpinReset = () => { cancelAnimationFrame(raf); raf = 0; rx = ry = wx = wy = 0; };
     function run() {
       cancelAnimationFrame(raf);
@@ -230,7 +230,6 @@
       flip() {
         cancelAnimationFrame(raf); raf = 0; wx = wy = 0;
         ry = 0; rx = 0; apply(false);
-        if (window.OrbitMonolith) window.OrbitMonolith.flip();
       },
     };
   })();
@@ -375,7 +374,7 @@
       if (!openNow() && !player.classList.contains('dragging')) return null;
       if (e.target.closest('.np-seek, input')) return null;   // the seek bar is never a skip or a close
       // the slab itself (not the whole stage the WebGL canvas fills): off it, a drag closes or opens the queue as in 2.x
-      const art = e.target.closest('.np-art'), box = art && window.OrbitMonolith && window.OrbitMonolith.box ? window.OrbitMonolith.box() : null;
+      const art = e.target.closest('.np-art'), box = null;
       const onSlab = art && (!box || onCover({ clientX: x, clientY: y }, { getBoundingClientRect: () => box }, 24));
       return { base: at(player), list: e.target.closest('.np-list, .np-lyrics'), art: onSlab ? art : null, stage: $('.np-stage', player) };
     },

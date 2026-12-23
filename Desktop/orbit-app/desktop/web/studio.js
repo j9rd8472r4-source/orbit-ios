@@ -91,7 +91,7 @@
       '<div class="studio-resize" data-edge="rail" role="separator" aria-orientation="vertical" aria-label="Resize Your Library"></div>' +
       '<div class="studio-resize" data-edge="panel" role="separator" aria-orientation="vertical" aria-label="Resize the side panel"></div>' +
       '<footer class="studio-transport" aria-label="Playback controls"><div class="studio-track">' +
-      '<button class="studio-track-art" type="button" data-studio="stage" aria-label="Show or hide Now playing" title="Now playing"></button><div><b class="studio-current">Nothing playing</b><span class="studio-artist"></span></div></div>' +
+      '<button class="studio-track-art" type="button" data-studio="stage" aria-label="Show or hide Now playing" title="Now playing"></button><div><b class="studio-current">Nothing playing</b><span class="studio-artist"></span></div><button type="button" class="studio-like" data-studio="like" hidden></button></div>' +
       '<div class="studio-control"><div class="studio-transport-buttons">' + action('shuffle','shuffle','Shuffle') +
       action('previous','prev','Previous') + action('toggle','play','Play or pause') + action('next','next','Next') + action('repeat','repeat','Repeat') +
       '</div><label class="studio-seek"><span class="studio-elapsed">0:00</span><input aria-label="Playback position" type="range" min="0" max="1000" value="0" disabled><span class="studio-length">0:00</span></label></div>' +
@@ -195,7 +195,7 @@
       if (a === 'showall') { const sec = b.closest('.sh-shelf'), open = sec.classList.toggle('open'); b.textContent = open ? 'Show less' : 'Show all'; }
       if (a === 'np-more' && track) songMenu(reg([track], {}) + ':0');
       if (a === 'share' && track) { send('copyText', { text: 'https://music.youtube.com/watch?v=' + encodeURIComponent(track.id) }); toast('Song link copied'); }
-      if (a === 'like' && track) { const t = track, done = toggleLike(t); paintLike(); done.finally(paintLike); }
+      if (a === 'like' && track) likeTap(track, paintLike);
       if (a === 'lyrics-more') { save({ lyricsBig: !prefs.lyricsBig }); renderPanel(); }
       if (a === 'mute') toggleMute();
       if (a === 'pip') { pipOpen = !pipOpen; D.pip?.(pipOpen); pipKey = ''; utilityState(); }
@@ -420,6 +420,7 @@
       $('.studio-track-art').innerHTML = song ? img(song.art, '', true) : icon('music');
     }
     setText($('.studio-current'), song?.title || 'Nothing playing');
+    if (!tapped) paintLike();
     const who = state.error || (state.loading ? 'Loading…' : '');
     const aEl = $('.studio-artist'), aHtml = who ? esc(who) : song ? artistLinks(song) : '';
     if (aEl && aEl.innerHTML !== aHtml) aEl.innerHTML = aHtml;
@@ -504,12 +505,27 @@
     }
     if (kind === 'now') lyricsCard();
   }
-  function paintLike() {
-    const b = $('.studio-like');
-    if (!b || !track) return;
-    const on = liked.has(track.id), label = on ? 'Remove from Liked songs' : 'Save to Liked songs';
-    b.innerHTML = icon(on ? 'heartOn' : 'plus');
-    b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', label); b.title = label;
+  // The plus button, everywhere: one click likes the song (or takes the like back), a double click opens Add to playlist and
+  // leaves the like as it was. The button changes at once; the like itself waits to see whether a second click follows.
+  const likeTip = on => (on ? 'Liked. Click to remove, double-click to add to a playlist' : 'Click to like, double-click to add to a playlist');
+  let tapped = null;
+  function likeTap(t, paint) {
+    if (!t) return;
+    if (tapped && tapped.id === t.id) { clearTimeout(tapped.timer); tapped = null; paint(); addToPlaylistSheet([t]); return; }
+    if (tapped) { clearTimeout(tapped.timer); tapped.go(); }
+    const go = () => { tapped = null; toggleLike(t).finally(() => { paint(); paintLike(); }); };
+    tapped = { id: t.id, go, timer: setTimeout(go, 300) };
+    paint(!liked.has(t.id));
+  }
+  function paintLike(want) {
+    if (!track) return;
+    const on = want ?? liked.has(track.id), label = likeTip(on);
+    for (const b of frame.querySelectorAll('.studio-like')) {
+      b.hidden = false;
+      if (b.title === label) continue;
+      b.innerHTML = icon(on ? 'heartOn' : 'plus');
+      b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', label); b.title = label;
+    }
   }
   // Connect: this PC plays the sound; a linked iPhone syncs the library but keeps its own playback.
   function renderConnect() {
@@ -898,13 +914,13 @@
       const cover = mineList ? (plArt(p) || '<span class="studio-glyph">' + icon('music') + '</span>') : kind === 'liked' ? '<span class="studio-glyph liked">' + icon('heartOn') + '</span>' : kind === 'recent' ? '<span class="studio-glyph recent">' + icon('clock') + '</span>' : img(art, '', true);
       const ic = (attrs, glyph, label) => '<button type="button" class="pp-ic" ' + attrs + ' title="' + label + '" aria-label="' + label + '">' + icon(glyph) + '</button>';
       body.innerHTML = '<div class="pp-sticky">' + (p.tracks.length ? '<button type="button" class="pp-play sm" data-play="' + k + ':0" aria-label="Play">' + icon('play') + '</button>' : '') + '<b>' + esc(p.name) + '</b></div>' +
-        '<header class="pp-head"><button type="button" class="pp-cover"' + (mineList ? ' data-pp="cover" title="Change the cover"' : ' tabindex="-1"') + '>' + cover + '</button><div class="pp-meta"><small>' + (kind === 'chart' ? 'Chart' : 'Playlist') + '</small>' +
+        '<header class="pp-head"><button type="button" class="pp-cover' + (mineList && coverOk(p.cover) ? ' own' : '') + '"' + (mineList ? ' data-pp="cover" title="Change the cover"' : ' tabindex="-1"') + '>' + cover + '</button><div class="pp-meta"><small>' + (kind === 'chart' ? 'Chart' : 'Playlist') + '</small>' +
         '<h1 class="pp-title"' + (mineList ? ' data-pp="rename" title="Rename"' : '') + '>' + esc(p.name) + '</h1><p class="pp-sub"><b>' + (kind === 'chart' ? 'YouTube Music' : p.spotify ? 'From Spotify' : 'You') + '</b> · ' + plural(p.tracks.length, 'song') + (secs ? ', ' + duration(secs * 1000) : '') + '</p></div></header>' +
         '<div class="pp-actions">' + (p.tracks.length ? '<button type="button" class="pp-play" data-play="' + k + ':0" aria-label="Play">' + icon('play') + '</button>' + ic('data-shuffle="' + k + '"', 'shuffle', 'Shuffle') : '') +
         (mineList ? ic('data-pp="dl" aria-pressed="' + down + '"', down ? 'downloaded' : 'download', down ? 'Remove the download' : 'Download') + ic('data-pp="more"', 'more', 'More options') : '') +
         '<span class="sp"></span>' + (p.tracks.length ? '<label class="pp-filter' + (filter ? ' open' : '') + '" title="Search in playlist">' + icon('search') + '<input type="search" placeholder="Search in playlist" value="' + esc(filter) + '" aria-label="Search in this playlist"></label>' +
         '<button type="button" class="pp-order" data-pp="order">' + ORDERS.find(o => o[0] === order)[1] + icon('sortList') + '</button>' : '') + '</div>' +
-        (mineList ? '<div class="pp-pills"><button type="button" data-pp="find">' + icon('plus') + 'Add</button><button type="button" data-pp="rename">' + icon('pencil') + 'Name &amp; details</button></div>' : '') +
+        (mineList ? '<div class="pp-pills"><button type="button" data-pp="find">' + icon('plus') + 'Add</button><button type="button" data-pp="rename">' + icon('pencil') + 'Name &amp; details</button><button type="button" data-pp="cover">' + icon('camera') + 'Cover</button></div>' : '') +
         (shown.length ? tableHtml(shown, k, { album: true, n: nums }) : '<p class="hint">' + (filter ? 'No song in this playlist matches.' : mineList ? "Let's start building your playlist." : 'Nothing here yet.') + '</p>') +
         (mineList ? '<div class="pp-finder"></div><section class="pp-rec"></section>' : '');
       if (art) tintOf(art).then(c => { if (c && body.isConnected) body.style.setProperty('--pp', c); }).catch(() => {});
@@ -985,5 +1001,5 @@
   const shelfControls = () => active ? '<div class="studio-shelf-controls" role="group" aria-label="Shelf navigation">' +
     '<button type="button" data-studio-shelf="-1" aria-label="Scroll shelf left">' + icon('back') + '</button>' +
     '<button type="button" data-studio-shelf="1" aria-label="Scroll shelf right">' + icon('back') + '</button></div>' : '';
-  window.OrbitStudio = { home, mount, navChanged, library, sync, shelfControls, isActive: () => active, searchInput: () => sInput(), playlist: playlistPage, list: listPage };
+  window.OrbitStudio = { openBig, likeTap, likeTip, home, mount, navChanged, library, sync, shelfControls, isActive: () => active, searchInput: () => sInput(), playlist: playlistPage, list: listPage };
 })();

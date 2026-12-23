@@ -91,3 +91,6 @@ html.desktop.studio #app #screens .screen .body.hn-page { padding:0; container-t
 @keyframes hn-cycle { 0% { opacity:0; } 4%,25% { opacity:1; } 30%,100% { opacity:0; } }
 @keyframes hn-drift { from { transform:scale(1); } to { transform:scale(1.1) translate(-1.5%,1.5%); } }
 
+
+/* sections off screen are not laid out or painted until you get near them, so scrolling has less to do */
+.hn section.far { content-visibility:auto; }

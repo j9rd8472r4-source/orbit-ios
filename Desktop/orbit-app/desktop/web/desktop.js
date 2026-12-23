@@ -32,6 +32,10 @@
     if (on && held.size) frame(t => { const ids = [...held.keys()]; for (const id of ids) { const f = held.get(id); held.delete(id); try { f?.(t); } catch (e) { console.error(e); } } });
   });
 
+  // The outline around a button is for moving with the Tab key only. A click, or a shortcut such as Space, never shows one.
+  document.addEventListener('keydown', e => { if (e.key === 'Tab') document.documentElement.classList.add('by-tab'); }, true);
+  for (const ev of ['pointerdown', 'wheel']) document.addEventListener(ev, () => document.documentElement.classList.remove('by-tab'), { capture: true, passive: true });
+
   const LINK = D.info().link || '127.0.0.1:47801';
   const call = (name, args = []) => window.orbitLocal.call(name, args);
   const js = v => JSON.parse(JSON.stringify(v));
@@ -208,7 +212,11 @@
     if (!current() || P.loading) return;
     if (!upNext().length && P.repeat === 'off') prepareRadio();
     const n = nextUp();
-    if (n) findRecording(n);
+    if (!n) return ytm('uncue');
+    const my = P.attempt; await findRecording(n);
+    if (my !== P.attempt || P.loading || nextUp() !== n) return;
+    ytm('cue', P.ids.get(n.id) || n.id);   // loaded in the second hidden page, silent, so it starts at once
+    const after = upNext()[1]; if (after) findRecording(after);   // two quick skips in a row: at least its recording is known
   }
   async function findRecording(t) {
     if (P.ids.has(t.id)) return;
@@ -309,7 +317,7 @@
         markTiming(my, x => { x.readyMs = msSince(); }); markPlaying(my);
         P.historyPending = t; P.position = s.t;
         if (!P.wantPlay) { ytm('pause'); P.playing = false; }
-        push(); scheduleWarm(3000);
+        push(); scheduleWarm(1200);
       } else if (s.paused && s.d > 0 && !quiet) {
         if (P.wantPlay) ytm('play');
         else { clearTimeout(P.watch); P.loading = false; P.playing = false; P.historyPending = t; push(); }

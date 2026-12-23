@@ -7,7 +7,7 @@
   const INK = [13, 13, 12], RED = [255, 98, 64], DEEP = [122, 47, 31], BONE = [243, 239, 230], on = () => root.dataset.look === 'g' && root.dataset.sides === 'on';
   const HEART = ['..##.##..', '.#######.', '.#######.', '.#######.', '..#####..', '...###...', '....#....'], CLOCK = ['..#####..', '.#.....#.', '#...#...#', '#...#...#', '#...###.#', '#.......#', '.#.....#.', '..#####..'], CHART = ['......##.', '......##.', '...##.##.', '...##.##.', '##.##.##.', '##.##.##.', '##.##.##.'];
   const NOTE = ['...#####.', '...#####.', '...#...#.', '...#...#.', '.###.###.', '####.###.', '.##...#..'];
-  const paint = (cv, w, h, f) => { if (!w || !h) return; cv.width = w; cv.height = h; const g = cv.getContext('2d'), im = g.createImageData(w, h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const c = f(x, y, B8[y & 7][x & 7]); if (c) im.data.set([c[0], c[1], c[2], 255], (y * w + x) * 4); } g.putImageData(im, 0, 0); };
+  const paint = (cv, w, h, f) => { if (!w || !h) return; cv.width = w; cv.height = h; const g = cv.getContext('2d', { willReadFrequently: true }), im = g.createImageData(w, h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const c = f(x, y, B8[y & 7][x & 7]); if (c) im.data.set([c[0], c[1], c[2], 255], (y * w + x) * 4); } g.putImageData(im, 0, 0); };
   const size = (cv, cell) => [Math.ceil(cv.clientWidth / cell), Math.ceil(cv.clientHeight / cell)];
   // redraws when the box changes width
   const live = (cv, go) => { let w = -1, t = 0; new ResizeObserver(() => { if (cv.clientWidth === w) return; const first = w < 0; w = cv.clientWidth; clearTimeout(t); t = setTimeout(go, first ? 0 : 90); }).observe(cv); };
@@ -31,6 +31,18 @@
   const label = (b, text) => { if (!b) return; b.classList.add('pg-b'); b.innerHTML = `<span>${text}</span>`; b.removeAttribute('title'); };
   const title = h => { if (!h || h.parentElement.classList.contains('sg-b')) return; const s = document.createElement('span'); s.className = 'sg-b'; s.dataset.fit = '88'; h.replaceWith(s); s.append(h); };
   const fitted = el => { L.refit(el); };
+  // The cover is a square and the red panel beside it is at least as tall as its text. When the text needs more height than
+  // the cover has, the cover grows to match, so the two always end on the same line and never sit on each other.
+  function square(head, panel) {
+    let was = '', busy = false;
+    const go = () => {
+      if (busy || !head.isConnected || !head.clientWidth) return; const W = head.clientWidth, key = `${W}|${panel.textContent.length}|${panel.scrollHeight}`; if (key === was) return; busy = true;
+      const base = Math.max(150, Math.min(320, W * .31)), top = Math.max(base, Math.min(380, W * .48)); let c = base; panel.style.alignSelf = 'start';
+      for (let i = 0; i < 5; i++) { head.style.setProperty('--cov', `${c}px`); const need = Math.ceil(panel.offsetHeight); if (need <= c || c >= top) break; c = Math.min(top, need); }
+      panel.style.alignSelf = ''; L.fit(head); was = `${W}|${panel.textContent.length}|${panel.scrollHeight}`; busy = false;
+    };
+    const ro = new ResizeObserver(go); ro.observe(head); ro.observe(panel); go(); document.fonts?.ready.then(() => { was = ''; go(); });
+  }
   const mostly = (ts, c) => ts.reduce((a, t) => ((c[t.id] || 0) > (a ? c[a.id] : 0) ? t : a), null);
 
   // ---- playlist, Liked songs, Recently played, charts
@@ -47,13 +59,14 @@
     }
     head.insertAdjacentHTML('afterbegin', '<canvas class="pg-bg" aria-hidden="true"></canvas>'); const bg = $('.pg-bg', head); live(bg, () => field(bg));
     if (kind) { cover.insertAdjacentHTML('beforeend', '<canvas class="pg-sign" aria-hidden="true"></canvas>'); const cv = $('.pg-sign', cover); live(cv, () => sign(cv, kind)); }
+    // A cover you chose yourself always shows as it is. Otherwise
     // the playlist's picture is a song's cover, so it is set in Orbit's colours and cropped in, which keeps that album's lettering from reading as the playlist's name
-    const face = !kind && $('img', cover); if (face) { cover.classList.add('pg-face'); cover.insertAdjacentHTML('beforeend', '<canvas aria-hidden="true"></canvas>'); const cv = $('canvas', cover); live(cv, () => dither(cv, face.src, 4, .5, 1.24)); }
+    const face = !kind && !cover.classList.contains('own') && $('img', cover); if (face) { cover.classList.add('pg-face'); cover.insertAdjacentHTML('beforeend', '<canvas aria-hidden="true"></canvas>'); const cv = $('canvas', cover); live(cv, () => dither(cv, face.src, 4, .5, 1.24)); }
     const btns = document.createElement('div'); btns.className = 'pg-btns';
     for (const [s, t] of [['.pp-play', 'Play'], ['[data-shuffle]', 'Shuffle'], ['[data-pp=dl]', '']]) { const b = $(s, acts); if (b) { label(b, t || (b.getAttribute('aria-pressed') === 'true' ? 'Downloaded' : 'Download')); btns.append(b); } }
     const m = $('[data-pp=more]', acts); if (m) { m.classList.add('pg-dots'); btns.append(m); } meta.append(btns);
-    const pills = $('.pp-pills', body); if (pills) { $$('button', pills).forEach(b => { label(b, b.dataset.pp === 'find' ? 'Add songs' : 'Rename'); acts.prepend(b); }); acts.prepend($('[data-pp=find]', acts)); pills.remove(); }
-    fitted(head);
+    const pills = $('.pp-pills', body); if (pills) { $$('button', pills).forEach(b => { label(b, { find: 'Add songs', cover: 'Change cover' }[b.dataset.pp] || 'Rename'); }); acts.prepend(...['find', 'rename', 'cover'].map(k => $(`[data-pp=${k}]`, pills)).filter(Boolean)); pills.remove(); }
+    fitted(head); square(head, meta);
     const c = await call('playCounts').catch(() => ({})); if (!head.isConnected) return;
     const all = ts.reduce((n, t) => n + (c[t.id] || 0), 0), best = mostly(ts, c), top = best ? c[best.id] : 0;
     $('.pp-sub', meta).insertAdjacentHTML('afterend', facts([fact('Your plays', all.toLocaleString()), fact('Most played', best && esc(best.title))]));
@@ -82,7 +95,7 @@
     h.innerHTML = `<canvas class="pg-bg" aria-hidden="true"></canvas><div class="pg-cov"></div><div class="pg-panel"><small>Album</small></div>`; $('.pg-cov', h).append(art); $('.pg-cov', h).insertAdjacentHTML('beforeend', '<canvas aria-hidden="true"></canvas>');
     const p = $('.pg-panel', h); p.append(h1); title(h1); p.insertAdjacentHTML('beforeend', `<p class="pg-by">${who?.id && who.name === by ? `<span class="alink" data-artist-id="${esc(who.id)}" role="link" tabindex="0">${esc(by)}</span>` : esc(by)}</p><div class="pg-btns"></div>`);
     const bt = $('.pg-btns', p), sh = $('[data-shuffle]', row), ra = $('[data-radio]', row); label(play, 'Play'); label(sh, 'Shuffle'); label(ra, 'Radio'); bt.append(play, sh, ra); row.remove();
-    const mc = $('.pg-cov canvas', h), bg = $('.pg-bg', h); live(mc, () => melt(mc)); live(bg, () => field(bg)); fitted(h);
+    const mc = $('.pg-cov canvas', h), bg = $('.pg-bg', h); live(mc, () => melt(mc)); live(bg, () => field(bg)); fitted(h); square(h, p);
     const c = await playsOf(ts); if (!h.isConnected) return; const all = ts.reduce((n, t) => n + (c[t.id] || 0), 0), yr = info.find(x => /^\d{4}$/.test(x));
     const len = info.find(x => /min|h\b|sec/.test(x)), best = mostly(ts, c); $('.pg-by', p).insertAdjacentHTML('beforeend', `<span>${[yr, plural(ts.length, 'song'), len].filter(Boolean).join(', ')}</span>`);
     $('.pg-by', p).insertAdjacentHTML('afterend', facts([fact('Your plays', all.toLocaleString()), fact('Most played', best && esc(best.title))]));

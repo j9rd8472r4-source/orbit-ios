@@ -65,14 +65,13 @@
     } else if (!on && night) {
       clearInterval(nightTimer); const n = night; night = null; n.classList.remove('on'); setTimeout(() => n.remove(), 400);
       player.classList.remove('nightstand'); untouched = performance.now();
-      if (window.OrbitMonolith) window.OrbitMonolith.kick();
       if (window.stageSync) window.stageSync();
     }
   };
   ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { untouched = performance.now(); }, { passive: true, capture: true }));
   setInterval(() => {
     if (night || !L() || L().get('nightstand') !== 'auto') return;
-    if (player.classList.contains('open') && P.playing && performance.now() - untouched > 5 * 60000) window.labNightstand(true);
+    if ((player.classList.contains('open') || document.querySelector('.studio-np-open')) && P.playing && performance.now() - untouched > 5 * 60000) window.labNightstand(true);
   }, 10000);
 
   // ---------------------------------------------------------------- beat haptics (opt-in; measured tempo only)
@@ -91,14 +90,12 @@
     if (!base) base = [e.beta, e.gamma];
     const x = Math.max(-1, Math.min(1, (e.gamma - base[1]) / 25)), y = Math.max(-1, Math.min(1, (e.beta - base[0]) / 25));
     tx += (x - tx) * 0.12; ty += (y - ty) * 0.12;
-    if (window.OrbitMonolith && window.OrbitMonolith.tilt) window.OrbitMonolith.tilt(tx, ty);
-    if (window.OrbitScenes) window.OrbitScenes.tilt(tx, ty);
   }
   function tiltSync() {
     const want = !!(L() && L().get('tilt') === 'on' && player.classList.contains('open') && !document.hidden);
     if (want === tiltOn) return; tiltOn = want;
     if (want) { base = null; addEventListener('deviceorientation', onTilt); }
-    else { removeEventListener('deviceorientation', onTilt); if (window.OrbitMonolith && window.OrbitMonolith.tilt) window.OrbitMonolith.tilt(0, 0); }
+    else { removeEventListener('deviceorientation', onTilt); }
   }
   new MutationObserver(tiltSync).observe(player, { attributes: true, attributeFilter: ['class'] });
   document.addEventListener('visibilitychange', tiltSync);
@@ -126,8 +123,8 @@
     if (frames.length > 1) worst = Math.max(worst * 0.98, now - frames[frames.length - 2]);
     if (!hudLoop.at || now - hudLoop.at > 250) {
       hudLoop.at = now;
-      const sc = window.OrbitScenes, mode = player.dataset.scene || '';
-      hud.textContent = `${frames.length} fps · worst ${worst.toFixed(1)} ms${mode === 'gl' && sc ? ` · scene ${sc.ms().toFixed(1)} ms` : ''}${L() && L().safe ? ' · SAFE' : ''}`;
+      
+      hud.textContent = `${frames.length} fps · worst ${worst.toFixed(1)} ms${L() && L().safe ? ' · SAFE' : ''}`;
     }
   }
   function hudSync() {

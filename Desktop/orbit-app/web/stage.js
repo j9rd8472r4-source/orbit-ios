@@ -179,13 +179,8 @@
     // VibeAnalyzer; otherwise this is the decorative pulse (never shown as measured).
     window.stagePulse = { playing: !!P.playing, energy: energy * (pace ? 1 : 0.5), beatN: pace ? n : 0, measured: !!(current() && window.OrbitSlabs && window.OrbitSlabs.tempo(current())) };
     if (window.labBeat) window.labBeat(n, pace);
-    if (window.OrbitMonolith && P.playing) window.OrbitMonolith.kick();
     flash *= Math.exp(-dt * 6);
-    // Orbit Lab: a WebGL background (scenes.js), Still art or Black draws instead of Pulsar; Pulsar is the fallback
-    const scened = window.OrbitScenes ? window.OrbitScenes.frame(dt) : false;
-    cv.style.visibility = scened ? 'hidden' : '';
-    if (fadeEl) fadeEl.style.display = scened ? 'none' : '';
-    if (scened) return;
+    if (window.OrbitTermLyrics) return;   // desktop: only the lyrics page is left here, and it has its own background
     if (!pace) { const k = `${(current() || {}).id}|${P.playing}|${cw}x${ch}`; if (frame.stillKey === k && frame.stillN > 3) return; if (frame.stillKey !== k) { frame.stillKey = k; frame.stillN = 0; } frame.stillN++; }
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.fillStyle = '#0d0c11'; g.fillRect(0, 0, cw, ch);
@@ -225,7 +220,6 @@
     coverHidden = !show;
     try { localStorage.setItem('coverHidden', coverHidden ? '1' : '0'); } catch { /* ignore */ }
     player.classList.toggle('cover-off', coverHidden);
-    if (window.OrbitMonolith) setTimeout(() => window.OrbitMonolith.kick(), 0);
   };
   window.coverIsHidden = () => coverHidden;
 

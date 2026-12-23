@@ -9,6 +9,7 @@
 .v-e canvas { image-rendering:pixelated; object-fit:cover; }
 .dz { position:relative; display:block; } .dz > canvas { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; transition:opacity .28s steps(4); }
 :is(.hn-card,.hn-tile,.hn-row,.hn-slv,.hn-big,.hn-news,.dz-art,.studio-x):is(:hover,:focus-visible,:focus-within) .dz > canvas, .hn-slv.dz:is(:hover,:focus-visible,.on) > canvas, .hn-news.dz:hover > canvas, .dz-art:is(:hover,:focus-visible) > canvas { opacity:0; }
+.dz-on:not(:is(.hn-card,.hn-tile,.hn-row,.hn-slv,.hn-big,.hn-news,.dz-art,.studio-x):is(:hover,:focus-visible,:focus-within) .dz-on, .dz-on:is(:hover,:focus-visible,.on)) > img { visibility:hidden; }   /* the real cover, only painted once you point at it */
 .hn-news.dz { display:grid; } .hn-news.dz > canvas { width:84px; height:60px; inset:auto; top:10px; } .hn-news.big.dz > canvas { width:100%; height:auto; aspect-ratio:16/8.4; top:0; }
 .dz-top { position:relative; isolation:isolate; display:grid; grid-template-columns:minmax(0,5fr) minmax(0,7fr); gap:14px; padding:14px var(--g) 0; }
 .dz-bg { position:absolute; z-index:-1; inset:0; width:100%; height:100%; }

@@ -20,7 +20,7 @@
       <div class="fp-foot"><div class="fp-cov">${img(t.art, '', true)}<canvas aria-hidden="true"></canvas></div>
       <div class="fp-panel"><small>${from ? `Playing from ${esc(from.name || from.kind)}` : 'Now playing'}</small><span class="sg-b" data-fit="84"><h1>${esc(t.title)}</h1></span><p class="fp-by"></p>
         <dl class="pg-facts">${t.album ? `<div><dt>Album</dt><dd>${t.albumId ? `<button type="button" data-go="album" data-arg="${esc(t.albumId)}">${esc(t.album)}</button>` : esc(t.album)}</dd></div>` : ''}<div><dt>Your plays</dt><dd data-fp="plays">0</dd></div></dl>
-        <div class="pg-btns">${btn('data-fp="words" hidden aria-pressed="false"', 'Lyrics')}${btn('data-fp="like" aria-pressed="false"', 'Like')}${btn('data-fp="solid"', '3D cover')}</div></div>
+        <div class="pg-btns">${btn('data-fp="words" hidden aria-pressed="false"', 'Lyrics')}${btn('data-fp="like" aria-pressed="false"', 'Like')}</div></div>
       <div class="fp-next"><h2><span>Next in queue</span><small>${rest.length ? `${rest.length}, ${len(secs)}` : ''}</small></h2>${next.length ? next.map((q, i) => `<button type="button" data-studio-jump="${P.index + 1 + i}"><i>${i + 1}</i>${img(q.art)}<span><b>${esc(q.title)}</b><small>${esc(artistLine(q))}</small></span><time>${q.duration ? mmss(q.duration) : ''}</time></button>`).join('') : '<p>Nothing queued. Orbit picks similar songs next.</p>'}</div></div></div>`);
     const fp = $('.fp', box); $('.fp-by', fp).append(...names.childNodes); if (more) { more.classList.add('pg-dots'); $('.pg-btns', fp).append(more); } fp.append(x);
     const mc = $('.fp-cov canvas', fp); live(mc, () => paint(mc, 5, (u, v, th) => (Math.pow(v, 1.5) > th ? RED : null))); L.refit(fp); paintLike(fp);
@@ -30,19 +30,18 @@
     const M = ly && window.OrbitLyrics?.model(ly, t.duration || P.duration), b = $('[data-fp=words]', fp); if (M?.lines.length) { b.hidden = false; fp.lyr = [M, t]; follow(fp, fx); if (showWords) sing(fp, true); }
   }
   // the picture answers each word as it is sung, whether or not the words are showing
-  function follow(fp, fx) { const [M, t] = fp.lyr, np = fp.closest('.studio-np'), loop = () => { if (!fp.isConnected) return; const live = P.playing && !np?.hidden && !window.orbitAsleep; if (live) fx.words(M, songClock() + window.OrbitLyrics.offOf(t.id), words && words.w.isConnected && !words.w.hidden ? words.w : null); window.OrbitBeat(loop, live ? 24 : 200); }; loop(); }
+  function follow(fp, fx) { const [M, t] = fp.lyr, np = fp.closest('.studio-np'), loop = () => { if (!fp.isConnected) return; const live = P.playing && !np?.hidden && !window.orbitAsleep; if (live) { const s = songClock() + window.OrbitLyrics.offOf(t.id), open = words && words.w.isConnected && !words.w.hidden ? words.w : null; let el = open; if (open) fx.unpop(); else el = fx.pop(M, s); fx.words(M, s, el); } window.OrbitBeat(loop, live ? 24 : 200); }; loop(); }
   function sing(fp, yes) {
     const w = $('.fp-words', fp), b = $('[data-fp=words]', fp); b.setAttribute('aria-pressed', yes); w.hidden = !yes; fp.classList.toggle('with-words', yes); if (!yes) { words = null; w.innerHTML = ''; return; }
     const [M, t] = fp.lyr, S = Object.create(window.OrbitTermLyrics), o = { rm: matchMedia('(prefers-reduced-motion: reduce)').matches }; S.mount(w, M); words = { S, M, w, id: t.id }; w.onclick = e => { const at = S.tap(e, M); if (at != null) send('seek', { seconds: Math.max(0, at - window.OrbitLyrics.offOf(t.id)) }); };
     const np = fp.closest('.studio-np'), loop = () => { if (words?.w !== w || !w.isConnected) return; const live = !np?.hidden && !window.orbitAsleep; if (live) S.frame(songClock() + window.OrbitLyrics.offOf(t.id), M, o); live && P.playing ? requestAnimationFrame(loop) : window.OrbitBeat(loop, 100); }; loop();
   }
-  const paintLike = fp => { const t = current(), b = $('[data-fp=like]', fp); if (!t || !b) return; const y = liked.has(t.id); if (b.getAttribute('aria-pressed') === String(y)) return; b.setAttribute('aria-pressed', y); b.firstChild.textContent = y ? 'Liked' : 'Like'; };
+  const paintLike = (fp, want) => { const t = current(), b = $('[data-fp=like]', fp); if (!t || !b) return; const y = want ?? liked.has(t.id); b.title = window.OrbitStudio.likeTip(y); if (b.getAttribute('aria-pressed') === String(y)) return; b.setAttribute('aria-pressed', y); b.firstChild.textContent = y ? 'Liked' : 'Like'; };
   document.addEventListener('click', e => {
     const away = e.target.closest?.('.fp :is([data-go],[data-artist-id])'); if (away) { const x = $('[data-studio=unbig]', away.closest('.fp')); setTimeout(() => x.click()); }   // a link in the player opens its page, so the player steps aside
     const b = e.target.closest?.('[data-fp]'); if (!b) return; const fp = b.closest('.fp'), k = b.dataset.fp;
     if (k === 'words') { showWords = b.getAttribute('aria-pressed') !== 'true'; sing(fp, showWords); }
-    if (k === 'like') { const d = toggleLike(current()); paintLike(fp); if (liked.has(current().id)) fp.fx?.like(b); d?.finally?.(() => paintLike(fp)); }
-    if (k === 'solid') { $('[data-studio=unbig]', fp).click(); npView = 'art'; $('#player').dataset.track = ''; openPlayer(); }
+    if (k === 'like') window.OrbitStudio.likeTap(current(), y => { if (!fp.isConnected) return; paintLike(fp, y); if (y === true) fp.fx?.like(b); });
   });
 
   // ---- the lyrics page and the 3D cover page

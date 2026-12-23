@@ -65,12 +65,12 @@
   }
 
   // ======== Settings
-  const PHONE = ['tilt', 'lockStyle', 'dockHide', 'homeTint'], HOMES = [['Look', ['albumArt', 'look', 'coverMotion']], ['Player', ['scene', 'object', 'glow', 'auto', 'pop', 'nightstand']], ['Lyrics', ['lyrics']], ['Library', ['sp', 'store']], ['iPhone', ['pc']], ['App', ['hud', 'reset', 'version', 'timings']]]; let keepAt = '';
+  const PHONE = ['lockStyle', 'dockHide', 'homeTint'], HOMES = [['Look', ['albumArt', 'coverMotion', 'nightstand']], ['Lyrics', ['lyrics', 'skyLyrics']], ['Library', ['sp', 'store']], ['iPhone', ['pc']], ['App', ['hud', 'reset', 'version', 'timings']]]; let keepAt = '';
   function settings(h1) {
     const body = h1.closest('.body'), Lab = window.OrbitLab, R = {}, row = s => $(s, body); h1.classList.add('rt-done'); body.classList.add('pg', 'rt-set'); const safe = $('.lab-safe', body);
     $$('[data-lab]', body).forEach(b => { R[b.dataset.lab] = [b]; }); $$('[data-sw]', body).forEach(b => { R[b.dataset.sw] = [b]; }); R.sp = $$('[data-sp]', body); R.pc = [row('.set-pc')]; R.reset = [row('[data-lab-reset]')]; R.timings = [row('[data-timings]')]; const stat = $$('.set-row.static', body); R.store = [stat[0], row('.store-bar')]; R.version = [stat[1]];
     // each option says what it does in the middle and what it is set to on the right
-    for (const k in R) for (const b of R[k]) { if (b?.dataset.lab) { const o = Lab.OPTIONS[b.dataset.lab], v = Lab.raw(b.dataset.lab), c = o.choices.find(x => x[0] === v); $('b', b).insertAdjacentHTML('afterend', ''); $('small', b).textContent = (c && c[2]) || o.sub || ''; $('.chev', b).outerHTML = `<em class="rt-v">${esc(b.dataset.lab === 'look' ? Lab.lookName() : c ? c[1] : Lab.labelOf(b.dataset.lab))}</em>`; } else if (b?.matches('button') && $('.chev', b)) $('.chev', b).outerHTML = '<em class="rt-v">Open</em>'; }
+    for (const k in R) for (const b of R[k]) { if (b?.dataset.lab) { const o = Lab.OPTIONS[b.dataset.lab], v = Lab.raw(b.dataset.lab), c = o.choices.find(x => x[0] === v); $('b', b).insertAdjacentHTML('afterend', ''); $('small', b).textContent = (c && c[2]) || o.sub || ''; $('.chev', b).outerHTML = `<em class="rt-v">${esc(c ? c[1] : Lab.labelOf(b.dataset.lab))}</em>`; } else if (b?.matches('button') && $('.chev', b)) $('.chev', b).outerHTML = '<em class="rt-v">Open</em>'; }
     const info = window.orbitDesktop?.info?.() || {}; if (info.version) $('em', stat[1]).textContent = `${info.version}${info.build ? ` (${info.build})` : ''}`; const sm = $('small', stat[0]); sm.textContent = sm.textContent.replace('on this phone', 'on this PC'); $('small', R.timings[0]).textContent = 'How long songs took to start'; if (R.reset[0]) R.reset[0].insertAdjacentHTML('beforeend', '<em class="rt-v">Reset</em>');
     const out = document.createDocumentFragment(), head = document.createElement('div'); head.className = 'rt-head'; head.innerHTML = '<div class="pg-panel"><small>Orbit for Windows</small></div>'; h1.className = 'rt-done'; $('.pg-panel', head).append(h1); const nav = document.createElement('div'); nav.className = 'rt-tabs rt-nav'; nav.innerHTML = HOMES.map(([n]) => `<button type="button" class="chip" data-rt-to="${n}">${n}</button>`).join(''); out.append(head, nav); if (safe) out.append(safe);
     for (const [name, keys] of HOMES) { const s = document.createElement('section'); s.className = 'rt-sec'; s.dataset.sec = name; s.innerHTML = `<h2 class="pg-h">${name === 'iPhone' ? 'Pair your iPhone' : name}</h2>`; for (const k of keys) { if (k === 'albumArt') s.append(gallery(R.albumArt[0])); for (const b of R[k] || []) if (b && k !== 'albumArt') s.append(b); }
@@ -105,7 +105,14 @@
   new MutationObserver(() => { if (sh.hidden) { sh.classList.remove('rt-menu'); if (back?.isConnected && document.activeElement === document.body) back.focus({ preventScroll: true }); back = spot = null; } else opened(); }).observe(sh, { childList: true, attributes: true, attributeFilter: ['hidden'] });
   addEventListener('keydown', e => { if (sh.hidden || !on()) return; const its = $$('.sheet-item,.ap-done,.sheet-cancel', sh); if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); const no = $('[data-no]', sh); if (no) no.click(); else sh.click(); return; } if (e.target.tagName === 'INPUT') return; const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d && its.length) { e.preventDefault(); e.stopImmediatePropagation(); const i = its.indexOf(document.activeElement); its[(i + d + its.length) % its.length].focus(); sh.classList.add('rt-keys'); } else if (e.key === ' ' || /^Arrow/.test(e.key)) e.stopImmediatePropagation(); }, true);
   sh.addEventListener('pointermove', () => sh.classList.remove('rt-keys'));
-  sh.addEventListener('click', e => { if (on() && e.target.closest('.sh-like:not(.on)')) pop(e.clientX, e.clientY, true); }, true);
+  // the plus at the top of a song's menu: one click likes it, a double click opens Add to playlist (as in the side panel)
+  let plus = 0;
+  sh.addEventListener('click', e => {
+    const b = on() && e.target.closest('.sh-like'); if (!b || b.go) return; e.stopImmediatePropagation();
+    if (plus) { clearTimeout(plus); plus = 0; b.classList.toggle('on'); $('[data-key=addto]', sh)?.click(); return; }
+    if (!b.matches('.on')) pop(e.clientX, e.clientY, true);
+    b.classList.toggle('on'); b.innerHTML = icon(b.matches('.on') ? 'heartOn' : 'plus'); plus = setTimeout(() => { plus = 0; b.go = true; b.click(); }, 300);
+  }, true);
   addEventListener('click', e => { if (on() && e.target.closest?.('.pp-add:not(.on)')) pop(e.clientX, e.clientY); }, true);
   // right click works on every song, album, artist and playlist, not only on Home
   document.addEventListener('contextmenu', e => {

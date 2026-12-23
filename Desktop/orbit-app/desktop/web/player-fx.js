@@ -78,10 +78,33 @@
     panel.addEventListener('pointermove', e => { const r = panel.getBoundingClientRect(); mx = (e.clientX - r.left) / C; my = (e.clientY - r.top) / C; over = true; go(); }); panel.addEventListener('pointerleave', () => { over = false; go(); }); return (u, p) => { waves.push({ x: u * W, a: 0, p }); if (waves.length > 5) waves.shift(); go(); };
   }
 
+  // the words of the song, large in the picture: each one lands as it is sung, in the emptier side of the sky, and the line falls
+  // apart into pixels when the next one starts. Never shown together with the lyrics view.
+  function pop(stage, art, S) {
+    const el = document.createElement('div'); el.className = 'fp-pop'; el.setAttribute('aria-hidden', 'true'); stage.append(el); let li = -1, W = [], side = 1, gone = 0, shape = -1;
+    const clear = burst => { if (burst && !still.matches) { const r0 = stage.getBoundingClientRect(); for (const n of W) if (n.className.includes('in')) { const r = n.getBoundingClientRect(); S.crumble({ left: r.left - r0.left, top: r.top - r0.top, width: r.width, height: r.height }); } } el.innerHTML = ''; W = []; };
+    const room = () => {   // the free part of the sky: beside the planet, above the ridges
+      const e = art.art, w = stage.clientWidth, h = stage.clientHeight, sky = e?.kind === 'ridges'; el.classList.toggle('plain', !sky); const m = Math.max(24, w * .035); if (!sky || !e.sun) return [m, w - m, h * .1, h * .8];
+      const x = e.sun.x * e.c, r = e.sun.r * e.c * 1.75, L = [m, x - r], R = [x + r, w - m - 40], a = L[1] - L[0], b = R[1] - R[0], [l, q] = Math.min(a, b) > w * .34 ? ((side = -side) > 0 ? R : L) : a > b ? L : R; return [l, q, h * .07, h * .58];
+    };
+    const lay = (l, i) => {
+      const big = l.words.reduce((a, w, k) => (w.w.length > l.words[a].w.length ? k : a), 0), [x0, x1, y0, y1] = room(); shape = (shape + 1) % 3;
+      el.innerHTML = `<div data-i="${i}" class="s${shape}"><p dir="auto">${l.words.map((w, k) => `<span class="${l.words.length > 2 && k === big ? 'hero' : ''}">${[...w.w].map((c, n) => `<i style="--k:${n}">${esc(c)}</i>`).join('')}</span>`).join(' ')}</p></div>`;
+      const box = el.firstChild, p = box.firstChild; W = [...p.children]; Object.assign(box.style, { left: `${x0}px`, width: `${x1 - x0}px`, top: `${y0}px`, height: `${y1 - y0}px` }); let f = Math.min(132, (y1 - y0) * .62); const fits = () => p.scrollHeight <= y1 - y0 && W.every(n => n.offsetWidth <= x1 - x0);
+      for (p.style.fontSize = `${f}px`; f > 22 && !fits(); p.style.fontSize = `${f}px`) f = Math.max(22, f * .9); if (!fits()) clear();
+    };
+    return { el, clear, step(M, t) {
+      let i = -1; while (i + 1 < M.lines.length && M.lines[i + 1].t <= t) i++; const l = M.lines[i]; const over = !l || t > Math.max(l.end ?? 0, l.t) + 1.6;
+      if (over) { if (W.length) clear(P.playing); li = i; gone = 1; return; } if (i !== li || (gone && !W.length)) { clear(i === li + 1 && P.playing); li = i; gone = 0; lay(l, i); }
+      let now = -1; l.words.forEach((w, k) => { if (t >= w.t) now = k; }); W.forEach((n, k) => { const w = l.words[k], c = `${n.classList.contains('hero') ? 'hero ' : ''}${k <= now ? 'in' : ''}${k === now && t < w.t + w.d + .12 ? ' hit' : ''}${k === now && w.d > .75 ? ' long' : ''}`; if (n.className !== c) n.className = c; });
+    } };
+  }
+
   window.OrbitPixels = { bits, letters, plate };   // for find-term.js
   window.OrbitPlayerFx = (fp, { track, fresh }) => {
     const stage = $('.fp-stage', fp), art = $('.fp-art', fp), S = sparks(stage), cover = bits($('.fp-cov', fp), fresh), hop = letters($('.fp-panel', fp), fresh), wave = plate($('.fp-panel', fp)), vol = document.createElement('div'); vol.className = 'fp-vol'; vol.hidden = true; vol.setAttribute('aria-hidden', 'true'); stage.append(vol);
-    const at = ev => { const r = stage.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; }, volume = () => window.orbitDesktopPlayer?.volume ?? .8, me = { S, sung: 0 };
+    const at = ev => { const r = stage.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; }, volume = () => window.orbitDesktopPlayer?.volume ?? .8, me = { S, sung: 0 }, words = pop(stage, art, S);
+    me.pop = (M, t) => { if (window.OrbitLab?.raw('skyLyrics') === 'off') { words.clear(); return null; } words.step(M, t); return words.el; }; me.unpop = () => words.clear();
     me.ready = () => { const e = art.art; if (!e) return; e.world = true; e.grow = fresh && !still.matches ? 0 : 1; e.sky = o => sky(e, o); e.vol = () => clamp(.35 + volume() * .82, .35, 1.15); art.lay?.(); };
     me.hit = (u, p, y) => { const e = art.art; if (!still.matches) e?.punch?.(u, y ?? .5, p); wave(u, p); hop(u); };
     // each word as it is sung

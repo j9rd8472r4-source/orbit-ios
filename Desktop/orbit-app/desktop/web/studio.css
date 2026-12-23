@@ -170,17 +170,6 @@ html.studio .studio-settings,html.studio #studio-nav button,html.studio #studio-
 
 html.studio #player { --studio-right:0px; inset:calc(var(--studio-title) + var(--studio-head)) var(--studio-right) var(--studio-foot) var(--studio-rail); padding:12px 20px 11px; overflow:hidden; border-left:1px solid var(--line); }
 html.studio.studio-wide-panel #player { --studio-right:var(--studio-panel); }
-html.studio #player.art-view { display:grid; grid-template:42px minmax(0,1fr) 46px / minmax(0,1.5fr) minmax(198px,1fr); column-gap:20px; }
-html.studio #player.art-view .np-top { grid-area:1/1/2/3; }
-html.studio #player.art-view .np-stage { grid-area:2/1/4/2; margin:0; min-height:0; }
-html.studio #player.art-view .np-bottom { grid-area:2/2/3/3; align-self:center; min-width:0; }
-html.studio #player.art-view .np-views { grid-area:3/2/4/3; min-width:0; margin:0; gap:0; }
-html.studio #player.art-view .np-ctl button { width:34px; height:36px; }
-html.studio #player.art-view .np-ctl .np-play { width:49px; height:49px; }
-html.studio #player.art-view .np-ctl svg { width:22px; height:22px; }
-html.studio #player.art-view .np-views button { min-width:30px; padding-inline:4px; }
-html.studio #player.art-view .np-views .slab-switch { font-size:11px; white-space:nowrap; }
-html.studio #player.art-view.quiet .np-bottom,html.studio #player.art-view.quiet .np-stage { transform:none; }
 html.studio #player .np-lyrics { padding-top:20%; padding-bottom:35%; }
 
 @media (min-width:1480px) { html.desktop.studio { --studio-rail:236px; --studio-gutter:31px; } }

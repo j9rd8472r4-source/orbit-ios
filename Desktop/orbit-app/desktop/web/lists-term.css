@@ -6,7 +6,8 @@ html[data-look="g"][data-sides="on"].studio {
   .tt-queue .tt-branch { background:none; padding:0; height:34px; border-bottom:2px solid var(--red); } .tt-queue .tt-branch span { font:400 13px Term; }
   .studio-inspector .tt-q { padding-top:6px; } .studio-inspector .tt-q button { grid-template-columns:32px minmax(0,1fr) auto; gap:12px; height:40px; padding:0; } .studio-inspector .tt-q button::before { display:none; }
   .tt-q img { width:32px; height:32px; } .tt-q b { font-size:14px; font-weight:600; } .tt-q small { font-size:13px !important; } .tt-q time { font-size:13px; }
-  .tt-btns { gap:18px; margin-top:6px; } .tt-btns button { background:none; padding:0; } .tt-btns button:is(:hover,:focus-visible) { background:none; color:var(--red-t); }
+  .studio-card.tt-queue { overflow:clip; }
+  .tt-btns { gap:18px; margin-top:6px; position:sticky; bottom:-16px; padding-bottom:6px; z-index:2; background:var(--bg); } .tt-btns button { background:none; padding:0; } .tt-btns button:is(:hover,:focus-visible) { background:none; color:var(--red-t); }
   .tt-now dl { line-height:1.6; }
 
   /* ---- the right end of the player bar, in the same blocks as the seek bar */
@@ -21,7 +22,7 @@ html[data-look="g"][data-sides="on"].studio {
   --rule:#34302b; --line-on:#2b2723; --line-over:#1d1c1a;
   #screens .body.pg {
     .pg-plays, .pg-rows { background:linear-gradient(var(--rule),var(--rule)) calc(var(--g) + 48px) 0/1px 100% no-repeat; } .pg-plays .pp-row::before, .pg-rows .trow::before, .dx-row::before { display:none; }
-    .pp-table.pg-plays { --cols:22px minmax(0,4.85fr) minmax(0,1.95fr) 82px 52px 32px; } .pg-plays .pp-row, .trow, .with-album .trow { height:40px; }
+    .pp-table.pg-plays { --cols:22px minmax(0,4.85fr) minmax(0,1.95fr) 82px 52px 32px; } @container (max-width:640px) { .pp-table.pg-plays { --cols:16px minmax(0,1fr) 40px 42px 28px; } } .pg-plays .pp-row, .trow, .with-album .trow { height:40px; }
     .pg-plays .pp-main { grid-template-columns:36px 28px minmax(0,1fr); padding-left:0; column-gap:12px; } .pg-plays .pp-main .pp-t { margin-left:0; padding-left:12px; box-sizing:border-box; } .pg-plays .pp-art, .trow-main .art { width:28px; height:28px; margin-left:12px; }
     .pp-t { display:flex; align-items:baseline; gap:14px; min-width:0; } .pp-t b { flex:0 1 auto; font-weight:600; min-width:0; } .pp-t small { flex:0 20 auto; min-width:4ch; color:var(--red-t); } .pp-t small .alink { color:inherit; }
     .trow-main { padding-left:0; grid-template-columns:36px var(--cc); column-gap:12px; } .with-album .trow-main { grid-template-columns:36px 40px var(--cc); } .pg-rows:not(.with-album) .trow-main .meta { padding-left:12px; } .with-album .trow-main .meta { padding-left:6px; }

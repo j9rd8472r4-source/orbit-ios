@@ -12,10 +12,24 @@
   // video's picture is 16:9.
   // The next frame, but not before `ms` have passed: pixel pictures move 8 to 30 times a second, so asking for every frame of a
   // 120 Hz screen only made the page work for nothing. Waits like any frame while Orbit is minimised.
-  window.OrbitBeat = (f, ms) => setTimeout(() => requestAnimationFrame(f), ms);
+  // Decorations (Saturn, the moving pictures, covers turning into pixels) wait while a page is being scrolled, so the
+  // scroll has the whole frame to itself. They carry on 140 ms after it stops.
+  let scrolledAt = -1e9;
+  document.addEventListener('scroll', e => { if (!e.target.closest?.('#player,.studio-np')) scrolledAt = performance.now(); }, { capture: true, passive: true });
+  window.OrbitScrolling = () => performance.now() - scrolledAt < 140;
+  window.OrbitBeat = (f, ms) => setTimeout(function wait() { if (window.OrbitScrolling()) setTimeout(wait, 60); else requestAnimationFrame(f); }, ms);
+  // small jobs, a few milliseconds at a time, and one at a time during a scroll
+  const jobs = []; let working = false;
+  const work = () => {
+    const busy = window.OrbitScrolling(), end = performance.now() + (busy ? 1 : 5);
+    // (one at a time during a scroll, so new covers still arrive)
+    while (jobs.length && performance.now() < end) { try { jobs.shift()(); } catch (e) { console.warn('[orbit]', e); } }
+    if (jobs.length) setTimeout(work, busy ? 100 : 12); else working = false;
+  };
+  window.OrbitLater = f => { jobs.push(f); if (!working) { working = true; setTimeout(work, 0); } };
   window.OrbitPix = {
     src: url => (/^https:\/\//.test(url) ? `net?r=${encodeURIComponent(JSON.stringify({ url: url.split('#')[0], method: 'GET', headers: {}, timeout: 15 }))}` : url),
-    load: url => new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = window.OrbitPix.src(url); }),
+    load: url => new Promise(res => { const im = new Image(); im.onload = () => im.decode().then(() => res(im), () => res(im)); im.onerror = () => res(null); im.src = window.OrbitPix.src(url); }),
     square: (g, im, n) => { const z = Math.min(im.width, im.height); g.drawImage(im, (im.width - z) / 2, (im.height - z) / 2, z, z, 0, 0, n, n); },
   };
 
