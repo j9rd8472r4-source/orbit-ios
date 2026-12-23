@@ -27,6 +27,8 @@ Every syllable is its own element with the classes `in`, `now` and `was`, set by
 
 How a time is found: `lyric-sounds.js` gives the sounds and syllables of a word (`sounds.gz`, from the CMU dictionary; rules for the rest). `lyric-align.js` finds the path that fits what each listener heard. `lyric-solve.js` puts the two together: where they agree, the time stands; where they don't, the line is done again between words that are sure, and if that doesn't help it is shown by word or by line instead of by syllable (`how`: 2, 1, 0). `lyric-shape.js` measures how loud the voice is. Every syllable also gets the moment its vowel comes and how hard it is sung (0 to 1), which is when and how strongly it lands on screen.
 
+Measured on the first 80 seconds of 24 JamendoLyrics songs with hand-made word times (line times moved by up to 0.3 s at random). On the 9 songs that the numbers were not set on, 5.5 put 69% of words within 0.05 s and 89% within 0.1 s; 5.6 puts 78% and 93%. The set has word times only, so syllables inside a word are not measured.
+
 How the picture uses the music: `music-ear.js`, `drive()`, gives each part of the music one job, whatever the look: the beat carries the movement, kick and bass are weight, the singer is the light the eye follows, a new section opens the scene, the snare is a short accent, notes are small things. At most three lead at a time, calm songs swell instead of hitting, and there are never more than three bright flashes a second. Without the listening process the beat is worked out from the page's own measurements (`beat-grid.js`).
 
 Without the models the lyrics keep their usual timing. What is found is kept in `%APPDATA%\orbit\lyric-times\` and `song-scores\`, one file per recording; the sound itself is never saved.

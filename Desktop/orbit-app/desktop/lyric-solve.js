@@ -2,7 +2,7 @@
 // hears speech sounds (B, wav2vec2 espeak). Their mistakes have almost nothing to do with each other, so where they agree both are
 // right, and where they don't something is wrong: those places are done again, and what still doesn't agree is shown more plainly.
 // Then every syllable gets its weight (how hard it is sung). Moving each start to the nearest jump in the voice was tried and measured: it
-// made the times worse, so it isn't done. The numbers below were set on 14 songs with hand-made times and checked on 10 others.
+// made the times worse, so it isn't done. The numbers below were set on 15 songs with hand-made times and checked on 9 others.
 // Only maths: no files, no network, no Electron. Tested in tests/lyric-solve.test.js.
 const { align, letters, phones, STEP, LETTERS, COLS } = require('./lyric-align'), { sounds, isVowel } = require('./lyric-sounds'), { TICK } = require('./lyric-shape');
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), median = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; };
