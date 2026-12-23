@@ -1,0 +1,27 @@
+# Orbit app source
+
+This is the editable source for the installed Windows Orbit app. The approved name, app icon, and Browse icon mapping are documented in `../handoff/Orbit_Approved_Branding_and_Browse_Icons/README.md`.
+
+## Run from source
+
+- Install Node.js and Python 3.10.
+- Run `npm install` and `npm start` from this directory.
+- The music engine uses `yt-dlp[default]` and `ytmusicapi`. The in-app engine update installs these packages.
+
+## iPhone access (21 November 2026)
+
+Settings › iPhone › **Let the Orbit iPhone app use this PC** starts `main/phone-server.js` on port 47800 (all network interfaces; off by default). The iPhone app (`../ios`) pairs with an address and the 10-character code shown there. Every request needs the code; 10 wrong codes from one address lock it out for 10 minutes; **New code** disconnects every phone. The phone may call only the catalogue, Home feed and library functions listed in `CALLS`, and every track it sends is cleaned (`cleanTrack`) before it reaches the database or the resolver. Streams for the phone are AAC (`engine.phoneResolver`, yt-dlp format 140) with their own stream cache (`aac:` keys) and their own loopback proxy; the desktop still plays Opus. Tests: `node --test tests/`.
+
+## Lyrics, Stats, Stage cover, iPhone preview (21 November 2026)
+
+- **Artist photos removed.** The web photo lookup, face checker, bundled photos and photo controls are gone; artist pages, search and the player bar use the catalogue pictures. The engine installs only `yt-dlp[default]` and `ytmusicapi`.
+- **Lyrics (karaoke):** the mic button in the player bar (or L) opens `renderer/js/views/lyrics.js`: synced lyrics from LRCLIB (`core/lyrics.js`, cached in the database), current line lit and centred, click a line to jump. Plain lyrics show without timing.
+- **Queue panel:** tabs for Queue and Recently played (`renderer/js/queue-panel.js`).
+- **Stage cover:** only clicking the player bar's cover enlarges it on the Stage; the Stage button and V open the Stage without it; clicking the enlarged cover hides it and keeps the Stage open (`flyPhoto` in `renderer/js/waves.js`).
+- **Stats:** `db.stats` adds sessions, streaks, habits, weekday and hour heatmap, weekly time, a year calendar, on repeat, forgotten favourites, new discoveries and a PC/iPhone split (`history.device`, added in place; phone plays are marked `iphone`). Figures are drawn in `renderer/js/statviz.js`: your top artists in orbit, a listening clock, light-trail wave, waveform, with hover readouts.
+- **Phone screens:** `phone/` (index.html, app.js, app.css) is the iPhone app's whole UI, served by the phone server at `/app/` (no code needed for these files; `/app/theme.css` is built from `app.config.js`). The iPhone app shows it in a web view and plays audio natively, so a screen change reaches the phone the next time the app opens, without reinstalling. **Settings › iPhone › Open iPhone preview** shows the same screens at the phone's exact size (iPhone 16 Pro by default) and plays audio in the window; preview plays aren't logged.
+- Dev aid: `APP_SHOT_VIEW=stats` with `APP_SHOT` screenshots a given screen. Tests: `node --test tests/` (phone server, lyrics, stats).
+
+## Phone UI revamp (21 November 2026, later)
+
+`phone/app.js` and `phone/app.css` were redesigned in the app's signal style: a time-of-day Home with filter chips, a quick-play grid and a "pick up where you left off" card; Browse tiles (from `app.config.js` via `/app/tiles.json`) and recent chips in Search; a Library with All/Playlists/Artists/Albums chips, sort, grid or list and a Create sheet; artist, album and playlist headers with a blurred artwork backdrop tinted by the cover's colour (`tintOf`, read from a 24 px copy when the image host allows it); animated equalizers on the playing song; a tilted-cover full player with animated signal bars; skeleton loaders; screen slide transitions; a listening dial and weekday bars in Stats. Settings: the sidebar icon is a real cog, and the iPhone model picker shows drawn phone outlines. These are served by the PC, so the phone needs no reinstall for any of it.

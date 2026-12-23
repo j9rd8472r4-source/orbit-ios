@@ -1,0 +1,21 @@
+// The Orbit window's bridge (desktop/shell.js). Exposes window.orbitDesktop to web/desktop.js, which plays the part of
+// the iPhone app's native side for the shared screens.
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('orbitDesktop', {
+  library: () => ipcRenderer.sendSync('orbit:library'),
+  info: () => ipcRenderer.sendSync('orbit:info'),
+  save: s => ipcRenderer.send('orbit:save', String(s)),
+  ytm: (cmd, a, b) => ipcRenderer.send('orbit:ytm', String(cmd), a, b),
+  onYtmState: cb => ipcRenderer.on('orbit:ytmState', (_e, s) => cb(s)),
+  onYtmRemote: cb => ipcRenderer.on('orbit:ytmRemote', (_e, r) => cb(r)),
+  showYtm: () => ipcRenderer.invoke('orbit:showYtm'),
+  pairing: () => ipcRenderer.invoke('orbit:pairing'),
+  pairingAction: (action, on) => ipcRenderer.invoke('orbit:pairingAction', String(action), !!on),
+  onPairing: cb => ipcRenderer.on('orbit:pairingChanged', (_e, p) => cb(p)),
+  open: url => ipcRenderer.invoke('orbit:open', String(url)),
+  copy: text => ipcRenderer.invoke('orbit:copy', String(text)),
+  savePng: (dataUrl, name) => ipcRenderer.invoke('orbit:savePng', String(dataUrl), String(name || '')),
+  pickImage: () => ipcRenderer.invoke('orbit:pickImage'),
+  titleBar: (color, symbol) => ipcRenderer.send('orbit:titleBar', String(color), String(symbol)),
+});

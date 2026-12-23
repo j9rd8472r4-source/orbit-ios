@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; media-src http://127.0.0.1:*; font-src 'self'">
+<title></title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="drag"></div>
+<canvas id="wave" aria-hidden="true"></canvas>
+<div id="app">
+  <nav id="sidebar">
+    <div class="brand"><img class="brand-mark" data-brand-mark width="30" height="30" alt=""><span data-brand></span></div>
+    <div class="nav-group">
+      <a data-nav="home" class="nav"><i data-icon="home"></i>Home</a>
+      <a data-nav="search" class="nav"><i data-icon="search"></i>Search</a>
+      <a data-nav="stats" class="nav"><i data-icon="chart"></i>Stats</a>
+    </div>
+    <div class="lib-head">
+      <span class="lib-title"><i data-icon="library"></i>Your library</span>
+      <button id="new-playlist" class="icon-btn" title="New playlist" aria-label="New playlist"><i data-icon="plus"></i></button>
+    </div>
+    <div class="chips lib-chips" id="lib-chips">
+      <button class="chip on" data-filter="playlists">Playlists</button>
+      <button class="chip" data-filter="artists">Artists</button>
+      <button class="chip" data-filter="albums">Albums</button>
+    </div>
+    <div id="playlist-list" class="lib-list"></div>
+    <a data-nav="settings" class="nav bottom"><i data-icon="settings"></i>Settings</a>
+  </nav>
+  <main id="main" tabindex="-1"></main>
+  <aside id="queue" hidden></aside>
+  <aside id="diag" hidden></aside>
+  <footer id="player">
+    <div class="now">
+      <div id="np-art" class="pic" role="button" aria-label="Show the cover on the Stage" hidden title="Show the cover on the Stage"></div>
+      <div class="np-text"><div id="np-title" class="ellipsis"></div><div id="np-artist" class="ellipsis sub"></div><div id="np-badge" class="badge" hidden></div></div>
+      <button id="np-like" class="icon-btn" title="Save to Liked songs" aria-label="Like" hidden><i data-icon="heart"></i></button>
+    </div>
+    <div class="controls">
+      <div class="buttons">
+        <button id="btn-shuffle" class="icon-btn" title="Shuffle" aria-label="Shuffle"><i data-icon="shuffle"></i></button>
+        <button id="btn-prev" class="icon-btn" title="Previous (Ctrl+Left)" aria-label="Previous"><i data-icon="prev"></i></button>
+        <button id="btn-play" class="play-btn" title="Play (Space)" aria-label="Play"><i data-icon="play"></i></button>
+        <button id="btn-next" class="icon-btn" title="Next (Ctrl+Right)" aria-label="Next"><i data-icon="next"></i></button>
+        <button id="btn-repeat" class="icon-btn" title="Repeat" aria-label="Repeat"><i data-icon="repeat"></i></button>
+      </div>
+      <div class="seek"><span id="t-pos">0:00</span><div class="seekwrap"><canvas id="trace" aria-hidden="true"></canvas><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Seek"></div><span id="t-dur">0:00</span></div>
+      <div id="status" class="status"></div>
+    </div>
+    <div class="right">
+      <button id="btn-stage" class="icon-btn" title="Stage: full-screen waves (V)" aria-label="Open Stage"><i data-icon="wave"></i></button>
+      <button id="btn-wrong" class="icon-btn" title="Wrong or altered recording? Find another" aria-label="Report wrong recording" hidden><i data-icon="flag"></i></button>
+      <button id="btn-diag" class="icon-btn" title="Diagnostics (Ctrl+Shift+D)" aria-label="Diagnostics"><i data-icon="pulse"></i></button>
+      <button id="btn-lyrics" class="icon-btn" title="Lyrics (L)" aria-label="Lyrics"><i data-icon="mic"></i></button>
+      <button id="btn-queue" class="icon-btn" title="Queue" aria-label="Queue"><i data-icon="queue"></i></button>
+      <button id="btn-mute" class="icon-btn" aria-label="Mute"><i data-icon="volume"></i></button>
+      <input id="volume" type="range" min="0" max="100" value="80" aria-label="Volume">
+    </div>
+  </footer>
+</div>
+<section id="stage" hidden>
+  <button id="stage-close" class="icon-btn" title="Close (Esc)" aria-label="Close Stage"><i data-icon="close"></i></button>
+  <div class="stage-meta"><div id="stage-kicker" class="mono"></div><h1 id="stage-title"></h1><div id="stage-artist"></div></div>
+  <div class="stage-hud mono"><div id="hud-vibe"></div><div id="hud-bpm"></div><div id="hud-bands"><i id="hb-bass"></i><i id="hb-mid"></i><i id="hb-high"></i></div></div>
+  <div id="stage-scenes"></div>
+  <div class="stage-hint mono">Move to bend &nbsp;·&nbsp; click to shock &nbsp;·&nbsp; 1-4 scene &nbsp;·&nbsp; B next scene &nbsp;·&nbsp; V exit</div>
+</section>
+<div id="menu" hidden></div>
+<div id="toast" hidden></div>
+<div id="modal" hidden></div>
+<audio id="audio" preload="auto" crossorigin="anonymous"></audio>
+<!-- Plain scripts sharing one global scope, no build step. ORDER MATTERS: helpers first, boot.js last.
+     New screen: add js/views/<name>.js (VIEWS.<name> = async function (arg, alive) {...}) and a <script> line below. -->
+<script src="icons.js"></script>
+<script src="js/util.js"></script>
+<script src="js/state.js"></script>
+<script src="js/decks.js"></script>
+<script src="js/diag.js"></script>
+<script src="js/scenes.js"></script>
+<script src="js/waves.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/hidden.js"></script>
+<script src="js/player.js"></script>
+<script src="js/player-controls.js"></script>
+<script src="js/library.js"></script>
+<script src="js/tracklist.js"></script>
+<script src="js/context.js"></script>
+<script src="js/router.js"></script>
+<script src="js/views/home.js"></script>
+<script src="js/views/search.js"></script>
+<script src="js/views/artist.js"></script>
+<script src="js/views/album.js"></script>
+<script src="js/views/liked.js"></script>
+<script src="js/views/playlist.js"></script>
+<script src="js/views/settings.js"></script>
+<script src="js/views/shelf.js"></script>
+<script src="js/statviz.js"></script>
+<script src="js/views/stats.js"></script>
+<script src="js/views/lyrics.js"></script>
+<script src="js/queue-panel.js"></script>
+<script src="js/session.js"></script>
+<script src="js/bench.js"></script>
+<script src="js/boot.js"></script>
+</body>
+</html>
