@@ -1,0 +1,108 @@
+'use strict';
+// Orbit desktop, everything in the full player that reacts. Orbit can't hear the sound itself (YouTube Music plays it), so the
+// timing comes from what it does know: where the song is, when each word is sung, the volume, play and pause, and the mouse.
+// OrbitPlayerFx(fp, { track, fresh }) is called by player-term.js each time the full player is drawn. Nothing moves on its own
+// when Windows is set to reduce motion.
+(() => {
+  const B8 = window.OrbitHomeNext.looks.B8, still = matchMedia('(prefers-reduced-motion: reduce)'), $ = (s, e) => e.querySelector(s), INK = [13, 13, 12], RED = [255, 98, 64], DEEP = [150, 56, 36], BONE = [243, 239, 230];
+  const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), mix = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k], rnd = (a = 1, b = 0) => b + Math.random() * (a - b), mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  const HEART = ['.#.#.', '#####', '#####', '.###.', '..#..'];
+  // a sung word that names one of these brings it into the picture
+  const NAMES = [['rain', /^(rain\w*|storm\w*|tears?|cry\w*|pour\w*|rivers?|ocean|sea|waves?|water)$/i], ['fire', /^(fire\w*|burn\w*|flames?|hot|heat|hell|smoke|inferno)$/i], ['hearts', /^(love\w*|lov(er|ers|ing)|hearts?|kiss\w*|darling|baby)$/i], ['stars', /^(stars?|sky|night|nights|tonight|moon\w*|space|dream\w*|heavens?|wish\w*)$/i], ['snow', /^(snow\w*|cold|ice|icy|winter|frozen|freez\w*|christmas)$/i], ['light', /^(lights?|shin\w*|sun\w*|glow\w*|neon|electric\w*|flash\w*|gold\w*|diamonds?|blinding|bright)$/i]];
+  const named = w => { const k = w.toLowerCase().replace(/[^\p{L}]/gu, ''); return NAMES.find(n => n[1].test(k))?.[0]; };
+
+  // pixels that fly over the picture, behind the words
+  function sparks(stage) {
+    const cv = document.createElement('canvas'); cv.className = 'fp-fx'; cv.setAttribute('aria-hidden', 'true'); $('.fp-art', stage).after(cv); const g = cv.getContext('2d'), C = 6; let P = [], raf = 0, last = 0, im = null, W = 0, H = 0, glow = 0; const sky = {};
+    const size = () => { W = Math.ceil(stage.clientWidth / C); H = Math.ceil(stage.clientHeight / C); if (!W || !H) return; cv.width = W; cv.height = H; cv.style.width = W * C + 'px'; cv.style.height = H * C + 'px'; im = g.createImageData(W, H); }; new ResizeObserver(size).observe(stage); size();
+    const put = (x, y, c, a) => { x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= W || y >= H || a <= B8[y & 7][x & 7]) return; const j = (y * W + x) * 4, d = im.data; d[j] = c[0]; d[j + 1] = c[1]; d[j + 2] = c[2]; d[j + 3] = 255; };
+    const born = { rain: n => { for (let i = 0; i < n; i++) P.push({ k: 'drop', x: rnd(W + 20), y: -3, vx: -14, vy: rnd(120, 85), g: 0, life: 3, max: 3, c: BONE }); }, snow: n => { for (let i = 0; i < n * .5; i++) P.push({ k: 'dot', x: rnd(W), y: -1, vx: rnd(5, -5), vy: rnd(16, 8), g: 0, life: 9, max: 9, c: BONE, sway: rnd(6) }); }, fire: n => { for (let i = 0; i < n * 1.6; i++) P.push({ k: 'dot', x: rnd(W), y: H, vx: rnd(6, -6), vy: -rnd(44, 14), g: 0, life: rnd(2.2, .8), max: 2.2, c: Math.random() < .6 ? RED : Math.random() < .5 ? DEEP : [255, 190, 120], sway: rnd(6) }); }, hearts: n => { if (Math.random() < n * .16) P.push({ k: 'heart', x: rnd(W - 6, 2), y: H, vx: rnd(4, -4), vy: -rnd(34, 18), g: 0, life: 3.4, max: 3.4, c: Math.random() < .7 ? RED : BONE, sway: rnd(6) }); }, stars: n => { if (Math.random() < n * .055) P.push({ k: 'comet', x: rnd(W * 1.1, W * .25), y: rnd(H * .3), vx: -rnd(130, 80), vy: rnd(42, 24), g: 0, life: 1.1, max: 1.1, c: BONE }); }, light: () => {} };
+    const frame = ms => {
+      raf = 0; if (!cv.isConnected || !im) return; if (ms - last < 27) { raf = requestAnimationFrame(frame); return; } const dt = Math.min(.08, (ms - last) / 1000 || .03); last = ms; im.data.fill(0); glow = Math.max(0, glow - dt * .8);
+      for (const k in sky) { sky[k] -= dt; if (sky[k] <= 0) delete sky[k]; else born[k](dt * 62); }
+      if (glow > 0) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const q = Math.max(Math.abs(x / W - .5), Math.abs(y / H - .5)) * 2; put(x, y, RED, (q - .62) * 1.5 * glow); }
+      P = P.filter(p => { p.life -= dt; p.vy += p.g * dt; p.x += (p.vx + (p.sway ? Math.sin(ms / 500 + p.sway) * 6 : 0)) * dt; p.y += p.vy * dt; const a = clamp(p.life / p.max * 2.4); if (p.k === 'heart') HEART.forEach((r, y) => { for (let x = 0; x < 5; x++) if (r[x] === '#') put(p.x + x, p.y + y, p.c, a); }); else if (p.k === 'comet') for (let i = 0; i < 16; i++) put(p.x - p.vx * i * .008, p.y - p.vy * i * .008, i < 2 ? BONE : RED, a * (1 - i / 16)); else if (p.k === 'drop') { put(p.x, p.y, p.c, 1); put(p.x, p.y - 1, p.c, .6); put(p.x, p.y - 2, p.c, .4); } else { put(p.x, p.y, p.c, a); if (p.big) { put(p.x + 1, p.y, p.c, a); put(p.x, p.y + 1, p.c, a); put(p.x + 1, p.y + 1, p.c, a); } } return p.life > 0 && p.y < H + 6 && p.y > -12; });
+      g.putImageData(im, 0, 0); if (P.length || glow || Object.keys(sky).length) raf = window.OrbitBeat(frame, 20);
+    };
+    const go = () => { if (!raf && !still.matches) { last = 0; raf = requestAnimationFrame(frame); } }, add = p => { if (P.length < 900) P.push(p); };
+    return { count: () => P.length, sky: () => Object.keys(sky),
+      burst(x, y, n = 26, c, v = 46) { if (still.matches) return; for (let i = 0; i < n; i++) { const a = rnd(Math.PI * 2), s = rnd(v, v * .2); add({ k: 'dot', big: i % 4 === 0, x: x / C, y: y / C, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 12, g: 74, life: rnd(1, .45), max: 1, c: c ? c[i % c.length] : i % 3 ? RED : BONE }); } go(); },
+      crumble(r) { if (still.matches) return; const w = r.width / C, h = r.height / C, n = Math.min(110, w * h * .2); for (let i = 0; i < n; i++) add({ k: 'dot', big: i % 5 === 0, x: r.left / C + rnd(w), y: r.top / C + rnd(h), vx: rnd(12, -4), vy: -rnd(26, 3), g: -10, life: rnd(1.2, .4), max: 1.2, c: i % 7 ? RED : BONE }); go(); },
+      hearts(x, y) { if (still.matches) return; for (let i = 0; i < 14; i++) add({ k: 'heart', x: x / C + rnd(10, -10), y: y / C + rnd(4), vx: rnd(24, -24), vy: -rnd(62, 24), g: 16, life: rnd(2.4, 1.3), max: 2.4, c: i % 4 ? RED : BONE, sway: rnd(6) }); go(); },
+      scene(k) { if (still.matches) return; if (k === 'light') glow = 1; else { sky[k] = 4.5; if (k === 'stars') for (let i = 0; i < 3; i++) add({ k: 'comet', x: rnd(W * 1.05, W * .4), y: rnd(H * .3), vx: -rnd(130, 80), vy: rnd(42, 24), g: 0, life: 1.1, max: 1.1, c: BONE }); } go(); } };
+  }
+
+  // the sky over the song ridges: stars, and the song as a record planet that rises on the left and sets on the right as it plays
+  function sky(e, o) {
+    const { w, h, A, t } = e, put = (x, y, c) => { x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= w || y >= h) return; const j = (y * w + x) * 4; o[j] = c[0]; o[j + 1] = c[1]; o[j + 2] = c[2]; };
+    if (e.starsFor !== w + 'x' + h) { e.starsFor = w + 'x' + h; e.starry = Array.from({ length: w * h / 120 | 0 }, () => [rnd(w), rnd(h * .62), rnd(1, .25), rnd(6)]); }
+    const par = e.near * (e.mx / e.c / w - .5) * -9; for (const [x, y, z, p] of e.starry) put(((x + par * z + t * z * .9) % w + w) % w, y, mix(INK, BONE, z * (.36 + .26 * Math.sin(t * 2 + p))));
+    const p = e.drag ?? e.part, r = h * .16 * (1 + .1 * (e.kick || 0)), cx = r + (w - 2 * r) * p, cy = h * (.5 - .31 * Math.sin(Math.PI * p) ** .55), hot = e.drag != null || e.onSun; e.sun = { x: cx, y: cy, r: r * 1.15 };
+    const R = r * (hot ? 3.2 : 2.6), gl = A.show(A.glow), spin = t * 2.2 + (e.drag ?? 0) * 60, rim = A.ramp[4];
+    for (let y = Math.max(0, cy - R | 0); y < Math.min(h, cy + R); y++) for (let x = Math.max(0, cx - R | 0); x < Math.min(w, cx + R); x++) { const q = Math.hypot(x - cx, y - cy) / R; if (q < 1 && (1 - q) ** 1.6 * .85 > B8[y & 7][x & 7]) put(x, y, mix(INK, gl, .42)); }
+    const ring = front => { const n = r * 14 | 0; for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; if (Math.sin(a) > 0 !== front) continue; for (const k of [1.62, 1.8]) { const x = Math.cos(a) * r * k, y = Math.sin(a) * r * k * .26; put(cx + x * .95 + y * .3, cy + y * .95 - x * .3, k > 1.7 ? mix(INK, BONE, .55) : hot ? BONE : rim); } } };
+    ring(false);
+    for (let y = -r | 0; y <= r; y++) for (let x = -r | 0; x <= r; x++) { const q = Math.hypot(x, y); if (q > r) continue; const a = Math.atan2(y, x), l = r * .42; let c; if (q < 1.1) c = INK; else if (q < l) { const b = a - spin, k = q / l * .48; c = A.show(A.col(.5 + Math.cos(b) * k, .5 + Math.sin(b) * k)); } else if (q > r - 1.1) c = hot ? BONE : rim; else { const s = Math.abs(Math.cos(a - .85)) ** 14, m = Math.max(0, Math.cos(a - spin)) ** 40; c = mix([26, 25, 23], rim, clamp((q | 0) % 3 ? .06 + s * .5 + m * .3 : .2 + s * .35)); } put(cx + x, cy + y, c); }
+    ring(true);
+  }
+
+  // the cover as loose pixels: the mouse pushes them away and they spring back; a new song's cover falls into place
+  function bits(cov, fresh, tap = () => send('toggle')) {
+    const img0 = $('img', cov); if (!img0) return { blast() {} }; const cv = document.createElement('canvas'); cv.className = 'fp-bits'; cv.setAttribute('aria-hidden', 'true'); cov.append(cv); const N = 48, g = cv.getContext('2d', { willReadFrequently: true }); cv.width = cv.height = N; let src = null, B = null, raf = 0, last = 0, mx = -99, my = -99;
+    const load = async () => { if (src) return true; const i = await window.OrbitPix.load(img0.src); if (!i) return false; window.OrbitPix.square(g, i, N); src = g.getImageData(0, 0, N, N).data; g.clearRect(0, 0, N, N); B = new Float32Array(N * N * 4); return true; };
+    const frame = ms => {
+      raf = 0; if (!cv.isConnected || !B) return; const dt = Math.min(.04, (ms - last) / 1000 || .016); last = ms; const im = g.createImageData(N, N), d = im.data; for (let i = 0; i < d.length; i += 4) { d[i] = 13; d[i + 1] = 13; d[i + 2] = 12; d[i + 3] = 255; } let busy = false;
+      for (let i = 0; i < N * N; i++) { const j = i * 4, x = i % N, y = i / N | 0; const px = x + B[j], py = y + B[j + 1], dx = px - mx, dy = py - my, q = Math.hypot(dx, dy); if (q < 9) { const f = (1 - q / 9) * 620 / (q + .4); B[j + 2] += dx * f * dt; B[j + 3] += dy * f * dt; } B[j + 2] += -B[j] * 70 * dt; B[j + 3] += -B[j + 1] * 70 * dt; const k = Math.exp(-dt * 7.5); B[j + 2] *= k; B[j + 3] *= k; B[j] += B[j + 2] * dt; B[j + 1] += B[j + 3] * dt; if (Math.abs(B[j]) + Math.abs(B[j + 1]) > .35 || Math.abs(B[j + 2]) + Math.abs(B[j + 3]) > 2) busy = true; const X = Math.round(x + B[j]), Y = Math.round(y + B[j + 1]); if (X < 0 || Y < 0 || X >= N || Y >= N) continue; const n = (Y * N + X) * 4; d[n] = src[j]; d[n + 1] = src[j + 1]; d[n + 2] = src[j + 2]; }
+      g.putImageData(im, 0, 0); cv.classList.toggle('on', busy); if (busy || mx > -50) raf = requestAnimationFrame(frame);
+    };
+    const go = () => { if (!raf && B && !still.matches) { last = performance.now(); raf = requestAnimationFrame(frame); } }, blast = (x, y, v) => { if (!B || still.matches) return; for (let i = 0; i < N * N; i++) { const dx = i % N - x, dy = (i / N | 0) - y, q = Math.hypot(dx, dy) + 2; B[i * 4 + 2] += dx / q * v * rnd(1.3, .5); B[i * 4 + 3] += dy / q * v * rnd(1.3, .5); } go(); };
+    cov.addEventListener('pointermove', async e => { if (still.matches) return; const r = cov.getBoundingClientRect(); if (!await load()) return; mx = (e.clientX - r.left) / r.width * N; my = (e.clientY - r.top) / r.height * N; go(); }); cov.addEventListener('pointerleave', () => { mx = my = -99; });
+    cov.addEventListener('click', async e => { const r = cov.getBoundingClientRect(); if (await load()) blast((e.clientX - r.left) / r.width * N, (e.clientY - r.top) / r.height * N, 210); tap(); });
+    if (fresh && !still.matches) load().then(ok => { if (!ok) return; for (let i = 0; i < N * N; i++) { B[i * 4] = rnd(26, -26); B[i * 4 + 1] = -rnd(50, 8); } cv.classList.add('on'); go(); });
+    return { blast };
+  }
+
+  // the title: letters type themselves in for a new song, hop under the mouse, and hop as words are sung
+  function letters(panel, fresh) {
+    const h = $('h1', panel), text = h.textContent; h.setAttribute('aria-label', text); h.innerHTML = text.split(/(\s+)/).map(w => (/^\s*$/.test(w) ? w : [...w].map(c => `<i>${esc(c)}</i>`).join(''))).join(''); const L = [...h.children], real = L.map(n => n.textContent), G = '#%&$+=<>/\\01X';
+    const lift = (n, v) => { const s = v ? `${-v}px` : ''; if (n.style.top !== s) n.style.top = s; };
+    if (fresh && !still.matches) { const t0 = performance.now(), iv = setInterval(() => { const k = (performance.now() - t0) / 420 * (L.length + 4); L.forEach((n, i) => { n.textContent = i < k - 4 || !/[\x21-\x7e]/.test(real[i]) ? real[i] : i < k ? G[Math.random() * G.length | 0] : G[(i * 7 + k | 0) % G.length]; }); if (k > L.length + 4 || !h.isConnected) { clearInterval(iv); L.forEach((n, i) => { n.textContent = real[i]; }); } }, 40); }
+    panel.addEventListener('pointermove', e => { if (still.matches) return; const max = parseFloat(getComputedStyle(h).fontSize) * .24; for (const n of L) { const r = n.getBoundingClientRect(), q = Math.hypot(e.clientX - r.left - r.width / 2, (e.clientY - r.top - r.height / 2) * .7); lift(n, Math.round(Math.max(0, 1 - q / 90) * max / 4) * 4); } }); panel.addEventListener('pointerleave', () => L.forEach(n => lift(n, 0)));
+    return u => { if (still.matches || !L.length || panel.matches(':hover')) return; const n = L[clamp(Math.round(u * (L.length - 1)), 0, L.length - 1)]; lift(n, 8); setTimeout(() => lift(n, 0), 150); };
+  }
+
+  // the red panel: darker pixels follow the mouse, and a band crosses it with every word
+  function plate(panel) {
+    const cv = document.createElement('canvas'); cv.className = 'fp-plate'; cv.setAttribute('aria-hidden', 'true'); panel.prepend(cv); const g = cv.getContext('2d'), C = 6; let mx = -999, my = 0, k = 0, W = 0, H = 0, waves = [], raf = 0, last = 0, over = false; new ResizeObserver(() => { W = cv.width = Math.ceil(panel.clientWidth / C); H = cv.height = Math.ceil(panel.clientHeight / C); }).observe(panel);
+    const frame = ms => { raf = 0; if (!cv.isConnected || !W) return; if (ms - last < 27) { raf = requestAnimationFrame(frame); return; } const dt = Math.min(.08, (ms - last) / 1000 || .03); last = ms; k += ((over ? 1 : 0) - k) * Math.min(1, dt * 6); waves = waves.filter(v => (v.a += dt) < .9); const im = g.createImageData(W, H), d = im.data; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let l = k * .8 * Math.max(0, 1 - Math.hypot(x - mx, y - my) / 24); for (const v of waves) l += v.p * .5 * (1 - v.a / .9) * Math.exp(-((Math.abs(x - v.x) - v.a * 95) ** 2) / 26); if (l > B8[y & 7][x & 7]) { const j = (y * W + x) * 4; d[j] = 233; d[j + 1] = 78; d[j + 2] = 46; d[j + 3] = 255; } } g.putImageData(im, 0, 0); if (k > .02 || waves.length) raf = window.OrbitBeat(frame, 20); }, go = () => { if (!raf && !still.matches) raf = requestAnimationFrame(frame); };
+    panel.addEventListener('pointermove', e => { const r = panel.getBoundingClientRect(); mx = (e.clientX - r.left) / C; my = (e.clientY - r.top) / C; over = true; go(); }); panel.addEventListener('pointerleave', () => { over = false; go(); }); return (u, p) => { waves.push({ x: u * W, a: 0, p }); if (waves.length > 5) waves.shift(); go(); };
+  }
+
+  window.OrbitPixels = { bits, letters, plate };   // for find-term.js
+  window.OrbitPlayerFx = (fp, { track, fresh }) => {
+    const stage = $('.fp-stage', fp), art = $('.fp-art', fp), S = sparks(stage), cover = bits($('.fp-cov', fp), fresh), hop = letters($('.fp-panel', fp), fresh), wave = plate($('.fp-panel', fp)), vol = document.createElement('div'); vol.className = 'fp-vol'; vol.hidden = true; vol.setAttribute('aria-hidden', 'true'); stage.append(vol);
+    const at = ev => { const r = stage.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; }, volume = () => window.orbitDesktopPlayer?.volume ?? .8, me = { S, sung: 0 };
+    me.ready = () => { const e = art.art; if (!e) return; e.world = true; e.grow = fresh && !still.matches ? 0 : 1; e.sky = o => sky(e, o); e.vol = () => clamp(.35 + volume() * .82, .35, 1.15); art.lay?.(); };
+    me.hit = (u, p, y) => { const e = art.art; if (!still.matches) e?.punch?.(u, y ?? .5, p); wave(u, p); hop(u); };
+    // each word as it is sung
+    let li = -1, wi = -1, lt = 0;
+    me.words = (M, t, el) => {
+      let i = -1; while (i + 1 < M.lines.length && M.lines[i + 1].t <= t) i++; const l = M.lines[i]; let k = -1; l?.words.forEach((w, n) => { if (t >= w.t) k = n; }); const jump = Math.abs(t - lt) > 1; lt = t; if (i === li && k === wi) return; const line = i !== li, was = li; li = i; wi = k; if (jump || !P.playing || k < 0) return;
+      const r0 = stage.getBoundingClientRect(), rel = n => { const r = n.getBoundingClientRect(); return { left: r.left - r0.left, top: r.top - r0.top, width: r.width, height: r.height }; };
+      if (line && el && was >= 0) for (const n of el.querySelectorAll(`[data-i="${was}"] p > span`)) S.crumble(rel(n));
+      const n = el?.querySelectorAll(`[data-i="${i}"] p > span`)[k], r = n && rel(n), u = r ? (r.left + r.width / 2) / r0.width : .08 + .84 * (l.words.length > 1 ? k / (l.words.length - 1) : .5); me.sung++; me.hit(clamp(u), clamp(.45 + (l.words[k].d || .3) * .7, .45, 1), r ? (r.top + r.height / 2) / r0.height : .5); if (r) S.burst(r.left + r.width / 2, r.top + r.height * .5, 12, null, 40); const name = named(l.words[k].w); if (name) S.scene(name);
+    };
+    me.like = b => { const r = b.getBoundingClientRect(), r0 = stage.getBoundingClientRect(); S.hearts(r.left + r.width / 2 - r0.left, r0.height - 6); me.hit(.3, 1); };
+    // the picture: a click sends a wave, the record planet can be dragged through the song, and the wheel turns the volume
+    let drag = false, moved = false; const near = ev => { const e = art.art; if (!e?.sun || e.kind !== 'ridges') return false; const [x, y] = at(ev), hit = e.over ? e.hov : -1; return Math.hypot(x / e.c - e.sun.x, y / e.c - e.sun.y) < e.sun.r && (hit < 0 || hit === e.now); }, part = ev => { const e = art.art, r = e.h * .16; return clamp((at(ev)[0] / e.c - r) / (e.w - 2 * r)); };
+    const tell = p => { art.art.sunTip = `${mmss(p * (P.duration || track.duration || 0))}  Drag to move through the song`; };
+    art.addEventListener('pointermove', ev => { const e = art.art; if (!e) return; if (drag) { moved = true; e.drag = part(ev); tell(e.drag); return; } e.onSun = near(ev); if (e.onSun) tell(e.part); }); art.addEventListener('pointerleave', () => { if (art.art && !drag) art.art.onSun = false; });
+    art.addEventListener('pointerdown', ev => { if (ev.button || !near(ev)) return; drag = true; moved = false; art.art.drag = art.art.part; art.setPointerCapture(ev.pointerId); ev.preventDefault(); });
+    const drop = ev => { if (!drag) return; drag = false; const e = art.art, p = e.drag; e.drag = null; e.onSun = false; if (moved && ev.type === 'pointerup') { const s = p * (P.duration || track.duration || 0); e.hold = [p, performance.now() + 900]; send('seek', { seconds: s }); S.burst(e.sun.x * e.c, e.sun.y * e.c, 34); me.hit(p, 1); } }; art.addEventListener('pointerup', drop); art.addEventListener('pointercancel', drop);
+    art.addEventListener('click', ev => { const [x, y] = at(ev); if (moved || near(ev)) { ev.stopPropagation(); ev.preventDefault(); if (!moved) S.burst(x, y, 20); moved = false; return; } S.burst(x, y, 30); if (art.art?.kind !== 'tide') me.hit(x / stage.clientWidth, 1, y / stage.clientHeight); if (art.art && art.art.hov < 0 && art.art.kind === 'ridges') S.scene('stars'); }, true);
+    let vt = 0; art.addEventListener('wheel', ev => { ev.preventDefault(); const i = document.querySelector('.studio-volume input'); if (!i) return; i.value = clamp(+i.value - Math.sign(ev.deltaY) * 4, 0, 100); i.dispatchEvent(new Event('input', { bubbles: true })); const v = Math.round(+i.value); vol.innerHTML = `<b>Volume</b><i style="--n:${Math.round(v / 100 * 20)}"></i><span>${v}%</span>`; vol.hidden = false; art.art && (art.art.nudge = performance.now() + 600); clearTimeout(vt); vt = setTimeout(() => { vol.hidden = true; }, 1100); }, { passive: false });
+    // pointing at a song in the queue lifts its line in the picture
+    const list = $('.fp-next', fp), peek = ev => { const b = ev.target.closest?.('[data-studio-jump]'), e = art.art; if (e) { e.peek = b ? [...list.querySelectorAll('[data-studio-jump]')].indexOf(b) + 1 : -1; art.go?.(); } }; list.addEventListener('pointerover', peek); list.addEventListener('focusin', peek); list.addEventListener('pointerleave', () => { if (art.art) art.art.peek = -1; }); list.addEventListener('focusout', () => { if (art.art) art.art.peek = -1; });
+    fp.fx = me; return me;
+  };
+})();

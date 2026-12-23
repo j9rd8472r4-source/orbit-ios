@@ -22,6 +22,11 @@ CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, json TEXT NOT NULL, at I
 CREATE TABLE IF NOT EXISTS sync_ops (op_id TEXT PRIMARY KEY, result TEXT NOT NULL, at INTEGER NOT NULL);
 `;
 
+// What a playlist cover may be: a JPEG data URL (under 400 KB, as the phone keeps them) or an https picture.
+const okCover = c => typeof c === 'string' && ((c.length < 400000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(c)) || (c.length < 2000 && /^https:\/\/[^\s"'<>]+$/.test(c)));
+// The cover's fingerprint, the same function as web/local.js coverHash (FNV-1a over the text, and its length); '' = none.
+const coverHash = c => { if (!c) return ''; let h = 0x811c9dc5; for (let i = 0; i < c.length; i++) { h ^= c.charCodeAt(i); h = Math.imul(h, 16777619); } return `${(h >>> 0).toString(36)}.${c.length}`; };
+
 function openDb(file) {
   const db = new DatabaseSync(file);
   db.exec(SCHEMA);
@@ -31,6 +36,8 @@ function openDb(file) {
   if (!db.prepare('PRAGMA table_info(history)').all().some(c => c.name === 'device')) db.exec('ALTER TABLE history ADD COLUMN device TEXT');
   // A play's id from the device that made it (the iPhone's "<device>:<n>"): sending the same play twice adds it once.
   if (!db.prepare('PRAGMA table_info(history)').all().some(c => c.name === 'play_id')) db.exec('ALTER TABLE history ADD COLUMN play_id TEXT');
+  // A playlist's own cover (a 600 px JPEG data URL or an https picture; NULL = made from its songs), synced with the phone.
+  if (!db.prepare('PRAGMA table_info(playlists)').all().some(c => c.name === 'cover')) db.exec('ALTER TABLE playlists ADD COLUMN cover TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS history_play_id ON history (play_id) WHERE play_id IS NOT NULL');
   const q = sql => db.prepare(sql);
   const now = () => Date.now();
@@ -66,6 +73,8 @@ function openDb(file) {
       const max = q('SELECT COALESCE(MAX(pos), 0) AS m FROM playlist_tracks WHERE playlist_id = ?').get(id).m;
       q('INSERT INTO playlist_tracks VALUES (?, ?, ?)').run(id, max + 1, t.id);
     }),
+    playlistCover: id => (q('SELECT cover FROM playlists WHERE id = ?').get(id) || {}).cover || null,
+    setPlaylistCover: (id, cover) => q('UPDATE playlists SET cover = ? WHERE id = ?').run(okCover(cover) ? cover : null, id),
     removeFromPlaylist: (id, trackId) => q('DELETE FROM playlist_tracks WHERE rowid = (SELECT rowid FROM playlist_tracks WHERE playlist_id = ? AND track_id = ? LIMIT 1)').run(id, trackId),
 
     getTrack: id => parse(q('SELECT json FROM tracks WHERE id = ?').get(String(id))),
@@ -101,7 +110,8 @@ function openDb(file) {
     // --- iPhone sync v3: everything the phone compares against in one answer, and all its changes in one request.
     syncSnapshot(cursor, limit = 500) {
       const history = api.historyPage(cursor, limit + 1);
-      return { likes: api.likes(), playlists: api.playlists().map(p => ({ id: p.id, name: p.name, tracks: api.playlist(p.id).tracks })),
+      // coverHash, not the picture: a phone fetches a cover (playlistCover) only when it changed
+      return { likes: api.likes(), playlists: api.playlists().map(p => ({ id: p.id, name: p.name, tracks: api.playlist(p.id).tracks, coverHash: coverHash(api.playlistCover(p.id)) })),
         history: history.slice(0, limit), more: history.length > limit };
     },
     // ops: [{ opId, op, ... }] (shapes checked by main/phone-server.js cleanOp). In one transaction; an op already applied
@@ -120,6 +130,7 @@ function openDb(file) {
         else if (o.op === 'plCreate') { const id = api.createPlaylist(o.name); refs.set(`new:${o.opId}`, id); r = { ok: true, id }; }
         else if (o.op === 'plDelete') { const id = list(o.id); if (id) { q('DELETE FROM playlist_tracks WHERE playlist_id = ?').run(id); q('DELETE FROM playlists WHERE id = ?').run(id); } }
         else if (o.op === 'plAdd') { const id = list(o.id); if (id) { saveTrack(o.t); const max = q('SELECT COALESCE(MAX(pos), 0) AS m FROM playlist_tracks WHERE playlist_id = ?').get(id).m; q('INSERT INTO playlist_tracks VALUES (?, ?, ?)').run(id, max + 1, o.t.id); } else r = { ok: false, error: 'no such playlist' }; }
+        else if (o.op === 'plCover') { const id = list(o.id); if (id) api.setPlaylistCover(id, o.cover); else r = { ok: false, error: 'no such playlist' }; }
         else if (o.op === 'plRemove') { const id = list(o.id); if (id) api.removeFromPlaylist(id, o.trackId); }
         else r = { ok: false, error: 'unknown op' };
         q('INSERT INTO sync_ops VALUES (?, ?, ?)').run(o.opId, JSON.stringify(r), now());
@@ -195,7 +206,7 @@ function openDb(file) {
       for (const t of data.tracks || []) if (t && typeof t.id === 'string') saveTrack(t);
       for (const l of data.likes || []) q('INSERT OR IGNORE INTO likes VALUES (?, ?)').run(String(l.track_id), Number(l.added_at));
       const ids = new Map();
-      for (const p of data.playlists || []) ids.set(p.id, api.createPlaylist(p.name));
+      for (const p of data.playlists || []) { ids.set(p.id, api.createPlaylist(p.name)); if (p.cover) api.setPlaylistCover(ids.get(p.id), p.cover); }
       for (const pt of data.playlistTracks || []) if (ids.has(pt.playlist_id)) q('INSERT INTO playlist_tracks VALUES (?, ?, ?)').run(ids.get(pt.playlist_id), Number(pt.pos), String(pt.track_id));
       for (const m of data.badMatches || []) api.addBad(String(m.track_id), String(m.recording));
       // listening history (so stats survive a restore); a play already present (same song, same moment) is not added twice
@@ -210,4 +221,4 @@ function openDb(file) {
   return api;
 }
 
-module.exports = { openDb };
+module.exports = { openDb, coverHash };

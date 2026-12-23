@@ -18,4 +18,10 @@ contextBridge.exposeInMainWorld('orbitDesktop', {
   savePng: (dataUrl, name) => ipcRenderer.invoke('orbit:savePng', String(dataUrl), String(name || '')),
   pickImage: () => ipcRenderer.invoke('orbit:pickImage'),
   titleBar: (color, symbol) => ipcRenderer.send('orbit:titleBar', String(color), String(symbol)),
+  onAwake: cb => ipcRenderer.on('orbit:awake', (_e, on) => cb(!!on)),   // false while the window is minimised or in the tray
+  // the miniplayer (preload-pip.js, web/pip.html): open or close it, send it the song, hear its buttons
+  pip: open => ipcRenderer.send('orbit:pip', !!open),
+  pipState: s => ipcRenderer.send('orbit:pipState', s),
+  onPipCmd: cb => ipcRenderer.on('orbit:pipCmd', (_e, c) => cb(String(c))),
+  onPipClosed: cb => ipcRenderer.on('orbit:pipClosed', () => cb()),
 });

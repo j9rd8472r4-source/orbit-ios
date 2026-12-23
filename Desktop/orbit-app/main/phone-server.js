@@ -60,13 +60,13 @@ async function relay(res, raw) {
 
 const PORT = 47800;
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';   // no 0/O, 1/I/L: easy to type on a phone
-const MAX_FAILS = 10, LOCK_MS = 10 * 60 * 1000, MAX_BODY = 1_000_000;
+const MAX_FAILS = 10, LOCK_MS = 10 * 60 * 1000, MAX_BODY = 4_000_000;   // a batch can carry a playlist cover (a JPEG of up to 400 KB)
 
 // What the phone may ask for: catalogue, Home feed and the library. Nothing that touches the PC itself (files, settings, engine).
 const CALLS = new Set(['searchSmart', 'artist', 'album', 'radio', 'playlistTracks', 'homeFeedCached', 'homeFeedRefresh',
   'likes', 'likedIds', 'toggleLike', 'playlists', 'playlist', 'createPlaylist', 'renamePlaylist', 'deletePlaylist',
   'addToPlaylist', 'removeFromPlaylist', 'addHistory', 'setListened', 'recent', 'searches', 'addSearch', 'removeSearch', 'clearSearches',
-  'libraryArtists', 'libraryAlbums', 'lyrics', 'stats', 'historySince', 'setLiked', 'syncSnapshot', 'syncApply']);
+  'libraryArtists', 'libraryAlbums', 'lyrics', 'stats', 'historySince', 'setLiked', 'syncSnapshot', 'syncApply', 'playlistCover']);
 const TRACK_ARGS = { toggleLike: [0], setLiked: [0], addToPlaylist: [1], addHistory: [0], lyrics: [0] };
 // Sync v3 (ping version 3): the phone sends all its changes in one syncApply, each with an op id the PC remembers, so a
 // retried request changes nothing twice; it reads everything it compares against with one syncSnapshot.
@@ -101,7 +101,7 @@ function cleanCursor(c) {
   return { at: +c.at, id: +c.id };
 }
 // One change from the phone. Only these shapes; anything else is refused before the database sees it.
-const OPS = new Set(['play', 'like', 'plCreate', 'plDelete', 'plAdd', 'plRemove']);
+const OPS = new Set(['play', 'like', 'plCreate', 'plDelete', 'plAdd', 'plRemove', 'plCover']);
 const opId = v => { if (typeof v !== 'string' || !/^[A-Za-z0-9_:.-]{1,80}$/.test(v)) throw fail(400, 'bad op id'); return v; };
 const listRef = v => { if (Number.isInteger(v) && v > 0) return v; if (typeof v === 'string' && /^new:[A-Za-z0-9_:.-]{1,80}$/.test(v)) return v; throw fail(400, 'bad playlist'); };
 const num = (v, lo, hi) => (v == null ? null : Number.isFinite(+v) && +v >= lo && +v <= hi ? +v : null);
@@ -116,7 +116,11 @@ function cleanOp(o) {
   else if (o.op === 'plCreate') Object.assign(out, { name: (typeof o.name === 'string' ? o.name : '').slice(0, 100) || 'New playlist' });
   else if (o.op === 'plDelete') out.id = listRef(o.id);
   else if (o.op === 'plAdd') Object.assign(out, { id: listRef(o.id), t: cleanTrack(o.t) });
-  else if (o.op === 'plRemove') { out.id = listRef(o.id); if (typeof o.trackId !== 'string' || !/^[A-Za-z0-9_:-]{1,64}$/.test(o.trackId)) throw fail(400, 'bad track id'); out.trackId = o.trackId; }
+  else if (o.op === 'plCover') {
+    const c = o.cover;
+    if (c != null && !(typeof c === 'string' && ((c.length < 400000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(c)) || (c.length < 2000 && /^https:\/\/[^\s"'<>]+$/.test(c))))) throw fail(400, 'bad cover');
+    Object.assign(out, { id: listRef(o.id), cover: c ?? null });
+  } else if (o.op === 'plRemove') { out.id = listRef(o.id); if (typeof o.trackId !== 'string' || !/^[A-Za-z0-9_:-]{1,64}$/.test(o.trackId)) throw fail(400, 'bad track id'); out.trackId = o.trackId; }
   return out;
 }
 
@@ -248,6 +252,21 @@ function createPhoneServer({ api, db, engine, phoneProxy, getProxyPort, config =
     });
   }
 
+  function pairPage(res, hostHeader) {
+    const where = /^[\w.-]{1,100}:\d{1,5}$/.test(String(hostHeader)) ? hostHeader : `${(addresses()[0] || {}).address || 'this-pc'}:${port}`;
+    const line = `${pretty(code())} @ ${where}`, name = (config && config.brand && config.brand.name) || 'Orbit';
+    const esc = v => String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+    res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Link ${esc(name)}</title>
+<style>body{margin:0;padding:28px 22px;font:17px/1.45 -apple-system,system-ui,sans-serif;background:#0d0c11;color:#f2efe6}h1{font-size:26px;margin:0 0 14px}
+ol{padding-left:22px}li{margin:6px 0}input{box-sizing:border-box;width:100%;margin:14px 0 10px;padding:14px;border-radius:12px;border:1px solid #ffffff30;background:#000;color:#c8ff2e;font:600 18px ui-monospace,monospace}
+button{width:100%;padding:14px;border:0;border-radius:99px;background:#c8ff2e;color:#000;font:700 17px system-ui,sans-serif}small{display:block;margin-top:16px;color:#9a97a3}</style></head>
+<body><h1>Link ${esc(name)} to this PC</h1><input id="l" readonly value="${esc(line)}" aria-label="Link line"><button id="c">Copy</button>
+<ol><li>Tap <b>Copy</b>.</li><li>Open ${esc(name)} › Settings › <b>Your PC</b> › <b>Link a PC</b>.</li><li>Paste it into the address box and tap Next.</li></ol>
+<small>Keep this to yourself: the code lets a phone use this PC's library.</small>
+<script>c.onclick=()=>{l.focus();l.setSelectionRange(0,999);let ok=false;try{ok=document.execCommand('copy')}catch(e){}c.textContent=ok?'Copied':'Select the line and copy it'}</script></body></html>`);
+  }
+
   async function handle(req, res) {
     const url0 = req.url || '/';
     if (req.method === 'GET' && (url0 === '/app' || (url0.startsWith('/app/') && !url0.startsWith('/app/net')) || url0.startsWith('/app?'))) return serveApp(res, new URL(url0, 'http://phone').pathname);
@@ -265,6 +284,8 @@ function createPhoneServer({ api, db, engine, phoneProxy, getProxyPort, config =
     strikes.delete(who);
     // The last phone that got in (not this PC's own window): the desktop's pairing screen shows it.
     if (!/^(::ffff:)?127\.|^::1$/.test(who)) { lastPhone = { at: Date.now(), from: who.replace(/^::ffff:/, ''), what: url.pathname === '/api/call' ? 'sync' : 'ping' }; onPhone(lastPhone); }
+    // The page the desktop's QR code opens in the phone's Camera/Safari: the one-step link line to paste into Orbit.
+    if (req.method === 'GET' && url.pathname === '/pair') return pairPage(res, req.headers.host);
     if (req.method === 'GET' && url.pathname === '/app/net') return relay(res, url.searchParams.get('r'));
     // Every address this PC answers on (home network and Tailscale): a linked phone keeps them all and reconnects by itself.
     if (req.method === 'GET' && url.pathname === '/api/ping') return send(res, 200, { app: 'orbit', version: PROTOCOL, features: FEATURES, instance: instanceId(), addresses: host === '0.0.0.0' ? addresses().map(a => `${a.address}:${port}`) : [`${host}:${port}`] });

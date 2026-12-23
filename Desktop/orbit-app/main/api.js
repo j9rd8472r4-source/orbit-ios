@@ -88,6 +88,7 @@ function createApi({ app, config, db, engine, proxy, prefetch, home, background,
     setLiked: (t, on) => db.setLiked(t, !!on),
     syncSnapshot: cursor => db.syncSnapshot(cursor),
     syncApply: ops => db.syncApply(ops),
+    playlistCover: id => db.playlistCover(+id),   // a playlist's own cover, fetched by a phone when its coverHash changed
     historySince: ms => db.historySince(+ms || 0),   // plays after a moment (a linked iPhone copies the PC's plays for its stats)
     addSearch: s => db.addSearch(s), searches: () => db.searches(), removeSearch: s => db.removeSearch(q(s)), clearSearches: () => db.clearSearches(),
     prefs: () => db.prefs(), setPref: (k, v) => db.setPref(k, v),

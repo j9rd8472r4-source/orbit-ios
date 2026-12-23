@@ -5,7 +5,7 @@
 //  - the player (a port of ios/Orbit/Player.swift, hidden YouTube Music path): queue, attempts, recovery budget, autoplay,
 //    history, sleep timer; the sound comes from the hidden YouTube Music window (desktop/ytm.js)
 //  - the link to this PC's library (orbit.db, which the phone syncs with): linked once like a phone, synced every minute
-//  - Settings › Your PC becomes "Pair your iPhone": the code and address to type on the phone, always visible
+//  - Settings › Your PC becomes "Pair your iPhone": a QR code for the phone's Camera, then the code and address to type
 (function () {
   const D = window.orbitDesktop;
   if (!D) return;
@@ -16,6 +16,21 @@
   window.APP_INFO = { version: info.version || '4.0.0', build: info.build || '' };
   try { window.orbitSaved = JSON.parse(D.library()); } catch { window.orbitSaved = null; }
   document.documentElement.classList.add('desktop');
+
+  // ---------------------------------------------------------------- resting (5.0)
+  // The window never slows down in the background (backgroundThrottling is off, so songs change on time), which also kept every
+  // moving picture drawing while Orbit was minimised or closed to the tray. While it can't be seen, frames now wait here and run
+  // when it comes back; the player, the phone link and saving use timers and carry on. window.orbitAsleep: for timers that draw.
+  const frame = window.requestAnimationFrame.bind(window), unframe = window.cancelAnimationFrame.bind(window), held = new Map();
+  let holdId = 0;
+  window.orbitAsleep = false;
+  window.requestAnimationFrame = f => { if (!window.orbitAsleep) return frame(f); held.set(--holdId, f); return holdId; };
+  window.cancelAnimationFrame = id => { if (id < 0) held.delete(id); else unframe(id); };
+  D.onAwake?.(on => {
+    window.orbitAsleep = !on;
+    document.documentElement.classList.toggle('asleep', !on);
+    if (on && held.size) frame(t => { const ids = [...held.keys()]; for (const id of ids) { const f = held.get(id); held.delete(id); try { f?.(t); } catch (e) { console.error(e); } } });
+  });
 
   const LINK = '127.0.0.1:47801';
   const call = (name, args = []) => window.orbitLocal.call(name, args);
@@ -97,6 +112,7 @@
   function resume() {
     if (!current()) return;
     P.wantPlay = true;
+    if (P.drop && P.drop.my === P.attempt) return pickUp(P.attempt);
     if (P.terminal && !P.loading) return load();   // the song failed for good: Play tries it afresh
     P.playing = true;
     ytm('play');
@@ -114,6 +130,7 @@
   }
   function seek(s) {
     s = Math.max(0, +s || 0);
+    if (P.drop) P.drop.at = s;
     ytm('seek', s); P.quietUntil = now() + 1500;
     P.position = s; P.lastTick = null; push();
   }
@@ -184,7 +201,7 @@
     const t = current();
     if (!t) return;
     const my = ++P.attempt;
-    P.endCycle = 0;
+    P.endCycle = 0; if (P.drop) { clearTimeout(P.drop.timer); P.drop = null; }
     finishTiming('replaced'); finishHistory(); P.historyPending = null;
     P.wantPlay = true; P.loading = true; P.playing = true; P.error = ''; P.position = 0; P.duration = t.duration || 0; P.loadStarted = now();
     push();
@@ -228,6 +245,17 @@
     P.loading = false; P.playing = false; P.error = message; push();
     setTimeout(() => { if (P.attempt === my && P.index === failedIndex && P.index + 1 < P.queue.length) { P.index++; load(); } }, 2000);
   }
+  // Load the dropped song again where it stopped: in the page first, then with a fresh page, then on to the next song.
+  function pickUp(my) {
+    const d = P.drop, t = current();
+    if (!d || d.my !== my || my !== P.attempt || !t || !P.wantPlay) return;
+    clearTimeout(d.timer);
+    if (++d.tries > 3) { P.drop = null; P.recovered = true; return fail('YouTube Music dropped this song.', my); }
+    P.quietUntil = now() + 1500; P.playing = true;
+    ytm(d.tries === 1 ? 'load' : 'reload', P.ytmId, d.at);
+    d.timer = setTimeout(() => pickUp(my), 12000);
+    push();
+  }
   function onYtm(s) {
     const t = current();
     if (!t) { if (!s.paused && !s.ad) ytm('pause'); return; }
@@ -257,14 +285,26 @@
       }
       return;
     }
+    // YouTube's player now and then drops a song part-way (its stream fails, and it empties the video without an
+    // "ended" or an "error"). Orbit notices and carries on from the same second instead of sitting silent.
+    if (P.drop) {
+      if (P.drop.my !== my) P.drop = null;
+      else if (s.paused || !(s.d > 0) || s.t < P.drop.at - 4) return;
+      else { clearTimeout(P.drop.timer); P.drop = null; P.playing = true; P.lastTick = null; }
+    } else if (!(s.d > 0) && s.t === 0 && P.position > 1) {
+      P.drop = { my, at: P.position, tries: 0, timer: 0 };
+      if (P.playing) { P.wantPlay = true; pickUp(my); } else push();   // paused: it is picked up when you press play
+      return;
+    }
     if ((s.ended || s.event === 'ended') && !quiet) return trackEnded(my);
     if (s.event === 'playing') P.wantPlay = true; else if (s.event === 'pause' && !s.ended) P.wantPlay = false;
     const playing = !s.paused, tt = s.t;
     if (P.playing && P.lastTick != null && tt > P.lastTick && tt - P.lastTick < 2) P.listened += tt - P.lastTick;
     P.lastTick = tt; P.position = tt;
     if (P.historyPending && P.historyPending.id === t.id && playing && tt > 0.3) { const h = P.historyPending; P.historyPending = null; startHistory(h); }
-    P.playing = playing;
-    push();
+    const still = !playing && !P.playing && tt === P.sentAt;   // paused: the page has nothing new to draw
+    P.playing = playing; P.sentAt = tt;
+    if (!still) push();
   }
   D.onYtmState(onYtm);
   D.onYtmRemote(r => { if (r === 'next') next(); else if (r === 'previous') previous(); else if (r === 'play') resume(); else if (r === 'pause') pause(); });
@@ -297,7 +337,7 @@
 
   // Volume: the phone has buttons for it; here the keyboard (Up/Down) and the bar's control.
   let volume = Math.max(0, Math.min(1, +(localStorage.getItem('orbit.desk.volume') ?? 0.8)));
-  function setVolume(v) { volume = Math.max(0, Math.min(1, v)); localStorage.setItem('orbit.desk.volume', String(volume)); ytm('volume', volume); drawBar(); }
+  function setVolume(v) { volume = Math.max(0, Math.min(1, v)); localStorage.setItem('orbit.desk.volume', String(volume)); ytm('volume', volume); }
   setTimeout(() => ytm('volume', volume), 0);
 
   // ---------------------------------------------------------------- the page's commands (WebShell.swift's switch)
@@ -305,7 +345,7 @@
     ready() { sentQueue = '\u0000'; push(); if (window.orbitOffline) window.orbitOffline({ ids: [], bytes: 0 }); },
     shown() { setTimeout(() => ytm('prepare'), 1200); },
     save(d) { D.save(d.data); },
-    play(d) { play(d.tracks, d.index || 0); },
+    play(d) { play(d.tracks, d.index || 0); window.dispatchEvent(new Event('orbit-play')); },   // studio.js opens Now playing
     toggle, next, previous,
     seek(d) { seek(d.seconds); },
     jump(d) { jump(d.index); },
@@ -348,19 +388,9 @@
   setInterval(syncNow, 60000);
   window.addEventListener('focus', () => syncNow());
 
-  // ---------------------------------------------------------------- the desktop bar and "Pair your iPhone"
+  // ---------------------------------------------------------------- Settings › "Pair your iPhone" (QR code first, then the code)
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ago = ms => { const s = Math.round((now() - ms) / 1000); return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`; };
-  function drawBar() {
-    const bar = document.getElementById('desk-bar');
-    if (!bar) return;
-    const code = pairing && pairing.code ? pairing.code : '…';
-    const live = pairing && pairing.access && pairing.on;
-    bar.innerHTML = `<button class="desk-pair${live ? ' on' : ''}" data-desk-pair title="Pair your iPhone"><i></i><span>Pair phone</span><b>${esc(code)}</b></button>
-      <label class="desk-vol" title="Volume (Up/Down)"><svg viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/></svg><input type="range" min="0" max="100" value="${Math.round(volume * 100)}" data-desk-vol></label>`;
-    bar.querySelector('[data-desk-pair]').onclick = openPairSheet;
-    bar.querySelector('[data-desk-vol]').oninput = e => { volume = e.target.value / 100; localStorage.setItem('orbit.desk.volume', String(volume)); ytm('volume', volume); };
-  }
   function pairHtml(p) {
     if (!p) return '<p class="desk-p">Looking for the link…</p>';
     const addr = p.addresses || [];
@@ -370,6 +400,7 @@
       : `<span class="dot bad"></span>The link isn't running${p.error ? `: ${esc(String(p.error).replace(/\.$/, ''))}` : ''}. Orbit tries again every 20 s.`;
     return `<div class="desk-pairing">
       <p class="desk-status">${status}</p>
+      ${p.qr && p.access && p.on ? `<div class="desk-qr">${p.qr}<div><b>Scan with your iPhone's Camera</b><p class="desk-p">It opens a page with your link line: tap Copy, then paste it in Orbit › Settings › Your PC › Link a PC. Or type the code below.</p></div></div>` : ''}
       <div class="desk-code"><small>Pairing code</small><b>${esc(p.code)}</b><button class="btn" data-copy="${esc(String(p.code).replace(/-/g, ''))}">Copy</button></div>
       <div class="desk-addr"><small>PC address</small>${lan.length ? lan.map(a => `<b>${esc(a.address)}</b>`).join('') : '<em>No network right now</em>'}${ts.length ? `<span class="ts">Tailscale (works away from home): ${ts.map(a => `<b>${esc(a.address)}</b>`).join(' ')}</span>` : ''}</div>
       ${lan[0] ? `<div class="desk-code"><small>One-step link (paste into the phone's address box)</small><b class="small">${esc(p.code)} @ ${esc(lan[0].address)}:${esc(String(p.port || 47800))}</b><button class="btn" data-copy="${esc(p.code)} @ ${esc(lan[0].address)}:${esc(String(p.port || 47800))}" data-copy-what="Link line">Copy</button></div>` : ''}
@@ -390,21 +421,8 @@
       if (a === 'newCode' && !window.confirm('Make a new pairing code? Linked phones stop syncing until you type it on them.')) return;
       pairing = await D.pairingAction(a, a === 'access' ? !(pairing && pairing.access) : false);
       if (a === 'newCode') ensureLinked();
-      drawBar(); redraw();
+      redraw();
     }; });
-  }
-  function openPairSheet() {
-    let el = document.getElementById('desk-sheet');
-    if (!el) { el = document.createElement('div'); el.id = 'desk-sheet'; document.body.append(el); }
-    const draw = () => {
-      el.innerHTML = `<div class="desk-card" role="dialog" aria-label="Pair your iPhone"><button class="desk-x" aria-label="Close">×</button><h2>Pair your iPhone</h2>${pairHtml(pairing)}</div>`;
-      el.querySelector('.desk-x').onclick = () => { el.hidden = true; };
-      wirePair(el, draw);
-    };
-    el.onclick = e => { if (e.target === el) el.hidden = true; };
-    el.hidden = false;
-    draw();
-    D.pairing().then(p => { pairing = p; if (!el.hidden) draw(); drawBar(); });
   }
   // Settings › Your PC: on the desktop, this is the pairing screen (the window's own link is internal).
   function patchSettings() {
@@ -418,9 +436,9 @@
     });
     document.querySelectorAll('.set-note').forEach(n => { if (/installs next to Orbit/.test(n.textContent)) n.textContent = 'Orbit for Windows: the same Orbit as on your phone, with this PC\'s library.'; });
   }
-  D.onPairing(p => { pairing = p; drawBar(); document.querySelectorAll('.set-pc[data-desk]').forEach(b => { b.innerHTML = pairHtml(p); wirePair(b, () => { b.innerHTML = pairHtml(pairing); }); }); });
+  D.onPairing(p => { pairing = p; document.querySelectorAll('.set-pc[data-desk]').forEach(b => { b.innerHTML = pairHtml(p); wirePair(b, () => { b.innerHTML = pairHtml(pairing); }); }); });
 
-  // Keyboard: Space play/pause, Ctrl+Left/Right previous/next, Up/Down volume, Esc closes the pairing card.
+  // Keyboard: Space play/pause, Ctrl+Left/Right previous/next, Up/Down volume.
   document.addEventListener('keydown', e => {
     if (e.target && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))) return;
     if (e.code === 'Space') { e.preventDefault(); toggle(); }
@@ -428,13 +446,11 @@
     else if (e.ctrlKey && e.key === 'ArrowLeft') previous();
     else if (e.key === 'ArrowUp') { e.preventDefault(); setVolume(volume + 0.05); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); setVolume(volume - 0.05); }
-    else if (e.key === 'Escape') { const s = document.getElementById('desk-sheet'); if (s) s.hidden = true; }
   });
 
   document.addEventListener('DOMContentLoaded', () => {
-    document.body.insertAdjacentHTML('afterbegin', '<div id="desk-drag"></div><div id="desk-bar"></div>');
-    drawBar();
+    document.body.insertAdjacentHTML('afterbegin', '<div id="desk-drag"></div>');
     new MutationObserver(() => patchSettings()).observe(document.body, { childList: true, subtree: true });
-    setTimeout(() => ensureLinked().then(() => { drawBar(); syncNow(); }), 600);
+    setTimeout(() => ensureLinked().then(() => syncNow()), 600);
   });
 })();

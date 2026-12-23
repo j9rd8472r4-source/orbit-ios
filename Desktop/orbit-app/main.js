@@ -15,6 +15,7 @@ const { createHome } = require('./main/home');
 const { migrateUserData } = require('./main/migrate');
 const { allowedHosts } = require('./core/providers');
 const { registerScheme, createShell } = require('./desktop/shell');
+const { qrSvg } = require('./core/qr');
 
 // Orbit desktop 4.0: the window shows the iPhone app's screens (web/, desktop/). `--classic` opens the old desktop screens.
 const CLASSIC = process.argv.includes('--classic');
@@ -28,7 +29,9 @@ if (!app.commandLine.hasSwitch('user-data-dir')) {
 }
 app.setName(config.brand.name);
 if (process.platform === 'win32') app.setAppUserModelId('app.orbit.desktop');   // the taskbar groups and badges Orbit under its own icon
-if (!app.requestSingleInstanceLock()) app.quit();
+// One Orbit at a time: a second start (the icon clicked again) hands over to the first and ends at once. app.quit()
+// wasn't enough: the before-quit handler below delays quitting, so a second copy could still open its own window.
+if (!app.requestSingleInstanceLock()) process.exit(0);
 
 let win, port, desk = null;
 // Window and shutdown, shared by every way Orbit is started or quit (set up in app.whenReady below).
@@ -99,10 +102,16 @@ app.whenReady().then(async () => {
   const deskLink = createPhoneServer({ api, db, engine, phoneProxy, getProxyPort: () => phonePort, config, emit, port: 47801, host: '127.0.0.1' });
   deskLink.start().then(st => { if (!st.on) deskLink.start(); });
   // Pairing for the phone (desktop Settings › Pair your iPhone, and the tray): what to type on the phone, and whether it works.
+  // The QR code the pairing sheet shows first: the phone's Camera opens this PC's /pair page (main/phone-server.js) with the link line.
+  const pairQr = st => {
+    const a = st.addresses.find(x => !x.tailscale) || st.addresses[0];
+    try { return a && st.code ? qrSvg(`http://${a.address}:${st.port}/pair?code=${String(st.code).replace(/[^A-Z0-9]/gi, '')}`) : null; } catch { return null; }
+  };
   const getPairing = () => {
     const st = phone.status(), p = db.prefs();
     return { access: !!p.phoneAccess, on: st.on, error: st.error, code: st.code, port: st.port,
-      addresses: st.addresses.map(a => ({ address: a.address, tailscale: a.tailscale })), lastPhone: st.lastPhone || null, deskLink: deskLink.status().on };
+      addresses: st.addresses.map(a => ({ address: a.address, tailscale: a.tailscale })), lastPhone: st.lastPhone || null, deskLink: deskLink.status().on,
+      qr: pairQr(st) };
   };
   const pairingChanged = () => { const w = desk && desk.window(); if (w && !w.isDestroyed()) w.webContents.send('orbit:pairingChanged', getPairing()); };
   // The link server must be running whenever iPhone access is on: it was found off once (2026-12-08) with access on.
@@ -161,6 +170,9 @@ app.whenReady().then(async () => {
   const createWindow = () => {
     if (desk) {
       win = desk.createWindow({ onClose: e => { if (!quitting() && background.keepsRunning()) { e.preventDefault(); win.hide(); } } });
+      // The hidden YouTube Music player (and the miniplayer) are windows too, so window-all-closed never came and the
+      // music played on after Orbit's window was closed. Closing it quits, unless the tray keeps Orbit running.
+      win.on('closed', () => { if (!quitting() && !background.keepsRunning()) app.quit(); });
       return;
     }
     win = new BrowserWindow({

@@ -14,8 +14,8 @@ module.exports = {
     name: 'Orbit',                         // shown in the window, sidebar, shortcuts and Orbit.exe → <name>.exe
     previousNames: ['Cadence'],            // build.ps1 removes the old install and shortcuts under these names
     description: 'Personal music player',  // shortcut tooltip
-    icon: 'assets/icon.ico',               // window/taskbar/shortcut icon: "Mixtape Loop" (Riot redesign, approved 2026-12-07; same as the iPhone app)
-    mark: 'assets/icon-64.png',            // the small logo in the sidebar
+    icon: 'assets/Orbit-5.0.ico',               // window/taskbar/shortcut icon: "Record planet" (5.0). A new icon needs a new file name: Windows keeps the old picture otherwise
+    mark: 'assets/Orbit-5.0-64.png',          // the small logo in the sidebar
   },
 
   signal: {
@@ -208,7 +208,7 @@ module.exports = {
   },
 
   // titleBarHeight: height of the strip at the top where the window buttons float and the window can be dragged.
-  // Orbit desktop 4.0 (desktop/, web/): the iPhone app's screens on Windows. Shown in Settings › About.
-  desktopVersion: '4.5.0', desktopBuild: '105',
+  // Orbit desktop (desktop/, web/): the iPhone app's screens on Windows. Shown in Settings › About.
+  desktopVersion: '5.0.0', desktopBuild: '109',
   window: { width: 1280, height: 820, minWidth: 900, minHeight: 600, titleBarHeight: 32 },
 };

@@ -54,7 +54,7 @@ Remove-Item "$Dest\resources\default_app.asar" -ErrorAction SilentlyContinue
 $app = New-Item -ItemType Directory -Force "$Dest\resources\app"
 foreach ($f in 'package.json', 'main.js', 'preload.js', 'app.config.js') { Copy-Item (Join-Path $src $f) $app }
 # phone\ is the iPhone app's screens, which the phone link (main\phone-server.js) serves for the iPhone preview
-# desktop\ and web\ are Orbit desktop 4.0: the window's bridge and player, and the iPhone app's screens (a copy of the repo's Web/)
+# desktop\ and web\ contain the window's bridge and player, and the iPhone app's screens (a copy of the repo's Web/)
 foreach ($d in 'core', 'main', 'renderer', 'worker', 'phone', 'desktop', 'web') { Copy-Item -Recurse (Join-Path $src $d) "$app\$d" }
 # Only the icon files the app uses (named in app.config.js), not the design-exploration material in assets\
 foreach ($f in @($cfg.icon, $cfg.mark)) {
@@ -67,16 +67,12 @@ Remove-Item -Recurse -Force $stage
 Copy-Item THIRD_PARTY_NOTICES.md $Dest -ErrorAction SilentlyContinue
 
 # 6. Shortcuts
-$ver = (Push-Location $src; node -e "console.log(require('./app.config.js').desktopVersion || 'app')"; Pop-Location)
-$icoCopy = Join-Path $Dest "$name-$ver.ico"
-Copy-Item (Join-Path $app $cfg.icon) $icoCopy -Force
 $shell = New-Object -ComObject WScript.Shell
 foreach ($folder in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
   $lnk = $shell.CreateShortcut("$folder\$name.lnk")
   $lnk.TargetPath = "$Dest\$name.exe"
   $lnk.WorkingDirectory = $Dest
-  # A file name per version: Windows caches shortcut icons by path, so a new icon under the old path keeps showing the old one
-  $lnk.IconLocation = $icoCopy
+  $lnk.IconLocation = Join-Path $app $cfg.icon
   $lnk.Description = $cfg.description
   $lnk.Save()
 }

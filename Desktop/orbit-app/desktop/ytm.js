@@ -122,9 +122,9 @@ function createYTM({ partition, send, onLog = () => {} }) {
       if (navigating || w.webContents.isLoading()) return waitForReady(id);
       open(id);
     },
-    reload(id) {
+    reload(id, start = 0) {
       if (!/^[A-Za-z0-9_-]{11}$/.test(String(id))) return;
-      pendingId = id; pendingStart = 0; wantPlaying = true; fallbackFor = id; open(id);
+      pendingId = id; pendingStart = +start || 0; wantPlaying = true; fallbackFor = id; open(id);
     },
     play() { wantPlaying = true; run('window.__orbit && window.__orbit.play()'); },
     pause() { wantPlaying = false; run('window.__orbit && window.__orbit.pause()'); },
