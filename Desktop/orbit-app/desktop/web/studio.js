@@ -68,7 +68,7 @@
     // Header (like Spotify's): Orbit and Back on the left; Home and the search box in the middle; Listening stats and
     // Settings on the right. The phone's tab bar (#tabs) stays in the page, hidden, so switchTab keeps working.
     frame.insertAdjacentHTML('afterbegin', '<header class="studio-header">' +
-      '<div class="studio-journal"><div class="studio-brand" title="Orbit"><i></i><strong>Orbit</strong></div>' + button('back','back','','Go back (Alt+Left)') + button('forward','back','','Go forward (Alt+Right)') +
+      '<div class="studio-journal"><button type="button" class="studio-brand" data-tab="home" title="Home" aria-label="Orbit, go to Home"><i></i><strong>Orbit</strong></button>' + button('back','back','','Go back (Alt+Left)') + button('forward','back','','Go forward (Alt+Right)') +
       '<span id="studio-path">Discover</span></div>' +
       '<div class="studio-center"><button type="button" class="studio-home" data-tab="home" title="Home" aria-label="Home">' + icon('home') + '</button>' +
       '<div id="studio-search"><label class="studio-sbox">' + icon('search') + '<input type="text" placeholder="What do you want to play?" aria-label="Search (Ctrl+K)" autocomplete="off" spellcheck="false">' +

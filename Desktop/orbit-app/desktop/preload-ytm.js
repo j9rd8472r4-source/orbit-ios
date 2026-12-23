@@ -57,7 +57,7 @@ function inject() {
   let wantPlay = /[?&]v=/.test(location.search), adWas = false, readySent = false, vol = 1;   // the home page (warm shell) stays silent
   const report = (event, extra) => {
     const v = video();
-    post(Object.assign({ event, id: currentId(), t: v ? v.currentTime : 0, d: v ? v.duration : 0, paused: v ? v.paused : true, ended: v ? v.ended : false, ad: adShowing() }, extra || {}));
+    post(Object.assign({ event, id: currentId(), t: v ? v.currentTime : 0, d: v ? v.duration : 0, at: v && !v.paused && !v.seeking && v.readyState > 2 ? Date.now() : 0, paused: v ? v.paused : true, ended: v ? v.ended : false, ad: adShowing() }, extra || {}));
   };
 
   // 3. Orbit's song in the media session (Windows' media flyout, keyboard media keys), not the site's.

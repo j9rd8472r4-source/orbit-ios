@@ -121,7 +121,9 @@
       box = document.createElement('div'); box.dataset.i = c.i; box.className = `pw s${turn}`; Object.assign(box.style, { left: `${x0}px`, width: `${x1 - x0}px`, top: `${y0}px`, height: `${y1 - y0}px` });
       box.innerHTML = `<p dir="auto">${best.R.map((r, a) => `<em style="font-size:${best.f[a].toFixed(1)}px">${r.map(x => `<span data-k="${x.k}" data-w="${esc(x.w)}" class="${x.hard ? 'hard' : ''}" style="--n:${n++};--r:${rnd(1, -1).toFixed(2)}">${x.sy.map((q, i) => `<i style="--i:${i}">${put(q.x)}</i>`).join('')}</span>`).join(' ')}</em>`).join('')}${bv ? `<small>${bv.words.map(q => `<b>${esc(q.w)}</b>`).join(' ')}</small>` : ''}</p>`;
       el.append(box); const N = [...box.querySelectorAll('span')]; W = N.map((n, i) => ({ n, w: best.R.flat()[i], sy: [...n.children] })); B = [...box.querySelectorAll('small > b')];
-      for (const e of box.querySelectorAll('em')) { const r = e.scrollWidth / w; if (r > 1) e.style.fontSize = `${parseFloat(e.style.fontSize) / r - .5}px`; }
+      const I = [...box.querySelectorAll('i')]; for (const n of I) { n.style.transition = n.style.animation = 'none'; n.className = 'in'; }   // measured as sung, which is wider in some looks
+      for (const e of box.querySelectorAll('em')) { const q = [...e.children], z = q[q.length - 1], r = (z.offsetLeft + z.offsetWidth - q[0].offsetLeft + (st.grow || 0) * Math.max(...[...e.querySelectorAll('i')].map(n => n.offsetWidth))) / w; if (r > 1) e.style.fontSize = `${parseFloat(e.style.fontSize) / r - .5}px`; }
+      for (const n of I) n.className = ''; void box.offsetWidth; for (const n of I) n.style.transition = n.style.animation = '';
     };
     // a syllable gets there: in the hard looks the picture takes the blow, and the word that carries the line throws off an echo
     const land = (n, hard, first) => {

@@ -490,7 +490,7 @@ html.studio #player { border-radius:6px; inset:var(--studio-head) calc(var(--stu
 /* top bar: logo, Back | Home + search, centred on the window | stats, settings, then the window buttons */
 html.studio .studio-header { -webkit-app-region:drag; height:48px; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); gap:8px; padding:0 146px 0 14px; }
 html.studio .studio-header :is(button,input,form,kbd,#studio-search) { -webkit-app-region:no-drag; }
-html.studio .studio-header .studio-brand { margin:0 6px 0 0; } html.studio .studio-header .studio-brand strong, html.studio #studio-path { display:none; }
+html.studio .studio-header .studio-brand { margin:0 6px 0 0; padding:0; border:0; border-radius:7px; background:none; color:inherit; cursor:pointer; overflow:visible; } html.studio .studio-header .studio-brand strong, html.studio #studio-path { display:none; }
 html.studio .studio-header .studio-brand i { width:20px; height:20px; }
 html.studio .studio-header [data-studio="back"] { width:32px; height:32px; min-width:32px; padding:0; border:0; border-radius:50%; background:none; color:var(--sub); }
 html.studio .studio-header [data-studio="back"]:hover:not(:disabled) { color:var(--ink); background:none; }

@@ -26,11 +26,14 @@
   window.orbitAsleep = false;
   window.requestAnimationFrame = f => { if (!window.orbitAsleep) return frame(f); held.set(--holdId, f); return holdId; };
   window.cancelAnimationFrame = id => { if (id < 0) held.delete(id); else unframe(id); };
-  D.onAwake?.(on => {
+  const rest = on => {
+    if (window.orbitAsleep === !on) return;
     window.orbitAsleep = !on;
     document.documentElement.classList.toggle('asleep', !on);
     if (on && held.size) frame(t => { const ids = [...held.keys()]; for (const id of ids) { const f = held.get(id); held.delete(id); try { f?.(t); } catch (e) { console.error(e); } } });
-  });
+  };
+  D.onAwake?.(rest);
+  for (const ev of ['pointermove', 'pointerdown', 'keydown']) window.addEventListener(ev, () => { if (window.orbitAsleep) rest(true); }, { capture: true, passive: true });   // someone is using the window, so it can be seen
 
   // The outline around a button is for moving with the Tab key only. A click, or a shortcut such as Space, never shows one.
   document.addEventListener('keydown', e => { if (e.key === 'Tab') document.documentElement.classList.add('by-tab'); }, true);
@@ -54,13 +57,16 @@
   const current = () => P.queue[P.index] || null;
   const upNext = () => (P.index >= 0 ? P.queue.slice(P.index + 1) : []);
 
+  // Where the song is right now. The page's reports can reach Orbit late when the PC is busy or the window was minimised, so each
+  // carries the moment it was measured (s.at, the same clock) and the time since then is added. Without it the lyrics ran late.
+  const place = () => { const s = Number.isFinite(P.position) ? P.position : 0, late = P.playing && !P.loading && P.heardAt ? (now() - P.heardAt) / 1000 : 0; return late > 0 && late < 5 ? s + late : s; };
   let sentQueue = '\u0000', pushTimer = 0;
   function push() {
     if (pushTimer) return;
     pushTimer = setTimeout(() => {
       pushTimer = 0;
       const ids = P.queue.map(t => t.id).join(',');
-      const s = { index: P.index, playing: P.playing, loading: P.loading, position: Number.isFinite(P.position) ? P.position : 0,
+      const s = { index: P.index, playing: P.playing, loading: P.loading, position: place(),
         duration: Number.isFinite(P.duration) ? P.duration : 0, shuffle: P.shuffle, repeat: P.repeat, error: P.error || '' };
       if (ids !== sentQueue) s.queue = js(P.queue);
       sentQueue = ids;
@@ -142,7 +148,7 @@
     s = Math.max(0, +s || 0);
     if (P.drop) P.drop.at = s;
     ytm('seek', s); P.quietUntil = now() + 1500;
-    P.position = s; P.lastTick = null; P.skipTo = s; if (P.playing && !P.loading) watchSlow(P.attempt, s); push();
+    P.position = s; P.heardAt = 0; P.lastTick = null; P.skipTo = s; if (P.playing && !P.loading) watchSlow(P.attempt, s); push();
   }
   // Lyrics uploads now and then take 5 s or more to start, or to carry on after a skip; the song's own audio doesn't.
   // Nothing heard after 1.6 s: the song's own audio plays instead, from the same second, and from then on for this song.
@@ -260,7 +266,7 @@
     const my = ++P.attempt;
     P.endCycle = 0; if (P.drop) { clearTimeout(P.drop.timer); P.drop = null; }
     finishTiming('replaced'); finishHistory(); P.historyPending = null;
-    P.wantPlay = true; P.loading = true; P.playing = true; P.error = ''; P.position = 0; P.duration = t.duration || 0; P.loadStarted = now();
+    P.wantPlay = true; P.loading = true; P.playing = true; P.error = ''; P.position = 0; P.heardAt = 0; P.duration = t.duration || 0; P.loadStarted = now();
     push();
     beginTiming(my, t, 'ytm');
     P.recovered = false; P.terminal = false; P.skipTo = null; P.attemptStart = now(); P.progressAt = now(); P.quietUntil = now() + 1500;
@@ -333,7 +339,7 @@
         clearTimeout(P.watch);
         P.loading = false; P.playing = true;
         markTiming(my, x => { x.readyMs = msSince(); }); markPlaying(my);
-        P.historyPending = t; P.position = s.t;
+        P.historyPending = t; P.position = s.t; P.heardAt = s.at || 0;
         if (!P.wantPlay) { ytm('pause'); P.playing = false; }
         push(); scheduleWarm(1200);
       } else if (s.paused && s.d > 0 && !quiet) {
@@ -357,7 +363,7 @@
     if (s.event === 'playing') P.wantPlay = true; else if (s.event === 'pause' && !s.ended) P.wantPlay = false;
     const playing = !s.paused, tt = s.t;
     if (P.playing && P.lastTick != null && tt > P.lastTick && tt - P.lastTick < 2) P.listened += tt - P.lastTick;
-    P.lastTick = tt; P.position = tt;
+    P.lastTick = tt; P.position = tt; P.heardAt = s.at || 0;
     if (P.skipTo != null && playing && tt > P.skipTo + 0.05) P.skipTo = null;
     if (P.historyPending && P.historyPending.id === t.id && playing && tt > 0.3) { const h = P.historyPending; P.historyPending = null; startHistory(h); }
     const still = !playing && !P.playing && tt === P.sentAt;   // paused: the page has nothing new to draw

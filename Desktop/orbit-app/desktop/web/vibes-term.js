@@ -10,17 +10,17 @@
 (() => {
   const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), KEY = 'orbit.vibes';
   const NAMES = { still: 'Quiet', folk: 'Acoustic', dream: 'Dreamy', pop: 'Pop', rap: 'Rap', rock: 'Rock', club: 'Electronic' }, KINDS = Object.keys(NAMES);
-  // font: weight and family; w: how wide a letter is when it can't be measured yet; cap: largest lettering, as part of the picture's
+  // grow: how much wider a syllable gets while it is held; font: weight and family; w: how wide a letter is when it can't be measured yet; cap: largest lettering, as part of the picture's
   // height; most: words shown at once; lead: how long before its moment a syllable sets off; hit: how hard the picture is struck;
   // fx: how much flies about; even: all rows one size; soft: words fade away instead of breaking into pixels
   const STYLE = {
     still: { font: '340 100px Fraunces', cap: .19, lh: 1.16, most: 8, chars: 38, lead: .16, hit: 0, fx: .12, even: 1, soft: 1, rows: 2, wide: 1.1 },
     folk: { font: '400 100px NanumPen', cap: .34, lh: .92, most: 7, chars: 34, lead: .04, hit: 0, fx: .25, even: 1, soft: 1, rows: 2 },
-    dream: { font: '300 100px Unbounded', cap: .19, lh: 1.34, most: 6, chars: 30, lead: .14, hit: 0, fx: .4, even: 1, soft: 1, rows: 2, low: 1, wide: 1.12 },
+    dream: { font: '300 100px Unbounded', cap: .19, lh: 1.34, most: 6, chars: 30, lead: .14, hit: 0, fx: .4, even: 1, soft: 1, rows: 2, low: 1, wide: 1.12, grow: .22 },
     pop: { font: '400 100px BagelFat', cap: .42, lh: .98, most: 5, chars: 24, lead: .07, hit: .3, fx: .8, rows: 3 },
     rap: { font: '400 100px Anton', cap: .86, lh: 1.02, most: 4, chars: 18, lead: 0, hit: 1, fx: 1, rows: 2, up: 1 },
     rock: { font: '400 100px Protest', cap: .56, lh: .92, most: 5, chars: 24, lead: .06, hit: 1, fx: 1, rows: 3, up: 1 },
-    club: { font: '900 100px Anybody', cap: .4, lh: .96, most: 4, chars: 20, lead: .03, hit: .5, fx: 1, rows: 3, up: 1, wide: 1.28 },
+    club: { font: '900 100px Anybody', cap: .4, lh: .96, most: 4, chars: 20, lead: .03, hit: .5, fx: 1, rows: 3, up: 1, wide: 1.28, grow: .56 },
   };
 
   // ---- which look a song gets

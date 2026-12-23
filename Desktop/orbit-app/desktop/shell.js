@@ -222,7 +222,8 @@ function createShell({ config, db, getPairing, linkPort, phoneServer, onLog = ()
     win.once('ready-to-show', () => { if (show) win.show(); });
     // minimised or closed to the tray: the page stops drawing (web/desktop.js "resting"); the music goes on
     const awake = () => { if (win && !win.isDestroyed()) win.webContents.send('orbit:awake', win.isVisible() && !win.isMinimized()); };
-    for (const ev of ['minimize', 'restore', 'hide', 'show']) win.on(ev, awake);
+    // A maximised window comes back with 'maximize', not 'restore', so every way back is listened for.
+    for (const ev of ['minimize', 'restore', 'hide', 'show', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen', 'focus']) win.on(ev, awake);
     if (!ytm) ytm = createYTM({ partition: 'persist:ytm', lyrics, send: toWin, onLog });
     win.loadURL('orbit://app/index.html');
     if (process.env.APP_DEV_SCRIPT) win.webContents.once('did-finish-load', async () => {

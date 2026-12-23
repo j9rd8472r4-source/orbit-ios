@@ -103,7 +103,7 @@ html[data-look="g"][data-sides="on"] :is(.studio-inspector,.studio-rail) small {
 @media (max-width:1099px) { html[data-look="g"][data-sides="on"] .studio-pl-art:has(.tt-px) { display:grid !important; place-items:center; border-radius:0; } html[data-look="g"][data-sides="on"] [data-go=liked] .studio-pl-art { background:var(--red); } }
 
 /* the record planet, beside the back and forward buttons */
-html[data-look="g"].studio .studio-brand i { width:28px; height:28px; border:0; border-radius:7px; background:url(orbit-mark.svg) center/cover; } html[data-look="g"] .studio-brand i::after { display:none; }
+html[data-look="g"].studio .studio-brand i { width:28px; height:28px; border:0; border-radius:7px; background:url(orbit-mark.svg) center/cover; transition:scale .15s; } html[data-look="g"].studio .studio-brand:hover i { scale:1.08; } html[data-look="g"].studio .studio-brand:active i { scale:.94; } html[data-look="g"] .studio-brand i::after { display:none; }
 /* minimised or in the tray: nothing moves (desktop.js "resting") */
 html.asleep *, html.asleep *::before, html.asleep *::after { animation-play-state:paused !important; }
 

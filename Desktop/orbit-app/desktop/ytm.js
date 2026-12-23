@@ -134,7 +134,7 @@ function createYTM({ partition, send, lyrics = null, onLog = () => {} }) {
     if (m.remote === 'next' || m.remote === 'previous' || m.remote === 'play' || m.remote === 'pause') return on(self, 'remote', m.remote);
     if (m.event === 'ready') return pageReady();
     if (m.event === 'music') return heard(m);
-    state({ id: String(m.id || ''), t: +m.t || 0, d: +m.d || 0, paused: m.paused !== false, ended: !!m.ended, ad: !!m.ad, event: String(m.event || 'tick'), message: m.message ? String(m.message).slice(0, 200) : undefined });
+    state({ id: String(m.id || ''), t: +m.t || 0, d: +m.d || 0, ...(m.at > 0 && { at: +m.at }), paused: m.paused !== false, ended: !!m.ended, ad: !!m.ad, event: String(m.event || 'tick'), message: m.message ? String(m.message).slice(0, 200) : undefined });
   }
 
   const commands = {
