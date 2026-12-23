@@ -21,7 +21,7 @@ const HERE = __dirname;
 // home-* Home and the side panels, album-term the moving pictures, pages-term playlists, albums and artists, player-* the full
 // player, find-term search, Browse and the library, rest-term stats, settings, menus and the empty and error screens.
 const PAGE_CSS = ['desktop', 'studio', 'home-next', 'home-looks', 'home-term', 'pages-term', 'lists-term', 'player-term', 'vibes-term', 'find-term', 'rest-term'];
-const PAGE_JS = ['studio', 'home-next', 'home-looks', 'cover-load', 'home-term', 'vibes-term', 'album-term', 'pages-term', 'music-ear', 'player-fx', 'player-term', 'side-term', 'find-term', 'rest-term'];
+const PAGE_JS = ['studio', 'home-next', 'home-looks', 'cover-load', 'home-term', 'vibes-term', 'album-term', 'pages-term', 'beat-grid', 'song-ear', 'music-ear', 'player-fx', 'player-term', 'side-term', 'find-term', 'rest-term'];
 const OWN = new Set(['desktop.js', 'lyrics-term.js', 'mini-term.js', 'mini-term.css', 'pip.html', 'pip.js', 'orbit-mark.svg', 'CascadiaMono.woff2', 'CascadiaSym.woff2', 'DelaJP.woff2', 'Fraunces.woff2', 'NanumPen.woff2', 'Unbounded.woff2', 'BagelFat.woff2', 'Anton.woff2', 'Protest.woff2', 'Anybody.woff2',
   ...PAGE_CSS.map(n => `${n}.css`), ...PAGE_JS.map(n => `${n}.js`)]);
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', png: 'image/png', woff2: 'font/woff2', jpg: 'image/jpeg' };
@@ -131,8 +131,9 @@ function createShell({ config, db, getPairing, linkPort, phoneServer, onLog = ()
   ipcMain.on('orbit:info', e => { e.returnValue = { version: app.getVersion ? config.desktopVersion || app.getVersion() : '', build: config.desktopBuild || '', name: config.brand.name, link: `127.0.0.1:${linkPort}` }; });
   ipcMain.on('orbit:save', (e, s) => { if (fromApp(e)) saveLibrary(s); });
   const toWin = (ch, m) => { if (win && !win.isDestroyed()) win.webContents.send(ch, m); };
-  const lyrics = createLyricTimes({ dataDir, send: m => toWin('orbit:lyricTimes', m), log: onLog, onBattery: () => powerMonitor.isOnBatteryPower(), fork: (f, args) => utilityProcess.fork(f, args, { serviceName: 'Orbit lyrics', stdio: 'ignore' }) });
+  const lyrics = createLyricTimes({ dataDir, send: m => toWin(m.score ? 'orbit:songScore' : 'orbit:lyricTimes', m), log: onLog, onBattery: () => powerMonitor.isOnBatteryPower(), fork: (f, args) => utilityProcess.fork(f, args, { serviceName: 'Orbit lyrics', stdio: 'ignore' }) });
   ipcMain.handle('orbit:lyricTimes', (e, id, lines) => (fromApp(e) ? lyrics.words(id, lines) : null));
+  ipcMain.handle('orbit:songScore', (e, id) => (fromApp(e) ? lyrics.score(id) : null));
   ipcMain.handle('orbit:wordSync', (e, on) => { if (fromApp(e)) lyrics.off = !on; return lyrics.able; });
   ipcMain.on('orbit:ytm', (e, cmd, a, b) => { if (fromApp(e) && ytm) ytm.command(cmd, a, b); });
   ipcMain.handle('orbit:pairing', e => (fromApp(e) ? getPairing() : null));

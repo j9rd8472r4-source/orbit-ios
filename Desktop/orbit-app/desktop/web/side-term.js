@@ -29,17 +29,17 @@
     const loop = () => {
       if (!el.isConnected) return; const lab = k => window.OrbitLab?.raw(k) !== 'off', live = P.playing && current()?.id === track.id && seen() && im && !still.matches && lab('soundMotion');
       if (!live) { mt = -1; beat = lift = 0; words.clear(); if (im && drawn !== 'rest') { bars.fill(.12); draw(); drawn = 'rest'; } return void window.OrbitBeat(loop, 220); }
-      drawn = ''; const s = window.OrbitEar?.now(), t = songClock() + .02, ms = performance.now(), dt = Math.min(.1, (ms - was) / 1000), a = mt; was = ms; mt = t; const f = X.some(); beat *= Math.exp(-dt * 9); lift += ((s ? s.lift(t) : 0) - lift) * Math.min(1, dt * 4);
+      drawn = ''; const s = window.OrbitEar?.now(), t = songClock() + .02, ms = performance.now(), dt = Math.min(.1, (ms - was) / 1000), a = mt; was = ms; mt = t; const f = X.some(); const d = s && s.drive(t, window.OrbitEar.force()), w = d?.lead; beat = d ? Math.max(d.kick, d.pulse * .45) * f : beat * Math.exp(-dt * 9); lift += ((d ? d.open : 0) - lift) * Math.min(1, dt * 4);
       // two dots wide each: the sound itself, or a slow swell when this song hasn't been heard
       for (let x = 0; x < W; x++) { const u = (x >> 1 << 1) / W, v = s ? s.band(t, u) : .28 + .16 * Math.sin(u * 7 + t * 1.3) + .1 * Math.sin(u * 17 - t * 2.1); bars[x] += (v - bars[x]) * Math.min(1, dt * (v > bars[x] ? 26 : 8)); }
       if (s && a >= 0 && t > a && t - a < .4) {
-        for (const k of s.between('kicks', a, t)) { beat = Math.max(beat, k.v * f); if (k.v > .4 && f > .2) art.animate([{ scale: 1 + .05 * k.v * f }, { scale: 1 }], { duration: 180, easing: 'cubic-bezier(.2,.7,.3,1)' }); }
-        for (const k of s.between('snares', a, t)) if (f > .25) S.snare(k.v * .5 * f);
-        for (const k of s.between('notes', a, t)) S.key(k.n, k.v * (.3 + .5 * f));
-        for (const k of s.between('drops', a, t)) { if (f < .55) S.scene('stars'); else { S.open(el.clientWidth / 2, el.clientHeight / 2); cover.blast(24, 24, 130 * f); } }
+        if (w.low > .6 && d.calm < .8) for (const k of s.between('kicks', a, t)) { if (k.v > .4 && f > .2) art.animate([{ scale: 1 + .05 * k.v * f }, { scale: 1 }], { duration: 180, easing: 'cubic-bezier(.2,.7,.3,1)' }); }
+        if (w.snare > .6 && d.calm < .7) for (const k of s.between('snares', a, t)) if (f > .25) S.snare(k.v * .5 * f);
+        for (const k of s.between('notes', a, t)) S.key(k.n, k.v * (.3 + .5 * f) * (.35 + .65 * w.notes));
+        for (const k of s.openings(a, t)) { if (f < .55 || !k.big) S.scene('stars'); else { S.open(el.clientWidth / 2, el.clientHeight / 2); cover.blast(24, 24, 130 * f); } }
       }
       window.OrbitVibe.of(track, M); draw(t); if (!asked && t > 1) lyrics().catch(() => {});
-      if (M && lab('skyLyrics')) { words.step(M, t - .02 + window.OrbitLyrics.offOf(track.id)); low.style.setProperty('--b', beat.toFixed(2)); } else words.clear();
+      if (M && lab('skyLyrics')) { s?.words(M); words.step(M, t - .02 + window.OrbitLyrics.offOf(track.id)); low.style.setProperty('--b', beat.toFixed(2)); } else words.clear();
       window.OrbitBeat(loop, 22);
     }; loop();
   };

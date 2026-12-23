@@ -45,10 +45,10 @@
     const { w, h, A, t } = e, put = (x, y, c) => { x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= w || y >= h) return; const j = (y * w + x) * 4; o[j] = c[0]; o[j + 1] = c[1]; o[j + 2] = c[2]; };
     if (e.starsFor !== w + 'x' + h) { e.starsFor = w + 'x' + h; e.starry = Array.from({ length: w * h / 120 | 0 }, () => [rnd(w), rnd(h * .62), rnd(1, .25), rnd(6)]); }
     const par = e.near * (e.mx / e.c / w - .5) * -9; for (const [x, y, z, p] of e.starry) put(((x + par * z + t * z * .9 + e.fly * z) % w + w) % w, y, mix(INK, BONE, Math.min(1, z * (.36 + .26 * Math.sin(t * 2 + p) + .9 * e.flash))));
-    const p = e.drag ?? e.part, r = h * .16 * (1 + (e.ear ? .2 : .1) * (e.kick || 0)), cx = r + (w - 2 * r) * p, cy = h * (.5 - .31 * Math.sin(Math.PI * p) ** .55 - .05 * e.lift), hot = e.drag != null || e.onSun; e.sun = { x: cx, y: cy, r: r * 1.15 };
+    const p = e.drag ?? e.part, r = h * .16 * (1 + (e.ear ? .2 : .1) * (e.kick || 0)), cx = r + (w - 2 * r) * p, cy = h * (.5 - .31 * Math.sin(Math.PI * p) ** .55 - .05 * e.lift - .03 * e.voice * e.pitch), hot = e.drag != null || e.onSun; e.sun = { x: cx, y: cy, r: r * 1.15 };
     // a big chorus: beams of light turn around the planet and reach across the picture
     const lf = e.lift * (e.force ?? 1); if (lf > .12) { const far = w * .75, c = mix(INK, RED, .5), hi = mix(RED, BONE, .45), h0 = Math.min(h, h * .75 | 0), pw = lf * (.8 + .6 * e.kick), ray = Float32Array.from({ length: 256 }, (_, i) => { const a = i / 256 * Math.PI * 2; return pw * (Math.max(0, Math.cos(a * 6 + t * .5)) ** 5 + .6 * Math.max(0, Math.cos(a * 10 - t * .35)) ** 9); }); for (let y = 0; y < h0; y++) for (let x = 0; x < w; x++) { const dx = x - cx, dy = y - cy, q = Math.sqrt(dx * dx + dy * dy); if (q > far) continue; const l = ray[Math.atan2(dy, dx) * 40.7437 + 256 & 255] * Math.sqrt(1 - q / far); if (l > B8[y & 7][x & 7] + .06) put(x, y, l > .78 ? hi : c); } }
-    const R = r * (hot ? 3.2 : 2.6 + .8 * (e.lift || 0)), gl = A.show(A.glow), spin = t * 2.2 + (e.drag ?? 0) * 60, rim = A.ramp[4];
+    const R = r * (hot ? 3.2 : 2.4 + .8 * (e.lift || 0) + .9 * e.voice), gl = A.show(A.glow), spin = t * 2.2 + (e.drag ?? 0) * 60, rim = A.ramp[4];
     for (let y = Math.max(0, cy - R | 0); y < Math.min(h, cy + R); y++) for (let x = Math.max(0, cx - R | 0); x < Math.min(w, cx + R); x++) { const q = Math.hypot(x - cx, y - cy) / R; if (q < 1 && (1 - q) ** 1.6 * .85 > B8[y & 7][x & 7]) put(x, y, mix(INK, gl, .42)); }
     const ring = front => { const n = r * 14 | 0; for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; if (Math.sin(a) > 0 !== front) continue; for (const k of [1.62, 1.8]) { const x = Math.cos(a) * r * k, y = Math.sin(a) * r * k * .26; put(cx + x * .95 + y * .3, cy + y * .95 - x * .3, k > 1.7 ? mix(INK, BONE, .55) : hot ? BONE : rim); } } };
     ring(false);
@@ -98,7 +98,7 @@
     const have = (l.sets ??= {}); if (have[k]) return have[k]; const st = V.STYLE[k], out = []; let q = [], n = 0;
     const W = l.words.map((w, k) => { const c = w.w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, ''); return { w: w.w, t: w.t, d: w.d, k, sy: V.syl(w), small: SMALL.has(c) || c.length < 2, n: [...w.w].length }; });
     W.forEach((w, i) => { q.push(w); n += w.n + 1; const left = W.length - i - 1, next = W[i + 1]; if (left && (q.length >= st.most || n + next.n > st.chars || (left > 1 && q.length >= 2 && (/[,.!?;:]$/.test(w.w) || next.t - w.t - w.d > .7)))) { out.push(q); q = []; n = 0; } }); if (q.length) out.push(q);
-    const hard = []; W.map(w => [(w.small ? 0 : 1) * (.5 + Math.min(w.d, 1)) + w.n * .04 + (w.k === W.length - 1 ? .25 : 0), w]).sort((x, y) => y[0] - x[0]).forEach(([v, w]) => { if (v > .55 && hard.every(h => Math.abs(h.t - w.t) > .42)) { hard.push(w); w.hard = true; } }); if (!hard.length && W.length) W[W.length - 1].hard = true;
+    const hard = [], sung = w => Math.max(...w.sy.map(q => q.m)); W.map(w => [(w.small ? 0 : 1) * (.5 + Math.min(w.d, 1)) + w.n * .04 + (w.k === W.length - 1 ? .25 : 0) + (sung(w) - .5) * .9, w]).sort((x, y) => y[0] - x[0]).forEach(([v, w]) => { if (v > .55 && hard.every(h => Math.abs(h.t - w.t) > .42)) { hard.push(w); w.hard = true; } }); if (!hard.length && W.length) W[W.length - 1].hard = true;
     return (have[k] = out);
   }
   function rows(ws, w, h, cap, most, k) {   // where to break: the biggest lettering, with a word that carries the line alone in its row when that helps
@@ -126,10 +126,13 @@
       for (const n of I) n.className = ''; void box.offsetWidth; for (const n of I) n.style.transition = n.style.animation = '';
     };
     // a syllable gets there: in the hard looks the picture takes the blow, and the word that carries the line throws off an echo
-    const land = (n, hard, first) => {
-      if (still.matches || !P.playing) return; const st = V.STYLE[kind], q = shake() * st.hit, big = hard && first, dx = (Math.random() < .5 ? -1 : 1) * (big ? 5 : 1.5) * q, dy = (big ? 9 : 2.5) * q;
+    // e: how hard it is sung against the ones around it (0 to 1), which decides how much of all this it gets
+    const land = (n, hard, first, e = .5) => {
+      if (still.matches || !P.playing) return; const st = V.STYLE[kind], q = shake() * st.hit * (.35 + 1.1 * e), grow = (st.soft ? .05 : .04 + .14 * some()) * e;
+      if (e > .35) n.animate([{ scale: 1 }, { scale: 1 + grow, offset: st.soft ? .4 : .18 }, { scale: 1 }], { duration: st.soft ? 620 : 240, easing: 'ease-out', composite: 'add' });
+      const big = hard && first, dx = (Math.random() < .5 ? -1 : 1) * (big ? 5 : 1.5) * q, dy = (big ? 9 : 2.5) * q;
       if (q > .06) stage.animate([{ transform: 'none' }, { transform: `translate(${dx}px,${dy}px)` }, { transform: `translate(${-dx * .6}px,${-dy * .5}px)` }, { transform: `translate(${dx * .3}px,${dy * .2}px)` }, { transform: 'none' }], { duration: big ? 260 : 110, easing: 'linear' });
-      const sp = some(); if (!hard || st.soft || sp < .3) return; if (sp > .5) { const g = document.createElement('u'); g.textContent = n.textContent; n.append(g); g.animate([{ transform: 'scale(1)', opacity: .9 }, { transform: 'scale(1.6,1.9)', opacity: 0 }], { duration: 380, easing: 'cubic-bezier(.1,.7,.3,1)' }).onfinish = () => g.remove(); }
+      const sp = some() * (.55 + .7 * e); if (!hard || st.soft || sp < .3) return; if (sp > .5) { const g = document.createElement('u'); g.textContent = n.textContent; n.append(g); g.animate([{ transform: 'scale(1)', opacity: .9 }, { transform: 'scale(1.6,1.9)', opacity: 0 }], { duration: 380, easing: 'cubic-bezier(.1,.7,.3,1)' }).onfinish = () => g.remove(); }
       const r = n.getBoundingClientRect(), r0 = stage.getBoundingClientRect(), y = r.bottom - r0.top - r.height * .12; for (const u of [.1, .9]) S.burst(r.left - r0.left + r.width * u, y, Math.round((first ? 14 : 8) * sp), null, 70 * sp);
     };
     // nothing is sung for a while: how long until the next line
@@ -137,7 +140,7 @@
       if (!bar) { const [x0, x1, y0, y1] = room(), c = Math.max(8, Math.floor(Math.min(720, x1 - x0) / 24)); bar = document.createElement('div'); bar.className = 'fp-wait'; bar.innerHTML = '<b></b><s></s>'; Object.assign(bar.style, { left: `${Math.round((x0 + x1 - c * 24) / 2)}px`, width: `${c * 24}px`, top: `${y0}px`, height: `${y1 - y0}px` }); bar.style.setProperty('--c', `${c}px`); el.append(bar); }
       const p = clamp((t - from) / (next - from)); bar.style.setProperty('--n', Math.round(p * 24)); bar.style.setProperty('--p', p.toFixed(3)); const x = `${Math.max(1, Math.ceil(next - t))}`; if (bar.firstChild.textContent !== x) { bar.firstChild.textContent = x; if (+x <= 3 && !still.matches && !V.STYLE[kind].soft) bar.firstChild.animate([{ transform: 'scale(1.7)' }, { transform: 'scale(1)' }], { duration: 200, easing: 'cubic-bezier(.2,.8,.3,1)' }); }
     };
-    const line = M => { const out = []; M.lines.forEach((l, i) => { const G = sets(l, kind); G.forEach((ws, j) => { const last = j === G.length - 1, z = ws[ws.length - 1], bv = last && l.bv || null; out.push({ i, ws, bv, t: ws[0].t, e: Math.max(z.t + z.d, bv ? bv.end : 0) }); }); }); return out; };
+    const line = M => { const out = []; M.lines.forEach((l, i) => { const G = sets(l, kind); G.forEach((ws, j) => { const last = j === G.length - 1, z = ws[ws.length - 1], bv = last && l.bv || null; out.push({ i, ws, bv, sure: l.how !== 0, t: ws[0].t, e: Math.max(z.t + z.d, bv ? bv.end : 0) }); }); }); return out; };
     return { el, clear, step(M, t) {
       const k = V.of(current(), M); if (k !== kind) { clear(false); kind = k; el.dataset.v = k; seqOf = null; } if (seqOf !== M || seq.version !== M.version) { if (seqOf !== M) clear(false); seq = line(M); seq.version = M.version; seqOf = M; stale = !!box; }
       const st = V.STYLE[kind], lead = still.matches ? 0 : st.lead; let j = -1; if (at >= 0 && seq[at]?.t - lead <= t) j = at; while (j + 1 < seq.length && seq[j + 1].t - lead <= t) j++;
@@ -148,7 +151,7 @@
         stale = false; if (box && +box.dataset.i === c.i && c.ws.length === W.length && c.ws.every((w, i) => w.k === W[i].w.k && w.sy.length === W[i].sy.length)) { at = j; c.ws.forEach((w, i) => { W[i].w = w; }); } else clear(false); }
       if (j !== at || !box) { const go = at >= 0 && j === at + 1 && P.playing; clear(go); at = j; lay(c); }
       W.forEach(({ n, w, sy }, a) => { const nx = c.ws[a + 1], z = w.t + w.d, on = t >= w.t && (nx ? t < nx.t : true), cl = `${w.hard ? 'hard' : ''}${t >= w.t - lead ? ' in' : ''}${on ? ' hit' : ''}${on && w.d > .6 && t < z ? ' long' : ''}`; if (n.className !== cl) n.className = cl;
-        w.sy.forEach((q, i) => { const s = sy[i], now = t >= q.t && t < Math.min(q.e, w.sy[i + 1]?.t ?? q.e), v = `${t >= q.t - lead ? 'in' : ''}${now ? ' now' : t >= q.t ? ' was' : ''}${now && q.e - q.t > .45 ? ' long' : ''}`; if (s.className !== v) { if (t >= q.t && !s.landed) { s.landed = true; if (t < q.t + .2) land(s, w.hard, !i); } s.className = v; } if (now) s.style.setProperty('--p', clamp((t - q.t) / (q.e - q.t)).toFixed(2)); }); });
+        w.sy.forEach((q, i) => { const s = sy[i], now = t >= q.t && t < Math.min(q.e, w.sy[i + 1]?.t ?? q.e), v = `${t >= q.t - lead ? 'in' : ''}${now ? ' now' : t >= q.t ? ' was' : ''}${now && q.e - q.t > .45 ? ' long' : ''}`; if (t >= q.h && !s.landed) { s.landed = true; if (c.sure && t < q.h + .2) land(s, w.hard, !i, q.m); } if (s.className !== v) s.className = v; if (now) s.style.setProperty('--p', clamp((t - q.t) / (q.e - q.t)).toFixed(2)); }); });
       B.forEach((n, k) => { const v = t >= c.bv.words[k].t ? 'in' : ''; if (n.className !== v) n.className = v; });
     } };
   }
@@ -157,16 +160,16 @@
   window.OrbitPlayerFx = (fp, { track, fresh }) => {
     const stage = $('.fp-stage', fp), art = $('.fp-art', fp), S = sparks(stage), cover = bits($('.fp-cov', fp), fresh), hop = letters($('.fp-panel', fp), fresh), wave = plate($('.fp-panel', fp)), vol = document.createElement('div'); vol.className = 'fp-vol'; vol.hidden = true; vol.setAttribute('aria-hidden', 'true'); stage.append(vol);
     const at = ev => { const r = stage.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; }, volume = () => window.orbitDesktopPlayer?.volume ?? .8, me = { S, sung: 0 }, words = pop(stage, art, S, safeImg(track.art));
-    me.pop = (M, t) => { if (window.OrbitLab?.raw('skyLyrics') === 'off') { words.clear(); return null; } words.step(M, t); return words.el; }; me.unpop = () => words.clear();
+    me.pop = (M, t) => { if (window.OrbitLab?.raw('skyLyrics') === 'off') { words.clear(); return null; } window.OrbitEar?.now()?.words(M); words.step(M, t); return words.el; }; me.unpop = () => words.clear();
     me.ready = () => { const e = art.art; if (!e) return; e.world = true; e.grow = fresh && !still.matches ? 0 : 1; e.sky = o => sky(e, o); e.vol = () => clamp(.35 + volume() * .82, .35, 1.15); art.lay?.(); };
-    me.hit = (u, p, y) => { p *= .3 + .7 * some(); const e = art.art; if (!still.matches) e?.punch?.(u, y ?? .5, p); wave(u, p); if (force() > .4) hop(u); };
+    me.hit = (u, p, y, sung) => { p *= .3 + .7 * some(); const e = art.art; if (!still.matches) e?.punch?.(u, y ?? .5, p, sung && e.ear ? 0 : p); wave(u, p); if (force() > .4) hop(u); };
     // each word as it is sung
     let li = -1, wi = -1, si = -1, lt = 0;
     me.words = (M, t, el) => {
-      let i = -1; while (i + 1 < M.lines.length && M.lines[i + 1].t <= t) i++; const l = M.lines[i]; let k = -1, q = 0; l?.words.forEach((w, n) => { if (t >= w.t) { k = n; q = 0; V.syl(w).forEach((s, i) => { if (t >= s.t) q = i; }); } }); const first = i !== li || k !== wi; const jump = Math.abs(t - lt) > 1; lt = t; if (!first && q === si) return; si = q; const line = i !== li, was = li; li = i; wi = k; if (jump || !P.playing || k < 0) return;
+      let i = -1; while (i + 1 < M.lines.length && M.lines[i + 1].t <= t) i++; const l = M.lines[i]; let k = -1, q = 0; l?.words.forEach((w, n) => V.syl(w).forEach((s, i) => { if (t >= s.h) { k = n; q = i; } })); const first = i !== li || k !== wi; const jump = Math.abs(t - lt) > 1; lt = t; if (!first && q === si) return; si = q; const line = i !== li, was = li; li = i; wi = k; if (jump || !P.playing || k < 0) return;
       const r0 = stage.getBoundingClientRect(), rel = n => { const r = n.getBoundingClientRect(); return { left: r.left - r0.left, top: r.top - r0.top, width: r.width, height: r.height }; };
       if (line && el && was >= 0) for (const n of el.querySelectorAll(`[data-i="${was}"] p > span`)) S.crumble(rel(n));
-      const n = el && (el.querySelector(`[data-i="${i}"] span[data-k="${k}"]`) || el.querySelectorAll(`[data-i="${i}"] p > span`)[k]), r = n && rel(n.children[q] || n), u = r ? (r.left + r.width / 2) / r0.width : .08 + .84 * (l.words.length > 1 ? k / (l.words.length - 1) : .5); me.sung++; me.hit(clamp(u), clamp(.45 + (l.words[k].d || .3) * .7, .45, 1) * (first ? 1 : .7), r ? (r.top + r.height / 2) / r0.height : .5); if (r && some() > .2) S.burst(r.left + r.width / 2, r.top + r.height * .5, Math.round(12 * some()), null, 40); const name = first && named(l.words[k].w); if (name) S.scene(name);
+      const n = el && (el.querySelector(`[data-i="${i}"] span[data-k="${k}"]`) || el.querySelectorAll(`[data-i="${i}"] p > span`)[k]), r = n && rel(n.children[q] || n), u = r ? (r.left + r.width / 2) / r0.width : .08 + .84 * (l.words.length > 1 ? k / (l.words.length - 1) : .5); me.sung++; const m = V.syl(l.words[k])[q].m; if (l.how !== 0) { me.hit(clamp(u), clamp(.2 + .5 * m + (l.words[k].d || .3) * .35, .25, 1) * (first ? 1 : .8), r ? (r.top + r.height / 2) / r0.height : .5, true); if (r && some() * m > .15) S.burst(r.left + r.width / 2, r.top + r.height * .5, Math.round(20 * some() * m), null, 40); } const name = first && named(l.words[k].w); if (name) S.scene(name);
     };
     me.like = b => { const r = b.getBoundingClientRect(), r0 = stage.getBoundingClientRect(); S.hearts(r.left + r.width / 2 - r0.left, r0.height - 6); me.hit(.3, 1); };
     // the picture: a click sends a wave, the record planet can be dragged through the song, and the wheel turns the volume
@@ -184,12 +187,14 @@
     const music = () => {
       if (!fp.isConnected) return; if (!np?.hidden) V.of(current()); const e = art.art, s = P.playing && !np?.hidden && !window.orbitAsleep && !still.matches && window.OrbitEar?.now(); if (e) e.fly ??= 0;
       if (!s || !e) { mt = -1; if (holy || beat) { holy = false; beat = 0; words.el.classList.remove('holy'); words.el.style.setProperty('--b', 0); } window.OrbitBeat(music, 200); return; }
-      const t = songClock() + .02, ms = performance.now(), dt = Math.min(.1, (ms - wasT) / 1000); wasT = ms; const a = mt, f = some(), q = shake(); mt = t; e.fly += dt * e.lift * 14 * f; const was = beat; beat = beat < .04 ? 0 : beat * Math.exp(-dt * 9);
+      const t = songClock() + .02, ms = performance.now(), dt = Math.min(.1, (ms - wasT) / 1000); wasT = ms; const a = mt, f = some(), q = shake(); mt = t; e.fly += dt * e.lift * 14 * f; const was = beat, d = s.drive(t, force()), w = d.lead; beat = Math.max(d.kick * f, d.pulse * .45 * f); if (beat < .04) beat = 0;
       if (a >= 0 && t > a && t - a < .4) {
-        for (const k of s.between('kicks', a, t)) { beat = Math.max(beat, k.v * f); e.kick = Math.max(e.kick, k.v * (.2 + .8 * f)); wave(.5, (.25 + k.v * .45) * f); if (force() > .5) hop.beat(0); if (k.v > .45 && f > .2) thump.animate([{ scale: 1 + .045 * k.v * f }, { scale: 1 }], { duration: 170, easing: 'cubic-bezier(.2,.7,.3,1)' }); }
-        for (const k of s.between('snares', a, t)) { e.flash = Math.max(e.flash, k.v * f); if (f > .25) S.snare(k.v * f); if (force() > .5) hop.beat(1); }
-        for (const k of s.between('notes', a, t)) { if (e.kind === 'ridges' || !V.STYLE[e.kind]) S.key(k.n, k.v * (.45 + .55 * f)); (e.notes ??= []).push({ n: k.n, v: k.v }); if (e.notes.length > 12) e.notes.shift(); }
-        for (const k of s.between('drops', a, t)) { if (f < .55) { if (!V.STYLE[e.kind]) S.scene('stars'); for (const u of [.2, .5, .8]) e.punch(u, .5, .4 + f * .4); continue; } const sun = e.kind === 'ridges' && e.sun, x = sun ? sun.x * e.c : stage.clientWidth / 2, y = sun ? sun.y * e.c : stage.clientHeight / 2; S.open(x, y); for (const u of [.1, .5, .9]) e.punch(u, .5, 1); for (const u of [.15, .5, .85]) wave(u, 1); cover.blast(24, 24, 130 * f); const m = (x, y) => ({ transform: `translate(${x * q}px,${y * q}px)` }); if (q > .06) stage.animate([m(0, 0), m(-7, 12), m(6, -8), m(-4, 5), m(2, -2), m(0, 0)], { duration: 480, easing: 'linear' }); }
+        // each part does its own job and no other (music-ear.js, drive); what isn't leading in this stretch of the song stays out of the way
+        const G = d.beat && s.beats(); if (G && force() > .5 && w.pulse > .6 && G[d.beat.i][0] > a) hop.beat(G[d.beat.i][1] & 1);
+        if (w.low > .6 && d.calm < .8) for (const k of s.between('kicks', a, t)) { wave(.5, (.25 + k.v * .45) * f); if (k.v > .45 && f > .2) thump.animate([{ scale: 1 + .045 * k.v * f }, { scale: 1 }], { duration: 170, easing: 'cubic-bezier(.2,.7,.3,1)' }); }
+        if (w.snare > .6 && d.calm < .7) for (const k of s.between('snares', a, t)) if (f > .25) S.snare(k.v * f);
+        for (const k of s.between('notes', a, t)) { if (e.kind === 'ridges' || !V.STYLE[e.kind]) S.key(k.n, k.v * (.45 + .55 * f) * (.35 + .65 * w.notes)); (e.notes ??= []).push({ n: k.n, v: k.v }); if (e.notes.length > 12) e.notes.shift(); }
+        for (const k of s.openings(a, t)) { if (f < .55 || !k.big) { if (!V.STYLE[e.kind]) S.scene('stars'); for (const u of [.2, .5, .8]) e.punch(u, .5, .4 + f * .4); continue; } const sun = e.kind === 'ridges' && e.sun, x = sun ? sun.x * e.c : stage.clientWidth / 2, y = sun ? sun.y * e.c : stage.clientHeight / 2; S.open(x, y); for (const u of [.1, .5, .9]) e.punch(u, .5, 1); for (const u of [.15, .5, .85]) wave(u, 1); cover.blast(24, 24, 130 * f); const m = (x, y) => ({ transform: `translate(${x * q}px,${y * q}px)` }); if (q > .06) stage.animate([m(0, 0), m(-7, 12), m(6, -8), m(-4, 5), m(2, -2), m(0, 0)], { duration: 480, easing: 'linear' }); }
       }
       if (beat !== was) words.el.style.setProperty('--b', beat.toFixed(2)); const h = e.lift > (holy ? .45 : .65) && f > .3; if (h !== holy) { holy = h; words.el.classList.toggle('holy', h); }
       e.force = .35 + .65 * f; e.box && art.go?.(); window.OrbitBeat(music, 20);

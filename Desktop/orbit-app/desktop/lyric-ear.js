@@ -1,9 +1,11 @@
-// Listens for the words. A process of its own (started by desktop/lyric-times.js) that gets a song's sound piece by
-// piece as the hidden YouTube Music page loads it, takes the singing out of the music (Kim Vocal 2), hears which letter is sung in
-// each 20 ms (Meta's MMS aligner) and matches the known words to that (lyric-align.js). Nothing is saved here, and nothing leaves
-// the PC. The two models and onnxruntime live in the data folder, ear\ (see README).
+// Listens to the song. A process of its own (started by desktop/lyric-times.js) that gets a song's sound piece by piece as the
+// hidden YouTube Music page loads it, takes the singing out of the music (Kim Vocal 2), hears which letter (Meta's MMS aligner) and
+// which speech sound (wav2vec2 espeak) is sung in each 20 ms, and matches the known words to both (lyric-solve.js). It also writes the
+// score the moving picture plays: the beat and bar (Beat This), the singer's loudness and pitch (SwiftF0), and drums and notes heard
+// without the singer (song-score.js). Nothing is saved here, and nothing leaves the PC. The models and onnxruntime live in the data
+// folder, ear\ (see README); each one that is missing only leaves its own part out.
 const fs = require('fs'), path = require('path'), os = require('os');
-const { align, LETTERS, STEP } = require('./lyric-align');
+const { LETTERS, STEP, COLS } = require('./lyric-align'), { solve } = require('./lyric-solve'), { shape, TICK } = require('./lyric-shape'), score = require('./song-score'), Song = require('./web/song-ear');
 const DIR = process.argv[2], SR = 44100, port = process.parentPort, say = m => port.postMessage(m);
 
 // ---- taking the singing out: the spectrum both ways, exactly as the model was trained
@@ -68,11 +70,11 @@ function to16(get, from, n, out) {
 }
 
 // ---- the songs
-const CORE = PIECE, SIDE = 1.5 * SR, songs = new Map();   // letters are heard for 5.7 s at a time, with 1.5 s around it
-let ort = null, voice = null, ear = null, busy = false, now = { id: '', t: 0 }, plain = false, deaf = !fs.existsSync(path.join(DIR, 'kim2.onnx')); const spent = {};   // ms, for the log
+const CORE = PIECE, SIDE = 1.5 * SR, PER = CORE / SR, songs = new Map();   // the voice is heard for 5.7 s at a time, with 1.5 s around it
+let ort = null, voice = null, ear = null, ear2 = null, pitcher = null, beater = null, groups = null, busy = false, now = { id: '', t: 0 }, plain = false, deaf = !fs.existsSync(path.join(DIR, 'kim2.onnx')); const spent = {};   // ms, for the log
 function song(id) {
   let s = songs.get(id); if (s) return s;
-  s = { id, d: 0, L: null, R: null, V: null, got: null, sung: new Set(), heard: new Map(), lines: null, sent: '', off: 0 };
+  s = { id, d: 0, L: null, R: null, V: null, got: null, sung: new Set(), heard: new Map(), lines: null, sent: '', cuts: null, beats: new Map(), clean: null, cleaned: new Set(), grid: [], told: '', born: performance.now() };
   songs.set(id, s); while (songs.size > 4) { const old = [...songs.keys()].find(k => k !== now.id && k !== id); songs.delete(old); } return s;
 }
 function put(m) {
@@ -84,6 +86,7 @@ function put(m) {
   if (a + n > (s.d - 1) * SR) s.got.fill(1, Math.floor(a / 4410));   // the end of the song
 }
 const has = (s, a, b) => { for (let i = Math.max(0, Math.floor(a / 4410)); i < Math.min(s.got.length, Math.ceil(b / 4410)); i++) if (!s.got[i]) return false; return true; };
+const parts = s => Math.ceil(s.d / PER);
 
 async function sing(s, k) {   // one piece of the song, only the singing
   const a = k * PIECE, l = new Float32Array(SZ), r = new Float32Array(SZ); for (let i = 0; i < SZ; i++) { const j = a - TRIM + i; if (j >= 0 && j < s.L.length) { l[i] = s.L[j] / 32768; r[i] = s.R[j] / 32768; } }
@@ -91,65 +94,109 @@ async function sing(s, k) {   // one piece of the song, only the singing
   for (let i = 0; i < PIECE && a + i < s.V.length; i++) s.V[a + i] = Math.max(-32768, Math.min(32767, v[i] * 32768));
   s.sung.add(k);
 }
-async function hear(s, k, sung) {   // the letters in one part of the song
-  const a = k * CORE, from = Math.max(0, a - SIDE), to = Math.min(s.L.length, a + CORE + SIDE), f0 = Math.floor(from / RATE), n = Math.floor((to - from) / RATE), x = new Float32Array(n);
-  const get = sung ? j => s.V[j] || 0 : j => ((s.L[j] || 0) + (s.R[j] || 0)) / 2;
+async function hear(s, k, sung) {   // what is sung in one part of the song
+  const a = k * CORE, from = Math.max(0, a - SIDE), to = Math.min(s.L.length, a + CORE + SIDE), f0 = Math.floor(from / RATE), n = Math.floor((to - from) / RATE), x = new Float32Array(n), h = { sung };
+  const get = sung ? j => (s.V[j] || 0) / 32768 : j => ((s.L[j] || 0) + (s.R[j] || 0)) / 65536;
   for (let q = 0; q < n; q += 32000) { to16(get, f0 + q, Math.min(32000, n - q), x.subarray(q)); await rest(); }
-  let mean = 0, dev = 0; for (const v of x) mean += v; mean /= n; for (const v of x) dev += (v - mean) ** 2; dev = Math.sqrt(dev / n + 1e-7); for (let i = 0; i < n; i++) x[i] = (x[i] - mean) / dev;
-  const out = (await ear.run({ [ear.inputNames[0]]: new ort.Tensor('float32', x, [1, n]) }))[ear.outputNames[0]], T = out.dims[1], V = out.dims[2];
-  const first = Math.round(a / SR / STEP), last = Math.round((a + CORE) / SR / STEP), base = f0 / 16000 / STEP, E = new Float32Array((last - first) * LETTERS).fill(-8); for (let t = first; t < last; t++) E[(t - first) * LETTERS] = 0;
-  for (let t = first; t < last; t++) { const i = Math.round(t - base); if (i < 0 || i >= T) continue; let m = -1e9, z = 0; for (let v = 0; v < V; v++) m = Math.max(m, out.data[i * V + v]); for (let v = 0; v < V; v++) z += Math.exp(out.data[i * V + v] - m); z = Math.log(z) + m; for (let v = 0; v < LETTERS; v++) E[(t - first) * LETTERS + v] = out.data[i * V + v] - z; }
-  s.heard.set(k, { E, sung });
+  h.t0 = Math.round(a / SR / TICK); Object.assign(h, shape(x, f0, h.t0, Math.round((a + CORE) / SR / TICK))); await rest();
+  const first = Math.round(a / SR / STEP), last = Math.round((a + CORE) / SR / STEP), base = f0 / 16000 / STEP;
+  if (pitcher && sung) {
+    const o = await pitcher.run({ audio: new ort.Tensor('float32', x, [1, n]), fmin: new ort.Tensor('float32', [60], []), fmax: new ort.Tensor('float32', [1400], []) }), hz = o.pitch.data, sure = o.confidence.data; h.hz = new Float32Array(last - first); h.sure = new Float32Array(last - first);
+    for (let t = first; t < last; t++) { const i = Math.round((t - base) * STEP / .016); if (i >= 0 && i < hz.length) { h.hz[t - first] = hz[i]; h.sure[t - first] = sure[i]; } }
+  }
+  let mean = 0, dev = 0; for (const v of x) mean += v; mean /= n; for (const v of x) dev += (v - mean) ** 2; dev = Math.sqrt(dev / n + 1e-9); for (let i = 0; i < n; i++) x[i] = (x[i] - mean) / dev;
+  const listen = async (net, width, into) => {
+    const out = (await net.run({ [net.inputNames[0]]: new ort.Tensor('float32', x, [1, n]) }))[net.outputNames[0]], T = out.dims[1], V = out.dims[2], E = new Float32Array((last - first) * width).fill(-8); for (let t = first; t < last; t++) E[(t - first) * width] = 0;
+    for (let t = first; t < last; t++) { const i = Math.round(t - base); if (i < 0 || i >= T) continue; const o = i * V; let m = -1e9, z = 0; for (let v = 0; v < V; v++) m = Math.max(m, out.data[o + v]); for (let v = 0; v < V; v++) z += Math.exp(out.data[o + v] - m); into(E, (t - first) * width, out.data, o, m, z); } return E;
+  };
+  h.E = await listen(ear, LETTERS, (E, at, d, o, m, z) => { const q = Math.log(z) + m; for (let v = 0; v < LETTERS; v++) E[at + v] = d[o + v] - q; });
+  // the 392 speech sounds of the second listener, gathered into the 39 of the dictionary
+  if (ear2 && !plain) h.P = await listen(ear2, COLS, (E, at, d, o, m, z) => { for (let c = 0; c < COLS; c++) { let q = 0; for (const v of groups[c]) q += Math.exp(d[o + v] - m); E[at + c] = Math.log(q / z + 1e-9); } });
+  s.heard.set(k, h);
 }
 
 // ---- matching: every run of parts that has been heard, for the lines that lie inside it
+const lay = (H, key, Kind = Float32Array) => { const o = new Kind(H.reduce((n, h) => n + h[key].length, 0)); let at = 0; for (const h of H) { o.set(h[key], at); at += h[key].length; } return o; };
 function match(s) {
-  if (!s.lines || !s.heard.size) return; const parts = Math.ceil(s.d * SR / CORE), per = CORE / SR, res = {}; let done = 0, sung = true;
-  for (let k = 0; k < parts; k++) {
-    if (!s.heard.has(k)) continue; let z = k; while (s.heard.has(z + 1)) z++;
-    const first = Math.round(k * per / STEP), size = [...Array(z - k + 1)].map((_, i) => s.heard.get(k + i).E.length), E = new Float32Array(size.reduce((a, b) => a + b)); size.reduce((at, n, i) => { E.set(s.heard.get(k + i).E, at); return at + n; }, 0);
-    const a = k ? k * per : -9, b = z + 1 >= parts ? 1e9 : (z + 1) * per; if (!s.offSure) offset(s, E, first * STEP, a, b);
-    const some = s.lines.filter(l => l.t + s.off - .5 >= a && Math.min(l.next ?? 1e9, l.t + 12) + s.off + .3 <= b); done += some.length;
-    if (some.length) align(E, first * STEP, some.map(l => ({ t: l.t + s.off, next: l.next == null ? null : l.next + s.off, words: l.words }))).forEach((r, n) => { res[some[n].i] = r.map(w => w && [+w.t.toFixed(3), +w.end.toFixed(3), +w.p.toFixed(3), w.s.map(([c, t]) => [c, +t.toFixed(3)])]); });
-    k = z;
+  if (!s.lines?.length || !s.heard.size) return; const all = parts(s), res = {}, how = {}, bv = {}; let done = 0, sung = true, agree = [], cuts = s.cuts || [];
+  for (const h of s.heard.values()) sung = sung && h.sung; const full = s.heard.size >= all;
+  const key = `${full}:${[...s.heard].map(([k, h]) => k + (h.sung ? 's' : '') + (h.P ? 'p' : '')).join()}:${s.grid.length}`; if (key === s.sent) return;
+  const shifted = (t, C = cuts) => { let d = 0; for (const c of C) if (t >= c.t) d = c.d; return t + d; };
+  for (let k = 0; k < all; k++) {
+    if (!s.heard.has(k)) continue; let z = k; while (s.heard.has(z + 1)) z++; const H = []; for (let i = k; i <= z; i++) H.push(s.heard.get(i));
+    const from = Math.round(k * PER / STEP) * STEP, a = k ? k * PER : -9, b = z + 1 >= all ? 1e9 : (z + 1) * PER, some = s.lines.filter(l => shifted(l.t) - .5 >= a && shifted(Math.min(l.next ?? 1e9, l.t + 12)) + .3 <= b); k = z; if (!some.length) continue; done += some.length;
+    const r = solve({ A: lay(H, 'E'), B: H.every(h => h.P) ? lay(H, 'P') : null, from, lines: some, shape: { from: H[0].t0, loud: lay(H, 'loud'), flux: lay(H, 'flux') }, pitch: H.every(h => h.hz) ? { step: STEP, from: Math.round(from / STEP), hz: lay(H, 'hz'), sure: lay(H, 'sure') } : null, beats: s.grid, cuts: s.cuts, whole: full });
+    if (!s.cuts && some.length >= 8) s.cuts = r.cuts; if (!s.cuts && r.cuts.length) cuts = r.cuts; if (r.agree != null) agree.push(r.agree); const word = w => w && [+w.t.toFixed(3), +w.end.toFixed(3), +w.sure.toFixed(2), w.s.map(([c, t, v, e, n]) => [c, +t.toFixed(3), +v.toFixed(3), e ?? .5, ...(n ? [n] : [])])];
+    for (const i in r.lines) { res[i] = r.lines[i].map(word); how[i] = r.how[i]; } for (const i in r.bv) bv[i] = r.bv[i].map(word);
   }
-  for (const h of s.heard.values()) sung = sung && h.sung;
-  const all = s.heard.size >= parts, key = `${done}:${all}:${s.off}:${[...s.heard.values()].filter(h => h.sung).length}`; if (key === s.sent || !done) return; s.sent = key;
-  say({ id: s.id, key: s.key, lines: res, all, sung, off: s.off, spent });
+  s.sent = key; if (!done) return;
+  say({ id: s.id, key: s.key, lines: res, how, bv, all: full, sung, both: !!agree.length, agree: agree.length ? +(agree.reduce((x, y) => x + y) / agree.length).toFixed(3) : null, cuts: s.cuts || cuts, spent });
 }
-// Line times from the internet can be off by a second or more for this recording. When most lines agree on how far, all of them move.
-function offset(s, E, from, a, b) {
-  const some = s.lines.filter(l => l.t - 4 >= a && l.t + 10 <= b).slice(0, 12); if (some.length < 4) return;
-  const r = align(E, from, some, { slack: 3.6 }), d = r.flatMap((l, n) => l[0] && l.reduce((x, w) => x + (w?.p || 0), 0) / l.length > .12 ? [l[0].t - some[n].t] : []).sort((x, y) => x - y); if (d.length < 4) return;
-  const mid = d[d.length >> 1], near = d.filter(x => Math.abs(x - mid) < .35).length; if (near < d.length * .6) return;
-  s.offSure = some.length >= 8; s.off = Math.abs(mid) > .4 ? +mid.toFixed(2) : 0;
+
+// ---- the score for the picture. The beat is heard over 30 s at a time, 20 s apart; the drums and notes in each part whose singer is out
+const WIN = 1500, NEXT = 1000, BORDER = 6, half = Float32Array.from({ length: 31 }, (_, i) => { const x = i - 15; return (x ? Math.sin(Math.PI * x / 2) / (Math.PI * x) : .5) * (.5 + .5 * Math.cos(Math.PI * x / 16)); });
+const windows = s => Math.max(1, Math.ceil((s.d * score.FPS - WIN + 2 * BORDER) / NEXT) + 1), wants = (s, w) => [Math.max(0, w * NEXT - BORDER) / score.FPS * SR, Math.min(s.d - .2, (w * NEXT - BORDER + WIN) / score.FPS) * SR];
+const low = (get, from, n) => { const o = new Float32Array(n); for (let i = 0; i < n; i++) { const c = 2 * (from + i); let v = 0; for (let j = 0; j < 31; j++) if (half[j]) v += get(c + j - 15) * half[j]; o[i] = v; } return o; };   // 44.1 to 22.05 kHz
+async function beat(s, w) {
+  const total = Math.floor(s.d * score.FPS), f0 = w * NEXT - BORDER, a = Math.max(0, f0), b = Math.min(total, f0 + WIN), x0 = Math.max(0, a * score.HOP - 512), x = low(j => ((s.L[j] || 0) + (s.R[j] || 0)) / 65536, x0, (b - a) * score.HOP + 1024), M = new Float32Array(WIN * score.MELS); await rest();
+  for (let t = a; t < b; t += 200) { M.set(score.mels(i => x[i - x0] || 0, t, Math.min(200, b - t)), (t - f0) * score.MELS); await rest(); }
+  const o = await beater.run({ [beater.inputNames[0]]: new ort.Tensor('float32', M, [1, WIN, score.MELS]) }), B = (o.beat || o[beater.outputNames[0]]).data, D = (o.downbeat || o[beater.outputNames[1]]).data;
+  s.beats.set(w, { at: f0, B: Float32Array.from(B), D: Float32Array.from(D) });
+  const beat = new Float32Array(total).fill(-99), down = new Float32Array(total).fill(-99); for (const [, h] of [...s.beats].sort((p, q) => q[0] - p[0])) for (let i = BORDER; i < WIN - BORDER; i++) { const t = h.at + i; if (t >= 0 && t < total) { beat[t] = h.B[i]; down[t] = h.D[i]; } } s.grid = score.grid(beat, down);
+}
+function clean(s, k) {   // the music of one part without its singer, measured the way the page measures the whole
+  const fps = score.FPS; s.clean ??= new Song(s.d); let f = Math.ceil(k * PER * fps); if (f % 2) f++; let e = Math.ceil((k + 1) * PER * fps); if (e % 2) e++; e = Math.min(e, Math.floor(s.d * fps) & ~1); if (e - f < 2) { s.cleaned.add(k); return; }
+  const x0 = f * score.HOP - 2048, x = low(j => (s.V[j] == null ? 0 : ((s.L[j] || 0) + (s.R[j] || 0)) / 2 - s.V[j]) / 32768, x0, (e - f) * score.HOP + 4096), m = score.measure(i => x[i - x0] || 0, f, e - f); s.clean.add(f, e - f, m.b, m.m); s.cleaned.add(k);
+}
+const pack = a => Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString('base64');
+function tell(s) {
+  const n = Math.ceil(s.d * 25), v = new Uint8Array(n), p = new Uint8Array(n); let sung = 0;
+  for (const h of s.heard.values()) { if (!h.sung || !h.loud || h.empty) continue; sung++; for (let i = 0; i < h.loud.length; i += 8) { const j = Math.round((h.t0 + i) * TICK * 25); let m = -100; for (let q = i; q < i + 8 && q < h.loud.length; q++) m = Math.max(m, h.loud[q]); if (j < n) v[j] = Math.max(1, Math.min(255, (m + 72) * 3.5)); if (h.hz && j < n) { const q = Math.min(h.hz.length - 1, Math.round(i * TICK / STEP)); if (h.sure[q] > .5) p[j] = Math.round((69 + 12 * Math.log2(h.hz[q] / 440)) * 2); } } }
+  const key = `${s.grid.length}:${sung}:${s.cleaned.size}`; if (key === s.told || (!s.grid.length && !sung)) return; s.told = key; const c = s.clean, r3 = t => +t.toFixed(3), r2 = t => +t.toFixed(2);
+  say({ id: s.id, score: { beats: s.grid, all: scored(s), words: worded(s), sung: sung > 0, d: s.d, ...(sung && { rate: 25, voice: pack(v), pitch: pack(p) }), ...(c && { clean: [...s.cleaned].sort((x, y) => x - y).map(k => [r2(k * PER), r2((k + 1) * PER)]), kicks: c.kicks.map(e => [r3(e.t), r2(e.v)]), snares: c.snares.map(e => [r3(e.t), r2(e.v)]), notes: c.notes.map(e => [r3(e.t), r3(e.n), r2(e.v)]) }) } });
 }
 
 // ---- what to do next: the song that is playing, from where it is, then the one lined up after it. Each part is heard twice: at once
-// as it is, which takes a second, and then again without the music in the way, which is more exact and takes three.
-const better = () => !plain && !deaf, whole = s => s.heard.size >= Math.ceil(s.d * SR / CORE) && (!better() || [...s.heard.values()].every(h => h.sung));
+// as it is, which takes a second, and then again without the music in the way, which is more exact and takes longer.
+const better = () => !plain && !deaf, worded = s => !!s.lines?.length;
+const scored = s => (!beater || s.beats.size >= windows(s)) && (!worded(s) || !better() || [...Array(parts(s)).keys()].every(k => s.cleaned.has(k) || !s.sung.has(k)));
+const whole = s => scored(s) && (!worded(s) || s.heard.size >= parts(s) && (!better() || [...s.heard.values()].every(h => h.sung)));
 // On battery only the song that is playing is heard, without separating the voice, and only as far ahead as it needs to be.
-const AHEAD = 40, silent = (s, a, b) => !s.lines.some(l => l.t + s.off - 4.5 < b && Math.min(l.next ?? 1e9, l.t + 12) + s.off + 4.5 > a);   // seconds; no line anywhere near
-function skip(s) { const parts = Math.ceil(s.d * SR / CORE), per = CORE / SR; for (let k = 0; k < parts; k++) if (!s.heard.has(k) && silent(s, k * per, (k + 1) * per)) { const E = new Float32Array((Math.round((k + 1) * per / STEP) - Math.round(k * per / STEP)) * LETTERS).fill(-8); for (let i = 0; i < E.length; i += LETTERS) E[i] = 0; s.heard.set(k, { E, sung: true }); } s.skipped = true; }
+const AHEAD = 40, moved = (s, t) => { let d = 0; for (const c of s.cuts || []) if (t >= c.t) d = c.d; return t + d; }, silent = (s, a, b) => !s.lines.some(l => moved(s, l.t) - 4.5 < b && moved(s, Math.min(l.next ?? 1e9, l.t + 12)) + 4.5 > a);   // seconds; no line anywhere near
+function skip(s) {
+  for (let k = 0; k < parts(s); k++) if (!s.heard.has(k) && silent(s, k * PER, (k + 1) * PER)) {
+    const n = Math.round((k + 1) * PER / STEP) - Math.round(k * PER / STEP), t0 = Math.round(k * PER / TICK), m = Math.round((k + 1) * PER / TICK) - t0, none = w => { const E = new Float32Array(n * w).fill(-8); for (let i = 0; i < E.length; i += w) E[i] = 0; return E; };
+    s.heard.set(k, { E: none(LETTERS), P: none(COLS), sung: true, empty: true, t0, loud: new Float32Array(m).fill(-100), flux: new Float32Array(m), hz: new Float32Array(n), sure: new Float32Array(n) });
+  } s.skipped = true;
+}
 let pace = null, job = null; const soon = () => !!job && job.s.id === now.id && !job.sung;
 function hurry(on) { if (pace !== on) try { os.setPriority(0, on ? -7 : 0); pace = on; } catch { /* as it is */ } }   // Windows slows a hidden app's helper about ten times on battery, so the playing song asks for more; the rest can wait
 function next() {
-  const order = [...songs.values()].filter(s => s.lines && s.L && !s.finished).sort((a, b) => (b.id === now.id) - (a.id === now.id));
+  const order = [...songs.values()].filter(s => s.L && !s.finished).sort((a, b) => (b.id === now.id) - (a.id === now.id));
   for (const s of order) {
-    if (plain && s.id !== now.id) continue; if (!s.skipped) skip(s);
-    const parts = Math.ceil(s.d * SR / CORE), at = s.id === now.id ? Math.max(0, Math.floor((now.t + 1) * SR / CORE)) : 0;
-    for (const sung of better() ? [false, true] : [false]) for (let i = 0; i < parts; i++) { const k = (at + i) % parts, h = s.heard.get(k); if (h && (h.sung || !sung)) continue; const a = k * CORE; if (plain && a > (now.t + AHEAD) * SR) continue; const b = Math.min(a + CORE + SIDE, s.d * SR); if (has(s, a ? a - SIDE : 0, b)) return [s, k, a, b, sung]; }
+    const mine = s.id === now.id; if (plain && !mine) continue;
+    if (worded(s) && ear) {
+      if (!s.skipped) skip(s); const n = parts(s), at = mine ? Math.max(0, Math.floor((now.t + 1) / PER)) : 0;
+      for (const sung of better() ? [false, true] : [false]) {
+        for (let i = 0; i < n; i++) { const k = (at + i) % n, h = s.heard.get(k); if (h && (h.sung || !sung)) continue; const a = k * CORE; if (plain && a > (now.t + AHEAD) * SR) continue; const b = Math.min(a + CORE + SIDE, s.d * SR); if (has(s, a ? a - SIDE : 0, b)) return [s, k, a, b, sung ? 'sung' : 'heard']; }
+        // the beat comes after the first, quick listen
+        const w = bar(s, mine); if (w) return w;
+      }
+    }
+    const w = bar(s, mine); if (w) return w; if (whole(s) && (worded(s) || performance.now() - s.born > 90000)) finish(s);   // its words may still be on their way
   }
   return null;
 }
+function bar(s, mine) { if (!beater) return null; const n = windows(s), at = mine ? Math.min(n - 1, Math.max(0, Math.floor(now.t * score.FPS / NEXT))) : 0; for (let i = 0; i < n; i++) { const w = (at + i) % n; if (s.beats.has(w)) continue; const [a, b] = wants(s, w); if (has(s, a, b)) return [s, w, a, b, 'beat']; } return null; }
+function finish(s) { match(s); s.finished = true; tell(s); s.L = s.R = s.V = s.got = s.clean = null; s.beats.clear(); for (const h of s.heard.values()) if (!worded(s)) h.E = h.P = null; }
 async function work() {
-  if (busy || !ear) return; busy = true;
+  if (busy || !(ear || beater)) return; busy = true;
   try {
     for (let j; (j = next());) {
-      const [s, k, a, b, sung] = j; job = { s, sung }; hurry(soon()); if (sung && !(await open())) continue; let t = performance.now(); const lap = n => { const q = performance.now(); spent[n] = Math.round((spent[n] || 0) + q - t); t = q; };
-      if (sung) for (let q = Math.max(0, Math.floor((a - SIDE) / PIECE)); q * PIECE < b; q++) if (!s.sung.has(q)) await sing(s, q); lap('voice');
-      await hear(s, k, sung); lap('letters'); match(s); lap('match');
-      if (whole(s)) { s.finished = true; s.L = s.R = s.V = s.got = null; }
+      const [s, k, a, b, kind] = j, sung = kind === 'sung'; job = { s, sung: kind !== 'heard' }; hurry(soon()); if (sung && !(await open())) continue; let t = performance.now(); const lap = n => { const q = performance.now(); spent[n] = Math.round((spent[n] || 0) + q - t); t = q; };
+      if (kind === 'beat') { await beat(s, k); lap('beat'); match(s); tell(s); continue; }
+      if (sung) for (let q = Math.max(0, Math.floor((a - SIDE) / PIECE)); q * PIECE < b; q++) if (!s.sung.has(q)) { await sing(s, q); lap('voice'); clean(s, q); lap('drums'); }
+      await hear(s, k, sung); lap('listen'); match(s); lap('match'); if (sung) tell(s);
     }
   } catch (e) { say({ error: String(e && e.stack || e).slice(0, 600) }); }
   busy = false; clearTimeout(rested); rested = setTimeout(quiet, 12000);
@@ -158,7 +205,7 @@ async function work() {
 let rested = 0;
 function quiet() {
   if (busy) return; if (voice) { voice.release().catch(() => {}); voice = null; }
-  rested = setTimeout(() => { if (!busy) process.exit(0); }, [...songs.values()].some(s => s.lines && s.L && !s.finished) ? 300000 : 30000);
+  rested = setTimeout(() => { if (!busy) process.exit(0); }, [...songs.values()].some(s => s.L && !s.finished) ? 300000 : 30000);
 }
 async function open() {
   if (voice) return voice; if (os.freemem() < 6e9) { deaf = true; return null; }   // it needs 3 GB
@@ -168,7 +215,7 @@ async function open() {
 
 port.on('message', ({ data: m }) => {
   if (m.kind === 'sound') put(m);
-  else if (m.kind === 'words') { const s = song(m.id); s.lines = m.lines; s.key = m.key; s.sent = ''; s.off = 0; s.offSure = false; if (s.skipped) { s.heard.clear(); s.skipped = false; } match(s); }
+  else if (m.kind === 'words') { const s = song(m.id); s.lines = m.lines; s.key = m.key; s.sent = ''; s.cuts = null; if (s.skipped) { s.heard.clear(); s.skipped = false; } match(s); }
   else if (m.kind === 'now') { now = { id: m.id, t: m.t }; plain = !!m.battery; if (busy) hurry(soon()); if (songs.has(m.id)) { const s = songs.get(m.id); songs.delete(m.id); songs.set(m.id, s); } }
   work();
 });
@@ -177,7 +224,9 @@ port.on('message', ({ data: m }) => {
   const t0 = performance.now(); hurry(true);
   try {
     ort = require(path.join(DIR, 'node_modules', 'onnxruntime-node'));
-    ear = await ort.InferenceSession.create(path.join(DIR, 'mms-int8.onnx'), { intraOpNumThreads: 3, executionProviders: ['cpu'], enableCpuMemArena: false, enableMemPattern: false });
+    const file = n => [path.join(DIR, n), path.join(__dirname, n)].find(f => fs.existsSync(f)), load = async (n, threads) => { const f = file(n); if (!f) return null; try { return await ort.InferenceSession.create(f, { intraOpNumThreads: threads, executionProviders: ['cpu'], enableCpuMemArena: false, enableMemPattern: false }); } catch (e) { say({ error: `${n}: ${e.message}`.slice(0, 600) }); return null; } };
+    ear = await load('mms-int8.onnx', 3); pitcher = await load('pitch.onnx', 1); beater = await load('beat-small.onnx', 3); if (!ear && !beater) throw new Error('no models');
     say({ ready: true, voice: !deaf, ms: Math.round(performance.now() - t0) }); spent.start = Math.round(performance.now() - t0); work();
+    try { groups = require('./phone-groups.json'); ear2 = await load('phones-int8.onnx', 3); } catch { /* one listener, then */ } if (ear2) { for (const s of songs.values()) if (s.L && !s.finished && better()) s.sent = ''; }
   } catch (e) { say({ error: String(e && e.stack || e).slice(0, 600), fatal: true }); }
 })();

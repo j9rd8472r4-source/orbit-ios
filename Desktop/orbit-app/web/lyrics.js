@@ -58,13 +58,15 @@
   }
   // ---------------------------------------------------------------- exact times (Orbit desktop hears them in the song, desktop/lyric-ear.js)
   // A model's words are given their real times in place, so whatever is on screen follows at once. A word that wasn't heard clearly
-  // takes its place between its neighbours.
+  // takes its place between its neighbours. T.how says how far a line can be trusted: 2 by the syllable, 1 by the word, 0 not at all
+  // (its words keep their usual times, and nothing is made to hit on them). T.cuts: this recording runs late from some point on.
   const models = new Map(), exact = new Map();   // recording id -> models on screen, times
   function sharpen(M, T) {
     if (M.wordTimed) return; const old = M.lines.map(l => l.t);
+    const late = t => { let d = T.off || 0; for (const c of T.cuts || []) if (t >= c.t) d = c.d; return d; }, one = r => [r[0], r[1], r[2], [r[3][0]]];
     M.lines.forEach((l, n) => {
-      const R = T.lines[l.i], W = l.words; if (!R || R.length !== W.length) { if (T.off && l.off !== T.off) shift(l, T.off - (l.off || 0), l.off = T.off); return; }
-      const ok = R.filter(Boolean); if (ok.length < W.length * .5 || ok.reduce((a, r) => a + r[2], 0) / ok.length < .02) return;
+      let R = T.lines[l.i]; const W = l.words, how = T.how?.[l.i] ?? 2, off = late(l.t0 ?? l.t), ok = R && how ? R.filter(Boolean) : []; if (!R || !how || R.length !== W.length || ok.length < W.length * .5 || ok.reduce((a, r) => a + r[2], 0) / ok.length < .02) { l.how = 0; if (!l.heard && off !== (l.off || 0)) { shift(l, off - (l.off || 0)); l.off = off; } return; }
+      if (how === 1) R = R.map(r => r && r[3].length ? one(r) : r); l.how = how;
       const was = l.t; let k = 0;
       while (k < W.length) {
         if (R[k]) { W[k].t = R[k][0]; W[k].e = R[k][1]; W[k].s = R[k][3]; k++; continue; }
@@ -72,6 +74,7 @@
       }
       W.forEach((w, q) => { const nx = W[q + 1]; w.d = Math.max(.08, nx ? (nx.t - w.e < .4 ? nx.t - w.t - .01 : w.e - w.t + .15) : w.e - w.t + .3); });
       l.t = Math.max(0, W[0].t - .02); l.heard = true; if (l.bv) { const d = l.t - was; l.bv.t += d; l.bv.end += d; l.bv.words.forEach(w => { w.t += d; }); }
+      const Q = l.bv && T.bv?.[l.i]; if (Q && Q.length === l.bv.words.length && Q.every(Boolean)) { l.bv.words.forEach((w, k) => { w.t = Q[k][0]; w.d = Math.max(.08, (Q[k + 1]?.[0] ?? Q[k][1]) - Q[k][0]); }); l.bv.t = Q[0][0]; l.bv.end = Q[Q.length - 1][1]; }
     });
     M.lines.forEach((l, n) => { const nx = M.lines[n + 1]; if (nx && nx.t <= l.t) nx.t = l.t + .05; if (nx) l.next = nx.t; const w = l.words[l.words.length - 1]; if (w) { l.sungEnd = w.t + w.d; l.end = Math.max(l.sungEnd, l.bv ? l.bv.end : 0); } l.sets = null; for (const w of l.words) w.sy = null; });
     M.exact = true; M.version = (M.version || 0) + 1; return old;
@@ -82,7 +85,7 @@
     const D = window.orbitDesktop; if (!D || !D.lyricTimes || !track || M.wordTimed || !M.lines.length || (window.OrbitLab && window.OrbitLab.raw('wordSync') === 'off')) return;
     const id = recording(track), set = models.get(id) || new Set(); models.set(id, set); for (const r of set) if (!r.deref()) set.delete(r); set.add(new WeakRef(M)); while (models.size > 12) { const k = models.keys().next().value; models.delete(k); exact.delete(k); }
     if (exact.has(id)) sharpen(M, exact.get(id));
-    D.lyricTimes(id, M.lines.map(l => ({ i: l.i, t: l.t0, next: l.next0, words: l.words.map(w => w.w) }))).then(T => { if (T) take({ id, ...T }); }).catch(() => {});
+    D.lyricTimes(id, M.lines.map(l => ({ i: l.i, t: l.t0, next: l.next0, words: l.words.map(w => w.w), ...(l.bv && { bv: l.bv.words.map(w => w.w) }) }))).then(T => { if (T) take({ id, ...T }); }).catch(() => {});
   }
   function take(T) { const had = exact.get(T.id); if (had && had.all && !T.all) return; exact.set(T.id, T); for (const r of models.get(T.id) || []) { const M = r.deref(); if (M) sharpen(M, T); } }
   if (window.orbitDesktop && window.orbitDesktop.onLyricTimes) window.orbitDesktop.onLyricTimes(take);
