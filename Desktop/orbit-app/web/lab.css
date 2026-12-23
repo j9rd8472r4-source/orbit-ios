@@ -1,12 +1,7 @@
 /* Orbit Lab (4.0 experimental): backgrounds, lyric theatre, Nightstand, dock options, Home colour, exhibition, HUD. */
 
-/* ---- backgrounds (scenes.js): behind everything in Now playing, like Pulsar's canvas */
-#player > .np-scene:not(#x), #player > .np-still:not(#x) { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
-#player > .np-scene[hidden], #player > .np-still[hidden] { display: none; }
-#player > .np-still { background: var(--art) center / cover no-repeat; filter: blur(46px) saturate(1.25) brightness(.5); transform: scale(1.25); }
-#player > .np-still::after { content: ''; position: absolute; inset: 0; background: linear-gradient(transparent 45%, #0d0c11cc 80%, #0d0c11); }
-#player[data-scene="black"] { background: #000; }
-#player > :not(.np-bg):not(.np-fade):not(.np-scene):not(.np-still) { position: relative; z-index: 1; }
+/* ---- everything in Now playing sits above its backdrop */
+#player > :not(.np-bg):not(.np-fade) { position: relative; z-index: 1; }
 #player.nightstand > * { visibility: hidden; }
 
 /* ---- lyric theatre (lyrics.js) */
@@ -147,7 +142,6 @@ html[data-motion="still"] *, html[data-motion="still"] *::before, html[data-moti
 .np-lyrbg img + img { mix-blend-mode: screen; opacity: .45; transform-origin: 70% 60%; animation-duration: 53s; animation-direction: alternate-reverse; }
 .np-lyrbg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(#0000 40%, #0007); }
 @keyframes lyrDrift { from { transform: scale(1.05) rotate(0deg) translate(0, 0); } to { transform: scale(1.3) rotate(14deg) translate(4%, -3%); } }
-#player.lyr-cover .np-scene, #player.lyr-cover .np-still { visibility: hidden; }
 .lyx-reading .rd-en { font-weight: 800; letter-spacing: -.015em; }
 .lyx .rd .w.s { transition: color .2s, text-shadow .25s, -webkit-text-stroke-color .25s; }
 

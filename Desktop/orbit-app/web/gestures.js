@@ -2,9 +2,8 @@
 // Gestures for Orbit's music screens (loaded after app.js; uses their globals: P, send, current, npView,
 // drawPlayer, stacks, tab, back, songMenu, sheet, toast, fromRef, pullToRefresh…).
 //  - full player: drag down (off the cover) to minimise (it follows the finger, snaps back if you don't go far enough);
-//    the cover is yours to play with: drag it to turn it in 3D, flick it to spin, double tap to flip it (the song's details
-//    are on the back), pinch it closed to hide it and see Pulsar (pinch open, double tap or Show cover brings it back); the
-//    cover sideways for next/previous, swipe up for the queue, pull the queue or lyrics down to go back to the cover
+//    pinch the cover closed to hide it (pinch open, double tap or Show cover brings it back), swipe up for the queue, pull the
+//    queue or lyrics down to go back to the cover
 //  - mini player: drag up to open the full player, swipe sideways for next/previous
 //  - back: drag from the left edge; the screen follows the finger with the previous one underneath
 //  - song rows: swipe right to add to the queue, left to like (in the queue: left removes); hold for the menu
@@ -51,7 +50,6 @@
       if (e.touches.length !== 1) {
         if (g && g.on) {
           if (g.ctx.mode === 'close') settlePlayer(true, 0);
-          else if (g.ctx.mode === 'spin') spin.grab();
           else if (g.ctx.stage) {
             g.ctx.stage.style.transition = '';
             g.ctx.stage.style.transform = '';
@@ -73,7 +71,6 @@
         // player half translated and show the underlying light screen.
         if (g.on) {
           if (g.ctx.mode === 'close') settlePlayer(true, 0);
-          else if (g.ctx.mode === 'spin') spin.grab();
           else if (g.ctx.stage) {
             g.ctx.stage.style.transition = '';
             g.ctx.stage.style.transform = '';
@@ -199,41 +196,6 @@
     settleTimer = setTimeout(() => { player.style.transition = ''; }, ms + 40);
   }
 
-  // Orbit 3.0.1: the 2.x finger feel back on the Monolith (Nozza: "revert the manual card rotation"). Turned by the
-  // finger any way, spinning on after a flick (slowing down), then settling face front. The back is only a deliberate
-  // double tap (monolith.js flip). Reduce Motion: no flick spin.
-  const spin = (() => {
-    let rx = 0, ry = 0, wx = 0, wy = 0, base = { rx: 0, ry: 0 }, raf = 0;
-    const apply = moving => {  };
-    window.orbitSpinReset = () => { cancelAnimationFrame(raf); raf = 0; rx = ry = wx = wy = 0; };
-    function run() {
-      cancelAnimationFrame(raf);
-      let last = performance.now();
-      const step = now => {
-        const dt = Math.min(48, now - last); last = now;
-        ry += wy * dt; rx += wx * dt;
-        wy *= Math.pow(0.9962, dt); wx *= Math.pow(0.994, dt);   // friction
-        if (Math.abs(wy) + Math.abs(wx) < 0.05) {
-          wy = wx = 0;
-          const ty = Math.round(ry / 360) * 360, k = Math.min(1, dt / 70);
-          ry += (ty - ry) * k; rx += (0 - rx) * k;
-          if (Math.abs(ty - ry) < 0.3 && Math.abs(rx) < 0.3) { ry = 0; rx = 0; apply(false); raf = 0; return; }
-        }
-        apply(true); raf = requestAnimationFrame(step);
-      };
-      raf = requestAnimationFrame(step);
-    }
-    return {
-      grab() { cancelAnimationFrame(raf); raf = 0; base = { rx, ry }; },
-      drag(dx, dy) { ry = base.ry + dx * 0.55; rx = Math.max(-70, Math.min(70, base.rx - dy * 0.45)); apply(true); },
-      release(vx, vy) { wy = motion.matches ? 0 : vx * 0.55; wx = motion.matches ? 0 : -vy * 0.3; run(); },
-      flip() {
-        cancelAnimationFrame(raf); raf = 0; wx = wy = 0;
-        ry = 0; rx = 0; apply(false);
-      },
-    };
-  })();
-
   // Slab gesture: track the FIRST finger, not the second finger's event target.
   // WKWebView reports the target of the newly landed finger on touchstart;
   // the second finger frequently lands outside the artwork. The old handler
@@ -312,7 +274,7 @@
       start: ts.map(t => ({ id:t.identifier, x:t.clientX, y:t.clientY })),
       began: Date.now()
     };
-    // One-finger spin recognizers must not own the second finger.
+    // One-finger recognizers must not own the second finger.
     dragEnded = Date.now();
   }, { passive:true });
 
@@ -358,7 +320,7 @@
     if (e.touches.length === 0) coverTouchId = null;
   }, { passive:true });
 
-  // Double tap: the cover flips; with the cover hidden, a double tap anywhere on the stage brings it back.
+  // Double tap: with the cover hidden, a double tap anywhere on the stage brings it back.
   let lastTap = 0;
   player.addEventListener('click', e => {
     if (!openNow() || npView !== 'art' || !e.target.closest('.np-stage') || e.target.closest('button')) return;
@@ -366,7 +328,6 @@
     lastTap = second ? 0 : now;
     if (!second) return;
     if (window.coverIsHidden && window.coverIsHidden()) { window.coverShown(true); haptic(); }
-    else if (e.target.closest('.np-art')) { spin.flip(); haptic(); }
   });
 
   recognizer(player, {
@@ -379,7 +340,6 @@
       return { base: at(player), list: e.target.closest('.np-list, .np-lyrics'), art: onSlab ? art : null, stage: $('.np-stage', player) };
     },
     accept(c, axis, dx, dy) {
-      if (c.art && !(window.coverIsHidden && window.coverIsHidden())) { c.mode = 'spin'; spin.grab(); return true; }   // the cover: turn it, any direction
       if (axis === 'x') return false;
       if (c.list && (dy < 0 || c.list.scrollTop > 0)) return false;   // the list scrolls
       if (c.list && npView !== 'art') { c.mode = 'stage'; return true; }   // pull the queue / lyrics down: back to the cover
@@ -396,7 +356,6 @@
         c.stage.style.opacity = 1 - Math.min(0.5, Math.abs(d) / 320);
         return;
       }
-      if (c.mode === 'spin') spin.drag(dx, dy);
     },
     end(c, dx, dy, vx, vy) {
       if (c.mode === 'close') {
@@ -411,7 +370,6 @@
         glide(c.stage, '', go ? 0 : vy); c.stage.style.opacity = '';
         return;
       }
-      if (c.mode === 'spin') spin.release(vx, vy);
     },
   });
 

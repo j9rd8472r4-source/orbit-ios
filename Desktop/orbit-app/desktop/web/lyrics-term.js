@@ -1,6 +1,6 @@
 'use strict';
-// Orbit desktop, the Terminal lyrics style: a log of timed lines. The line being sung is large; each word gets a red block
-// as it is sung, with a cursor after the last one. A pause shows a bar that fills until the next line. Click a line to jump
+// Orbit desktop, the Terminal lyrics style: a log of timed lines. The line being sung is large; each word fills with
+// red as it is sung, with a thin line under it. A pause shows a bar that fills until the next line. Click a line to jump
 // there, or a word in the line being sung to go back or ahead to that word; scroll to read ahead, and it goes back to the song by itself. Used by lyrics.js (as its "term" style) and by the full player.
 (() => {
   const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), at = (M, t) => { let i = -1; while (i + 1 < M.lines.length && M.lines[i + 1].t <= t) i++; return i; };

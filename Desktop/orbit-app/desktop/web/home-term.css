@@ -26,13 +26,13 @@ html[data-look="g"] :is(#app,#sheet,#toast) :is(button,input,b,small,span,p,h1,h
 .tt-days7 { gap:3px; top:19px; } .tt-days7 i { width:9px; height:9px; background:#34342f; } .tt-days7 i.on { background:var(--red); }
 .hn.v-g .tt-top1 { padding-left:100px; } .tt-face { position:absolute; left:0; top:0; bottom:0; width:86px; overflow:hidden; } .tt-face img { width:100%; height:100%; object-fit:cover; border-radius:0; filter:url(#tt-tone); } .tt-top1:hover .tt-face img { filter:none; } .v-g .tt-top1 b { font:700 16px/1.25 Term; letter-spacing:-.03em; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; } .v-g .dz-n small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 @container (max-width:760px) { .tt-days7, .tt-week { transform:scale(.8); transform-origin:100% 0; } .hn.v-g .tt-top1 { padding-left:74px; } .tt-face { width:64px; } }
-@container (max-width:640px) { .v-g .dz-strip { grid-template-columns:repeat(5,minmax(0,1fr)); } .v-g .dz-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@container (max-width:640px) { .v-g .dz-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 
 .hn.v-g .dz-n { height:104px; padding:42px 12px 12px; align-content:center; } .hn.v-g .dz-n small { position:absolute; inset:0 0 auto; height:28px; padding:0 10px; background:#22211e; color:var(--red-t); font:600 12.5px/28px Term; z-index:1; }
 .v-g :is(.tt-week,.tt-days7) { right:12px; top:auto; bottom:18px; } .v-g .tt-days7 { bottom:32px; } .hn.v-g .tt-top1 { padding-left:88px; } .v-g .tt-face { top:28px; width:76px; } .v-g .tt-face img { filter:none; }
 
 /* tiles, cards, tables */
-.v-g .hn-quick { gap:1px; margin-top:14px; } .v-g :is(.hn-tile,.hn-card,.hn-art,.hn-art img,.hn-big,.hn-row,.hn-rart,.hn-rart img,.hn-news,.hn-news img,.hn-tart) { border-radius:0; } .v-g .hn-tile b { font:600 13px/1.25 Term; } .v-g .hn-tile:hover { background:var(--sf2); }
+.v-g .hn-charts { grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); } .v-g .hn-quick { grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:1px; margin-top:14px; } .v-g :is(.hn-tile,.hn-card,.hn-art,.hn-art img,.hn-big,.hn-row,.hn-rart,.hn-rart img,.hn-news,.hn-news img,.hn-tart) { border-radius:0; } .v-g .hn-tile b { font:600 13px/1.25 Term; } .v-g .hn-tile:hover { background:var(--sf2); }
 .v-g .round .hn-art, .v-g .round .hn-art :is(.hn-hit,img,canvas) { border-radius:0; } .v-g .hn-card.round > :is(b,small) { text-align:left; }
 .v-g .hn-card > b { font:600 14px/1.3 Term; } .v-g .hn-card > small { font:400 12.5px/1.4 Term; } .v-g .dz-mixes { gap:14px; } .v-g .dz-mixes .hn-card { padding:0; } .v-g .dz-mixes .nx > .hn-hit { position:static; }
 .v-g .dz-mixes .hn-card > b { color:var(--ink); font-size:15px; } .v-g .hn-play { border-radius:0; background:var(--red); color:#0d0d0c; } .v-g .hn-art .hn-more { border-radius:0; }
@@ -121,3 +121,7 @@ html.tt-rest .studio-visual-art :is(img,.noimg) { animation-play-state:paused; }
 /* no outline after a click, only while moving with the Tab key (desktop.js); and nothing but text you type can be selected or dragged */
 html.studio:not(.by-tab) :is(button,a,[tabindex],[role],section,div,li,span,img,canvas,label):is(:focus,:focus-visible) { outline:none !important; }
 html.studio, html.studio * { -webkit-user-select:none; user-select:none; } html.studio :is(input,textarea,[contenteditable]) { -webkit-user-select:text; user-select:text; } html.studio :is(img,a,canvas) { -webkit-user-drag:none; }
+
+/* a long artist name: slimmer picture, tighter edges, never a cut word */
+.v-g .tt-top1 b { overflow-wrap:anywhere; -webkit-line-clamp:3; } .hn.v-g .tt-top1.slim { padding-left:54px; padding-right:6px; } .v-g .tt-top1.slim .tt-face { width:46px; }
+.v-g :is(.hn-tile,.hn-card) b { overflow-wrap:break-word; }

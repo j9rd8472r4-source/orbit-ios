@@ -77,12 +77,12 @@
     $('small', plays).textContent = 'Plays so far'; row.querySelectorAll(':scope > :not(#x)').forEach(b => b !== plays && b.remove());
     plays.insertAdjacentHTML('beforebegin', `<button type="button" class="dz-n tt-box" data-go="stats" data-box="week"><b>0</b><span class="tt-week" aria-hidden="true"></span><small>This week</small></button>
       <button type="button" class="dz-n tt-box" data-go="stats" data-box="streak"><b>0</b><span class="tt-days7" aria-hidden="true"></span><small>Day streak</small></button>
-      <button type="button" class="dz-n tt-box tt-top1" data-go="stats" data-box="artist"><span class="tt-face"></span><b>No plays yet</b><small>Top artist</small></button>`);
+      <button type="button" class="dz-n tt-box tt-top1" data-go="stats" data-box="artist"><span class="tt-face"></span><b data-whole>No plays yet</b><small>Top artist</small></button>`);
     call('stats', null).then(s => {
       if (!s || !row.isConnected) return; const d = (s.daily || []).slice(-7).map(x => x.plays), top = Math.max(1, ...d), a = (s.topArtists || [])[0], box = k => $(`[data-box=${k}]`, row);
       $('b', box('week')).textContent = d.reduce((x, y) => x + y, 0).toLocaleString(); $('.tt-week', row).innerHTML = d.map(n => `<i style="--h:${n ? Math.max(1, Math.round(n / top * 7)) : 0}"></i>`).join('');
       $('b', box('streak')).textContent = s.streak; $('.tt-days7', row).innerHTML = d.map(n => `<i class="${n ? 'on' : ''}"></i>`).join('');
-      if (a) { const b = box('artist'); b.dataset.go = 'artist'; b.dataset.arg = a.id; b.dataset.pic = a.name; $('b', b).textContent = a.name; b.title = `${a.name}, ${a.plays} plays`; $('.tt-face', b).innerHTML = img(a.art); }
+      if (a) { const b = box('artist'); b.dataset.go = 'artist'; b.dataset.arg = a.id; b.dataset.pic = a.name; $('b', b).textContent = a.name; b.title = `${a.name}, ${a.plays} plays`; $('.tt-face', b).innerHTML = img(a.art); L.fit(b); }
     }).catch(() => {});
   }
 

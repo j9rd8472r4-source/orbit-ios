@@ -8,7 +8,7 @@
   function follow(el, songs, draw) {
     const base = () => { const c = current(); return (c && songs.find(x => x.t.id === c.id)) || (c ? { t: c, ref: `${reg([c], { home: true })}:0`, title: c.title, sub: artistLine(c), subHtml: artistLinks(c), pic: c.art, art: img(c.art) } : songs[0]); };
     let x = null, was = current() && current().id, timer = 0;
-    const btn = () => { const mine = current() && current().id === x.t.id, on = mine && P.playing, t = on ? 'Pause' : mine ? 'Resume' : 'Keep playing', html = `${icon(on ? 'pause' : 'play')}<span>${t}</span>`; el.querySelectorAll('[data-hngo]').forEach(b => { if (b.drawn !== html) { b.drawn = html; b.innerHTML = html; b.setAttribute('aria-label', `${t}: ${x.title}`); } }); };
+    const btn = () => { const mine = current() && current().id === x.t.id, on = mine && P.playing, t = on ? 'Pause' : mine ? 'Resume' : 'Keep playing', html = `${icon(on ? 'pause' : 'play')}<span>${t}</span>`; el.querySelectorAll('[data-hngo]').forEach(b => { const s = el.querySelector('.dz-state'); if (s) s.textContent = on ? 'Now playing' : mine ? 'Paused' : 'Played recently'; if (b.drawn !== html) { b.drawn = html; b.innerHTML = html; b.setAttribute('aria-label', `${t}: ${x.title}`); } }); };
     const set = (y, force) => { if (!force && x && x.t.id === y.t.id) return btn(); x = y; draw(x); el.querySelectorAll('[data-leadmore]').forEach(b => { b.dataset.hnmore = `s|${x.ref}`; }); el.querySelectorAll('[data-slv]').forEach(s => s.classList.toggle('on', songs[+s.dataset.slv].t.id === x.t.id)); btn(); };
     const start = () => { const q = fromRef(x.ref); play(q.tracks, q.tracks.indexOf(q.track)); };
     el.addEventListener('click', e => {
@@ -28,6 +28,14 @@
       for (let i = 0; i < 9; i++) { const m = (lo + hi) / 2; t.style.fontSize = m + 'px'; if (t.scrollWidth <= w && t.offsetHeight <= h) lo = m; else hi = m; }
       t.style.fontSize = Math.floor(lo) + 'px'; t.style.overflowWrap = t.style.wordBreak = '';
     });
+    root.querySelectorAll('[data-whole]').forEach(whole);
+  }
+  // a name in a small box: a slimmer picture first, then smaller letters, so no word is ever cut
+  function whole(b) {
+    const box = b.parentElement, over = () => b.scrollWidth > b.clientWidth + 1; box.classList.remove('slim'); b.style.fontSize = ''; b.style.overflowWrap = 'normal'; if (!b.clientWidth) return;
+    if (over()) box.classList.add('slim');
+    for (let f = 15; f >= 11 && over(); f--) b.style.fontSize = f + 'px';
+    b.style.overflowWrap = '';
   }
   const refit = el => { fit(el); document.fonts?.ready.then(() => el.isConnected && fit(el)); let w = el.clientWidth, t = 0; new ResizeObserver(() => { if (el.clientWidth === w) return; w = el.clientWidth; clearTimeout(t); t = setTimeout(() => fit(el), 80); }).observe(el); };
   const lower = m => `${m.discover ? K.rows(m.discover.title, m.discover.items.slice(0, 14), 'new', 'two') : ''}
@@ -81,7 +89,7 @@
     const mix = x => `<div class="hn-card nx"><div class="hn-art"><button type="button" class="hn-hit"${at(x.attrs)} aria-label="Play ${esc(x.title)}">${x.art}</button>${playBtn(x.play, x.title)}${more(x.menu)}</div><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></div>`;
     el.innerHTML = `${R.length ? `<section class="dz-top" data-hk="all"><canvas class="dz-bg" aria-hidden="true"></canvas>
       <button type="button" class="dz-art" data-hnopen aria-label="Open the player"></button>
-      <div class="dz-name nx"><span class="sg-b" data-fit="84"><h1></h1></span><p></p><div class="dz-btns"><button type="button" class="dz-pill" data-hngo></button><button type="button" class="dz-pill more" data-leadmore data-hnmore="" aria-label="More options" title="More options">${icon('more')}</button></div></div>
+      <div class="dz-name nx"><small class="dz-state"></small><span class="sg-b" data-fit="84"><h1></h1></span><p></p><div class="dz-btns"><button type="button" class="dz-pill" data-hngo></button><button type="button" class="dz-pill more" data-leadmore data-hnmore="" aria-label="More options" title="More options">${icon('more')}</button></div></div>
       <div class="dz-stats"><button type="button" class="dz-ring" data-hnopen aria-label="Time in this song"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="41"/><circle class="p" cx="50" cy="50" r="41" pathLength="100" stroke-dasharray="0 100"/></svg><span>0:00</span></button>${num(liked.size, 'liked songs', 'data-go="liked"')}${num(playlists.length, 'playlists', 'data-dzlib')}${num('·', 'plays so far', 'data-go="stats"', 'dz-plays')}</div>
       <div class="dz-strip" role="group" aria-label="Recently played">${R.map((x, i) => `<button type="button" class="hn-slv" data-slv="${i}"${at(x.attrs)} aria-label="Play ${esc(x.title)} by ${esc(x.sub)}" title="${esc(x.title)} · ${esc(x.sub)}">${x.art}</button>`).join('')}</div></section>` : ''}
       <section class="hn-quick" data-hk="all">${m.quick.map(K.tile).join('')}</section>

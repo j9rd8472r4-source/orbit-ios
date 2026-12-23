@@ -79,24 +79,30 @@
   }
 
   // the words of the song, large in the picture: each one lands as it is sung, in the emptier side of the sky, and the line falls
-  // apart into pixels when the next one starts. Never shown together with the lyrics view.
+  // apart into pixels when the next one starts. Backing words come in smaller underneath, and a pause of more than three seconds
+  // shows a bar that fills until the next line. Never shown together with the lyrics view.
   function pop(stage, art, S) {
-    const el = document.createElement('div'); el.className = 'fp-pop'; el.setAttribute('aria-hidden', 'true'); stage.append(el); let li = -1, W = [], side = 1, gone = 0, shape = -1;
-    const clear = burst => { if (burst && !still.matches) { const r0 = stage.getBoundingClientRect(); for (const n of W) if (n.className.includes('in')) { const r = n.getBoundingClientRect(); S.crumble({ left: r.left - r0.left, top: r.top - r0.top, width: r.width, height: r.height }); } } el.innerHTML = ''; W = []; };
+    const el = document.createElement('div'); el.className = 'fp-pop'; el.setAttribute('aria-hidden', 'true'); stage.append(el); let li = -1, W = [], B = [], side = 1, gone = 0, shape = -1, bar = null;
+    const clear = burst => { if (burst && !still.matches) { const r0 = stage.getBoundingClientRect(); for (const n of [...W, ...B]) if (n.className.includes('in')) { const r = n.getBoundingClientRect(); S.crumble({ left: r.left - r0.left, top: r.top - r0.top, width: r.width, height: r.height }); } } el.innerHTML = ''; W = []; B = []; bar = null; };
     const room = () => {   // the free part of the sky: beside the planet, above the ridges
       const e = art.art, w = stage.clientWidth, h = stage.clientHeight, sky = e?.kind === 'ridges'; el.classList.toggle('plain', !sky); const m = Math.max(24, w * .035); if (!sky || !e.sun) return [m, w - m, h * .1, h * .8];
       const x = e.sun.x * e.c, r = e.sun.r * e.c * 1.75, L = [m, x - r], R = [x + r, w - m - 40], a = L[1] - L[0], b = R[1] - R[0], [l, q] = Math.min(a, b) > w * .34 ? ((side = -side) > 0 ? R : L) : a > b ? L : R; return [l, q, h * .07, h * .58];
     };
     const lay = (l, i) => {
       const big = l.words.reduce((a, w, k) => (w.w.length > l.words[a].w.length ? k : a), 0), [x0, x1, y0, y1] = room(); shape = (shape + 1) % 3;
-      el.innerHTML = `<div data-i="${i}" class="s${shape}"><p dir="auto">${l.words.map((w, k) => `<span class="${l.words.length > 2 && k === big ? 'hero' : ''}">${[...w.w].map((c, n) => `<i style="--k:${n}">${esc(c)}</i>`).join('')}</span>`).join(' ')}</p></div>`;
-      const box = el.firstChild, p = box.firstChild; W = [...p.children]; Object.assign(box.style, { left: `${x0}px`, width: `${x1 - x0}px`, top: `${y0}px`, height: `${y1 - y0}px` }); let f = Math.min(132, (y1 - y0) * .62); const fits = () => p.scrollHeight <= y1 - y0 && W.every(n => n.offsetWidth <= x1 - x0);
+      el.innerHTML = `<div data-i="${i}" class="s${shape}"><p dir="auto">${l.words.map((w, k) => `<span class="${l.words.length > 2 && k === big ? 'hero' : ''}">${[...w.w].map((c, n) => `<i style="--k:${n}">${esc(c)}</i>`).join('')}</span>`).join(' ')}${l.bv ? `<small>${l.bv.words.map(w => `<b>${esc(w.w)}</b>`).join(' ')}</small>` : ''}</p></div>`;
+      const box = el.firstChild, p = box.firstChild; W = [...p.querySelectorAll(':scope > span')]; B = [...p.querySelectorAll('small > b')]; Object.assign(box.style, { left: `${x0}px`, width: `${x1 - x0}px`, top: `${y0}px`, height: `${y1 - y0}px` }); let f = Math.min(132, (y1 - y0) * .62); const fits = () => p.scrollHeight <= y1 - y0 && [...W, ...B].every(n => n.offsetWidth <= x1 - x0);
       for (p.style.fontSize = `${f}px`; f > 22 && !fits(); p.style.fontSize = `${f}px`) f = Math.max(22, f * .9); if (!fits()) clear();
     };
+    // nothing is sung for a while: how long until the next line
+    const wait = (from, next, t) => {
+      if (!bar) { const [x0, x1, y0, y1] = room(), w = Math.min(420, x1 - x0), c = Math.max(6, Math.floor(w / 24)); bar = document.createElement('div'); bar.className = 'fp-wait'; bar.innerHTML = '<b></b><i></i>'; Object.assign(bar.style, { left: `${Math.round((x0 + x1 - c * 24) / 2)}px`, width: `${c * 24}px`, top: `${y0}px`, height: `${y1 - y0}px` }); bar.style.setProperty('--c', `${c}px`); el.append(bar); }
+      bar.style.setProperty('--n', Math.round(clamp((t - from) / (next - from)) * 24)); const x = `${Math.max(1, Math.ceil(next - t))} s`; if (bar.firstChild.textContent !== x) bar.firstChild.textContent = x;
+    };
     return { el, clear, step(M, t) {
-      let i = -1; while (i + 1 < M.lines.length && M.lines[i + 1].t <= t) i++; const l = M.lines[i]; const over = !l || t > Math.max(l.end ?? 0, l.t) + 1.6;
-      if (over) { if (W.length) clear(P.playing); li = i; gone = 1; return; } if (i !== li || (gone && !W.length)) { clear(i === li + 1 && P.playing); li = i; gone = 0; lay(l, i); }
-      let now = -1; l.words.forEach((w, k) => { if (t >= w.t) now = k; }); W.forEach((n, k) => { const w = l.words[k], c = `${n.classList.contains('hero') ? 'hero ' : ''}${k <= now ? 'in' : ''}${k === now && t < w.t + w.d + .12 ? ' hit' : ''}${k === now && w.d > .75 ? ' long' : ''}`; if (n.className !== c) n.className = c; });
+      let i = -1; while (i + 1 < M.lines.length && M.lines[i + 1].t <= t) i++; const l = M.lines[i]; const next = M.lines[i + 1], from = l ? Math.max(l.end ?? 0, l.t) : 0, pause = !!next && next.t - from > 3, over = !l || t > from + (pause ? .7 : 1.6);
+      if (over) { if (W.length) clear(P.playing); li = i; gone = 1; if (pause && next.t - t > .25) wait(from, next.t, t); else if (bar) clear(); return; } if (i !== li || (gone && !W.length)) { clear(i === li + 1 && P.playing); li = i; gone = 0; lay(l, i); }
+      let now = -1; l.words.forEach((w, k) => { if (t >= w.t) now = k; }); W.forEach((n, k) => { const w = l.words[k], c = `${n.classList.contains('hero') ? 'hero ' : ''}${k <= now ? 'in' : ''}${k === now ? ' hit' : ''}${k === now && w.d > .75 ? ' long' : ''}`; if (n.className !== c) n.className = c; if (k === now) n.style.setProperty('--p', clamp((t - w.t) / w.d).toFixed(2)); }); B.forEach((n, k) => { const c = t >= l.bv.words[k].t ? 'in' : ''; if (n.className !== c) n.className = c; });
     } };
   }
 

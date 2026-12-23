@@ -58,3 +58,4 @@ html[data-look="g"][data-sides="on"].studio {
   .studio-inspector .studio-qrow button span, .studio-inspector .studio-queue-now span { font:600 13.5px/1.4 Term,DelaJP; letter-spacing:-.01em; } .studio-inspector :is(.studio-qrow,.studio-queue-now) span small { display:inline; margin-left:10px; font:400 13px/1.4 Term,DelaJP; color:var(--red-t); } .studio-inspector .studio-queue-now span { color:var(--red-t); } .studio-inspector .studio-queue-now span small { color:var(--ink); }
 }
 @media (max-width:1099px) { html[data-look="g"][data-sides="on"].studio #studio-playlists > button::before { display:none; } html[data-look="g"][data-sides="on"].studio #studio-playlists > button.studio-pl, html[data-look="g"][data-sides="on"].studio #studio-playlists > button { background-image:none; } }
+@media (max-height:780px) { .studio-inspector dl > :nth-last-child(n+3) { display:none; } }   /* short windows: room for the next songs */

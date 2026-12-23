@@ -175,7 +175,7 @@
     energy += (target - energy) * (1 - Math.exp(-dt * (target ? 5 : 16)));
     const n = Math.floor(beatPhase() + 0.5);
     if (n !== lastBeatN) { lastBeatN = n; if (P.playing && pace) { flash = 1; lineKick = 0.35 + (n % 4 === 0 ? 0.2 : 0); if (n % 4 === 0) glowHue = (glowHue + 17) % 360; } }
-    // Orbit 3.0: the Monolith (monolith.js) reads the same pulse for its seam and pillars. measured: the tempo came from
+    // Other parts of the player read the same pulse. measured: the tempo came from
     // VibeAnalyzer; otherwise this is the decorative pulse (never shown as measured).
     window.stagePulse = { playing: !!P.playing, energy: energy * (pace ? 1 : 0.5), beatN: pace ? n : 0, measured: !!(current() && window.OrbitSlabs && window.OrbitSlabs.tempo(current())) };
     if (window.labBeat) window.labBeat(n, pace);
