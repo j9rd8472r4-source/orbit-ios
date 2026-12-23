@@ -1,11 +1,11 @@
 // The hidden YouTube Music player (port of ios/Orbit/HiddenYTM.swift). A window that is never shown loads
-// music.youtube.com with a desktop browser agent; Orbit's queue, history and buttons stay in web/desktop.js, this only
+// music.youtube.com; Orbit's queue, history and buttons stay in web/desktop.js, this only
 // plays one song id at a time and reports what the site's <video> does. Ads: ad and tracking requests never load
 // (webRequest filter below), the injected script (ytm-inject.js) removes ad fields from the player's answers before the
 // site reads them, and anything that still shows as an ad is muted and skipped. The site's media session (Windows' media
 // flyout, keyboard media keys) shows Orbit's song: next/previous go to Orbit's queue.
 // "Show the YouTube Music page" (desktop Settings) puts the window on screen to sign in (e.g. for Premium).
-const { BrowserWindow, session, ipcMain } = require('electron');
+const { app, BrowserWindow, session, ipcMain } = require('electron');
 const path = require('path');
 
 const AD_PATTERNS = [
@@ -15,11 +15,13 @@ const AD_PATTERNS = [
   '*://*.youtube.com/youtubei/v1/log_event*', '*://*.youtube.com/api/stats/qoe*', '*://*.youtube.com/generate_204*',
 ];
 const ALLOWED = ['youtube.com', 'google.com', 'gstatic.com', 'googleusercontent.com', 'ytimg.com', 'googlevideo.com', 'google.com.au', 'ggpht.com', 'youtube-nocookie.com'];
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 
 function createYTM({ partition, send, onLog = () => {} }) {
   const ses = session.fromPartition(partition);
-  ses.setUserAgent(UA);
+  // The page says which browser it really is. Until 5.1 it claimed to be Chrome 140; YouTube checks that, and when it didn't
+  // believe it, it sent the first 20 seconds of a song and held back the rest (skipping hung, songs stopped part-way).
+  // Only Orbit's own name and version are left out.
+  ses.setUserAgent(ses.getUserAgent().replace(` ${app.getName()}/${app.getVersion()}`, ''));
   ses.webRequest.onBeforeRequest({ urls: AD_PATTERNS }, (_d, cb) => cb({ cancel: true }));
   ses.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media' || perm === 'fullscreen'));
 

@@ -144,7 +144,7 @@ function addresses() {
     .sort((a, b) => b.tailscale - a.tailscale);
 }
 
-function createPhoneServer({ api, db, engine, phoneProxy, getProxyPort, config = null, port = PORT, host = '0.0.0.0', emit = () => {}, onWarm = null, onPhone = () => {}, logFile = null }) {
+function createPhoneServer({ api, db, engine, phoneProxy, getProxyPort, config = null, port = PORT, host = '0.0.0.0', emit = () => {}, onWarm = null, onPhone = () => {}, onChange = () => {}, device = 'iphone', logFile = null }) {
   let lastPhone = null;
   let server = null, error = null;
   let busy = Promise.resolve();   // start/stop queue (see start below)
@@ -181,11 +181,14 @@ function createPhoneServer({ api, db, engine, phoneProxy, getProxyPort, config =
     if (name === 'syncSnapshot') return api.syncSnapshot(cleanCursor(args[0]));
     if (name === 'syncApply') {
       if (!Array.isArray(args[0]) || args[0].length > MAX_OPS) throw fail(400, `send at most ${MAX_OPS} changes at a time`);
-      return api.syncApply(args[0].map(cleanOp));
+      const done = api.syncApply(args[0].map(cleanOp), device);
+      if (args[0].length) onChange();
+      return done;
     }
     // Plays from the phone are marked as such (Stats shows PC vs iPhone).
     // A synced play keeps the moment it was played (3rd argument), if it's believable; otherwise now.
     if (name === 'addHistory') { const at = +args[2]; return db.addHistory(cleanTrack(args[0]), cleanValue(args[1] ?? null), at > 1.5e12 && at <= Date.now() ? at : undefined, 'iphone'); }
+    if (name === 'deletePlaylist') { const r = db.deletePlaylist(cleanValue(args[0]), device); onChange(); return r; }
     const tracks = TRACK_ARGS[name] || [];
     return api[name](...args.map((a, i) => (tracks.includes(i) ? cleanTrack(a) : cleanValue(a))));
   }

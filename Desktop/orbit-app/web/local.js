@@ -631,9 +631,18 @@
       if (!t || !t.id) return null;
       // Orbit 3.0.1: uncensored first, then the lyrics upload (of the uncensored version when there is one)
       const o = await officialOf(t).catch(() => null), song = o || t;
+      // The two searches run side by side (one after the other took over a second): most songs have no uncensored version,
+      // so the plain lyrics search is the one that's needed. A song marked explicit is its own uncensored version.
+      const plain = song.explicit ? null : lyricVideoOf(song).catch(() => null);
       const x = await uncensoredOf(song).catch(() => null), base = x || song;
-      const lv = await lyricVideoOf(base, !!x).catch(() => null);
+      const lv = await (x || !plain ? lyricVideoOf(base, !!x).catch(() => null) : plain);
       return lv || base.id;
+    },
+    // The same song without its lyrics upload: the official (uncensored) audio. For when the upload is slow to start.
+    async plainRecording(t) {
+      if (!t || !t.id) return null;
+      const song = await officialOf(t).catch(() => null) || t;
+      return (await uncensoredOf(song).catch(() => null) || song).id;
     },
     // The player couldn't play this address (expired, or tied to another network): the next try fetches a new one.
     forgetStream(id) { const o = officialFor.get(String(id)); streams.delete(String(id)); if (o) streams.delete(o.id); keepStreams(); return null; },

@@ -98,6 +98,8 @@ function inject() {
   for (const t of ['playing', 'pause', 'ended', 'error', 'waiting', 'loadedmetadata']) {
     document.addEventListener(t, e => { if (e.target && e.target.tagName === 'VIDEO') report(t, t === 'error' && e.target.error ? { message: `media error ${e.target.error.code}` } : null); }, true);
   }
+  // sound has started (a new song, or after a skip): said at once, not at the next half-second tick
+  document.addEventListener('playing', e => { if (e.target && e.target.tagName === 'VIDEO') for (const ms of [60, 180]) setTimeout(() => report('tick'), ms); }, true);
 
   // 6. Every quarter second: report, skip any ad that slipped through, keep Orbit's volume, keep "you're there".
   let n = 0;

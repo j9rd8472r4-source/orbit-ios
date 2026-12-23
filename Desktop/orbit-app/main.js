@@ -43,7 +43,7 @@ const benchFile = (() => { const i = process.argv.indexOf('--bench'); return i >
 const emit = (type, data) => { if (win && !win.isDestroyed()) win.webContents.send('diag', { type, t: Date.now(), ...data }); };
 
 app.whenReady().then(async () => {
-  const db = openDb(path.join(app.getPath('userData'), `${config.id}.db`));
+  const db = openDb(path.join(app.getPath('userData'), `${config.id}.db`), config.deletedPlaylists);
   // Tray and start at login (main/background.js). The window is optional from here on: the engine and the iPhone link run without it.
   const background = createBackground({ electron: { Tray, Menu, nativeImage }, app, config, db, projectRoot: __dirname,
     showWindow: () => showWindow(), quit: () => app.quit(), phoneLine: () => phoneLineText() });
@@ -94,12 +94,16 @@ app.whenReady().then(async () => {
     hosts: allowedHosts(engine.providers), tuning: config.streaming, emit,
   });
   const phonePort = await phoneProxy.listen();
-  phone = createPhoneServer({ api, db, engine, phoneProxy, getProxyPort: () => phonePort, config, emit, onPhone: () => pairingChanged(), logFile: path.join(app.getPath('userData'), 'phone-link.log'),
+  // Dev aid: ORBIT_PORT=<n> moves both link servers (n and n + 1), so a test copy can run beside the installed Orbit.
+  const linkPort = +process.env.ORBIT_PORT || 47800;
+  // The phone changed the library: the window syncs at once instead of at its next turn.
+  const phoneChanged = () => { const w = desk && desk.window(); if (w && !w.isDestroyed()) w.webContents.send('orbit:libraryChanged'); };
+  phone = createPhoneServer({ api, db, engine, phoneProxy, getProxyPort: () => phonePort, config, emit, port: linkPort, onPhone: () => pairingChanged(), onChange: phoneChanged, logFile: path.join(app.getPath('userData'), 'phone-link.log'),
     onWarm: ts => { ts.forEach(t => engine.resolver.register(t)); rawPrefetch(ts.map(t => t.id)); } });
   if (db.prefs().phoneAccess) phone.start();
   // The desktop window's own link to this library (desktop/web/desktop.js links to it like a phone does, same protocol),
   // on this PC only, always on: the window's likes, playlists and plays live in orbit.db, which the phone syncs with.
-  const deskLink = createPhoneServer({ api, db, engine, phoneProxy, getProxyPort: () => phonePort, config, emit, port: 47801, host: '127.0.0.1' });
+  const deskLink = createPhoneServer({ api, db, engine, phoneProxy, getProxyPort: () => phonePort, config, emit, port: linkPort + 1, host: '127.0.0.1', device: 'desktop' });
   deskLink.start().then(st => { if (!st.on) deskLink.start(); });
   // Pairing for the phone (desktop Settings › Pair your iPhone, and the tray): what to type on the phone, and whether it works.
   // The QR code the pairing sheet shows first: the phone's Camera opens this PC's /pair page (main/phone-server.js) with the link line.
@@ -120,7 +124,7 @@ app.whenReady().then(async () => {
     if (db.prefs().phoneAccess && !phone.status().on) { await phone.start(); pairingChanged(); }
     if (!deskLink.status().on) deskLink.start();
   }, 20000).unref();
-  desk = CLASSIC ? null : createShell({ config, db, getPairing, phoneServer: { start: () => phone.start(), stop: () => phone.stop(), newCode: () => phone.newCode() }, onLog: msg => emit('log', { src: 'desktop', msg }) });
+  desk = CLASSIC ? null : createShell({ config, db, getPairing, linkPort: linkPort + 1, phoneServer: { start: () => phone.start(), stop: () => phone.stop(), newCode: () => phone.newCode() }, onLog: msg => emit('log', { src: 'desktop', msg }) });
   if (desk) desk.handleProtocol();
   phoneLineText = () => { const st = phone.status(); if (!st.on) return 'iPhone access: off'; const a = st.addresses[0]; return a ? `Pair iPhone: ${a.address}  code ${st.code}` : 'iPhone access: on, no network'; };
   // Everything stops here, once, however Orbit is quit (tray Quit, Settings, closing the last window, Windows shutting down).

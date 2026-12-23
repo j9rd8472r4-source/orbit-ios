@@ -189,6 +189,12 @@ module.exports = {
     parallel: 2,               // songs downloading at the same time
   },
 
+  // Deleted playlists: this PC keeps a copy for a while, whichever device deleted them (Settings > Library > Deleted playlists).
+  deletedPlaylists: {
+    keepDays: 30,              // until you pick another in Settings
+    choices: [7, 30, 90],      // what Settings offers
+  },
+
   streaming: {
     firstChunkKB: 192,         // first piece of audio fetched (smaller = faster start, more requests)
     chunkKB: 1024,
@@ -209,6 +215,6 @@ module.exports = {
 
   // titleBarHeight: height of the strip at the top where the window buttons float and the window can be dragged.
   // Orbit desktop (desktop/, web/): the iPhone app's screens on Windows. Shown in Settings › About.
-  desktopVersion: '5.0.0', desktopBuild: '109',
+  desktopVersion: '5.1.0', desktopBuild: '110',
   window: { width: 1280, height: 820, minWidth: 900, minHeight: 600, titleBarHeight: 32 },
 };

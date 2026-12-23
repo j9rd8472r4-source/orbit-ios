@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('orbitDesktop', {
   pairing: () => ipcRenderer.invoke('orbit:pairing'),
   pairingAction: (action, on) => ipcRenderer.invoke('orbit:pairingAction', String(action), !!on),
   onPairing: cb => ipcRenderer.on('orbit:pairingChanged', (_e, p) => cb(p)),
+  onLibraryChanged: cb => ipcRenderer.on('orbit:libraryChanged', () => cb()),   // the phone just synced a change
+  deleted: (action, n) => ipcRenderer.invoke('orbit:deleted', String(action || 'list'), +n || 0),   // playlists kept after deleting: list, restore, keep (days)
   open: url => ipcRenderer.invoke('orbit:open', String(url)),
   copy: text => ipcRenderer.invoke('orbit:copy', String(text)),
   savePng: (dataUrl, name) => ipcRenderer.invoke('orbit:savePng', String(dataUrl), String(name || '')),

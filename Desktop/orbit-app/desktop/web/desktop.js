@@ -32,7 +32,7 @@
     if (on && held.size) frame(t => { const ids = [...held.keys()]; for (const id of ids) { const f = held.get(id); held.delete(id); try { f?.(t); } catch (e) { console.error(e); } } });
   });
 
-  const LINK = '127.0.0.1:47801';
+  const LINK = D.info().link || '127.0.0.1:47801';
   const call = (name, args = []) => window.orbitLocal.call(name, args);
   const js = v => JSON.parse(JSON.stringify(v));
   const now = () => Date.now();
@@ -43,7 +43,7 @@
     attempt: 0, endCycle: 0, endedKey: '', wantPlay: true, queueSession: 0, pendingRadio: null, radioSeeds: new Set(),
     recovered: false, terminal: false, progressAt: 0, attemptStart: 0, ids: new Map(), quietUntil: 0, ytmId: '',
     historyId: null, historyPending: null, listened: 0, lastTick: null, loadStarted: 0, watch: 0, warmTimer: 0,
-    stopAfterSong: false, sleepTimer: 0, timings: [], timingAttempt: -1, timingStart: 0,
+    stopAfterSong: false, sleepTimer: 0, skipTo: null, timings: [], timingAttempt: -1, timingStart: 0,
   };
   try { P.timings = JSON.parse(localStorage.getItem('orbit.desk.timings') || '[]'); } catch { P.timings = []; }
   const ytm = (cmd, a, b) => D.ytm(cmd, a, b);
@@ -132,7 +132,23 @@
     s = Math.max(0, +s || 0);
     if (P.drop) P.drop.at = s;
     ytm('seek', s); P.quietUntil = now() + 1500;
-    P.position = s; P.lastTick = null; push();
+    P.position = s; P.lastTick = null; P.skipTo = s; if (P.playing && !P.loading) watchSlow(P.attempt, s); push();
+  }
+  // Lyrics uploads now and then take 5 s or more to start, or to carry on after a skip; the song's own audio doesn't.
+  // Nothing heard after 1.6 s: the song's own audio plays instead, from the same second, and from then on for this song.
+  let slow = 0;
+  function watchSlow(my, at) {
+    clearTimeout(slow);
+    const from = P.ytmId;
+    slow = setTimeout(async () => {
+      const t = current(), waiting = () => P.attempt === my && P.ytmId === from && P.wantPlay && !P.terminal && !P.drop && (P.loading || P.skipTo === at);
+      if (!t || !waiting()) return;
+      const own = await call('plainRecording', [t]).catch(() => null);
+      if (!own || own === from || !waiting()) return;
+      P.ids.set(t.id, own); P.ytmId = own; P.progressAt = now(); P.quietUntil = now() + 1500;
+      if (P.loading) return ytm('load', own, at);
+      P.drop = { my, at, tries: 0, timer: 0 }; pickUp(my);
+    }, 1600);
   }
   function advance(auto) {
     if (P.index < 0) return;
@@ -192,10 +208,25 @@
     if (!current() || P.loading) return;
     if (!upNext().length && P.repeat === 'off') prepareRadio();
     const n = nextUp();
-    if (!n || P.ids.has(n.id)) return;
-    const found = await call('recordingFor', [n]).catch(() => null);
-    if (typeof found === 'string' && /^[A-Za-z0-9_-]{11}$/.test(found)) { if (P.ids.size > 300) P.ids.clear(); P.ids.set(n.id, found); }
+    if (n) findRecording(n);
   }
+  async function findRecording(t) {
+    if (P.ids.has(t.id)) return;
+    const found = await call('recordingFor', [t]).catch(() => null);
+    if (typeof found === 'string' && /^[A-Za-z0-9_-]{11}$/.test(found)) { if (P.ids.size > 300) P.ids.clear(); P.ids.set(t.id, found); }
+  }
+  // Pointing at a song looks up its recording (what playing it does first), so a click on it starts at once. Looked up once
+  // per song and kept, so this asks nothing extra for a song you then play. A pointer only passing over asks nothing.
+  let aim = 0, aimed = null;
+  const aimAt = (e, ms) => {
+    const el = e.target.closest && e.target.closest('[data-play]');
+    if (el === aimed && ms) return;
+    aimed = el; clearTimeout(aim);
+    const r = el && fromRef(el.dataset.play);
+    if (r && r.track) aim = setTimeout(() => findRecording(r.track), ms);
+  };
+  document.addEventListener('pointerover', e => aimAt(e, 150), { passive: true });
+  document.addEventListener('pointerdown', e => aimAt(e, 0), { passive: true });
 
   function load() {
     const t = current();
@@ -206,17 +237,17 @@
     P.wantPlay = true; P.loading = true; P.playing = true; P.error = ''; P.position = 0; P.duration = t.duration || 0; P.loadStarted = now();
     push();
     beginTiming(my, t, 'ytm');
-    P.recovered = false; P.terminal = false; P.attemptStart = now(); P.progressAt = now(); P.quietUntil = now() + 1500;
+    P.recovered = false; P.terminal = false; P.skipTo = null; P.attemptStart = now(); P.progressAt = now(); P.quietUntil = now() + 1500;
     watchdog(my);
     const known = P.ids.get(t.id);
-    if (known) { P.ytmId = known; return ytm('load', known); }
+    if (known) { P.ytmId = known; ytm('load', known); return watchSlow(my, 0); }
     P.ytmId = t.id;
-    Promise.race([call('recordingFor', [t]).catch(() => null), new Promise(r => setTimeout(() => r(null), 2500))]).then(found => {
+    Promise.race([call('recordingFor', [t]).catch(() => null), new Promise(r => setTimeout(() => r(null), 1500))]).then(found => {
       if (P.attempt !== my || P.terminal) return;
       const ok = typeof found === 'string' && /^[A-Za-z0-9_-]{11}$/.test(found) ? found : null;
       if (ok) P.ids.set(t.id, ok);
       P.ytmId = ok || t.id; P.progressAt = now();
-      ytm('load', P.ytmId);
+      ytm('load', P.ytmId); watchSlow(my, 0);
     });
   }
   // Every 2 s while starting: 10 s with no sign of progress = the one recovery, or the end; 25 s after the tap = the end.
@@ -267,7 +298,7 @@
     }
     if (P.loading && (s.event === 'accepted' || s.event === 'loadedmetadata' || s.event === 'waiting' || (s.id === P.ytmId && s.d > 0))) P.progressAt = now();
     if (s.event === 'accepted') return;
-    if (s.id !== P.ytmId) { if (!s.paused && !s.ad && !P.loading) ytm('pause'); return; }   // the site's own autoplay: Orbit picks the next song
+    if (s.id !== P.ytmId) { if (!s.paused && !s.ad && !P.loading && !P.drop) ytm('pause'); return; }   // the site's own autoplay: Orbit picks the next song
     if (s.ad) return;
     if (s.d > 0 && Number.isFinite(s.d)) P.duration = s.d;
     const quiet = now() < P.quietUntil;
@@ -301,6 +332,7 @@
     const playing = !s.paused, tt = s.t;
     if (P.playing && P.lastTick != null && tt > P.lastTick && tt - P.lastTick < 2) P.listened += tt - P.lastTick;
     P.lastTick = tt; P.position = tt;
+    if (P.skipTo != null && playing && tt > P.skipTo + 0.05) P.skipTo = null;
     if (P.historyPending && P.historyPending.id === t.id && playing && tt > 0.3) { const h = P.historyPending; P.historyPending = null; startHistory(h); }
     const still = !playing && !P.playing && tt === P.sentAt;   // paused: the page has nothing new to draw
     P.playing = playing; P.sentAt = tt;
@@ -424,6 +456,36 @@
       redraw();
     }; });
   }
+  // The phone synced a change: this window follows at once. (Several requests in a row are one sync.)
+  let follow = 0;
+  D.onLibraryChanged?.(() => { clearTimeout(follow); follow = setTimeout(() => call('syncNow').catch(() => {}), 400); });
+
+  // Settings › Library › Deleted playlists. Folded away and without a count: opening it loads the list.
+  const DAY = 86400e3, plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  window.OrbitDeleted = () => {
+    const box = document.createElement('details'); box.className = 'desk-deleted'; box.innerHTML = '<summary>Deleted playlists</summary><div></div>';
+    const out = box.lastChild;
+    const draw = d => {
+      const left = p => { const n = Math.ceil((p.expiresAt - now()) / DAY); return n <= 1 ? 'less than a day left' : `${n} days left`; };
+      out.innerHTML = `<p class="desk-p">A playlist you delete, here or on your iPhone, is kept on this PC until its time runs out. Restoring one brings it back on every linked device.</p>
+        <div class="dd-keep" role="group" aria-label="Keep deleted playlists for"><span>Keep for</span>${d.choices.map(n => `<button type="button" class="chip${n === d.keepDays ? ' on' : ''}" data-dd-keep="${n}" aria-pressed="${n === d.keepDays}">${n} days</button>`).join('')}<small>Counts from the next one you delete</small></div>
+        ${d.lists.map(p => `<div class="dd-row">${p.art ? `<img src="${esc(p.art)}" alt="">` : '<i></i>'}<span><b>${esc(p.name)}</b><small>${plural(p.count, 'song')}, deleted ${ago(p.deletedAt)}${p.source === 'iphone' ? ' on your iPhone' : ' on this PC'}, ${left(p)}</small></span><button type="button" class="btn" data-dd-back="${p.id}" aria-label="Restore ${esc(p.name)}">Restore</button></div>`).join('') || '<p class="desk-p">No deleted playlists right now.</p>'}`;
+    };
+    const load = async (action, n) => { try { draw(await D.deleted(action, n)); } catch { out.innerHTML = '<p class="desk-p">Couldn\'t read the deleted playlists. Close this and open it again.</p>'; } };
+    box.addEventListener('toggle', () => { if (box.open) load('list'); });
+    out.addEventListener('click', async e => {
+      const keep = e.target.closest('[data-dd-keep]'), back = e.target.closest('[data-dd-back]');
+      if (keep) return load('keep', keep.dataset.ddKeep);
+      if (!back || back.disabled) return;
+      back.disabled = true;
+      const r = await D.deleted('restore', back.dataset.ddBack).catch(() => null);
+      if (r) await call('syncNow').catch(() => {});
+      toastSoon(r ? `Restored ${r.name}` : 'That playlist couldn\'t be restored');
+      load('list');
+    });
+    return box;
+  };
+
   // Settings › Your PC: on the desktop, this is the pairing screen (the window's own link is internal).
   function patchSettings() {
     document.querySelectorAll('.set-pc:not([data-desk])').forEach(box => {

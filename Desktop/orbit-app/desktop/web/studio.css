@@ -809,3 +809,9 @@ html.desktop.studio #app #screens .screen .body:is(.sr-page,.sh-page) { containe
 .sr-grid .pp-table { padding:0; } .sr-grid .pp-row { padding:0 8px; }
 .sr-top b { font-size:clamp(20px,2.3vw,32px); max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .sr-grid > div { min-width:0; } .sr-grid .pp-table { width:100%; box-sizing:border-box; }
+
+/* ---- 5.1: the window's drag area is the bar itself. Its three groups used to count as drag areas too (the property is
+   inherited), and the right one is wide enough to lie over the search box, so most of the box moved the window instead
+   of taking the click. They are only as wide as their buttons now, and never drag areas of their own. */
+html.studio .studio-header > * { -webkit-app-region:none; }
+html.studio .studio-header-end { justify-self:end; width:max-content; } html.studio .studio-header .studio-journal { justify-self:start; width:max-content; }

@@ -30,7 +30,7 @@ function registerScheme() {
   protocol.registerSchemesAsPrivileged([{ scheme: 'orbit', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, codeCache: true } }]);
 }
 
-function createShell({ config, db, getPairing, phoneServer, onLog = () => {} }) {
+function createShell({ config, db, getPairing, linkPort, phoneServer, onLog = () => {} }) {
   const dataDir = app.getPath('userData');
   const LIB = path.join(dataDir, 'desktop-library.json');
   let win = null, ytm = null, pip = null;
@@ -110,7 +110,7 @@ function createShell({ config, db, getPairing, phoneServer, onLog = () => {} }) 
   // ---- IPC from the page (preload-app.js)
   const fromApp = e => win && !win.isDestroyed() && e.sender === win.webContents;
   ipcMain.on('orbit:library', e => { e.returnValue = fromApp(e) ? loadLibrary() : 'null'; });
-  ipcMain.on('orbit:info', e => { e.returnValue = { version: app.getVersion ? config.desktopVersion || app.getVersion() : '', build: config.desktopBuild || '', name: config.brand.name }; });
+  ipcMain.on('orbit:info', e => { e.returnValue = { version: app.getVersion ? config.desktopVersion || app.getVersion() : '', build: config.desktopBuild || '', name: config.brand.name, link: `127.0.0.1:${linkPort}` }; });
   ipcMain.on('orbit:save', (e, s) => { if (fromApp(e)) saveLibrary(s); });
   ipcMain.on('orbit:ytm', (e, cmd, a, b) => { if (fromApp(e) && ytm) ytm.command(cmd, a, b); });
   ipcMain.handle('orbit:pairing', e => (fromApp(e) ? getPairing() : null));
@@ -120,6 +120,14 @@ function createShell({ config, db, getPairing, phoneServer, onLog = () => {} }) 
     else if (action === 'access') { db.setPref('phoneAccess', !!on); await (on ? phoneServer.start() : phoneServer.stop()); }
     else if (action === 'restart') { await phoneServer.stop(); await phoneServer.start(); }
     return getPairing();
+  });
+  // Deleted playlists (Settings › Library): this PC's copies, never sent to the phone
+  const { choices } = config.deletedPlaylists;
+  ipcMain.handle('orbit:deleted', (e, action, n) => {
+    if (!fromApp(e)) return null;
+    if (action === 'restore') return db.restorePlaylist(+n);
+    if (action === 'keep' && choices.includes(+n)) db.setKeepDays(+n);
+    return { ...db.deletedPlaylists(), choices: [...choices] };
   });
   ipcMain.handle('orbit:open', (e, url) => { if (fromApp(e) && /^https:\/\//.test(String(url))) shell.openExternal(String(url)); });
   ipcMain.handle('orbit:copy', (e, text) => { if (fromApp(e)) clipboard.writeText(String(text).slice(0, 200000)); });
