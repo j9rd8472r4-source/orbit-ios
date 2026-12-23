@@ -12,6 +12,10 @@ html[data-look="g"][data-sides="on"].studio {
   .fp-pop span { position:relative; display:inline-block; visibility:hidden; transform-origin:50% 60%; text-shadow:.02em .02em 0 #7a2f1f,.04em .04em 0 #7a2f1f,.06em .06em 0 #0d0d0c; } .fp-pop span i { font:inherit; letter-spacing:inherit; position:relative; display:inline-block; }
   .fp-pop.plain span { text-shadow:.02em .02em 0 #0d0d0c,.04em .04em 0 #0d0d0c,.06em .06em 0 #0d0d0c,.08em .08em 0 #0d0d0c,-.02em -.02em 0 #0d0d0c; }
   .fp-pop .in { visibility:visible; animation:fp-land .16s cubic-bezier(.5,0,.9,.6) both; } .fp-pop .hard.in { animation:fp-slam .3s both; z-index:2; }
+  /* how they arrive follows the song: drifting in on a calm one, a light landing on most, the full blow on a loud one */
+  .fp-pop .mid .hard.in { animation:fp-drop .22s cubic-bezier(.4,0,.6,1) both; } .fp-pop .calm :is(.in,.hard.in) { animation:fp-drift .7s cubic-bezier(.2,.7,.3,1) both; } .fp-pop .calm .long i { animation:none; } .fp-pop .calm { scale:.8; } .fp-pop .calm :is(p,em,span) { font-weight:400; } .fp-pop .calm span { text-shadow:.03em .03em 0 #0d0d0c,-.02em -.02em 0 #0d0d0c; } .fp-pop .calm :is(.hard,.hard i) { font-style:normal; rotate:none; skew:none; }
+  @keyframes fp-drop { from { transform:translateY(-.2em) scale(1.35); opacity:0; } 60% { transform:none; opacity:1; } 78% { transform:scale(1.02,.96); } to { transform:none; } }
+  @keyframes fp-drift { from { transform:translateY(.14em); opacity:0; } to { transform:none; opacity:1; } }
   @keyframes fp-land { from { transform:translateY(-.35em) scale(1.5); opacity:0; } 60% { transform:none; opacity:1; } 78% { transform:scale(1.03,.95); } to { transform:none; } }
   @keyframes fp-slam { from { transform:scale(3.4); opacity:0; animation-timing-function:cubic-bezier(.6,0,1,.7); } 33% { transform:scale(1); opacity:1; } 45% { transform:scale(1.08,.84); } 70% { transform:scale(.97,1.05); } to { transform:none; } }
   /* the word being sung: coral letters, no block, so the picture stays in view; a held one swells and trembles until it ends */

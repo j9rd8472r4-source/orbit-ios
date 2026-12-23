@@ -12,19 +12,23 @@
   // ---- the full player: the moving picture chosen in Settings, made of the songs in the queue, over the same cover and panel as every page
   let words = null;   // the lyrics shown in place of the picture
   let showWords = false, lastDrawn = '';
+  function upcoming() {
+    const rest = P.queue.slice(P.index + 1), next = rest.slice(0, 5), secs = rest.reduce((n, q) => n + (+q.duration || 0), 0), none = P.repeat === 'off' ? 'Finding similar songs…' : 'Repeat is on, so nothing else is lined up.';
+    return `<h2><span>${rest[0]?.source === 'autoplay' ? 'Similar songs next' : 'Next in queue'}</span><small>${rest.length ? `${rest.length}, ${len(secs)}` : ''}</small></h2>${next.length ? next.map((q, i) => `<button type="button" data-studio-jump="${P.index + 1 + i}"><i>${i + 1}</i>${img(q.art)}<span><b>${esc(q.title)}</b><small>${esc(artistLine(q))}</small></span><time>${q.duration ? mmss(q.duration) : ''}</time></button>`).join('') : `<p>${none}</p>`}`;
+  }
+  const nextKey = () => `${P.index}|${P.repeat}|${P.queue.length}|${P.queue.slice(P.index + 1, P.index + 6).map(q => q.id).join()}`;
   async function big(box) {
     const t = current(); if (!t || $('.fp', box)) return; const more = $('[data-studio="np-more"]', box), x = $('[data-studio="unbig"]', box), names = $('.studio-np-meta span', box), from = playingFrom && P.queue.some(q => q.id === playingFrom.id) ? playingFrom : null;
-    const rest = P.queue.slice(P.index + 1), next = rest.slice(0, 5), secs = rest.reduce((n, q) => n + (+q.duration || 0), 0);
     for (const s of ['.studio-np-bg', '.studio-np-art', '.studio-np-meta', '.studio-np-tools']) { const e = $(s, box); if (e) e.hidden = true; }
     box.insertAdjacentHTML('beforeend', `<div class="fp"><div class="fp-stage"><div class="fp-art pg-art" hidden></div><div class="fp-words" hidden></div></div>
       <div class="fp-foot"><div class="fp-cov">${img(t.art, '', true)}<canvas aria-hidden="true"></canvas></div>
       <div class="fp-panel"><small>${from ? `Playing from ${esc(from.name || from.kind)}` : 'Now playing'}</small><span class="sg-b" data-fit="84"><h1>${esc(t.title)}</h1></span><p class="fp-by"></p>
         <dl class="pg-facts">${t.album ? `<div><dt>Album</dt><dd>${t.albumId ? `<button type="button" data-go="album" data-arg="${esc(t.albumId)}">${esc(t.album)}</button>` : esc(t.album)}</dd></div>` : ''}<div><dt>Your plays</dt><dd data-fp="plays">0</dd></div></dl>
         <div class="pg-btns">${btn('data-fp="words" hidden aria-pressed="false"', 'Lyrics')}${btn('data-fp="like" aria-pressed="false"', 'Like')}</div></div>
-      <div class="fp-next"><h2><span>Next in queue</span><small>${rest.length ? `${rest.length}, ${len(secs)}` : ''}</small></h2>${next.length ? next.map((q, i) => `<button type="button" data-studio-jump="${P.index + 1 + i}"><i>${i + 1}</i>${img(q.art)}<span><b>${esc(q.title)}</b><small>${esc(artistLine(q))}</small></span><time>${q.duration ? mmss(q.duration) : ''}</time></button>`).join('') : '<p>Nothing queued. Orbit picks similar songs next.</p>'}</div></div></div>`);
+      <div class="fp-next">${upcoming()}</div></div></div>`);
     const fp = $('.fp', box); $('.fp-by', fp).append(...names.childNodes); if (more) { more.classList.add('pg-dots'); $('.pg-btns', fp).append(more); } fp.append(x);
     const mc = $('.fp-cov canvas', fp); live(mc, () => paint(mc, 5, (u, v, th) => (Math.pow(v, 1.5) > th ? RED : null))); L.refit(fp); paintLike(fp);
-    const ts = P.queue.slice(P.index, P.index + 18), i0 = P.index; const fx = window.OrbitPlayerFx(fp, { track: t, fresh: lastDrawn !== t.id }); lastDrawn = t.id; window.OrbitAlbumArt($('.fp-art', fp), ts, safeImg(t.art), '', h => h && send('jump', { index: i0 + h })).then(() => fx.ready());
+    const ts = P.queue.slice(P.index, P.index + 18), i0 = P.index; fp.ts = ts; fp.nextKey = nextKey(); const fx = window.OrbitPlayerFx(fp, { track: t, fresh: lastDrawn !== t.id }); lastDrawn = t.id; window.OrbitAlbumArt($('.fp-art', fp), ts, safeImg(t.art), '', h => h && send('jump', { index: i0 + h })).then(() => fx.ready());
     call('playCounts').then(c => { const d = $('[data-fp=plays]', fp); if (d) d.textContent = (c?.[t.id] || 0).toLocaleString(); }).catch(() => {});
     let ly = lyricsCache.get(t.id); if (ly === undefined) { ly = await call('lyrics', t).catch(() => null); lyricsCache.set(t.id, ly); } if (!fp.isConnected) return;
     const M = ly && window.OrbitLyrics?.model(ly, t.duration || P.duration), b = $('[data-fp=words]', fp); if (M?.lines.length) { b.hidden = false; fp.lyr = [M, t]; follow(fp, fx); if (showWords) sing(fp, true); }
@@ -86,7 +90,9 @@
   const side = () => { if (!on()) return; const p = $('.studio-panel'), k = $('.studio-inspector')?.dataset.kind; if (!p) return; if (k === 'queue') queue(p); if (k === 'connect') connect(p); };
   function tick() {
     const t = current(), s = songClock(), d = P.duration || t?.duration || 0, q = $('.qp-sum'); if (q && t) { $('.tt-bar', q).style.setProperty('--k', d ? Math.min(1, s / d) : 0); { const e = $('[data-qp=time]', q), v = `${mmss(s)} / ${mmss(d)}`; if (e.textContent !== v) e.textContent = v; } }
-    const fp = $('.fp'); if (fp && fp.offsetParent) paintLike(fp); page();
+    const fp = $('.fp'); if (fp && fp.offsetParent) {
+      paintLike(fp); const k = nextKey(); if (fp.nextKey && fp.nextKey !== k && fp.ts?.[0]?.id === t?.id) { fp.nextKey = k; $('.fp-next', fp).innerHTML = upcoming(); fp.ts.splice(0, fp.ts.length, ...P.queue.slice(P.index, P.index + 18)); $('.fp-art', fp).lay?.(); }   // the queue changed under the picture
+    } page();
   }
   const seen = new WeakSet(), watch = () => { const p = $('.studio-panel'), n = $('.studio-np'); if (p && !seen.has(p)) { seen.add(p); new MutationObserver(side).observe(p, { childList: true }); side(); } if (n && !seen.has(n)) { seen.add(n); new MutationObserver(() => { if (on() && n.firstChild) big(n); }).observe(n, { childList: true }); } };
   new MutationObserver(watch).observe($('#app') || document.body, { childList: true }); watch(); new MutationObserver(page).observe($('#player'), { attributes: true, attributeFilter: ['class', 'data-track'] }); setInterval(() => { watch(); tick(); }, 500);

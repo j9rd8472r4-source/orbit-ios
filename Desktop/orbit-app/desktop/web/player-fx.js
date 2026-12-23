@@ -6,6 +6,9 @@
 (() => {
   const B8 = window.OrbitHomeNext.looks.B8, still = matchMedia('(prefers-reduced-motion: reduce)'), $ = (s, e) => e.querySelector(s), INK = [13, 13, 12], RED = [255, 98, 64], DEEP = [150, 56, 36], BONE = [243, 239, 230];
   const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), mix = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k], rnd = (a = 1, b = 0) => b + Math.random() * (a - b), mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  // How hard everything may hit follows the song (music-ear.js, force): a slow sad one gets words that drift in and no shaking, most
+  // songs get a light touch, and only loud, dense ones get the full blow.
+  const force = () => window.OrbitEar?.force() ?? .35, ramp = (v, a, b) => { const x = clamp((v - a) / (b - a)); return x * x * (3 - 2 * x); }, shake = () => ramp(force(), .6, .92), some = () => ramp(force(), .12, .75);
   const HEART = ['.#.#.', '#####', '#####', '.###.', '..#..'];
   // a sung word that names one of these brings it into the picture
   const NAMES = [['rain', /^(rain\w*|storm\w*|tears?|cry\w*|pour\w*|rivers?|ocean|sea|waves?|water)$/i], ['fire', /^(fire\w*|burn\w*|flames?|hot|heat|hell|smoke|inferno)$/i], ['hearts', /^(love\w*|lov(er|ers|ing)|hearts?|kiss\w*|darling|baby)$/i], ['stars', /^(stars?|sky|night|nights|tonight|moon\w*|space|dream\w*|heavens?|wish\w*)$/i], ['snow', /^(snow\w*|cold|ice|icy|winter|frozen|freez\w*|christmas)$/i], ['light', /^(lights?|shin\w*|sun\w*|glow\w*|neon|electric\w*|flash\w*|gold\w*|diamonds?|blinding|bright)$/i]];
@@ -43,7 +46,7 @@
     const par = e.near * (e.mx / e.c / w - .5) * -9; for (const [x, y, z, p] of e.starry) put(((x + par * z + t * z * .9 + e.fly * z) % w + w) % w, y, mix(INK, BONE, Math.min(1, z * (.36 + .26 * Math.sin(t * 2 + p) + .9 * e.flash))));
     const p = e.drag ?? e.part, r = h * .16 * (1 + (e.ear ? .2 : .1) * (e.kick || 0)), cx = r + (w - 2 * r) * p, cy = h * (.5 - .31 * Math.sin(Math.PI * p) ** .55 - .05 * e.lift), hot = e.drag != null || e.onSun; e.sun = { x: cx, y: cy, r: r * 1.15 };
     // a big chorus: beams of light turn around the planet and reach across the picture
-    if (e.lift > .12) { const far = w * .75, c = mix(INK, RED, .5), hi = mix(RED, BONE, .45), h0 = Math.min(h, h * .75 | 0), pw = e.lift * (.8 + .6 * e.kick), ray = Float32Array.from({ length: 256 }, (_, i) => { const a = i / 256 * Math.PI * 2; return pw * (Math.max(0, Math.cos(a * 6 + t * .5)) ** 5 + .6 * Math.max(0, Math.cos(a * 10 - t * .35)) ** 9); }); for (let y = 0; y < h0; y++) for (let x = 0; x < w; x++) { const dx = x - cx, dy = y - cy, q = Math.sqrt(dx * dx + dy * dy); if (q > far) continue; const l = ray[Math.atan2(dy, dx) * 40.7437 + 256 & 255] * Math.sqrt(1 - q / far); if (l > B8[y & 7][x & 7] + .06) put(x, y, l > .78 ? hi : c); } }
+    const lf = e.lift * (e.force ?? 1); if (lf > .12) { const far = w * .75, c = mix(INK, RED, .5), hi = mix(RED, BONE, .45), h0 = Math.min(h, h * .75 | 0), pw = lf * (.8 + .6 * e.kick), ray = Float32Array.from({ length: 256 }, (_, i) => { const a = i / 256 * Math.PI * 2; return pw * (Math.max(0, Math.cos(a * 6 + t * .5)) ** 5 + .6 * Math.max(0, Math.cos(a * 10 - t * .35)) ** 9); }); for (let y = 0; y < h0; y++) for (let x = 0; x < w; x++) { const dx = x - cx, dy = y - cy, q = Math.sqrt(dx * dx + dy * dy); if (q > far) continue; const l = ray[Math.atan2(dy, dx) * 40.7437 + 256 & 255] * Math.sqrt(1 - q / far); if (l > B8[y & 7][x & 7] + .06) put(x, y, l > .78 ? hi : c); } }
     const R = r * (hot ? 3.2 : 2.6 + .8 * (e.lift || 0)), gl = A.show(A.glow), spin = t * 2.2 + (e.drag ?? 0) * 60, rim = A.ramp[4];
     for (let y = Math.max(0, cy - R | 0); y < Math.min(h, cy + R); y++) for (let x = Math.max(0, cx - R | 0); x < Math.min(w, cx + R); x++) { const q = Math.hypot(x - cx, y - cy) / R; if (q < 1 && (1 - q) ** 1.6 * .85 > B8[y & 7][x & 7]) put(x, y, mix(INK, gl, .42)); }
     const ring = front => { const n = r * 14 | 0; for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; if (Math.sin(a) > 0 !== front) continue; for (const k of [1.62, 1.8]) { const x = Math.cos(a) * r * k, y = Math.sin(a) * r * k * .26; put(cx + x * .95 + y * .3, cy + y * .95 - x * .3, k > 1.7 ? mix(INK, BONE, .55) : hot ? BONE : rim); } } };
@@ -109,16 +112,17 @@
     const room = () => { const w = stage.clientWidth, h = stage.clientHeight, m = Math.max(24, w * .035); return [m, w - m - 30, h * .06, h * .92]; };
     const lay = (l, i, j) => {
       const ws = sets(l)[j], last = j === sets(l).length - 1, [x0, x1, y0, y1] = room(), bv = last && l.bv, w = Math.min(x1 - x0, (y1 - y0) * 4.4), h = (y1 - y0) * (bv ? .8 : 1), best = rows(ws, w, h, h * .8), side = ['s0', 's1', 's2'][turn = (turn + 1) % 3];
-      el.innerHTML = `<div data-i="${i}" class="${side}"><p dir="auto">${best.R.map((r, a) => `<em style="font-size:${best.f[a].toFixed(1)}px">${r.map(x => `<span data-k="${x.k}" data-w="${esc(x.w)}" class="${x.hard ? 'hard' : ''}">${[...x.w].map((c, n) => `<i style="--k:${n}">${esc(c)}</i>`).join('')}</span>`).join(' ')}</em>`).join('')}${bv ? `<small>${bv.words.map(q => `<b>${esc(q.w)}</b>`).join(' ')}</small>` : ''}</p></div>`;
+      const f = force(), mood = f < .32 ? 'calm' : f < .72 ? 'mid' : 'loud';
+      el.innerHTML = `<div data-i="${i}" class="${side} ${mood}"><p dir="auto">${best.R.map((r, a) => `<em style="font-size:${best.f[a].toFixed(1)}px">${r.map(x => `<span data-k="${x.k}" data-w="${esc(x.w)}" class="${x.hard ? 'hard' : ''}">${[...x.w].map((c, n) => `<i style="--k:${n}">${esc(c)}</i>`).join('')}</span>`).join(' ')}</em>`).join('')}${bv ? `<small>${bv.words.map(q => `<b>${esc(q.w)}</b>`).join(' ')}</small>` : ''}</p></div>`;
       const box = el.firstChild; W = [...box.querySelectorAll('span')]; B = [...box.querySelectorAll('small > b')]; Object.assign(box.style, { left: `${x0}px`, width: `${x1 - x0}px`, top: `${y0}px`, height: `${y1 - y0}px` });
       for (const e of box.querySelectorAll('em')) { const r = e.scrollWidth / w; if (r > 1) e.style.fontSize = `${parseFloat(e.style.fontSize) / r - .5}px`; }
     };
     // it lands: the picture takes the blow and an echo of the word flies out
     const land = (n, hard) => {
-      if (still.matches || !P.playing) return; const dx = (Math.random() < .5 ? -1 : 1) * (hard ? 5 : 1.5), dy = hard ? 9 : 2.5;
-      stage.animate([{ transform: 'none' }, { transform: `translate(${dx}px,${dy}px)` }, { transform: `translate(${-dx * .6}px,${-dy * .5}px)` }, { transform: `translate(${dx * .3}px,${dy * .2}px)` }, { transform: 'none' }], { duration: hard ? 260 : 130, easing: 'linear' });
-      if (!hard) return; const g = document.createElement('u'); g.textContent = n.dataset.w; n.append(g); g.animate([{ transform: 'scale(1)', opacity: .9 }, { transform: 'scale(1.55,1.9)', opacity: 0 }], { duration: 420, easing: 'cubic-bezier(.1,.7,.3,1)' }).onfinish = () => g.remove();
-      const r = n.getBoundingClientRect(), r0 = stage.getBoundingClientRect(), y = r.bottom - r0.top - r.height * .12; for (const u of [.04, .5, .96]) S.burst(r.left - r0.left + r.width * u, y, 16, null, 70);
+      if (still.matches || !P.playing) return; const q = shake(), dx = (Math.random() < .5 ? -1 : 1) * (hard ? 5 : 1.5) * q, dy = (hard ? 9 : 2.5) * q;
+      if (q > .06) stage.animate([{ transform: 'none' }, { transform: `translate(${dx}px,${dy}px)` }, { transform: `translate(${-dx * .6}px,${-dy * .5}px)` }, { transform: `translate(${dx * .3}px,${dy * .2}px)` }, { transform: 'none' }], { duration: hard ? 260 : 130, easing: 'linear' });
+      const sp = some(); if (!hard || sp < .3) return; if (sp > .55) { const g = document.createElement('u'); g.textContent = n.dataset.w; n.append(g); g.animate([{ transform: 'scale(1)', opacity: .9 }, { transform: 'scale(1.55,1.9)', opacity: 0 }], { duration: 420, easing: 'cubic-bezier(.1,.7,.3,1)' }).onfinish = () => g.remove(); }
+      const r = n.getBoundingClientRect(), r0 = stage.getBoundingClientRect(), y = r.bottom - r0.top - r.height * .12; for (const u of [.04, .5, .96]) S.burst(r.left - r0.left + r.width * u, y, Math.round(16 * sp), null, 70 * sp);
     };
     // nothing is sung for a while: how long until the next line
     const wait = (from, next, t) => {
@@ -134,20 +138,20 @@
     } };
   }
 
-  window.OrbitPixels = { bits, letters, plate, sparks, pop };   // for find-term.js and side-term.js
+  window.OrbitPixels = { bits, letters, plate, sparks, pop, some, shake };   // for find-term.js and side-term.js
   window.OrbitPlayerFx = (fp, { track, fresh }) => {
     const stage = $('.fp-stage', fp), art = $('.fp-art', fp), S = sparks(stage), cover = bits($('.fp-cov', fp), fresh), hop = letters($('.fp-panel', fp), fresh), wave = plate($('.fp-panel', fp)), vol = document.createElement('div'); vol.className = 'fp-vol'; vol.hidden = true; vol.setAttribute('aria-hidden', 'true'); stage.append(vol);
     const at = ev => { const r = stage.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; }, volume = () => window.orbitDesktopPlayer?.volume ?? .8, me = { S, sung: 0 }, words = pop(stage, art, S);
     me.pop = (M, t) => { if (window.OrbitLab?.raw('skyLyrics') === 'off') { words.clear(); return null; } words.step(M, t); return words.el; }; me.unpop = () => words.clear();
     me.ready = () => { const e = art.art; if (!e) return; e.world = true; e.grow = fresh && !still.matches ? 0 : 1; e.sky = o => sky(e, o); e.vol = () => clamp(.35 + volume() * .82, .35, 1.15); art.lay?.(); };
-    me.hit = (u, p, y) => { const e = art.art; if (!still.matches) e?.punch?.(u, y ?? .5, p); wave(u, p); hop(u); };
+    me.hit = (u, p, y) => { p *= .3 + .7 * some(); const e = art.art; if (!still.matches) e?.punch?.(u, y ?? .5, p); wave(u, p); if (force() > .4) hop(u); };
     // each word as it is sung
     let li = -1, wi = -1, lt = 0;
     me.words = (M, t, el) => {
       let i = -1; while (i + 1 < M.lines.length && M.lines[i + 1].t <= t) i++; const l = M.lines[i]; let k = -1; l?.words.forEach((w, n) => { if (t >= w.t) k = n; }); const jump = Math.abs(t - lt) > 1; lt = t; if (i === li && k === wi) return; const line = i !== li, was = li; li = i; wi = k; if (jump || !P.playing || k < 0) return;
       const r0 = stage.getBoundingClientRect(), rel = n => { const r = n.getBoundingClientRect(); return { left: r.left - r0.left, top: r.top - r0.top, width: r.width, height: r.height }; };
       if (line && el && was >= 0) for (const n of el.querySelectorAll(`[data-i="${was}"] p > span`)) S.crumble(rel(n));
-      const n = el && (el.querySelector(`[data-i="${i}"] span[data-k="${k}"]`) || el.querySelectorAll(`[data-i="${i}"] p > span`)[k]), r = n && rel(n), u = r ? (r.left + r.width / 2) / r0.width : .08 + .84 * (l.words.length > 1 ? k / (l.words.length - 1) : .5); me.sung++; me.hit(clamp(u), clamp(.45 + (l.words[k].d || .3) * .7, .45, 1), r ? (r.top + r.height / 2) / r0.height : .5); if (r) S.burst(r.left + r.width / 2, r.top + r.height * .5, 12, null, 40); const name = named(l.words[k].w); if (name) S.scene(name);
+      const n = el && (el.querySelector(`[data-i="${i}"] span[data-k="${k}"]`) || el.querySelectorAll(`[data-i="${i}"] p > span`)[k]), r = n && rel(n), u = r ? (r.left + r.width / 2) / r0.width : .08 + .84 * (l.words.length > 1 ? k / (l.words.length - 1) : .5); me.sung++; me.hit(clamp(u), clamp(.45 + (l.words[k].d || .3) * .7, .45, 1), r ? (r.top + r.height / 2) / r0.height : .5); if (r && some() > .2) S.burst(r.left + r.width / 2, r.top + r.height * .5, Math.round(12 * some()), null, 40); const name = named(l.words[k].w); if (name) S.scene(name);
     };
     me.like = b => { const r = b.getBoundingClientRect(), r0 = stage.getBoundingClientRect(); S.hearts(r.left + r.width / 2 - r0.left, r0.height - 6); me.hit(.3, 1); };
     // the picture: a click sends a wave, the record planet can be dragged through the song, and the wheel turns the volume
@@ -165,15 +169,15 @@
     const music = () => {
       if (!fp.isConnected) return; const e = art.art, s = P.playing && !np?.hidden && !window.orbitAsleep && !still.matches && window.OrbitEar?.now(); if (e) e.fly ??= 0;
       if (!s || !e) { mt = -1; if (holy || beat) { holy = false; beat = 0; words.el.classList.remove('holy'); words.el.style.setProperty('--b', 0); } window.OrbitBeat(music, 200); return; }
-      const t = songClock() + .02, ms = performance.now(), dt = Math.min(.1, (ms - wasT) / 1000); wasT = ms; const a = mt; mt = t; e.fly += dt * e.lift * 14; const was = beat; beat = beat < .04 ? 0 : beat * Math.exp(-dt * 9);
+      const t = songClock() + .02, ms = performance.now(), dt = Math.min(.1, (ms - wasT) / 1000); wasT = ms; const a = mt, f = some(), q = shake(); mt = t; e.fly += dt * e.lift * 14 * f; const was = beat; beat = beat < .04 ? 0 : beat * Math.exp(-dt * 9);
       if (a >= 0 && t > a && t - a < .4) {
-        for (const k of s.between('kicks', a, t)) { beat = Math.max(beat, k.v); e.kick = Math.max(e.kick, k.v); wave(.5, .25 + k.v * .45); hop.beat(0); if (k.v > .45) thump.animate([{ scale: 1 + .045 * k.v }, { scale: 1 }], { duration: 170, easing: 'cubic-bezier(.2,.7,.3,1)' }); }
-        for (const k of s.between('snares', a, t)) { e.flash = Math.max(e.flash, k.v); S.snare(k.v); hop.beat(1); }
-        for (const k of s.between('notes', a, t)) S.key(k.n, k.v);
-        for (const k of s.between('drops', a, t)) { const sun = e.kind === 'ridges' && e.sun, x = sun ? sun.x * e.c : stage.clientWidth / 2, y = sun ? sun.y * e.c : stage.clientHeight / 2; S.open(x, y); for (const u of [.1, .5, .9]) e.punch(u, .5, 1); for (const u of [.15, .5, .85]) wave(u, 1); cover.blast(24, 24, 130); stage.animate([{ transform: 'none' }, { transform: 'translate(-7px,12px)' }, { transform: 'translate(6px,-8px)' }, { transform: 'translate(-4px,5px)' }, { transform: 'translate(2px,-2px)' }, { transform: 'none' }], { duration: 480, easing: 'linear' }); }
+        for (const k of s.between('kicks', a, t)) { beat = Math.max(beat, k.v * f); e.kick = Math.max(e.kick, k.v * (.2 + .8 * f)); wave(.5, (.25 + k.v * .45) * f); if (force() > .5) hop.beat(0); if (k.v > .45 && f > .2) thump.animate([{ scale: 1 + .045 * k.v * f }, { scale: 1 }], { duration: 170, easing: 'cubic-bezier(.2,.7,.3,1)' }); }
+        for (const k of s.between('snares', a, t)) { e.flash = Math.max(e.flash, k.v * f); if (f > .25) S.snare(k.v * f); if (force() > .5) hop.beat(1); }
+        for (const k of s.between('notes', a, t)) S.key(k.n, k.v * (.45 + .55 * f));
+        for (const k of s.between('drops', a, t)) { if (f < .55) { S.scene('stars'); for (const u of [.2, .5, .8]) e.punch(u, .5, .4 + f * .4); continue; } const sun = e.kind === 'ridges' && e.sun, x = sun ? sun.x * e.c : stage.clientWidth / 2, y = sun ? sun.y * e.c : stage.clientHeight / 2; S.open(x, y); for (const u of [.1, .5, .9]) e.punch(u, .5, 1); for (const u of [.15, .5, .85]) wave(u, 1); cover.blast(24, 24, 130 * f); const m = (x, y) => ({ transform: `translate(${x * q}px,${y * q}px)` }); if (q > .06) stage.animate([m(0, 0), m(-7, 12), m(6, -8), m(-4, 5), m(2, -2), m(0, 0)], { duration: 480, easing: 'linear' }); }
       }
-      if (beat !== was) words.el.style.setProperty('--b', beat.toFixed(2)); const h = e.lift > (holy ? .45 : .65); if (h !== holy) { holy = h; words.el.classList.toggle('holy', h); }
-      e.box && art.go?.(); window.OrbitBeat(music, 20);
+      if (beat !== was) words.el.style.setProperty('--b', beat.toFixed(2)); const h = e.lift > (holy ? .45 : .65) && f > .3; if (h !== holy) { holy = h; words.el.classList.toggle('holy', h); }
+      e.force = .35 + .65 * f; e.box && art.go?.(); window.OrbitBeat(music, 20);
     }; music();
     fp.fx = me; return me;
   };

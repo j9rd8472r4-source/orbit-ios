@@ -39,6 +39,18 @@
       for (let j = 4; j < H - 4; j++) { if (a[j - 4] < 0 || a[j + 4] < 0) continue; const was = mean(j - 6, j), is = mean(j, j + 6); if (is - was > 3 && is >= p(.55) - .5) jumps.push([is - was, j]); }
       jumps.sort((x, y) => y[0] - x[0]); const out = []; for (const [v, j] of jumps) { if (out.some(e => Math.abs(e.t - j / 2) < 10)) continue; let q = j; for (let i = j - 1; i < j + 3; i++) if (a[i] - a[i - 1] > a[q] - a[q - 1]) q = i; let t = q / 2; const hit = [...this.kicks, ...this.snares].filter(e => Math.abs(e.t - t) < .6).sort((x, y) => y.v - x.v)[0]; if (hit) t = hit.t; out.push({ t, v: clamp(v / 9, .4) }); } this.drops = out.sort((x, y) => x.t - y.t);
     }
+    // How much force the music has, 0 to 1: how loud and dense it is, how sharply it moves, and how hard the drums work. Half of it
+    // is the whole song, half the eight seconds around t, so a slow sad song stays calm and still grows where it opens up.
+    // The scales were set on well-known songs: ballads come out under .25, pop around .5, hard rap, rock and dubstep over .75.
+    force() {
+      if (this.forceOf === this.version) return; this.forceOf = this.version;
+      const H = Math.ceil(this.has.length / 25), n = new Float64Array(H + 1), l = new Float64Array(H + 1), f = new Float64Array(H + 1), d = new Float64Array(H + 1);
+      for (let j = 0; j < H; j++) { let c = 0, a = 0, u = 0; for (let i = Math.max(2, j * 25); i < j * 25 + 25; i++) if (this.has[i] && this.has[i - 2]) { c++; for (let k = 0; k < B; k++) { const v = this.at(i, k); a += v; u += Math.max(0, v - this.at(i - 2, k)); } } n[j + 1] = n[j] + c; l[j + 1] = l[j] + a / B / DB; f[j + 1] = f[j] + u / B / DB; }
+      for (const e of [...this.kicks, ...this.snares]) { const j = e.t * 2 | 0; if (j < H) d[j + 1] += e.v; } for (let j = 0; j < H; j++) d[j + 1] += d[j];
+      const of = (p, q) => { p = Math.max(0, p); q = Math.min(H, q); const c = n[q] - n[p]; if (c < 25) return -1; return .45 * clamp(((l[q] - l[p]) / c - 57) / 14) + .25 * clamp(((f[q] - f[p]) / c - 1.7) / 1.6) + .3 * clamp(((d[q] - d[p]) / c * 50 - .9) / 3.1); };
+      const all = Math.max(0, of(0, H)); this.whole = all; this.pow = Float32Array.from({ length: H }, (_, j) => { const x = of(j - 8, j + 9); return x < 0 ? all : (all + x) / 2; });
+    }
+    power(t) { this.force(); return this.pow[clamp(t * 2 | 0, 0, this.pow.length - 1)] ?? 0; }
     knows(t) { return !!this.has[Math.round(t * 50)]; }
     band(t, u) { const i = Math.max(0, Math.round(t * 50)), x = clamp(u) * (B - 1), k = Math.min(B - 2, x | 0), g = q => (this.has[i] ? clamp((this.at(i, q) - this.lo[q]) / (this.hi[q] - this.lo[q])) : 0); return g(k) * (1 - x + k) + g(k + 1) * (x - k); }
     bass(t) { return (this.band(t, .02) + this.band(t, .09) + this.band(t, .15)) / 3; }
@@ -49,6 +61,8 @@
 
   const ear = window.OrbitEar = {
     live: null, Song,
+    // how hard the picture may hit right now, gliding from one value to the next; in between when the song hasn't been heard
+    force() { const s = ear.now(), t = performance.now(), dt = Math.min(1, (t - (ear.fAt || t)) / 1000), to = s ? s.power(songClock()) : .35; if (ear.fId !== ear.live) { ear.fId = ear.live; ear.f = to; } ear.fAt = t; ear.f += (to - ear.f) * Math.min(1, dt / 1.5); return ear.f; },
     hear(m) { let s = songs.get(m.id); if (!s) s = new Song(m.d); songs.delete(m.id); songs.set(m.id, s); while (songs.size > KEEP) songs.delete(songs.keys().next().value); s.add(m.f, m.n, codes(m.b), codes(m.m)); },
     song: id => songs.get(id) || null,
     now() { if (window.OrbitLab?.raw('soundMotion') === 'off') return null; const s = songs.get(ear.live); return s && (!s.d || !P.duration || Math.abs(s.d - P.duration) < 3) ? s : null; },

@@ -44,7 +44,7 @@
   // ---------------------------------------------------------------- the player (Player.swift, YouTube Music path)
   const P = {
     queue: [], index: -1, playing: false, loading: false, position: 0, duration: 0, shuffle: false, repeat: 'off', error: '',
-    attempt: 0, endCycle: 0, endedKey: '', wantPlay: true, queueSession: 0, pendingRadio: null, radioSeeds: new Set(),
+    attempt: 0, endCycle: 0, endedKey: '', wantPlay: true, queueSession: 0, radioBusy: '', radioSeeds: new Set(),
     recovered: false, terminal: false, progressAt: 0, attemptStart: 0, ids: new Map(), quietUntil: 0, ytmId: '',
     historyId: null, historyPending: null, listened: 0, lastTick: null, loadStarted: 0, watch: 0, warmTimer: 0,
     stopAfterSong: false, sleepTimer: 0, skipTo: null, timings: [], timingAttempt: -1, timingStart: 0,
@@ -79,16 +79,18 @@
   }
 
   const shuffled = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-  function shuffleUpcoming() { if (P.index >= 0 && P.index + 1 < P.queue.length) P.queue = [...P.queue.slice(0, P.index + 1), ...shuffled(P.queue.slice(P.index + 1))]; }
+  // The queue is what you put in it, then the similar songs Orbit adds ("autoplay"). Yours always come first.
+  const ownEnd = () => { const i = P.queue.findIndex((t, k) => k > P.index && t.source === 'autoplay'); return i < 0 ? P.queue.length : i; };
+  function shuffleUpcoming() { const a = P.index + 1, z = ownEnd(); if (P.index >= 0 && a < z) P.queue = [...P.queue.slice(0, a), ...shuffled(P.queue.slice(a, z)), ...P.queue.slice(z)]; }
 
   function play(tracks, i = 0) {
     if (!Array.isArray(tracks) || !tracks[i]) return;
-    P.queue = tracks.slice(0, 5000); P.index = i; P.queueSession++; P.pendingRadio = null;
+    P.queue = tracks.slice(0, 5000); P.index = i; P.queueSession++; P.radioSeeds.clear();
     if (P.shuffle) shuffleUpcoming();
     load();
   }
   function playNext(t) { if (P.index < 0) return play([t]); P.queue.splice(P.index + 1, 0, t); scheduleWarm(500); push(); }
-  function addToQueue(t) { if (P.index < 0) return play([t]); P.queue.push(t); scheduleWarm(500); push(); }
+  function addToQueue(t) { if (P.index < 0) return play([t]); P.queue.splice(ownEnd(), 0, t); scheduleWarm(500); push(); }
   function jump(i) { if (P.queue[i]) { P.index = i; load(); } }
   function move(from, to) {
     const c = P.index;
@@ -105,7 +107,11 @@
     if (fresh.length) { P.queue.push(...fresh); scheduleWarm(500); push(); }
   }
   function toggleShuffle() { P.shuffle = !P.shuffle; if (P.shuffle) shuffleUpcoming(); scheduleWarm(500); push(); }
-  function cycleRepeat() { P.repeat = { off: 'all', all: 'one', one: 'off' }[P.repeat]; scheduleWarm(500); push(); }
+  function cycleRepeat() {
+    P.repeat = { off: 'all', all: 'one', one: 'off' }[P.repeat];
+    if (P.repeat === 'all') { P.queue.length = ownEnd(); P.radioSeeds.clear(); }   // repeating your list: without the similar songs
+    scheduleWarm(500); push();
+  }
 
   function pause() {
     P.wantPlay = false;
@@ -181,36 +187,37 @@
       if (P.queueSession !== session || !current() || current().id !== seed.id) return true;
       const known = new Set(P.queue.map(t => t.id)), fresh = (more || []).filter(t => !known.has(t.id));
       if (!fresh.length) return false;
-      P.radioSeeds.add(from); P.pendingRadio = null;
+      P.radioSeeds.add(from);
       P.queue.push(...fresh.map(t => ({ ...t, source: 'autoplay' })));
       P.index++; load();
       return true;
     };
-    const pr = P.pendingRadio;
-    if (pr && pr.seed === seed.id && pr.session === session && take(pr.tracks, seed.id)) return;
     const seeds = [seed, ...P.queue.slice().reverse().filter(t => t.id !== seed.id).slice(0, 4)].filter(t => !P.radioSeeds.has(t.id));
     for (const s of seeds) { const more = await call('radio', [s.id]).catch(() => []); if (take(more, s.id)) return; }
   }
+  // The same songs, found while the last few of the queue play, so what comes next can always be seen.
   async function prepareRadio() {
     const seed = current();
-    if (!seed || P.repeat !== 'off' || upNext().length || P.radioSeeds.has(seed.id) || (P.pendingRadio && P.pendingRadio.seed === seed.id && P.pendingRadio.session === P.queueSession)) return;
+    if (!seed || P.repeat !== 'off' || upNext().length > 3 || P.radioSeeds.has(seed.id) || P.radioBusy === seed.id) return;
     const session = P.queueSession;
+    P.radioBusy = seed.id;
     const more = await call('radio', [seed.id]).catch(() => []);
-    if (P.queueSession !== session || !current() || current().id !== seed.id) return;
+    if (P.radioBusy === seed.id) P.radioBusy = '';
+    if (P.queueSession !== session || !current() || current().id !== seed.id || P.repeat !== 'off') return;
     const known = new Set(P.queue.map(t => t.id)), fresh = (more || []).filter(t => !known.has(t.id));
-    if (fresh.length) { P.pendingRadio = { seed: seed.id, session, tracks: fresh }; scheduleWarm(500); }
+    if (!fresh.length) return;
+    P.radioSeeds.add(seed.id); P.queue.push(...fresh.map(t => ({ ...t, source: 'autoplay' }))); scheduleWarm(500); push();
   }
   // The next song's verified recording (official audio, uncensored, lyrics video) is found while this one plays.
   function scheduleWarm(ms) { clearTimeout(P.warmTimer); P.warmTimer = setTimeout(warmNext, ms); }
   function nextUp() {
     const u = upNext()[0]; if (u) return u;
     if (P.repeat === 'all' && P.queue.length > 1) return P.queue[0];
-    const pr = P.pendingRadio; if (pr && pr.session === P.queueSession && current() && pr.seed === current().id) return pr.tracks[0];
     return null;
   }
   async function warmNext() {
     if (!current() || P.loading) return;
-    if (!upNext().length && P.repeat === 'off') prepareRadio();
+    prepareRadio();
     const n = nextUp();
     if (!n) return ytm('uncue');
     const my = P.attempt; await findRecording(n);
