@@ -43,7 +43,7 @@
   const isQuiet = () => el.classList.contains('quiet'), quiet = on => { if (isQuiet() === on) return; el.classList.toggle('quiet', on); for (const ms of [60, 120, 180, 240, 310]) setTimeout(relay, ms); };   // the land is set out again at each of the five steps
   const $$ = (s, r) => [...r.querySelectorAll(s)], relay = () => $$('.fp-sky', el).forEach(b => clear(b));
   // the planet's highest point stays under the clock and the song's name
-  const clear = b => { const e = b.art, h = b.clientHeight; if (!e || !h) return; const top = parseFloat(getComputedStyle(doc).getPropertyValue('--sat')) || 0; e.sunY = clamp((top + (b.classList.contains('low') ? 26 : 84)) / h, .2, .5); e.topAt = Math.max(.58, e.sunY + .25); e.lowAt = b.classList.contains('low') ? 0 : Math.min(.42, e.sunY + .06); if (b.classList.contains('low')) e.from = .13; e.roof = e.sunY - .02; b.lay(); b.go(); };
+  const clear = b => { const e = b.art, h = b.clientHeight; if (!e || !h) return; const top = parseFloat(getComputedStyle(doc).getPropertyValue('--sat')) || 0; const land = e.kind === 'land', R = land ? Math.min(b.clientWidth * .17, h * (isQuiet() ? .125 : .1)) : 0; e.sunR = R; e.sunY = clamp((top + (b.classList.contains('low') ? 26 : land ? (isQuiet() ? 24 : 54) + R : 84)) / h, .2, .5); e.topAt = Math.max(.58, e.sunY + .25); e.lowAt = b.classList.contains('low') ? 0 : Math.min(.42, e.sunY + .06); if (b.classList.contains('low')) e.from = .13; e.roof = e.sunY - .02; if (e.kind === 'land') e.sun = null; b.lay(); b.go(); };
   function wake() {
     clearTimeout(idleTimer); quiet(false);
     if (npView === 'art' && el.classList.contains('open')) idleTimer = setTimeout(() => { if (npView === 'art' && P.playing && el.classList.contains('open') && drag == null && $('#sheet').hidden) quiet(true); }, 7000);
@@ -56,7 +56,7 @@
   // thumb that lands on it can't skip or change the song
   function skyline(box, o = {}) {
     const t = current(), base = P.index, ts = P.queue.slice(base, base + 14);
-    T.world(box, ts, t.art, 'q', { plays: counts, dress: true, play: i => { if (i) send('jump', { index: base + i }); }, ...o }).then(e => { if (e) clear(box); });
+    T.world(box, ts, t.art, 'q', { plays: counts, dress: true, kind: box.classList.contains('low') || box.classList.contains('dimmed') ? 'ridges' : 'land', play: i => { if (i) send('jump', { index: base + i }); }, ...o }).then(e => { if (e) clear(box); });
   }
   // the song's look changed (vibes-term.js): the land on screen is dressed again
   window.OrbitVibe.on(() => $$('.fp-sky', el).forEach(b => { if (b.art) clear(b); }));
@@ -67,26 +67,30 @@
     if (model && model.id === t.id) return model.M;
     if (asked !== t.id) {
       asked = t.id;
-      ensureLyrics(t).then(ly => { const M = ly && ly.synced && ly.synced.length ? window.OrbitVibe.guess(window.OrbitLyrics.model(ly, t.duration || P.duration)) : null; model = { id: t.id, M: M && M.lines.length ? M : null }; },
+      Promise.all([ensureLyrics(t), Promise.race([window.OrbitSounds.ready, new Promise(r => setTimeout(r, 1500))])]).then(([ly]) => { const M = ly && ly.synced && ly.synced.length ? window.OrbitVibe.guess(window.OrbitLyrics.model(ly, t.duration || P.duration)) : null; model = { id: t.id, M: M && M.lines.length ? M : null }; },
         () => { model = { id: t.id, M: null }; setTimeout(() => { if (model && model.id === t.id && !model.M) { model = null; asked = ''; } }, 20000); });
     }
     return null;
   };
-  const undo = () => { if (words) { words.el.remove(); words = null; } };
-  // It runs right after each picture of the land (e.after), so the phone puts the land, the words and the readouts up in one go.
+  const safeTop = () => parseFloat(getComputedStyle(doc).getPropertyValue('--sat')) || 0;
+  const undo = () => { if (words) { words.off(); words = null; } };
+  // It runs around each picture of the land (e.before: is this a long part without words, e.after: draw them), so the phone puts the
+  // land, the words and the readouts up in one go.
   const sing = () => setTimeout(sing, step());
   function step(led) {
     const open = el.classList.contains('open') && !document.hidden, t = open && current(), box = t && npView === 'art' && $('.fp-sky', el), e = box && box.art;
     if (!open) return 400;
     if (t) window.OrbitVibe.of(t, model && model.id === t.id ? model.M : null);
     if (!e) { undo(); hud = null; if (t) modelOf(t); return 200; }
-    if (!led) { e.after ??= () => { e.led = performance.now(); step(true); }; if (performance.now() - (e.led || 0) < 90) return 60; }   // the land is leading
+    if (!led) { e.after ??= () => { e.led = performance.now(); step('after'); }; e.before ??= () => step('before'); if (performance.now() - (e.led || 0) < 90) return 60; }   // the land is leading
     if (!popLyricsOn()) undo(); else if (!words || words.box !== box || words.id !== t.id) { undo(); words = window.OrbitWords(box, safeImg(t.art), () => window.OrbitZone(box)); words.box = box; words.id = t.id; }
     if (!hud || hud.box !== box) hud = window.OrbitRetro(box);
-    const M = modelOf(t), busy = !!(e.over || e.peek >= 0), drag = e.drag != null, d = P.playing && window.OrbitEar && window.OrbitEar.drive ? window.OrbitEar.drive(songClock()) : null;
-    if (words) { words.el.classList.toggle('hush', busy || drag); const L = M || (window.OrbitEar && OrbitEar.song(t.id) ? (words.none ||= { lines: [] }) : null);   // no words, but its sound is known: the instruments
-      if (L && (P.playing || words.el.firstChild)) words.step(L, lyricClock() + window.OrbitLyrics.offOf(t.id)); else words.clear(); }
-    hud.step(words && words.el, busy || drag, d, el.classList.contains('quiet') ? 0 : $('.fp-top', el).offsetHeight, M);
+    const M = modelOf(t), L = M || (model && model.id === t.id ? (words && (words.none ||= { lines: [] })) : null), at = lyricClock() + window.OrbitLyrics.offOf(t.id), head = isQuiet() ? 0 : $('.fp-top', el).offsetHeight; e.headAt = Math.max(head, safeTop()) / box.clientHeight;
+    const Z = window.OrbitRetro.measures(box); if (Z) e.end = Z.floor / Z.H;
+    if (words && L && led !== 'after') words.plan(L, at, Math.round((at - songClock()) * 10) / 10); if (led === 'before') return 0;
+    const busy = !!(e.over || e.peek >= 0), drag = e.drag != null, d = P.playing && window.OrbitEar && window.OrbitEar.drive ? window.OrbitEar.drive(songClock()) : null;
+    if (words) { words.el.classList.toggle('hush', busy || drag); if (L) words.draw(at, Math.max(head, safeTop())); else words.clear(); }
+    hud.step(words && words.hole, busy || drag, d, head, M);
     return P.playing || drag ? 60 : 150;
   }
   setTimeout(sing, 1500);

@@ -1,29 +1,42 @@
 'use strict';
 // Orbit for iPhone, the top of an artist page: the artist cut out in front of their own name in giant letters, with the
-// covers of their popular songs circling them. The big button always names and plays the cover in front. Drawn as one WebGL picture.
+// covers of their popular songs circling them, in letters that suit their music (artist-letters.js). The big button always names and plays the cover in front. Drawn as one WebGL picture.
 // The name and the covers are there at once; then the artist comes in: a looping clip from their music video or their photo, cut out
-// by the phone itself (ArtistLoop.swift; each picture has its outline under it at half size, white = artist). The plain photo is
-// only for artists it can't cut out, so the page never shows one picture and then another.
+// by the phone itself (ArtistLoop.swift; each picture has its outline under it at half size, white = artist). A photo moves too: it
+// sways a little, nearer parts more, against the background. Nobody to cut out: their cover as a turning disc. The plain photo never
+// shows, and one picture never turns into another while you look. Holding the picture brings the next pose, and it is remembered.
 // The picture stops while the player is open, the page is scrolled past, or the app is off screen.
 window.ArtistTop = (() => {
   const $ = (s, e) => e.querySelector(s), NATIVE = () => !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.orbit) || !!window.orbitArtistTest;
   const VS = 'attribute vec2 p;uniform vec4 box;uniform vec2 R;varying vec2 c;varying vec2 q;void main(){q=p;c=box.xy+p*box.zw;gl_Position=vec4(c.x/R.x*2.-1.,1.-c.y/R.y*2.,0,1);}';
-  const FS = `precision highp float;varying vec2 c;uniform vec2 R;uniform sampler2D vid,wall;uniform vec4 at;uniform float full,layer,in1,fadeY,beat;uniform vec3 tint;
+  const FS = `precision highp float;varying vec2 c;uniform vec2 R;uniform sampler2D vid,wall,bg,dep;uniform vec4 at;uniform float mode,ph,full,layer,in1,fadeY,beat;uniform vec3 tint;
 const vec3 INK=vec3(.051,.051,.047),RED=vec3(1.,.384,.251);
 float b2(vec2 a){a=floor(a);return fract(a.x/2.+a.y*a.y*.75);} float b8(vec2 a){return b2(.25*a)*.0625+b2(.5*a)*.25+b2(a);}
-vec3 pic(vec2 k){vec2 u=clamp((k-at.xy)/at.zw,.002,.998);return texture2D(vid,vec2(u.x,u.y*full)).rgb;}
+vec2 sway(vec2 u){float s=1.+.009*(1.-cos(ph)),d=texture2D(dep,clamp(u,0.,1.)).r;return vec2((u.x-.5)/s+.5-sin(ph)*(9.+17.*d)/1280.,(u.y-1.)/s+1.+(sin(2.*ph)*3.+2.5*(1.-cos(ph))*d)/960.);}
+vec2 turn(vec2 u){u-=.5;float s=sin(ph),q=cos(ph);return vec2(u.x*q+u.y*s,u.y*q-u.x*s)+.5;}
+vec3 back(vec2 k){return texture2D(bg,clamp(mode>1.5?k/R:((k-at.xy)/at.zw-.5)/1.05+.5+vec2(sin(ph)*14./1280.,0.),.004,.996)).rgb;}
+vec3 pic(vec2 k){vec2 u=(k-at.xy)/at.zw;if(mode>1.5)return texture2D(vid,turn(u)).rgb;if(mode>.5)u=sway(u);u=clamp(u,.002,.998);return texture2D(vid,vec2(u.x,u.y*full)).rgb;}
 float who(vec2 k){vec2 u=(k-at.xy)/at.zw;if(u.x<0.||u.x>1.||u.y<0.||u.y>1.)return 0.;
- if(full>.99){vec2 d=(u-vec2(.5,.56))/vec2(.37,.5);return step(b8(floor(c/3.))+.01,clamp((1.-dot(d,d))*2.4,0.,1.));}
+ if(mode>1.5)return 1.-smoothstep(.49,.5,length(u-.5));if(mode>.5)u=sway(u);
  return smoothstep(.3,.8,texture2D(vid,vec2(clamp(u.x,.004,.996)*.5,full+clamp(u.y,.004,.996)*(1.-full))).g);}
 void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp((c.y-fadeY)/(R.y-fadeY)*1.7,0.,1.);bool out1=gone>th+.01;
  vec2 k=c;if(in1<1.){float big=mix(26.,4.,in1);vec2 g=floor(c/big);if(b8(g)>in1*1.25-.2)k=(g+.5)*big;}
  if(layer>.5){float a=who(k);if(out1)a=0.;gl_FragColor=vec4(pic(k)*a,a);return;}
- float L=dot(pic(mid),vec3(.3,.59,.11)),v=pow(L,1.15)*(.75+.35*beat);vec3 o=v*.5>th*.95+.04?mix(INK,tint,.66):INK;
+ float L=dot(mode>.5?back(mid):pic(mid),vec3(.3,.59,.11)),v=pow(L,1.15)*(.75+.35*beat);vec3 o=v*.5>th*.95+.04?mix(INK,tint,.66):INK;
  o=mix(o,RED,step(.5,texture2D(wall,c/R).a));if(out1)o=INK;gl_FragColor=vec4(o,1.);}`;
   const FQ = 'precision mediump float;varying vec2 q;uniform sampler2D tex;uniform vec4 col;uniform float dim,px;void main(){vec2 k=px>0.?(floor(q*px)+.5)/px:q;gl_FragColor=col.a>0.?vec4(col.rgb,1.):vec4(texture2D(tex,k).rgb*dim,1.);}';
-  // letters pulled to fill a box, whatever the font's own shape
-  const stretch = (g, s, x, y, w, h) => { g.save(); g.font = '700 200px Term, DelaJP, -apple-system, sans-serif'; g.textBaseline = 'alphabetic'; const m = g.measureText(s), l = m.actualBoundingBoxLeft, tw = l + m.actualBoundingBoxRight, up = m.actualBoundingBoxAscent, th = up + m.actualBoundingBoxDescent; g.translate(x, y); g.scale(w / Math.max(1, tw), h / Math.max(1, th)); g.fillText(s, l, up); g.restore(); };
-  const rowsOf = (s, max, n) => { const o = []; for (const w of String(s).trim().split(/\s+/)) { const l = o[o.length - 1]; if (l && ((l + ' ' + w).length <= max || o.length >= n)) o[o.length - 1] = l + ' ' + w; else o.push(w); } return o; };
+  // soft numbers from an outline (w x h, 0 to 1): how far inside the artist each spot is
+  const soft = (a, w, h, r) => { for (let n = 0; n < 6; n++) { const b = new Float32Array(a.length), [dx, dy] = n % 2 ? [0, 1] : [1, 0]; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0; for (let k = -r; k <= r; k++) s += a[Math.min(h - 1, Math.max(0, y + k * dy)) * w + Math.min(w - 1, Math.max(0, x + k * dx))]; b[y * w + x] = s / (2 * r + 1); } a = b; } return a; };
+  const sheet = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d', { willReadFrequently: true })]; };
+  // from a cut-out photo: what is near (for the sway), and the background with the artist painted out of it
+  function parts(b) {
+    const w = 80, h = 60, [mc, mg] = sheet(w, h); mg.drawImage(b, 0, b.height * 2 / 3, b.width / 2, b.height / 3, 0, 0, w, h); const im = mg.getImageData(0, 0, w, h), on = new Float32Array(w * h); for (let i = 0; i < on.length; i++) on[i] = im.data[i * 4 + 1] / 255;
+    const deep = soft(on, w, h, 3), near = soft(on, w, h, 1); for (let i = 0; i < on.length; i++) { const v = 255 * Math.max(0, (deep[i] - .35) / .65) ** .6; im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = v; im.data[i * 4 + 3] = 255; } mg.putImageData(im, 0, 0);
+    const [hc, hg] = sheet(w, h), hole = hg.createImageData(w, h); for (let i = 0; i < on.length; i++) hole.data[i * 4 + 3] = near[i] > .04 ? 255 : 0; hg.putImageData(hole, 0, 0);
+    const [bc, bg] = sheet(240, 180); bg.drawImage(b, 0, 0, b.width, b.height * 2 / 3, 0, 0, 240, 180); bg.globalCompositeOperation = 'destination-out'; bg.drawImage(hc, 0, 0, 240, 180); bg.globalCompositeOperation = 'destination-over';
+    for (let k = 2; k <= 128; k *= 2) { const [s, g] = sheet(Math.max(2, 240 / k | 0), Math.max(2, 180 / k | 0)); g.drawImage(bc, 0, 0, s.width, s.height); for (let n = 0; n < 3; n++) bg.drawImage(s, 0, 0, 240, 180); }
+    return { near: mc, back: bc };
+  }
   // a cover's strongest colour, lifted so it always shows on black
   const hue = im => { try { const c = document.createElement('canvas'); c.width = c.height = 16; const g = c.getContext('2d'); g.drawImage(im, 0, 0, 16, 16); const d = g.getImageData(0, 0, 16, 16).data, sum = [0, 0, 0]; let n = 0; for (let i = 0; i < d.length; i += 4) { const hi = Math.max(d[i], d[i + 1], d[i + 2]), w = (hi - Math.min(d[i], d[i + 1], d[i + 2])) ** 2 + 1; n += w; for (let k = 0; k < 3; k++) sum[k] += d[i + k] * w; } const a = sum.map(x => x / n), hi = Math.max(...a), lo = Math.min(...a) * .8; return a.map(x => .12 + .88 * (x - lo) / Math.max(1, hi - lo)); } catch { return null; } };
   const FRONT = Math.PI / 2, RY = 36, TILT = .08, BIG = 84, SMALL = 40, wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
@@ -35,18 +48,18 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
     const W = box.clientWidth, H = box.clientHeight, D = Math.min(devicePixelRatio || 1, 2), calm = window.OrbitStill, cy = o.sat + 230, rx = W * .41;   // 2 of the screen's 3 pixels: the same look for under half the work
     cv.width = W * D; cv.height = H * D;
     const prog = (f, u) => { const p = gl.createProgram(); for (const [k, s] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, f]]) { const h = gl.createShader(k); gl.shaderSource(h, s); gl.compileShader(h); gl.attachShader(p, h); } gl.bindAttribLocation(p, 0, 'p'); gl.linkProgram(p); const r = { p }; u.split(' ').forEach(n => { r[n] = gl.getUniformLocation(p, n); }); return r; };
-    const A = prog(FS, 'box R vid wall at full layer in1 fadeY beat tint'), Q = prog(FQ, 'box R tex col dim px');
+    const A = prog(FS, 'box R vid wall bg dep mode ph at full layer in1 fadeY beat tint'), Q = prog(FQ, 'box R tex col dim px');
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); gl.viewport(0, 0, cv.width, cv.height); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     const tex = () => { const x = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, x); for (const [a, b] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, a, b); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([13, 13, 12, 0])); return x; };
     const put = (x, src) => { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, x); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); };
-    const vt = tex(), wt = tex();
+    const vt = tex(), wt = tex(), bt = tex(), dt0 = tex();
     let shot = null, reel = null, seen = true, dead = false, raf = 0, last = 0, began = 0, spin = .5, vel = 0, drag = null, front = -1, tint = [1, .384, .251], goal = null, touched = -1e9, nextAt = 0, want = null, shown = 0;
     // the covers that go round them: popular songs, one per cover
     const discs = o.songs.reduce((l, s, i) => (!s.art || l.some(d => d.art === s.art) ? l : [...l, { art: s.art, i, title: s.title }]), []).slice(0, 7);
     const fetchCover = async (d, k = 0) => {
       const im = await OrbitTerm.load(k % 2 ? smallArt(d.art) : d.art).catch(() => null); if (dead) return;
       if (im) { const c = document.createElement('canvas'), s = Math.min(256, im.naturalWidth), g = c.getContext('2d', { willReadFrequently: true }), m = Math.min(im.naturalWidth, im.naturalHeight); c.width = c.height = s; g.drawImage(im, (im.naturalWidth - m) / 2, (im.naturalHeight - m) / 2, m, m, 0, 0, s, s);
-        if (g.getImageData(s >> 1, s >> 1, 1, 1).data[3]) { put(d.tex, c); d.tint = hue(c); d.ok = true; if (goal != null && !drag && !touched0()) goal = null; return once(); } }
+        if (g.getImageData(s >> 1, s >> 1, 1, 1).data[3]) { put(d.tex, c); d.tint = hue(c); d.pic = c; d.ok = true; if (goal != null && !drag && !touched0()) goal = null; return once(); } }
       if (k < 5) setTimeout(() => { if (!dead) fetchCover(d, k + 1); }, 400 * 2 ** k);
     };
     const touched0 = () => touched > 0;
@@ -54,11 +67,14 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
     const n = Math.max(1, discs.length), STEP = Math.PI * 2 / n, at = i => spin + i * STEP, near = i => (1 + Math.cos(at(i) - FRONT)) / 2;
     const place = (a, m = 1) => { const x = Math.cos(a) * rx * m, y = Math.sin(a) * RY * m; return { x: W / 2 + x * Math.cos(TILT) - y * Math.sin(TILT), y: cy + x * Math.sin(TILT) + y * Math.cos(TILT), z: Math.sin(a) }; };
     const nearest = () => discs.reduce((b, d, i) => (!!d.ok === !!discs[b].ok ? near(i) > near(b) : d.ok) ? i : b, 0), aim = i => { goal = spin + wrap(FRONT - at(i)); };
+    // the name in the font that suits them: chosen once per artist and kept (artist-letters.js)
+    let font = null;
     function letters() {
-      const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = W * 2; c.height = H * 2;
-      const r = rowsOf(o.name.toUpperCase(), 8, 3), top = (o.sat + 4) * 2, h = (H - o.sat - 96) * 2, gap = 14, rh = (h - gap * (r.length - 1)) / r.length;
-      r.forEach((s, i) => stretch(g, s, i ? 20 : 96, top + i * (rh + gap), c.width - (i ? 40 : 192), rh)); put(wt, c);
+      if (!font) return; const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = W * 2; c.height = H * 2;
+      ArtistLetters.draw(g, { name: o.name, font, x: 10, y: o.sat + 4, w: W - 20, h: H - o.sat - 96, side: 38 }); put(wt, c);
     }
+    // how dark and how colourful their covers are, 0 to 1
+    const mood = () => { const l = discs.filter(d => d.pic); if (!l.length) return null; let v = 0, s = 0, n = 0; for (const d of l) { const [c, g] = sheet(12, 12); g.drawImage(d.pic, 0, 0, 12, 12); const p = g.getImageData(0, 0, 12, 12).data; for (let i = 0; i < p.length; i += 4) { const hi = Math.max(p[i], p[i + 1], p[i + 2]), lo = Math.min(p[i], p[i + 1], p[i + 2]); v += hi / 255; s += (hi - lo) / 255; n++; } } return [v / n, s / n]; };
     const quad = (x, y, w, h, col, dim) => { gl.uniform4f(Q.box, x, y, w, h); gl.uniform4f(Q.col, ...(col || [0, 0, 0, 0])); gl.uniform1f(Q.dim, dim || 1); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
     function ring(back, beat) {
       gl.useProgram(Q.p); gl.uniform2f(Q.R, W, H); gl.activeTexture(gl.TEXTURE0); gl.uniform1i(Q.tex, 0); gl.uniform1f(Q.px, 0);
@@ -79,8 +95,9 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
       if (!shot) return; if (!began) { began = now; box.classList.add('on'); }
       // their chin just above the front cover; a head that the photo itself cuts off goes against the top edge
       const f = shot.face, up = f && f[4] > .04, sc = Math.max(W * 1.06 / shot.w, up ? (H - 24) / shot.h : 0), w = shot.w * sc, h = shot.h * sc, y = !f ? (h > H + 24 ? -12 : Math.max(-12, H - h + 12)) : up ? -4 : Math.max(H - h - 24, Math.min(o.sat + 40, cy + RY - BIG / 2 - 6 - (f[1] + f[3]) * h)), inn = calm.matches ? 1 : Math.min(1, (now - began) / 700), beat = o.beat();
-      gl.useProgram(A.p); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, wt); gl.activeTexture(gl.TEXTURE0);
-      const pass = l => { gl.useProgram(A.p); gl.bindTexture(gl.TEXTURE_2D, vt); gl.uniform4f(A.box, 0, 0, W, H); gl.uniform2f(A.R, W, H); gl.uniform1i(A.vid, 0); gl.uniform1i(A.wall, 1); gl.uniform4f(A.at, f && w > W ? Math.min(0, Math.max(W - w, W / 2 - (f[0] + f[2] / 2) * w)) : (W - w) / 2, y, w, h); gl.uniform1f(A.full, shot.cut ? 2 / 3 : 1); gl.uniform1f(A.layer, l); gl.uniform1f(A.in1, inn); gl.uniform1f(A.fadeY, H - 104); gl.uniform1f(A.beat, beat); gl.uniform3f(A.tint, ...tint); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
+      gl.useProgram(A.p); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, wt); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, bt); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, dt0); gl.activeTexture(gl.TEXTURE0);
+      const M = shot.mode || 0, R0 = Math.min(W * .32, (cy + RY - BIG / 2 - 6 - o.sat - 44) / 2), rect = M === 2 ? [W / 2 - R0, cy + RY - BIG / 2 - 6 - 2 * R0, 2 * R0, 2 * R0] : [f && w > W ? Math.min(0, Math.max(W - w, W / 2 - (f[0] + f[2] / 2) * w)) : (W - w) / 2, y, w, h];
+      const pass = l => { gl.useProgram(A.p); gl.bindTexture(gl.TEXTURE_2D, vt); gl.uniform4f(A.box, 0, 0, W, H); gl.uniform2f(A.R, W, H); gl.uniform1i(A.vid, 0); gl.uniform1i(A.wall, 1); gl.uniform1i(A.bg, 2); gl.uniform1i(A.dep, 3); gl.uniform1f(A.mode, M); gl.uniform1f(A.ph, calm.matches || !M ? 0 : (now - began) / (M === 2 ? 8000 : 5000) * Math.PI * 2 % (Math.PI * 2)); gl.uniform4f(A.at, ...rect); gl.uniform1f(A.full, 2 / 3); gl.uniform1f(A.layer, l); gl.uniform1f(A.in1, inn); gl.uniform1f(A.fadeY, H - 104); gl.uniform1f(A.beat, beat); gl.uniform3f(A.tint, ...tint); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
       if (front >= 0 && discs[front].tint) tint = tint.map((x, i) => x + (discs[front].tint[i] - x) * .12);
       pass(0); ring(true, beat); pass(1); ring(false, beat);
       const k = discs.length ? nearest() : -1; if (k !== front) { const first = front < 0; front = k; o.onFront(discs[k], !first && !!drag); }
@@ -108,24 +125,28 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
     cv.addEventListener('webglcontextlost', e => { e.preventDefault(); dead = true; box.classList.remove('on'); io.disconnect(); mo.disconnect(); drop(); });
     // thumbs: sideways only, so the page still scrolls
     const hits = (x, y) => discs.map((d, i) => ({ ...d, n: i })).filter(d => d.hit && d.hit.z > .2 && x > d.hit.x - 10 && x < d.hit.x + d.hit.s + 10 && y > d.hit.y - 10 && y < d.hit.y + d.hit.s + 10).sort((a, b) => b.hit.z - a.hit.z)[0];
-    box.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; const r = box.getBoundingClientRect(); drag = { x: e.clientX, y: e.clientY, l: e.clientX, at: e.timeStamp, px: e.clientX - r.left, py: e.clientY - r.top, moved: false }; vel = 0; });
+    let hold = 0;
+    box.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; const r = box.getBoundingClientRect(); drag = { x: e.clientX, y: e.clientY, l: e.clientX, at: e.timeStamp, px: e.clientX - r.left, py: e.clientY - r.top, moved: false }; vel = 0; clearTimeout(hold); hold = setTimeout(() => { if (drag && !drag.moved) { drag = null; o.onHold(); } }, 520); });
     box.addEventListener('pointermove', e => { if (!drag) return; const dx = e.clientX - drag.l; if (!drag.moved && Math.abs(e.clientX - drag.x) > 8) { drag.moved = true; try { box.setPointerCapture(e.pointerId); } catch { /* gone */ } } if (drag.moved) { spin -= dx / rx; vel = Math.max(-7, Math.min(7, -dx / rx / Math.max(.008, (e.timeStamp - drag.at) / 1000))); once(); } drag.l = e.clientX; drag.at = e.timeStamp; });
     const up = e => {
+      clearTimeout(hold);
       if (!drag) return; const d = drag; drag = null; if (!discs.length) return; touched = e.timeStamp;
       if (d.moved) { if (e.type === 'pointercancel' || e.timeStamp - d.at > 80) vel = 0; const was = spin; spin += Math.max(-1.6, Math.min(1.6, vel * .22)); const k = nearest(); spin = was; goal = spin + wrap(FRONT - at(k)); drag = null; return once(); }
       if (e.type === 'pointercancel' || Math.abs(e.clientY - d.y) > 10) return; const h = hits(d.px, d.py); if (h) { if (h.n === front) o.onSong(h.i); else aim(h.n); } once();
     };
     box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
-    letters(); document.fonts.load('700 60px Term').then(() => { if (!dead) { letters(); once(); } });
-    return { stop, redraw: once, state: () => ({ spin, front, began, dead, playing: !!reel && reel.on, cut: !!shot && shot.cut, discs: discs.map(d => d.hit) }),
-      // a plain picture, or null: the name and the covers alone
-      photo(im) { if (dead || shot) return; if (!im) { im = document.createElement('canvas'); im.width = 4; im.height = 6; im.getContext('2d').fillRect(0, 0, 4, 6); shot = { w: 4, h: 4, cut: true }; } else shot = { w: im.naturalWidth || im.width, h: im.naturalHeight || im.height }; put(vt, im); once(); },
+    (async () => { const f = await o.font(mood); await ArtistLetters.ready({ name: o.name, font: f }); if (!dead) { font = f; letters(); once(); } })();
+    return { stop, redraw: once, state: () => ({ spin, front, began, dead, playing: !!reel && reel.on, cut: !!shot && (!!shot.face || shot.mode === 2), mode: shot && shot.mode, font: font && font.k, discs: discs.map(d => d.hit) }),
+      // the name and the covers alone, until there is something cut out
+      open() { if (dead || shot) return; const [c] = sheet(4, 6); c.getContext('2d').fillRect(0, 0, 4, 6); shot = { w: 4, h: 4 }; put(vt, c); once(); },
       // what the phone made: one picture or a clip
       async pack(p) {
-        const b = await createImageBitmap(p.pages[0]).catch(() => null); if (!b || dead || reel) return b && b.close();
-        put(vt, b); shot = { w: b.width, h: b.height * 2 / 3, cut: true, face: p.face }; b.close(); began = 0; if (p.pages.length > 2 && !calm.matches) reel = film(p); once();
+        const b = await createImageBitmap(p.pages[0]).catch(() => null); if (!b || dead) return b && b.close();
+        drop(); const still = p.pages.length < 3 || calm.matches; if (still) { const l = parts(b); put(bt, l.back); put(dt0, l.near); }
+        put(vt, b); shot = { w: b.width, h: b.height * 2 / 3, face: p.face, mode: still ? 1 : 0 }; b.close(); began = 0; if (!still) reel = film(p); once();
       },
-      plain(im) { if (dead || reel || !im || (shot && shot.face)) return; shot = null; began = 0; this.photo(im); } };
+      // nobody to cut out: a cover, turning
+      disc(im) { if (dead || !im) return; drop(); const n = Math.min(im.naturalWidth || im.width, im.naturalHeight || im.height), [c, g] = sheet(512, 512); g.drawImage(im, 0, 0, n, n, 0, 0, 512, 512); const [a, ag] = sheet(24, 24); ag.drawImage(c, 0, 0, 24, 24); put(bt, a); put(vt, c); shot = { w: 1, h: 1, mode: 2 }; began = 0; once(); } };
   }
   // ArtistLoop.swift says what is in one
   function unpack(buf) {
@@ -141,29 +162,45 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
   const tops = new Set();
   function wire(el, d) {
     const box = $('.atop', el), pb = $('.ot-play', el), sat = satOf(), here = () => (current() ? d.songs.findIndex(t => t.id === current().id) : -1);
-    let sel = d.songs.length ? { i: 0 } : null;
-    const live = mount(box, { name: d.a.name || '', songs: d.songs, sat, playing: () => (P.playing ? here() : -1), busy: () => document.getElementById('player').classList.contains('open'), beat: () => (P.playing && here() >= 0 && window.OrbitEar ? OrbitEar.force() : .25), onSong: i => tap(i), onFront: (s, byHand) => { if (!s) return; if (byHand) buzz('light'); sel = s; face(); } });
+    let sel = d.songs.length ? { i: 0 } : null, next = null;
+    const live = mount(box, { name: d.a.name || '', songs: d.songs, sat, playing: () => (P.playing ? here() : -1), busy: () => document.getElementById('player').classList.contains('open'), beat: () => (P.playing && here() >= 0 && window.OrbitEar ? OrbitEar.force() : .25), font: mood => fontOf(d, mood), onHold: () => next && next(), onSong: i => tap(i), onFront: (s, byHand) => { if (!s) return; if (byHand) buzz('light'); sel = s; face(); } });
     function tap(i) { const t = d.songs[i]; if (!t) return; if (current() && current().id === t.id) { buzz('medium'); send('toggle'); } else play(d.songs, i); }
     // the big button always says, and plays, the song on the front cover
     function face() { if (!sel) return; const t = d.songs[sel.i], on = P.playing && here() === sel.i; $('b', pb).innerHTML = OrbitTerm.px(on ? 'pause' : 'play', 3); $('i', pb).textContent = t.title; $('small', pb).textContent = [t.year, t.plays && (/[a-z]{3}/i.test(t.plays) ? t.plays : `${t.plays} plays`)].filter(Boolean).join(', ') || t.album || ''; pb.setAttribute('aria-label', `${on ? 'Pause' : 'Play'} ${t.title}`); }
     let held = null; pb.onpointerdown = () => { held = sel; }; pb.onclick = () => { const s = held || sel; held = null; if (s) tap(s.i); };   // the song under the thumb when it landed, even if the ring moves on
     face(); if (!d.songs.length) $('.ot-bar', el).hidden = true;
     const top = { el, sync: () => { face(); if (live) live.redraw(); } }; tops.add(top); el._live = live; if (!live) return;
-    live.photo(null);
-    const ask = kind => (NATIVE() && d.a.name ? fetch(`artist?kind=${kind}&id=${encodeURIComponent(d.id)}&name=${encodeURIComponent(d.a.name)}&art=${encodeURIComponent(d.art)}`).then(async r => (r.ok ? unpack(await r.arrayBuffer()) : null)).catch(() => null) : Promise.resolve(null));
+    live.open(); let pose = poses()[d.id] || 0, busy = true;
+    const ask = kind => (NATIVE() && d.a.name ? fetch(query(kind, d.id, d.a.name, d.art, d.songs, pose)).then(async r => (r.ok ? unpack(await r.arrayBuffer()) : null)).catch(() => null) : Promise.resolve(null));
+    const show = async cut => { if (cut) return live.pack(cut); for (const u of [d.songs[0] && d.songs[0].art, d.art]) { const im = u && await OrbitTerm.load(u).catch(() => null); if (im) return live.disc(im); } };
     (async () => {
-      const kept = await ask('kept'); if (kept) return live.pack(kept);
-      const cut = await ask('photo'); if (cut) await live.pack(cut); else live.plain(await OrbitTerm.load(d.art).catch(() => null));
-      if (window.OrbitStill.matches || !el.isConnected) return; ask('clip');   // ready the next time you open them: one picture never turns into another while you look
+      const kept = !pose && await ask('kept'); if (kept) { busy = false; return live.pack(kept); }
+      await show(await ask('photo')); busy = false;
+      if (!pose && !window.OrbitStill.matches && el.isConnected) ask('clip');   // ready the next time you open them: one picture never turns into another while you look
     })();
+    next = async () => {
+      if (busy || !NATIVE()) return; busy = true; buzz('medium'); const was = pose; pose = (pose + 1) % 5;
+      const got = (!pose && await ask('kept')) || await ask('photo'); if (got) { const l = poses(); l[d.id] = pose; localStorage.setItem('atop-pose', JSON.stringify(l)); await live.pack(got); } else pose = was; busy = false;
+    };
+  }
+  const poses = () => { try { return JSON.parse(localStorage.getItem('atop-pose')) || {}; } catch { return {}; } };
+  // where else to look for a picture of them, after their own photo: the covers of their songs
+  const query = (kind, id, name, art, songs, pose) => { const e = encodeURIComponent, more = [...new Set((songs || []).map(s => s.art).filter(Boolean))].slice(0, 5); return `artist?kind=${kind}&id=${e(id)}&name=${e(name)}&art=${e(art)}&pose=${pose || 0}&more=${e(more.join('\n'))}`; };
+  // The font for their name: by hand for some, else by the kind of music, their covers and their years. Kept, so it never changes.
+  async function fontOf(d, mood) {
+    let kept = {}; try { kept = JSON.parse(localStorage.getItem('atop-fonts')) || {}; } catch { /* none yet */ }
+    const F = ArtistLetters.F, name = d.a.name || ''; if (F[kept[d.id]]) return F[kept[d.id]];
+    let kind = ''; if (!ArtistLetters.HAND[name.toLowerCase()]) { const M = window.OrbitMeta; await Promise.race([Promise.all([M && d.songs[0] ? M.genre(d.songs[0]).then(g => { kind = g; }).catch(() => {}) : 0, new Promise(r => setTimeout(r, 500))]), new Promise(r => setTimeout(r, 1200))]); }
+    const y = [...(d.a.albums || []), ...d.songs].map(x => +String(x.year || '').slice(0, 4)).filter(x => x > 1900).sort((a, b) => a - b), m = mood() || [.5, .5], used = {}; for (const k of Object.values(kept)) used[k] = (used[k] || 0) + 1;
+    const f = ArtistLetters.pick(name, kind, [...m, y[y.length >> 1] || 2012], used); if (kind || ArtistLetters.HAND[name.toLowerCase()]) { kept[d.id] = f.k; localStorage.setItem('atop-fonts', JSON.stringify(kept)); } return f;
   }
   // Wi-Fi only, one at a time while the app is open: the artists you follow and play most are ready before you open them
   async function ahead() {
     if (!NATIVE() || window.OrbitStill.matches) return; const st = await call('stats').catch(() => null), l = [...follows(), ...((st && st.topArtists) || [])].filter((x, i, a) => x.id && a.findIndex(y => y.id === x.id) === i).slice(0, 12);
     for (const x of l) {
-      while (document.hidden || P.loading) await new Promise(r => setTimeout(r, 5000));
-      const a = await call('artist', x.id).catch(() => null); if (!a || !a.name) continue; const q = `id=${encodeURIComponent(x.id)}&name=${encodeURIComponent(a.name)}&art=${encodeURIComponent(bigArt(a.art))}`;
-      for (const k of ['photo', 'clip']) await fetch(`artist?kind=${k}&${q}`).then(r => r.arrayBuffer()).catch(() => null); await new Promise(r => setTimeout(r, 8000));
+      while (document.hidden || P.playing || P.loading) await new Promise(r => setTimeout(r, 5000));
+      const a = await call('artist', x.id).catch(() => null); if (!a || !a.name) continue; 
+      for (const k of ['photo', 'clip']) await fetch(query(k, x.id, a.name, bigArt(a.art), a.songs)).then(r => r.arrayBuffer()).catch(() => null); await new Promise(r => setTimeout(r, 8000));
     }
   }
   setTimeout(ahead, 25000);

@@ -6,7 +6,8 @@ import Vision
 import ImageIO
 
 // The looping picture on top of an artist page (Web/artist-term.js). Made once per artist, on the phone, and kept.
-// - photo: the artist's own photo, framed round their face, with their outline (Vision's person segmentation).
+// - photo: the best picture of them that can be found (their own photo, stills of their music videos, their covers), framed round
+//   the face, with their outline. Best is one person, upright, the whole head, sharp. Holding the picture asks for the next best.
 // - clip: a few seconds of one shot from their music video (the free HD preview in Apple's iTunes Search), with an outline
 //   for every picture. The page plays it forwards and then backwards, so the loop has no seam.
 // Both are one file, a pack: "ORBL", pictures (Int32), pictures a second (Float32), then where the face is (x, y, width, height,
@@ -49,21 +50,21 @@ final class ArtistLoop: @unchecked Sendable {
     private var tired: Bool { ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue }
 
     /// kind: photo, clip, or kept (the clip if it is already there). busy: a song is loading, or only just started.
-    @MainActor func answer(kind: String, id: String, name: String, art: String, busy: @escaping @MainActor () -> Bool) async -> Data? {
+    @MainActor func answer(kind: String, id: String, name: String, art: String, more: [String] = [], pose: Int = 0, busy: @escaping @MainActor () -> Bool) async -> Data? {
         guard id.range(of: #"^[A-Za-z0-9_-]{4,64}$"#, options: .regularExpression) != nil else { return nil }
-        let clip = kind != "photo", key = id + (clip ? ".clip" : ".photo")
+        let clip = kind != "photo", nth = min(9, max(0, pose)), key = id + (clip ? ".clip" : nth == 0 ? ".photo2" : ".photo2-\(nth)")
         let file = dir.appendingPathComponent(key), none = dir.appendingPathComponent(key + ".none")
         if let d = try? Data(contentsOf: file) { touch(file); return d }
         if kind == "kept" { return nil }
         if let made = (try? FileManager.default.attributesOfItem(atPath: none.path))?[.modificationDate] as? Date, Date().timeIntervalSince(made) < 14 * 86400 { return nil }
         if let job = jobs[key] { return await job.value }
-        let job = Task { () -> Data? in
+        let job = Task(priority: clip ? .utility : .userInitiated) { () -> Data? in
             if clip { await self.turn(id) }
             defer { if clip { Task { @MainActor in self.next() } } }
             for _ in 0..<3 {
                 guard await self.calm(busy) else { return nil }
                 do {
-                    let d = clip ? try await self.makeClip(name) : try await self.makePhoto(art)
+                    let d = clip ? try await self.makeClip(name) : try await self.makePhoto(name, art, more, nth)
                     try d.write(to: file, options: .atomic); self.trim(); return d
                 } catch Stop.nothing { try? Data().write(to: none); return nil } catch { if !self.stopped { return nil } }   // you left the app: again when you're back
             }
@@ -164,23 +165,97 @@ final class ArtistLoop: @unchecked Sendable {
 
     // MARK: photo
 
-    func makePhoto(_ art: String) async throws -> Data {
-        guard art.hasPrefix("https://"), let url = URL(string: art) else { throw Stop.nothing }
-        guard let (d, _) = try? await URLSession.shared.data(from: url) else { throw Stop.later }
-        return try await onQueue(photos) {
-            guard let cg = UIImage(data: d)?.cgImage, cg.width >= 200, cg.height >= 200 else { throw Stop.nothing }
-            let size = CGSize(width: cg.width, height: cg.height), find = VNDetectFaceRectanglesRequest(); Self.plainCPU(find)
-            try? VNImageRequestHandler(cgImage: cg).perform([find])
-            var face: CGRect?
-            if let b = self.biggest(find.results) { face = CGRect(x: b.minX * size.width, y: b.minY * size.height, width: b.width * size.width, height: b.height * size.height) }
-            let c = self.frame(face, in: CGRect(origin: .zero, size: size), least: CGFloat(Self.picH) / 1.6)
-            let pic = self.crop(CIImage(cgImage: cg, options: [.colorSpace: NSNull()]), c), r = self.outliner(.accurate)
-            do { try VNImageRequestHandler(ciImage: pic).perform([r]) } catch { throw Stop.later }
-            guard let mask = r.results?.first?.pixelBuffer else { throw Stop.nothing }
-            let s = self.share(mask); guard s > 0.06, s < 0.96 else { throw Stop.nothing }
-            guard let jpg = self.jpeg(self.sheet(pic, mask, CGSize(width: Self.picW, height: Self.picH)), 0.86) else { throw Stop.later }
-            return self.pack([jpg], fps: 0, face: self.part(face, of: c), top: self.topEdge(mask))
+    private struct Found { let score: Double; let image: CGImage; let face: CGRect?; let thing: Bool }   // face in pixels from the top left
+    /// How good a picture of them this is; nil when nobody is in it.
+    private func judge(_ d: Data, own: Bool) -> Found? {
+        let o = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 1600, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary
+        guard let src = CGImageSourceCreateWithData(d as CFData, nil), let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, o), cg.width >= 200, cg.height >= 200, !blank(cg) else { return nil }
+        let size = CGSize(width: cg.width, height: cg.height), find = VNDetectFaceRectanglesRequest(), body = outliner(.balanced); Self.plainCPU(find)
+        try? VNImageRequestHandler(cgImage: cg).perform([find, body])
+        let person = body.results?.first?.pixelBuffer, part = person.map { share($0) } ?? 0
+        var score = min(1, Double(min(cg.width, cg.height)) / 720) + (own ? 0.4 : 0)
+        guard let b = biggest(find.results) else {
+            if part > 0.06, part < 0.9 { return Found(score: score + 1, image: cg, face: nil, thing: false) }   // turned away, or a mask
+            // a costume or a drawn figure: only in their own photo or a video still, because a cover can show anything
+            guard own, let m = thing(CIImage(cgImage: cg)) else { return nil }
+            let n = share(m); return n > 0.08 && n < 0.8 ? Found(score: score + 0.4, image: cg, face: nil, thing: true) : nil
         }
+        let faces = find.results ?? [], roll = abs(faces.max { $0.boundingBox.height < $1.boundingBox.height }?.roll?.doubleValue ?? 0)
+        score += 2 + (roll < 0.35 ? 1 : roll < 0.7 ? 0 : -1.2)
+        if faces.filter({ $0.boundingBox.height > b.height * 0.6 }).count > 1 { score -= 1.5 }
+        score += b.minY - b.height * 0.35 > 0 ? 1 : -0.8                                 // room above the face for the whole head
+        score += b.minX > 0.01 && b.maxX < 0.99 && b.maxY < 0.99 ? 0.4 : -0.8
+        let tall = Double(b.height * size.height); score += tall > 220 ? 0.6 : tall > 120 ? 0.3 : tall < 60 ? -1 : 0
+        if part < 0.06 { score -= 1.5 }
+        return Found(score: score, image: cg, face: CGRect(x: b.minX * size.width, y: b.minY * size.height, width: b.width * size.width, height: b.height * size.height), thing: false)
+    }
+    /// One colour, or nearly.
+    private func blank(_ cg: CGImage) -> Bool {
+        var px = [UInt8](repeating: 0, count: 256)
+        px.withUnsafeMutableBytes { b in
+            CGContext(data: b.baseAddress, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 16, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)?.draw(cg, in: CGRect(x: 0, y: 0, width: 16, height: 16))
+        }
+        let mean = Double(px.reduce(0) { $0 + Int($1) }) / 256, off = px.reduce(0.0) { $0 + abs(Double($1) - mean) } / 256
+        return off < 6
+    }
+    /// The outline of whatever stands out, person or not (iOS 17).
+    private func thing(_ i: CIImage) -> CVPixelBuffer? {
+        guard #available(iOS 17.0, *) else { return nil }
+        let r = VNGenerateForegroundInstanceMaskRequest(), h = VNImageRequestHandler(ciImage: i)
+        guard (try? h.perform([r])) != nil, let o = r.results?.first, !o.allInstances.isEmpty, let f = try? o.generateScaledMaskForImage(forInstances: o.allInstances, from: h) else { return nil }
+        // as one byte a pixel, like the person outline
+        let w = CVPixelBufferGetWidth(f), hh = CVPixelBufferGetHeight(f); var out: CVPixelBuffer?
+        guard CVPixelBufferCreate(nil, w, hh, kCVPixelFormatType_OneComponent8, [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary, &out) == kCVReturnSuccess, let out else { return nil }
+        CVPixelBufferLockBaseAddress(f, .readOnly); CVPixelBufferLockBaseAddress(out, [])
+        defer { CVPixelBufferUnlockBaseAddress(out, []); CVPixelBufferUnlockBaseAddress(f, .readOnly) }
+        guard CVPixelBufferGetPixelFormatType(f) == kCVPixelFormatType_OneComponent32Float, let a = CVPixelBufferGetBaseAddress(f), let b = CVPixelBufferGetBaseAddress(out) else { return nil }
+        let ra = CVPixelBufferGetBytesPerRow(f), rb = CVPixelBufferGetBytesPerRow(out)
+        for y in 0..<hh {
+            let from = (a + y * ra).assumingMemoryBound(to: Float32.self), to = (b + y * rb).assumingMemoryBound(to: UInt8.self)
+            for x in 0..<w { to[x] = UInt8(max(0, min(1, from[x])) * 255) }
+        }
+        return out
+    }
+    private func picture(_ u: String) async -> Data? {
+        guard u.hasPrefix("https://"), let url = URL(string: u), let (d, res) = try? await URLSession.shared.data(from: url), (res as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return d
+    }
+    /// Their own photo when it is a good one; otherwise the best of everything that can be found.
+    func makePhoto(_ name: String, _ art: String, _ more: [String], _ nth: Int) async throws -> Data {
+        var found = [Found](), got = 0
+        func look(_ d: Data, own: Bool) async throws {
+            got += 1; if let f = try await onQueue(photos, { self.judge(d, own: own) }) { found.append(f) }
+        }
+        if let d = await picture(art) { try await look(d, own: true) }
+        if nth > 0 || (found.first?.score ?? 0) < 4.6 {
+            let stills = Self.stills(of: (try? await videos(name, over: .shared)) ?? [])
+            let all = stills.map { ($0, true) } + more.prefix(5).map { ($0, false) }
+            await withTaskGroup(of: (Int, Data?).self) { g in
+                for (i, a) in all.enumerated() { g.addTask { (i, await self.picture(a.0)) } }
+                var list = [(Int, Data)](); for await (i, d) in g { if let d { list.append((i, d)) } }
+                for (i, d) in list.sorted(by: { $0.0 < $1.0 }) { try? await look(d, own: all[i].1) }
+            }
+        }
+        if got == 0 { throw Stop.later }
+        let best = found.sorted { $0.score > $1.score }
+        guard !best.isEmpty else { throw Stop.nothing }
+        // a sleeping or half-hidden face is still better than nobody
+        for k in 0..<best.count { if let d = try await onQueue(photos, { try self.photo(best[(nth + k) % best.count]) }) { return d } }
+        throw Stop.nothing
+    }
+    /// The picture framed and cut out; nil when that doesn't work.
+    private func photo(_ f: Found) throws -> Data? {
+        let size = CGSize(width: f.image.width, height: f.image.height)
+        let c = frame(f.face, in: CGRect(origin: .zero, size: size), least: CGFloat(Self.picH) / 1.6)
+        let pic = crop(CIImage(cgImage: f.image, options: [.colorSpace: NSNull()]), c), r = outliner(.accurate)
+        var mask: CVPixelBuffer?
+        if f.thing { mask = thing(pic) } else { do { try VNImageRequestHandler(ciImage: pic).perform([r]) } catch { throw Stop.later }; mask = r.results?.first?.pixelBuffer }
+        guard let mask else { return nil }
+        let s = share(mask); guard s > 0.06, s < 0.96, let jpg = jpeg(sheet(pic, mask, CGSize(width: Self.picW, height: Self.picH)), 0.86) else { return nil }
+        return pack([jpg], fps: 0, face: part(f.face, of: c), top: topEdge(mask))
+    }
+    private static func stills(of l: [Hit]) -> [String] {
+        l.compactMap(\.artworkUrl100).prefix(6).map { $0.replacingOccurrences(of: #"/\d+x\d+bb"#, with: "/1280x1280bb", options: .regularExpression) }
     }
     /// The largest face, 0 to 1 from the top left.
     private func biggest(_ found: [VNFaceObservation]?) -> CGRect? {
@@ -198,33 +273,37 @@ final class ArtistLoop: @unchecked Sendable {
 
     // MARK: clip
 
-    private struct Hit: Decodable { let artistName: String?; let artistId: Int?; let trackName: String?; let previewUrl: String? }
+    private struct Hit: Decodable { let artistName: String?; let artistId: Int?; let trackName: String?; let previewUrl: String?; let artworkUrl100: String? }
     private struct Hits: Decodable { let results: [Hit] }
     private static let picW = 960, picH = 720
 
     private func plain(_ s: String) -> String {
         s.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil).filter { $0.isLetter || $0.isNumber }
     }
-    private func ask(_ path: String, _ q: [String: String]) async throws -> [Hit] {
+    private func ask(_ path: String, _ q: [String: String], over net: URLSession) async throws -> [Hit] {
         var c = URLComponents(string: "https://itunes.apple.com/" + path)!
         c.queryItems = (q.merging(["country": "AU"]) { a, _ in a }).map { URLQueryItem(name: $0.key, value: $0.value) }
-        guard let u = c.url, let (d, res) = try? await wifi.data(from: u), (res as? HTTPURLResponse)?.statusCode == 200, let hits = try? JSONDecoder().decode(Hits.self, from: d) else { throw Stop.later }
+        guard let u = c.url, let (d, res) = try? await net.data(from: u), (res as? HTTPURLResponse)?.statusCode == 200, let hits = try? JSONDecoder().decode(Hits.self, from: d) else { throw Stop.later }
         return hits.results
     }
-    /// Their music videos with an HD preview, at most four: the artist first, then the artist's own list (a search for videos by
-    /// name misses most). Only videos they are named first on. Lyric videos and the like have no artist in them.
-    private func previews(_ given: String) async throws -> [URL] {
+    /// Their music videos: the artist first, then the artist's own list (a search for videos by name misses most). Only videos they
+    /// are named first on. Lyric videos and the like have no artist in them.
+    private func videos(_ given: String, over net: URLSession) async throws -> [Hit] {
         let name = plain(given) == "ye" ? "Kanye West" : given, me = plain(name)   // Apple keeps his videos under the old name
-        guard let who = try await ask("search", ["term": name, "entity": "musicArtist", "limit": "10"]).first(where: { plain($0.artistName ?? "") == me })?.artistId else { return [] }
-        var out = [URL](), titles = Set<String>()
-        for h in try await ask("lookup", ["id": String(who), "entity": "musicVideo", "limit": "100"]) {
-            guard let a = h.artistName, h.artistId == who || plain(a).hasPrefix(me), let p = h.previewUrl, p.hasPrefix("https://"), let url = URL(string: p) else { continue }
-            let title = (h.trackName ?? "").lowercased()
-            if ["lyric", "visuali", "audio", "karaoke", "animated", "behind the"].contains(where: { title.contains($0) }) { continue }
-            guard let w = p.range(of: #"\d{3,4}w"#, options: .regularExpression), (Int(p[w].dropLast()) ?? 0) >= 1280, titles.insert(plain(title)).inserted else { continue }
-            out.append(url); if out.count == 4 { break }
+        guard let who = try await ask("search", ["term": name, "entity": "musicArtist", "limit": "10"], over: net).first(where: { plain($0.artistName ?? "") == me })?.artistId else { return [] }
+        var titles = Set<String>()
+        return try await ask("lookup", ["id": String(who), "entity": "musicVideo", "limit": "100"], over: net).filter { h in
+            guard let a = h.artistName, h.artistId == who || plain(a).hasPrefix(me), let t = h.trackName?.lowercased() else { return false }
+            if ["lyric", "visuali", "audio", "karaoke", "animated", "behind the"].contains(where: { t.contains($0) }) { return false }
+            return titles.insert(plain(t)).inserted
         }
-        return out
+    }
+    /// The ones with an HD preview, at most four.
+    private func previews(_ name: String) async throws -> [URL] {
+        try await videos(name, over: wifi).compactMap { h -> URL? in
+            guard let p = h.previewUrl, p.hasPrefix("https://"), let w = p.range(of: #"\d{3,4}w"#, options: .regularExpression), (Int(p[w].dropLast()) ?? 0) >= 1280 else { return nil }
+            return URL(string: p)
+        }.prefix(4).map { $0 }
     }
 
     func makeClip(_ name: String) async throws -> Data {
@@ -263,7 +342,7 @@ final class ArtistLoop: @unchecked Sendable {
                 }
                 for i in 0..<px.count { brightest[i] = max(brightest[i], px[i]) }
                 let r = VNDetectFaceRectanglesRequest(); Self.plainCPU(r); try? VNImageRequestHandler(cgImage: cg).perform([r])
-                let faces = (r.results ?? []).map(\.boundingBox)   // 0 to 1, from the bottom left
+                let faces = (r.results ?? []).filter { abs($0.roll?.doubleValue ?? 0) < 0.6 }.map(\.boundingBox)   // 0 to 1, from the bottom left; nobody lying on their side
                 let big = faces.max { $0.height < $1.height }
                 // two people about as large: not clearly the artist
                 let crowd = faces.filter { $0.height > (big?.height ?? 1) * 0.6 }.count > 1

@@ -60,13 +60,14 @@
     for (const id of skip) m.delete(id);
     return m;
   }
-  function offlinePost(want) {
+  const borrowed = new Set();
+  function offlinePost(want, front) {
     if (!NATIVE) return;
     const kept = [...offlineWanted().keys()];
     keptSig = kept.join(',');
     configP.then(cfg => {
       const o = cfg.offline || {};
-      window.webkit.messageHandlers.orbit.postMessage({ cmd: 'offline', want: want.map(slim), kept, autoMB: o.autoMB ?? 2000, parallel: o.parallel ?? 2 });
+      window.webkit.messageHandlers.orbit.postMessage({ cmd: 'offline', want: want.map(slim), front: !!front, kept, autoMB: o.autoMB ?? 2000, parallel: o.parallel ?? 2 });
     });
   }
   // after any change: a downloaded playlist that gained songs fetches them (and lost ones stop being kept)
@@ -730,6 +731,10 @@
       if (NATIVE) window.webkit.messageHandlers.orbit.postMessage({ cmd: 'offlineRemove', ids, all: what === 'all' });
       return ids.length;
     },
+    // Saves a song now, before the others that are waiting, so the player can hear what is in it (music-ear.js). A song whose download
+    // you removed is only borrowed: it goes again once it has been read, and never counts as played from here.
+    earFetch(t) { if (!t || !t.id || offline.ids.has(t.id)) return; if ((D.offlineSkip || []).includes(t.id)) borrowed.add(t.id); offlinePost([t], true); },
+    earDone(id) { if (borrowed.delete(id) && (D.offlineSkip || []).includes(id)) { if (NATIVE) window.webkit.messageHandlers.orbit.postMessage({ cmd: 'offlineRemove', ids: [id], all: false }); offline.ids.delete(id); } },
     // Orbit 3.0 (Home › Offline): the songs kept on this phone, newest plays first.
     offlineTracks() {
       const seen = new Set(), out = [];
@@ -771,7 +776,7 @@
     addHistory(t, ms) {
       const h = { id: D.nextId++, t: slim(t), at: Date.now(), startup: ms ?? null, listened: null };
       D.history.push(h); if (D.history.length > 10000) D.history.splice(0, D.history.length - 10000);
-      if (!offline.ids.has(h.t.id) && !(D.offlineSkip || []).includes(h.t.id)) offlinePost([h.t]);   // every song you play is kept for offline
+      if (!offline.ids.has(h.t.id) && !(D.offlineSkip || []).includes(h.t.id)) offlinePost([h.t], true);   // every song you play is kept for offline
       save(); return h.id;
     },
     setListened(id, ms) { const h = D.history.find(x => x.id === +id); if (h) { h.listened = Math.max(0, Math.round(+ms) || 0); save(); } },

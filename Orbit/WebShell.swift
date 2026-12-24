@@ -277,7 +277,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         #endif
         // Songs to keep on the phone (Downloads.swift; the page's local.js decides which).
         case "offline":
-            Downloads.shared.update(want: decode([Track].self, body["want"]) ?? [], kept: body["kept"] as? [String],
+            Downloads.shared.update(want: decode([Track].self, body["want"]) ?? [], front: body["front"] as? Bool ?? false, kept: body["kept"] as? [String],
                                     autoMB: (body["autoMB"] as? NSNumber)?.doubleValue, parallel: int("parallel"))
         // Settings › Downloads: files off the phone; the songs stay in the library.
         case "offlineRemove": Downloads.shared.remove(body["ids"] as? [String] ?? [], all: body["all"] as? Bool ?? false)
@@ -661,6 +661,7 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         if url.path == "/spotify" { return spotify(task, url) }
         if url.path == "/artist" { return artist(task, url) }
         if url.path == "/ear" { return ear(task, url) }
+        if url.path == "/band" { return band(task, url) }
         #endif
         let name = url.path == "/" || url.path.isEmpty ? "index.html" : String(url.path.dropFirst())
         guard name.range(of: #"^[A-Za-z0-9_-]+\.[a-z0-9]+$"#, options: .regularExpression) != nil,
@@ -733,12 +734,23 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
             else { self.reply(task, 404, "text/plain", Data("none".utf8)) }
         }
     }
+    // Which instruments play and whether somebody sings or raps, every second and a half (SongEar.swift)
+    private func band(_ task: WKURLSchemeTask, _ url: URL) {
+        let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "id" }?.value ?? ""
+        guard let file = Downloads.shared.file(for: id), ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+        else { return reply(task, 404, "text/plain", Data("none".utf8)) }
+        Task { @MainActor in
+            if let d = await SongEar.band(file: file) { self.reply(task, 200, "application/json", d) }
+            else { self.reply(task, 404, "text/plain", Data("none".utf8)) }
+        }
+    }
     // The looping picture on top of an artist page (ArtistLoop.swift); 404 when there is none (yet)
     private func artist(_ task: WKURLSchemeTask, _ url: URL) {
         var q = [String: String]()
-        for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] { q[item.name] = String((item.value ?? "").prefix(600)) }
+        for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] { q[item.name] = String((item.value ?? "").prefix(4000)) }
         Task { @MainActor in
-            let got = await ArtistLoop.shared.answer(kind: q["kind"] ?? "", id: q["id"] ?? "", name: q["name"] ?? "", art: q["art"] ?? "") { [weak self] in self?.songLoading?() ?? false }
+            let got = await ArtistLoop.shared.answer(kind: q["kind"] ?? "", id: q["id"] ?? "", name: q["name"] ?? "", art: q["art"] ?? "",
+                                                      more: (q["more"] ?? "").split(separator: "\n").map(String.init), pose: Int(q["pose"] ?? "") ?? 0) { [weak self] in self?.songLoading?() ?? false }
             if let got { self.reply(task, 200, "application/octet-stream", got) } else { self.reply(task, 404, "text/plain", Data("none".utf8)) }
         }
     }

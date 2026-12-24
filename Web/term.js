@@ -204,7 +204,7 @@ window.OrbitStill = (m => ({ get matches() { return m.matches || (!!window.Orbit
   // A ridge is as tall as you have played the song. o: plays (counts by song id), strip (the thin one in the header: planet only),
   // tag (where the name goes), tall (button that opens it to full height)
   async function world(box, songs, url, key, o = {}) {
-    await window.OrbitAlbumArt(box, songs, safeImg(url) || url, key, null, 'ridges'); const e = box.art; if (!e) return null;
+    await window.OrbitAlbumArt(box, songs, safeImg(url) || url, key, null, o.kind || 'ridges'); const e = box.art; if (!e) return null;
     const n = songs.length, count = t => (o.plays && o.plays[t.id]) || 0, most = Math.max(1, ...songs.map(count)); let was = 0;
     if (o.plays) e.amp = songs.map(t => .4 + .9 * Math.sqrt(count(t) / most));
     e.world = true; e.fine = true; e.dress = !!o.dress; e.from = o.strip ? .52 : 0; e.fly = 0; e.pop = 1.5; e.sunY = box.classList.contains('n-sky') ? .22 : o.strip ? .5 : .29; e.roof = o.strip ? 0 : .33; e.vol = () => .9; e.grow = still.matches ? 1 : 0;

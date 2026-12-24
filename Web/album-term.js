@@ -101,7 +101,7 @@
     if (this.fps > 15 && (this.late > 1.4 || this.own > 14)) { this.fps = 15; this.late = 1; this.since = now; } else if (this.fps < 20 && now - this.since > 30000 && this.late < 1.15 && this.own < 7) { this.fps = 20; this.late = 1; this.since = now; } } };
   window.OrbitPace = rate;
 
-  const KINDS = { tide, planets, ridges, code }, kind = () => (KINDS[root.dataset.album] ? root.dataset.album : 'ridges'), all = new Set();
+  const land = window.OrbitLand({ lift, mix }), KINDS = { tide, planets, ridges, code, land }, kind = () => (KINDS[root.dataset.album] ? root.dataset.album : 'ridges'), all = new Set();
 
   // three colours of a cover that can be read on black, the strongest first, for the words in the picture
   const tones = new Map(); window.OrbitCoverTones = url => { if (!tones.has(url)) tones.set(url, window.OrbitPix.load(url).then(im => { if (!im) { tones.delete(url); return null; } const A = read(im), sat = c => Math.max(...c) - Math.min(...c), v = [...A.pal].sort((a, b) => sat(b) - sat(a)), a = sat(A.glow) > 40 ? lift(A.glow, 235) : [255, 98, 64], far = c => Math.abs(c[0] - a[0]) + Math.abs(c[1] - a[1]) + Math.abs(c[2] - a[2]), b = v.map(c => lift(c, 220)).sort((p, q) => far(q) - far(p))[0]; const up = c => { while (lum(c) < .42) c = mix(c, BONE, .15); return c; }; return [up(a), up(b), mix(up(a), BONE, .6)]; }).catch(() => null)); if (tones.size > 60) tones.delete(tones.keys().next().value); return tones.get(url); };

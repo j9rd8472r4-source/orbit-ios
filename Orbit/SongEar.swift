@@ -1,6 +1,7 @@
 import AVFoundation
 import Accelerate
 import Foundation
+import SoundAnalysis
 
 // What the moving pictures react to: a song on the phone turned into small numbers, 24 bands 50 times a second and 49 notes
 // 25 times a second. The same numbers as tests/lib/ear-measure.js and the desktop's preload-ytm.js, so all of them hear the same
@@ -14,6 +15,28 @@ enum SongEar {
     /// The whole song: "ORBE", its length in seconds (Float64), the number of frames (Int32), the bands, the notes. nil: unreadable.
     static func answer(file: URL) async -> Data? {
         await withCheckedContinuation { c in queue.async { c.resume(returning: autoreleasepool { measure(file: file) }) } }
+    }
+
+    /// Who plays: iOS's own sound recogniser over the whole song, [[seconds, [[name, how sure 0-1], ...]], ...] as JSON.
+    static func band(file: URL) async -> Data? {
+        await withCheckedContinuation { c in queue.async { c.resume(returning: autoreleasepool { recognise(file: file) }) } }
+    }
+    private final class Names: NSObject, SNResultsObserving {
+        var list: [[Any]] = []
+        func request(_ request: SNRequest, didProduce result: SNResult) {
+            guard let r = result as? SNClassificationResult else { return }
+            let sure = r.classifications.prefix(12).filter { $0.confidence > 0.12 && $0.identifier != "music" }
+            list.append([(r.timeRange.start.seconds * 10).rounded() / 10, sure.map { [$0.identifier, ($0.confidence * 100).rounded() / 100] as [Any] }])
+        }
+    }
+    private static func recognise(file: URL) -> Data? {
+        guard let analyzer = try? SNAudioFileAnalyzer(url: file), let request = try? SNClassifySoundRequest(classifierIdentifier: .version1) else { return nil }
+        request.windowDuration = CMTime(seconds: 1.5, preferredTimescale: 48000)
+        request.overlapFactor = 0
+        let names = Names()
+        guard (try? analyzer.add(request, withObserver: names)) != nil else { return nil }
+        analyzer.analyze()
+        return names.list.isEmpty ? nil : try? JSONSerialization.data(withJSONObject: names.list)
     }
 
     static func measure(file: URL) -> Data? {

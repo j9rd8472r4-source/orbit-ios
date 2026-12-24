@@ -59,7 +59,8 @@ final class Downloads {
     }
 
     // From the page: the songs to fetch, the full set of kept ids (downloaded playlists) and the limits.
-    func update(want: [Track], kept newKept: [String]?, autoMB: Double?, parallel p: Int?) {
+    // front: these come before the ones that are already waiting (the song that plays now, or the next one).
+    func update(want: [Track], front: Bool = false, kept newKept: [String]?, autoMB: Double?, parallel p: Int?) {
         if let newKept {
             kept = Set(newKept)
             UserDefaults.standard.set(Array(kept), forKey: "offlineKept")
@@ -68,10 +69,12 @@ final class Downloads {
         if let p, p > 0 { parallel = min(p, 4) }
         let have = Set(ids)
         for t in want { cancelled.remove(t.id) }
-        var queued = Set(waiting.map { $0.id })
+        if front { let first = Set(want.map { $0.id }); waiting.removeAll { first.contains($0.id) } }
+        var queued = Set(waiting.map { $0.id }), fresh: [Track] = []
         for t in want where path(t.id) != nil && !have.contains(t.id) && !active.contains(t.id) && queued.insert(t.id).inserted {
-            waiting.append(t)
+            fresh.append(t)
         }
+        waiting = front ? fresh + waiting : waiting + fresh
         pump()
         trim()
     }

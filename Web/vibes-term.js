@@ -59,13 +59,15 @@
     choose(t, k) { if (k) mine[t.id] = k; else { delete mine[t.id]; delete found[t.id]; now.id = ''; } keep(); of(t); say(); },
     // the syllables of a word: letters a to b, sung from t to e. h: the moment its vowel comes, which is when it is felt to land;
     // m: how hard it is sung against the ones around it, 0 to 1; bend: the notes it moves over, when there are several
-    // Lyrics only say when a line starts. Until exact times come along, a word is cut at its vowels and gets a likely weight: small
-    // words light, the word that carries the line and the first part of a word heavy. M: the model from lyrics.js
+    // Lyrics only say when a line starts. Until exact times come along, a word is cut and weighed by how it is pronounced (word-sounds.js):
+    // small words light, the word that carries the line heavy, and in every word the stressed part over the others. M: the model from lyrics.js
     guess(M) {
-      if (M.guessed) return M; M.guessed = true;
+      if (M.guessed) return M; M.guessed = true; const S = window.OrbitSounds;
       for (const l of M.lines) { const long = Math.max(...l.words.map(w => w.w.length)); l.words.forEach((w, i) => {
-        if (w.s?.length) return; const word = w.w.toLowerCase().replace(/[^\p{L}']/gu, ''), base = LIGHT.test(word) ? .16 : .46 + (w.w.length === long ? .24 : 0) + (i === l.words.length - 1 ? .2 : 0), P = cut(w.w), all = P.reduce((s, x) => s + x.length + 1, 0); let a = 0, t = w.t;
-        w.s = P.map((x, k) => { const at = a, d = w.d * (x.length + 1) / all, t0 = t; a += [...x].length; t += d; return [at, t0, t0 + Math.min(.06, d * .3), clamp(base + (P.length > 1 ? (k ? -.14 : .1) : 0), .08, 1)]; });
+        if (w.s?.length) return; const word = w.w.toLowerCase().replace(/[^\p{L}']/gu, ''), base = LIGHT.test(word) ? .16 : .5 + (w.w.length === long ? .2 : 0) + (i === l.words.length - 1 ? .16 : 0); let P, H = null;
+        try { const r = S && S.sounds(w.w); if (r && r.known && r.cuts.length) { P = r.cuts.map((a, k) => w.w.slice(k ? a : 0, r.cuts[k + 1] ?? w.w.length)); if (P.every(Boolean)) H = r.vowel.map(v => r.sounds[v]?.s ?? 0); else P = null; } } catch {} P ??= cut(w.w);
+        const all = P.reduce((s, x) => s + x.length + 1, 0), top = H ? Math.max(0, H.indexOf(1)) : 0; let a = 0, t = w.t;
+        w.s = P.map((x, k) => { const at = a, d = w.d * (x.length + 1) / all, t0 = t; a += [...x].length; t += d; return [at, t0, t0 + Math.min(.06, d * .3), clamp(P.length < 2 ? base : k === top ? base + .1 : H && H[k] === 2 ? base * .7 : base * .5, .08, 1)]; });
       }); }
       return M;
     },

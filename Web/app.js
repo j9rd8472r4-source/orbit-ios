@@ -244,6 +244,10 @@ function buzz(style = 'light') {
   const now = performance.now(); if (now - buzzAt < 45) return; buzzAt = now;
   send('haptic', { style });
 }
+// The buttons that answer with a tap everywhere: playing, skipping, liking, saving, switches and tabs. Opening a page, scrolling and
+// the music itself never do. Runs after the button's own handler, whose tap wins.
+const TAPS = [['[data-cmd="toggle"]', 'medium'], ['[data-cmd="like"],[data-like],[data-save]', 'medium'], ['[data-cmd="next"],[data-cmd="previous"]', 'light'], ['[data-shuffle],[data-dl-all]', 'light'], ['[data-cmd="shuffle"],[data-cmd="repeat"],[data-pane],[data-sw],[data-tab]', 'selection']];
+window.addEventListener('click', e => { const t = e.isTrusted && e.target.closest && TAPS.find(x => e.target.closest(x[0])); if (t) buzz(t[1]); });
 
 // Preview only: the same commands, played in this page. Preview plays aren't logged to your history.
 const audio = NATIVE ? null : new Audio();

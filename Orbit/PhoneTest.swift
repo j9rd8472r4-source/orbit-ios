@@ -78,7 +78,18 @@ import AVFoundation
         if FileManager.default.fileExists(atPath: wav.path) {
             let t = Date(); if let d = await SongEar.answer(file: wav) { try? d.write(to: out.appendingPathComponent("ear.bin")); say(String(format: "read a song in %.2f s, %d bytes", Date().timeIntervalSince(t), d.count)) } else { say("FAIL song not read") }
         } else { say("no test song") }
-        for n in ["Taylor Swift", "Sabrina Carpenter", "Kanye West", "Kendrick Lamar", "Billie Eilish", "Drake", "Fred again..", "Playboi Carti"] {
+        if FileManager.default.fileExists(atPath: wav.path) {
+            let t = Date(), d = await SongEar.band(file: wav); say(String(format: "who plays: %.1f s, ", Date().timeIntervalSince(t)) + (d.flatMap { String(data: $0.prefix(500), encoding: .utf8) } ?? "FAIL nothing"))
+        }
+        // the best picture of them without their own photo: which one it picks from the video stills
+        for n in ["Ye", "ThxSoMch", "Sabrina Carpenter", "Frank Ocean", "Tyler, The Creator", "Boards of Canada", "Deftones", "Daft Punk"] {
+            for k in 0..<2 {
+                let t = Date()
+                do { let d = try await ArtistLoop.shared.makePhoto(n, "", [], k); sheet(d, "photo-\(k)-" + n); say(String(format: "photo %d %@: %.1f s", k, n, Date().timeIntervalSince(t))) }
+                catch { say("photo \(k) \(n): none (\(error))"); break }
+            }
+        }
+        for n in ["Taylor Swift", "Sabrina Carpenter", "Kendrick Lamar"] {
             let t = Date()
             do { let d = try await ArtistLoop.shared.makeClip(n); sheet(d, n); say(String(format: "clip %@: %.1f s, %.1f MB", n, Date().timeIntervalSince(t), Double(d.count) / 1e6)) }
             catch { say(String(format: "clip %@: none (%@), %.1f s", n, String(describing: error), Date().timeIntervalSince(t))) }
