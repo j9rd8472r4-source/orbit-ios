@@ -4,7 +4,7 @@
    drum, --p: how far a syllable has been sung, --y: the note a held one has bent to. */
 @font-face { font-family:Fraunces; src:url(Fraunces.woff2); font-weight:100 900; }
 html[data-look="g"][data-sides="on"].studio .fp-pop {
-  position:absolute; inset:0; overflow:hidden; pointer-events:none; z-index:1; --a:#ff6240; --ink:#f3efe6; --bg:#0d0d0c; --f:Fraunces; --rest:.34;
+  position:absolute; inset:0; overflow:hidden; pointer-events:none; z-index:1; --a:#ff6240; --ink:#f3efe6; --bg:#0d0d0c; --f:Fraunces; --rest:.5;
   :is(p,em,span,i,small,b,.fp-wait b) { font-family:var(--f),Term,DelaJP,sans-serif !important; font-style:normal; letter-spacing:-.012em; word-spacing:.12em; }
   > div { position:absolute; display:flex; align-items:center; transform-origin:50% 60%; } p { margin:0; width:100%; color:var(--ink); text-align:center; } em { display:block; white-space:nowrap; line-height:1.02; }
   .s0 p { text-align:left; } .s2 p { text-align:right; }
@@ -13,11 +13,11 @@ html[data-look="g"][data-sides="on"].studio .fp-pop {
   i.in { opacity:1; transform:none; } i.now { color:var(--a); transition-duration:.06s,.14s,.06s; transform:translateY(calc(var(--m,.5) * -.07em + var(--y,0) * 1em)); }
   i.long { transform:translateY(calc(var(--m,.5) * -.07em + var(--y,0) * 1em)) scaleY(calc(1 + var(--p) * .3)); }
   /* the loud looks: heavier, larger steps, and there at once */
-  &:is([data-v=pop],[data-v=rap],[data-v=rock],[data-v=club]) { --rest:.3; em { line-height:.98; } i { font-size:calc(.78em + var(--m,.5) * .44em); font-weight:calc(480 + var(--m,.5) * 420); transform:translateY(.04em); transition:opacity .08s,transform .22s cubic-bezier(.2,.8,.3,1),color .3s; } i.in { transform:none; } i.now { transform:translateY(calc(var(--m,.5) * -.09em)); } i.long { transform:translateY(calc(var(--m,.5) * -.09em + var(--y,0) * 1em)) scaleY(calc(1 + var(--p) * .4)); } > div:not(.fp-wait) { scale:calc(1 + var(--b,0) * .035); } }
+  &:is([data-v=pop],[data-v=rap],[data-v=rock],[data-v=club]) { --rest:.46; em { line-height:.98; } i { font-size:calc(.78em + var(--m,.5) * .44em); font-weight:calc(480 + var(--m,.5) * 420); transform:translateY(.04em); transition:opacity .08s,transform .22s cubic-bezier(.2,.8,.3,1),color .3s; } i.in { transform:none; } i.now { transform:translateY(calc(var(--m,.5) * -.09em)); } i.long { transform:translateY(calc(var(--m,.5) * -.09em + var(--y,0) * 1em)) scaleY(calc(1 + var(--p) * .4)); } > div:not(.fp-wait) { scale:calc(1 + var(--b,0) * .035); } }
   small { display:block; margin-top:.5em; font-size:clamp(18px,2.3cqi,34px); line-height:1.2; color:var(--a); } small b { display:inline-block; opacity:0; font-weight:600; text-shadow:0 0 .2em var(--bg),0 0 .4em var(--bg),0 0 .1em var(--bg); transition:opacity .25s; } small .in { opacity:1; }
   .out { opacity:0; filter:blur(7px); translate:0 -14px; transition:opacity .32s,filter .32s,translate .32s; }
   .fp-wait { flex-direction:column; justify-content:center; align-items:center; gap:14px; } .fp-wait b { font-size:clamp(64px,24cqh,190px); line-height:1; font-weight:calc(200 + var(--p,0) * 650); color:var(--ink); text-shadow:0 0 .1em var(--bg),0 0 .3em var(--bg); }
   .fp-wait s { display:block; text-decoration:none; width:60%; height:4px; background:linear-gradient(90deg,var(--a) calc(var(--p,0) * 100%),#f3efe640 0); }
 }
-html[data-look="g"][data-sides="on"].studio .sd-low .fp-pop { --rest:.42; em { line-height:1; } i { text-shadow:0 0 .12em var(--bg),0 0 .3em var(--bg); } p { text-align:left !important; } }
+html[data-look="g"][data-sides="on"].studio .sd-low .fp-pop { --rest:.5; em { line-height:1; } i { text-shadow:0 0 .12em var(--bg),0 0 .3em var(--bg); } p { text-align:left !important; } }
 @media (prefers-reduced-motion:reduce) { html[data-look="g"][data-sides="on"].studio .fp-pop :is(i,span,div) { animation:none !important; transition:none !important; transform:none; } }
