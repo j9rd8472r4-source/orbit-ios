@@ -76,7 +76,8 @@ jobs:
           name: Orbit-fluid-ipa
           path: Orbit-${{ env.LAB_V }}.ipa
 
-      # The same file as text in the log (this repository is private), for a session that can reach the log but not the storage.
+      # The same file as text in the log, for a session that can reach the log but not the storage. This repository is public, and so is the
+      # upload above: the app must never contain anything secret.
       - name: Print the file
         run: |
           shasum -a 256 "Orbit-$LAB_V.ipa"
