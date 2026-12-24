@@ -51,7 +51,7 @@ final class Player: ObservableObject {
     private var artwork: MPMediaItemArtwork?
     private var coverImage: UIImage?          // Orbit Lab: the song's cover (for the Lock Screen styles)
     private var artImage: UIImage?            // what the Lock Screen shows now (cover or a style's poster)
-    private var lockStyle = "prompt"
+    private var lockStyle = "print"
     private var lockArtKey = ""
     private var lockArtCache: [String: UIImage] = [:]
     private var historyId: Int?
@@ -1424,7 +1424,7 @@ final class Player: ObservableObject {
     private var lockLines: [(t: Double, text: String)] = []
     private var lockLinesFor = ""
     private var lockLine = -1
-    func setLockLyrics(_ lines: [(t: Double, text: String)], for id: String, style: String = "prompt") {
+    func setLockLyrics(_ lines: [(t: Double, text: String)], for id: String, style: String = "print") {
         lockLines = lines.sorted { $0.t < $1.t }
         lockLinesFor = id
         lockLine = -1
@@ -1514,9 +1514,12 @@ final class Player: ObservableObject {
     }
     private func motionStyle() -> String {
         let tired = motionSlow >= 2 || ProcessInfo.processInfo.isLowPowerModeEnabled || ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
-        return lockStyle == "log" || tired ? "log" : "prompt"
+        return lockStyle == "log" || tired ? "log" : "print"
     }
-    private func clipKey(_ id: String, _ style: String, _ line: Int) -> String { "\(id)_\(style)_\(line)_g\(artGen)" }
+    private func clipKey(_ id: String, _ style: String, _ line: Int) -> String { "\(id)_\(style)_\(line < 0 ? "t\(motionPart)" : "\(line)")_g\(artGen)" }
+    // How far the cover is printed when no line is being sung: in twentieths of the song
+    private var motionPart: Int { duration > 0 ? max(0, min(20, Int(position / duration * 20))) : 0 }
+    private var motionPartShown = 0
 
     // A new song (or a new cover for it): everything moving from the last one is dropped at once.
     private func resetMotion() {
@@ -1588,8 +1591,11 @@ final class Player: ObservableObject {
         let text = line >= 0 ? lockLines[line].text : ""
         let prev = line > 0 ? lockLines[line - 1].text : nil, next = line >= 0 && line + 1 < lockLines.count ? lockLines[line + 1].text : nil
         let seconds = line < 0 ? 6 : (line + 1 < lockLines.count ? lockLines[line + 1].t - lockLines[line].t : 6)
-        let input = LockArt.Input(style: line < 0 ? "title" : style, cover: coverImage, line: text, prev: prev, next: next, title: t.title, artist: t.artistLine, tint: tint)
-        let akey = "\(t.id)|\(artGen)|\(coverTint)"
+        let began0 = line < 0 ? position : lockLines[line].t, whole = duration > 0 ? duration : .infinity
+        let from = max(0, min(1, began0 / whole)), part = from...(line < 0 ? from : max(from, min(1, (began0 + min(12, seconds)) / whole)))
+        let words = lockLinesFor == t.id && !lockLines.isEmpty ? lockLines.prefix(80).map(\.text).filter { !$0.isEmpty }.joined(separator: " ") + " " : "\(t.title) \(t.artistLine) "
+        let input = LockArt.Input(style: line < 0 ? (style == "log" ? "log" : "title") : style, cover: coverImage, line: line < 0 ? t.title : text, prev: prev, next: next, title: t.title, artist: t.artistLine, tint: tint)
+        let akey = "\(t.id)|\(artGen)|\(coverTint)|\(lockLinesFor == t.id ? lockLines.count : 0)"
         var assets = motionAssets?.key == akey ? motionAssets?.a : nil
         let id = t.id, gen = artGen
         let stale: () -> Bool = { [weak self] in
@@ -1600,13 +1606,13 @@ final class Player: ObservableObject {
         motionQ.async { [weak self] in
             guard let self else { return }
             if stale() { DispatchQueue.main.async { self.motionPending.remove(key) }; return }
-            if assets == nil { assets = autoreleasepool { LockMotion.assets(cover: input.cover, tint: tint) } }
+            if assets == nil { assets = autoreleasepool { LockMotion.assets(cover: input.cover, tint: tint, words: words) } }
             let began = Date()
-            let clip = LockMotion.make(input, seconds: seconds, assets: assets!, name: key, stale: stale)
+            let clip = LockMotion.make(input, seconds: seconds, part: part, assets: assets!, name: key, stale: stale)
             let took = Date().timeIntervalSince(began), dropped = stale()
             DispatchQueue.main.async {
                 self.motionPending.remove(key)
-                if style == "prompt", !dropped, clip == nil || took > 2 {
+                if style == "print", !dropped, clip == nil || took > 3 {
                     self.motionSlow += 1
                     self.note(clip == nil ? "a Lock Screen clip failed" : String(format: "a Lock Screen clip took %.1f s", took))
                 }
@@ -1652,6 +1658,8 @@ final class Player: ObservableObject {
         return lockLyricText().map { "♪ \($0)" } ?? t.artistLine
     }
     private func lyricTick() {
+        // no words to follow: the print still moves on with the song
+        if away, position.isFinite, lockLines.isEmpty || lockLinesFor != current?.id || lockLine < 0, motionPart != motionPartShown { motionPartShown = motionPart; updateMotion() }
         guard !lockLines.isEmpty, lockLinesFor == current?.id, position.isFinite else { return }
         var lo = 0, hi = lockLines.count
         while lo < hi { let m = (lo + hi) / 2; if lockLines[m].t <= position + 0.2 { lo = m + 1 } else { hi = m } }

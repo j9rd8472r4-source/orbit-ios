@@ -5,7 +5,7 @@ import UIKit
 // keeps working while the phone is locked and the page is asleep. One square image per line change (a few a minute),
 // cached per song, made off the main thread. Original drawing code.
 enum LockArt {
-    static let styles: Set<String> = ["prompt", "log", "vinyl", "poster", "messages", "polaroid", "stickers", "bold", "plain"]
+    static let styles: Set<String> = ["print", "log", "vinyl", "poster", "messages", "polaroid", "stickers", "bold", "plain"]
     static let side: CGFloat = 1000
 
     struct Input {

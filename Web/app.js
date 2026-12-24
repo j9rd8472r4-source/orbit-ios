@@ -1211,23 +1211,14 @@ function ArtistScreen(id) {
     const songs = (a.songs || []).slice();
     const liked = likes.filter(t => (t.artists || []).some(x => (x.id && x.id === id) || (x.name && a.name && x.name.toLowerCase() === a.name.toLowerCase())));
     const k = reg(songs, { from: ['artist', a.name] });
-    const moving = !window.OrbitLab || window.OrbitLab.get('coverMotion') !== 'off';
-    const ident = window.OrbitIdentity ? window.OrbitIdentity.base(a.name || '') : { treatment: null };
-    const photo = bigArt(a.art) || '';
-    const sub = a.listeners || (mine >= 1 ? `You: ${plural(mine, 'play')}` : '');
-    const followed = isFollowing(id);
-    const playingHere = () => !!current() && songs.some(t => t.id === current().id);
-    const st = await call('stats', null).catch(() => null), rank = ((st && st.topArtists) || []).findIndex(x => x.name === a.name);
-    const box = (attrs, l, v, x = '') => `<button ${attrs}><small>${l}</small><b>${v}</b><span>${x}</span></button>`;
-    body.innerHTML = `${pageTop({ cls: 'ar', kind: 'Artist', title: a.name || '', pic: img(photo || (songs[0] && songs[0].art) || '', '', true), by: sub && !/^You:/.test(sub) ? esc(sub) : '',
-        btns: `${bk(playingHere() && P.playing ? 'Pause' : 'Play', 'data-ar-play')}${bk('Shuffle', `data-shuffle="${k}"`)}${bk(followed ? 'Followed' : 'Follow', `data-ar-follow aria-pressed="${followed}"`, followed ? 'on' : '')}<button class="bk dots" data-ax-info aria-label="About this artist">${OrbitTerm.px('info')}</button>` })}
-      <div class="tstats three">${box('data-go="stats"', 'Your plays', mine.toLocaleString(), rank >= 0 ? `number ${rank + 1} for you` : '')}${liked.length ? box('data-ax-liked', 'You liked', liked.length, liked.length === 1 ? 'song' : 'songs') : ''}${box('data-ax-disco', 'Releases', '<em>See all</em>')}</div>
-      <section class="tsec">${th2('Popular')}${tlist(songs.slice(0, 10), { from: ['artist', a.name] }, { stat: true })}</section>
-      ${shelf('Albums and singles', (a.albums || []).map(x => card(x.title, x.year || '', x.art, `data-go="album" data-arg="${esc(x.id)}"`)).join(''))}`;
-    const hero = paintTop(body, { url: photo || (songs[0] && songs[0].art), songs, key: k, plays: counts });
-    hero.dataset.arSongs = k;
-    if (window.OrbitMeta && a.name) window.OrbitMeta.discography(a.name).then(l => { const b = $('[data-ax-disco]', body); if (l && l.length && b) { $('b', b).textContent = l.length; const y = Math.min(...l.map(r => +r.year || 9999)); $('span', b).textContent = y < 9999 ? `since ${y}` : ''; } }).catch(() => {});
-    $('[data-ar-play]', body).onclick = () => { if (playingHere()) { buzz('medium'); send('toggle'); } else play(songs, 0); };
+    const photo = bigArt(a.art) || (songs[0] && songs[0].art) || '';
+    body.classList.add('tm'); body.closest('.screen').classList.add('tm-screen');
+    body.innerHTML = `${ArtistTop.html({ a, art: photo, key: k, mine, followed: isFollowing(id), esc })}
+      <section class="tsec">${th2('Popular', liked.length ? `<button data-ax-liked>${liked.length} liked</button>` : '')}${tlist(songs.slice(0, 10), { from: ['artist', a.name] }, { stat: true })}</section>
+      ${shelf('Albums and singles', (a.albums || []).map(x => card(x.title, x.year || '', x.art, `data-go="album" data-arg="${esc(x.id)}"`)).join('')) || `<section class="tsec">${th2('Albums and singles')}</section>`}`;
+    const last = [...body.querySelectorAll('h2.th2')].find(h => /^Albums and singles/.test(h.textContent)); last.insertAdjacentHTML('beforeend', '<button data-ax-disco>All releases</button>');
+    ArtistTop.wire($('.at', body), { a, id, art: photo, songs, key: k });
+    if (window.OrbitMeta && a.name) window.OrbitMeta.discography(a.name).then(l => { const b = $('[data-ax-disco]', body); if (l && l.length && b) b.textContent = plural(l.length, 'release'); }).catch(() => {});
     const fb = $('[data-ar-follow]', body);
     fb.onclick = () => { const on = !isFollowing(id); setFollow(a, on); buzz(on ? 'success' : 'light'); fb.classList.toggle('on', on); fb.setAttribute('aria-pressed', on); $('span', fb).textContent = on ? 'Followed' : 'Follow'; toast(on ? `Following ${a.name}` : `Unfollowed ${a.name}`); };
     $('[data-ax-disco]', body).onclick = () => push(DiscographyScreen(a));
@@ -1235,46 +1226,8 @@ function ArtistScreen(id) {
     $('[data-ax-info]', body).onclick = () => push(ArtistInfoScreen(a, id));
   }, 'artist');
 }
-// Orbit 5.1: the artist page's header moves: a few silent seconds of the artist's music video, looping over the photo
-// (local.js artistClip). It fades in once it really plays, so a slow or missing clip just leaves the photo. It only
-// plays while the header is on screen, the full player is closed and the app is in front; leaving the page lets it go.
-// Off with Settings › Moving headers or Reduce Motion.
-function heroClip(hero, a, songs) {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  call('artistClip', a.id, a.name || '', (songs || []).slice(0, 10).map(t => ({ id: t.id, title: t.title, kind: t.kind, artists: t.artists }))).then(c => {
-    const ph = $('.ar-photo', hero);
-    if (!c || !c.url || !ph || !hero.isConnected) return;
-    const LOOP = 7, start = +c.start || 0, v = document.createElement('video');
-    v.className = 'ar-clip'; v.muted = true; v.defaultMuted = true; v.playsInline = true; v.loop = !start; v.preload = 'auto';
-    for (const k of ['muted', 'playsinline', 'disablepictureinpicture', 'disableremoteplayback']) v.setAttribute(k, '');
-    v.setAttribute('aria-hidden', 'true');
-    let seen = true, io = null, mo = null;
-    const playerOpen = () => $('#player').classList.contains('open');
-    const sync = () => {
-      if (!hero.isConnected) { stop(); return; }
-      if (seen && !document.hidden && !playerOpen()) { const p = v.play(); if (p && p.catch) p.catch(() => {}); } else v.pause();
-    };
-    function stop() { v.pause(); v.removeAttribute('src'); try { v.load(); } catch { /* gone */ } if (io) io.disconnect(); if (mo) mo.disconnect(); document.removeEventListener('visibilitychange', sync); v.remove(); hero.classList.remove('clip-on'); }
-    v.addEventListener('loadedmetadata', () => { if (start) try { v.currentTime = start; } catch { /* not yet seekable */ } }, { once: true });
-    v.addEventListener('timeupdate', () => { if (!hero.isConnected) return stop(); if (start && (v.currentTime > start + LOOP || v.currentTime < start - 0.5)) v.currentTime = start; });
-    v.addEventListener('playing', () => hero.classList.add('clip-on'));
-    v.addEventListener('error', stop, { once: true });
-    v.src = c.url;
-    ph.appendChild(v);
-    io = new IntersectionObserver(es => { seen = es.some(e => e.isIntersecting); sync(); });
-    io.observe(hero);
-    mo = new MutationObserver(sync); mo.observe($('#player'), { attributes: true, attributeFilter: ['class'] });
-    document.addEventListener('visibilitychange', sync);
-    sync();
-  }).catch(() => {});
-}
-// the play button on an open artist page follows play/pause
-function syncArtistPlay() {
-  document.querySelectorAll('[data-ar-play]').forEach(b => {
-    const r = fromRef(`${b.closest('.pt').dataset.arSongs || ''}:0`), mine = r && current() && r.tracks.some(t => t.id === current().id);
-    const k = mine && P.playing ? 'pause' : 'play'; if (b.dataset.k !== k) { b.dataset.k = k; $('span', b).textContent = k === 'pause' ? 'Pause' : 'Play'; }
-  });
-}
+// the big button on an open artist page follows play and pause
+function syncArtistPlay() { ArtistTop.sync(); }
 // The artist's name as type, in their treatment: 0 heavy sans caps, 1 high-contrast serif caps, 2 bold italic lowercase,
 // 3 script (Chroma's showcase has all four kinds). Sized so the longest line fills the width, never more than 2 lines.
 function arName(name, t) {
@@ -1607,7 +1560,7 @@ async function importSpotifyPlaylist(p, step = '') {
 // Settings (the gear in Library): Spotify, Now playing, your PC, about.
 // Orbit 3.0 Settings (Riot A, grouped): PLAYER, LIBRARY, DOWNLOADS, YOUR PC, ABOUT. Lime group labels over rounded
 // cards; lime switches. (No app icon picker: alternate icons don't ship in this release.)
-const APP_VERSION = (window.APP_INFO && window.APP_INFO.version) || '6.2.0';
+const APP_VERSION = (window.APP_INFO && window.APP_INFO.version) || '6.3.0';
 // Orbit 4.4: Settings, rebuilt. One card per subject, each row a coloured icon, a short name and its value on the right
 // (no paragraphs); switches where it is on/off. Everything that was experimental is gone or folded in.
 function SettingsScreen(body, setTitle) {

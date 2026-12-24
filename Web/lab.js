@@ -34,9 +34,9 @@
     lyrics: { group: 'Now playing', label: 'Lyrics', def: 'reading', choices: [
       ['reading', 'Bold', ''], ['plain', 'Plain', ''], ['big', 'Big', ''], ['gold', 'Serif', ''], ['neon', 'Neon', ''], ['chrome', 'Chrome', ''],
     ] },
-    lockStyle: { group: 'Now playing', label: 'Lock Screen', def: 'prompt', choices: [
-      ['prompt', 'Prompt', 'Each line types itself out'],
-      ['log', 'Log', 'Still lines, the last one above'],
+    lockStyle: { group: 'Now playing', label: 'Lock Screen', def: 'print', choices: [
+      ['print', 'Print', 'The cover prints from the lyrics as the song plays'],
+      ['log', 'Still', 'The same picture without movement'],
       ['cover', 'Cover', 'The cover, lyrics under the title'],
       ['off', 'Off', 'Cover and artist only'],
     ] },
@@ -50,7 +50,7 @@
   };
   // Looks: one tap for a whole direction. Each is only a set of the options above.
   const LOOKS = [
-    ['riot', 'Orbit (default)', 'Everything fits each song', { scene: 'auto', object: 'flat', lyrics: 'reading', lockStyle: 'prompt' }],
+    ['riot', 'Orbit (default)', 'Everything fits each song', { scene: 'auto', object: 'flat', lyrics: 'reading', lockStyle: 'print' }],
     ['studio', 'Studio', 'Pigment field, Chrome lyrics', { scene: 'pigment', object: 'monolith', lyrics: 'chrome' }],
     ['theatre', 'Theatre', 'Beam in haze, Projection lyrics', { scene: 'haze', object: 'monolith', lyrics: 'gold' }],
     ['neon', 'Neon', 'Liquid dye, Neon sign lyrics', { scene: 'dye', object: 'monolith', lyrics: 'neon' }],
@@ -67,9 +67,8 @@
   // Orbit 4.5: the Monolith was the default before 4.4, so many phones still had it saved as their choice and kept
   // seeing the floating slab. Once, it becomes the Artwork cover (anyone who wants the Monolith picks it again).
   if (ls.get('orbit.obj.m45') !== '1') { ls.set('orbit.obj.m45', '1'); if (prefs.object === 'monolith') { prefs.object = 'flat'; try { const sv = JSON.parse(ls.get(KEY) || 'null'); if (sv && sv.p) { sv.p.object = 'flat'; ls.set(KEY, JSON.stringify(sv)); } } catch { /* fine */ } } }
-  // Orbit 6.2: the Lock Screen lyrics were off because they made the sound stutter. They are new and only drawn while the
-  // phone is locked, so they come back on once; Off chosen after this stays off.
-  if (ls.get('orbit.lock.m62') !== '1') { ls.set('orbit.lock.m62', '1'); if (prefs.lockStyle !== 'prompt') { prefs.lockStyle = 'prompt'; try { const sv = JSON.parse(ls.get(KEY) || 'null'); if (sv && sv.p) { sv.p.lockStyle = 'prompt'; ls.set(KEY, JSON.stringify(sv)); } } catch { /* fine */ } } }
+  // Orbit 6.3: the Lock Screen has a new look (Print), so it comes on once for everyone; Off chosen after this stays off.
+  if (ls.get('orbit.lock.m63') !== '1') { ls.set('orbit.lock.m63', '1'); if (prefs.lockStyle !== 'print') { prefs.lockStyle = 'print'; try { const sv = JSON.parse(ls.get(KEY) || 'null'); if (sv && sv.p) { sv.p.lockStyle = 'print'; ls.set(KEY, JSON.stringify(sv)); } } catch { /* fine */ } } }
   if (!prefs.look) prefs.look = 'riot';
   const save = () => { const { look, ...p } = prefs; ls.set(KEY, JSON.stringify({ v: 3, p, look })); };
 

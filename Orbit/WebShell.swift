@@ -195,6 +195,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         self.player = player
         super.init()
         tars.player = player
+        #if !SIGNAL && !VIDEOS
+        scheme.songLoading = { [weak player] in player.map { $0.isLoading || ($0.isPlaying && $0.position < 5) } ?? false }   // the sound first
+        #endif
         player.onSongAudible = { [weak self] track in self?.tars.songStarted(track) }
         tars.onState = { [weak self] state in
             guard let self, let data = try? JSONSerialization.data(withJSONObject: state),
@@ -447,7 +450,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 guard let t = (d["t"] as? NSNumber)?.doubleValue, t.isFinite, t >= 0 else { return nil }
                 return (t: t, text: String((d["text"] as? String ?? "").prefix(140)))
             }
-            player.setLockLyrics(lines, for: body["id"] as? String ?? "", style: String((body["style"] as? String ?? "prompt").prefix(20)))
+            player.setLockLyrics(lines, for: body["id"] as? String ?? "", style: String((body["style"] as? String ?? "print").prefix(20)))
         // Orbit Lab: Stats › Make a poster: the page draws a PNG; the share sheet saves or sends it
         case "sharePoster":
             if let s = body["png"] as? String, s.count < 12_000_000, let comma = s.firstIndex(of: ","),
@@ -662,6 +665,7 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         #endif
         #if !SIGNAL && !VIDEOS
         if url.path == "/spotify" { return spotify(task, url) }
+        if url.path == "/artist" { return artist(task, url) }
         #endif
         let name = url.path == "/" || url.path.isEmpty ? "index.html" : String(url.path.dropFirst())
         guard name.range(of: #"^[A-Za-z0-9_-]+\.[a-z0-9]+$"#, options: .regularExpression) != nil,
@@ -723,6 +727,19 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         }
     }
     #endif
+
+    #if !SIGNAL && !VIDEOS
+    // The looping picture on top of an artist page (ArtistLoop.swift); 404 when there is none (yet)
+    private func artist(_ task: WKURLSchemeTask, _ url: URL) {
+        var q = [String: String]()
+        for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] { q[item.name] = String((item.value ?? "").prefix(600)) }
+        Task { @MainActor in
+            let got = await ArtistLoop.shared.answer(kind: q["kind"] ?? "", id: q["id"] ?? "", name: q["name"] ?? "", art: q["art"] ?? "") { [weak self] in self?.songLoading?() ?? false }
+            if let got { self.reply(task, 200, got.1, got.0) } else { self.reply(task, 404, "text/plain", Data("none".utf8)) }
+        }
+    }
+    #endif
+    var songLoading: (@MainActor () -> Bool)?
 
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
         live.remove(ObjectIdentifier(task))

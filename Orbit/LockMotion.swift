@@ -2,22 +2,24 @@ import UIKit
 import AVFoundation
 import CoreText
 
-// The Lock Screen lyrics (Orbit 6.2). iOS 26 can show a short looping video as the song's tall (3:4) artwork behind the
-// clock and the controls (MPMediaItemAnimatedArtwork). Orbit makes one clip per lyric line, in the look of the full
-// player: the song's land, planet and stars, and the line typed out in the old monitor's letters.
-// The old version drew 24 full pictures a second for every line, also with the app open, and the sound cut out. So:
+// The Lock Screen lyrics (Orbit 6.3, "Print"). iOS 26 can show a short looping video as the song's tall (3:4) artwork
+// behind the clock and the controls (MPMediaItemAnimatedArtwork). Orbit makes one clip per lyric line: an old computer
+// prints the song's cover out of its own lyrics. What has played is the real picture, the rest is still letters, and the
+// line being sung types itself out underneath.
+// An early version drew 24 full pictures a second for every line, also with the app open, and the sound cut out. So:
 // - Player.swift asks for clips only while Orbit is out of sight, one line ahead.
-// - The land is drawn once per song. A clip gets a new picture only when a letter or the cursor changes.
+// - The background, the cover and the cover in letters are drawn once per song. A clip gets a new picture only when
+//   letters are typed (at most 12 a second) and then 4 a second for the print head.
 // - "log" draws one still picture per line. It also takes over in Low Power Mode, on a hot phone, or when clips are slow.
 // Encoded with AVAssetWriter: H.264, or Motion-JPEG when a locked phone refuses the hardware encoder.
 enum LockMotion {
-    static let W = 600, H = 800
-    static let styles: Set<String> = ["prompt", "log"]
+    static let W = 900, H = 1200                       // drawn in 600 x 800 units, 1.5 px each
 
     struct Clip { let url: URL; let preview: UIImage }
 
     struct Assets {
-        let land: CGImage?
+        let page: CGImage?          // the background with the whole cover in letters
+        let cover: CGImage?         // the real cover, at the size it is printed
         let accent: UIColor
     }
 
@@ -33,24 +35,26 @@ enum LockMotion {
 
     // MARK: - the picture of the song, drawn once
 
-    // One cell is 800 / 284 px. iOS shows the middle 131 or so of the 213 cells on an iPhone; the land runs on past both sides.
+    // One background cell is 800 / 284 units. An iPhone shows about the middle 369 of the 600 units across, all of it down.
     private static let gw = 213, gh = 284
-    private static let cell = CGFloat(H) / CGFloat(gh)
-    private static let left = 41                       // where the visible part starts
+    private static let scale = CGFloat(H) / 800
+    private static let art = CGRect(x: 165, y: 168, width: 270, height: 270)   // below the clock
+    private static let dot = 5.0                       // the blocks the picture arrives in
     private typealias RGB = SIMD3<Double>
     private static let bone = RGB(243, 239, 230), ink = RGB(13, 13, 12)
     private static func mix(_ a: RGB, _ b: RGB, _ k: Double) -> RGB { a + (b - a) * k }
     private static let bayer: [Double] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map { ($0 + 0.5) / 16 }
     private static func scatter(_ i: Double) -> Double { let v = abs(sin(i * 12.9898 + 4.1) * 43758.5453); return v - v.rounded(.down) }
 
-    static func assets(cover: UIImage?, tint: UIColor) -> Assets {
+    /// words: what the cover is written with, the song's own lyrics.
+    static func assets(cover: UIImage?, tint: UIColor, words: String) -> Assets {
         let n = 131
         var px = [UInt8](repeating: 0, count: n * n * 4)
         if let cover {
             px.withUnsafeMutableBytes { raw in
                 if let g = CGContext(data: raw.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
                     g.translateBy(x: 0, y: CGFloat(n)); g.scaleBy(x: 1, y: -1)
-                    UIGraphicsPushContext(g); cover.draw(in: CGRect(x: 0, y: 0, width: n, height: n)); UIGraphicsPopContext()
+                    UIGraphicsPushContext(g); whole(cover, in: CGRect(x: 0, y: 0, width: n, height: n)); UIGraphicsPopContext()
                 }
             }
         }
@@ -61,78 +65,62 @@ enum LockMotion {
         let mean = sum / weight, top = max(mean.max(), 1)
         var a = top < 20 ? RGB(255, 98, 64) : mean * (235 / top)
         if a.x * 0.3 + a.y * 0.59 + a.z * 0.11 < 110 { a = mix(a, bone, 0.25) }
-        // eleven ridges: the cover's brightness, row by row
-        let rows: [[Double]] = (0..<11).map { i in
-            let y = min(n - 1, Int((Double(i) + 0.5) / 11 * Double(n)))
-            var w: [Double] = (0..<n).map { x in let p = at(x, y); return (p.x * 0.3 + p.y * 0.59 + p.z * 0.11) / 255 }
-            for _ in 0..<5 { for x in 1..<(n - 1) { w[x] = (w[x - 1] + w[x] * 2 + w[x + 1]) / 4 } }
-            let lo = w.min() ?? 0, hi = w.max() ?? 1
-            return w.map { ($0 - lo) / max(0.08, hi - lo) }
-        }
         var out = [UInt8](repeating: 255, count: gw * gh * 4)
         func put(_ x: Int, _ y: Int, _ c: RGB) {
             guard x >= 0, y >= 0, x < gw, y < gh else { return }
             let j = (y * gw + x) * 4
             out[j] = UInt8(max(0, min(255, c.x))); out[j + 1] = UInt8(max(0, min(255, c.y))); out[j + 2] = UInt8(max(0, min(255, c.z)))
         }
-        let ground = 168, haze = mix(ink, a, 0.45)
+        // a dotted glow in the cover's colour, and the stars
+        let haze = mix(ink, a, 0.26)
         for y in 0..<gh { for x in 0..<gw {
-            let k = 1 - Double(ground + 10 - y) / 70
-            put(x, y, y < ground + 12 && k * 0.55 > bayer[(y & 3) * 4 + (x & 3)] ? haze : ink)
+            let dx = Double(x) - 106, dy = Double(y) - 99, r = (dx * dx + dy * dy).squareRoot()
+            put(x, y, (1 - (r - 11) / 78) * 0.55 > bayer[(y & 3) * 4 + (x & 3)] ? haze : ink)
         } }
         for i in 0..<190 {
             let b: Double = 0.35 + 0.5 * scatter(Double(i + 7))
-            let sx = Int(scatter(Double(i)) * Double(gw)), sy = Int(scatter(Double(i + 50)) * Double(ground))
+            let sx = Int(scatter(Double(i)) * Double(gw)), sy = Int(scatter(Double(i + 50)) * Double(gh))
             put(sx, sy, mix(ink, bone, b * 0.8))
-        }
-        // the planet: a ringed record with the cover as its label
-        let cx = left + 33, cy = 91, R = 15.0, ringColor = mix(a, bone, 0.45)
-        func ring(front: Bool) {
-            for k in 0..<260 {
-                let q = Double(k) / 260 * 2 * Double.pi
-                guard (sin(q) > 0) == front else { continue }
-                for e in [1.62, 1.72] { let x = cos(q) * R * e, y = sin(q) * R * e * 0.27; put(cx + Int(x * 0.95 + y * 0.3), cy + Int(y * 0.95 - x * 0.3), ringColor) }
-            }
-        }
-        ring(front: false)
-        for y in -15...15 { for x in -15...15 {
-            let q = (Double(x * x + y * y)).squareRoot()
-            guard q <= R else { continue }
-            let shine = abs(sin(atan2(Double(y), Double(x)) - 0.6))
-            let groove: Double = q.truncatingRemainder(dividingBy: 3) < 1.2 ? 0.1 : 0
-            let light: Double = 0.18 + groove + 0.4 * pow(shine, 8)
-            var c = mix(ink, mix(a, bone, 0.3), light)
-            if q > R - 1.2 { c = mix(a, bone, 0.4) }
-            if q < 6 {
-                let u = min(n - 1, max(0, (x + 6) * n / 12)), v = min(n - 1, max(0, (y + 6) * n / 12))
-                c = at(u, v)
-            }
-            if q < 1.3 { c = ink }
-            put(cx + x, cy + y, c)
-        } }
-        ring(front: true)
-        for (i, r) in rows.enumerated() {
-            let base = ground + 18 + i * 10, c = mix(mix(ink, a, 0.9 - 0.05 * Double(i)), bone, i == 0 ? 0.5 : 0.05)
-            var before: Int?
-            for x in 0..<gw {
-                var u = x - left; if u < 0 { u = -u }; if u >= n { u = 2 * (n - 1) - u }      // mirrored past the sides
-                let y = base - Int((r[max(0, min(n - 1, u))] * 34).rounded())
-                if y + 1 <= base + 12 { for q in (y + 1)...(base + 12) { put(x, q, ink) } }
-                let s = before ?? y
-                for q in min(y, s)...max(y, s) { put(x, q, c) }
-                before = y
-            }
         }
         let land: CGImage? = CGDataProvider(data: Data(out) as CFData).flatMap {
             CGImage(width: gw, height: gh, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: gw * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: $0, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
         }
-        // the land at its full size, so a frame is one plain copy
-        let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = true
-        let big = UIGraphicsImageRenderer(size: size, format: f).image { ctx in
-            ctx.cgContext.interpolationQuality = .none
+        // the cover in letters: 48 across, 29 down, each in the colour of the picture behind it, lifted so it reads on black
+        let across = 48, down = 29, cw = art.width / 48, ch = art.height / 29
+        var text: [Character] = words.lowercased().prefix(6000).map { (q: Character) -> Character in q.isWhitespace ? "." : q }
+        if text.isEmpty { text = Array("orbit.") }
+        let small = font(12.4)
+        let f = UIGraphicsImageRendererFormat(); f.scale = scale; f.opaque = true
+        let page = UIGraphicsImageRenderer(size: size, format: f).image { ctx in
+            let g = ctx.cgContext
+            g.interpolationQuality = .none
             if let land { UIImage(cgImage: land).draw(in: CGRect(origin: .zero, size: size)) }
+            UIColor(red: 13 / 255, green: 13 / 255, blue: 12 / 255, alpha: 1).setFill(); g.fill(art)
+            for y in 0..<down { for x in 0..<across {
+                let u0 = x * n / across, u1 = max(u0 + 1, (x + 1) * n / across), v0 = y * n / down, v1 = max(v0 + 1, (y + 1) * n / down)
+                var c = RGB(0, 0, 0)
+                for v in v0..<v1 { for u in u0..<u1 { c += at(u, v) } }
+                let share: Double = 1.3 / Double((u1 - u0) * (v1 - v0))
+                c = c * share + RGB(62, 62, 62)
+                let color = UIColor(red: CGFloat(min(255, c.x) / 255), green: CGFloat(min(255, c.y) / 255), blue: CGFloat(min(255, c.z) / 255), alpha: 1)
+                let letter = String(text[(y * across + x) % text.count]) as NSString
+                letter.draw(at: CGPoint(x: art.minX + CGFloat(x) * cw, y: art.minY + CGFloat(y) * ch - 1.4), withAttributes: [.font: small, .foregroundColor: color])
+            } }
         }
-        return Assets(land: big.cgImage, accent: UIColor(red: CGFloat(a.x / 255), green: CGFloat(a.y / 255), blue: CGFloat(a.z / 255), alpha: 1))
+        let real = cover.map { c in
+            UIGraphicsImageRenderer(size: art.size, format: f).image { ctx in
+                UIColor(red: 13 / 255, green: 13 / 255, blue: 12 / 255, alpha: 1).setFill(); ctx.fill(CGRect(origin: .zero, size: art.size))
+                ctx.cgContext.interpolationQuality = .high
+                whole(c, in: CGRect(origin: .zero, size: art.size))
+            }
+        }
+        return Assets(page: page.cgImage, cover: real?.cgImage, accent: UIColor(red: CGFloat(a.x / 255), green: CGFloat(a.y / 255), blue: CGFloat(a.z / 255), alpha: 1))
+    }
+    /// The whole picture inside the box, never cropped or stretched.
+    private static func whole(_ i: UIImage, in r: CGRect) {
+        guard i.size.width > 0, i.size.height > 0 else { return }
+        let k = min(r.width / i.size.width, r.height / i.size.height), w = i.size.width * k, h = i.size.height * k
+        i.draw(in: CGRect(x: r.midX - w / 2, y: r.midY - h / 2, width: w, height: h))
     }
 
     // MARK: - the letters
@@ -145,10 +133,10 @@ enum LockMotion {
         _ = fontReady
         return UIFont(name: "VT323-Regular", size: size) ?? .monospacedSystemFont(ofSize: size * 0.8, weight: .medium)
     }
-    private static let size = CGSize(width: W, height: H)
+    private static let size = CGSize(width: 600, height: 800)
     private static let boneColor = UIColor(red: 243 / 255, green: 239 / 255, blue: 230 / 255, alpha: 1)
-    // where words may go: between the planet and the controls, inside what an iPhone shows
-    private static let zone = CGRect(x: 138, y: 300, width: 324, height: 226)
+    // where words may go: between the cover and the controls, inside what an iPhone shows
+    private static let zone = CGRect(x: 138, y: 448, width: 324, height: 98)
 
     private struct Block { var rows: [String]; var font: UIFont; var height: CGFloat { CGFloat(rows.count) * font.pointSize * 0.82 } }
     private static func wrap(_ text: String, sizes: [CGFloat], height: CGFloat) -> Block {
@@ -194,52 +182,68 @@ enum LockMotion {
     }
 
     // What one clip shows, laid out once.
-    private struct Scene { var main: Block; var over: Block?; var y: CGFloat; var letters: Int; var types: Bool }
-    private static func scene(_ i: LockArt.Input) -> Scene {
-        if i.style == "title" {
-            let main = wrap(i.title, sizes: [49, 42, 36], height: 126)
-            return Scene(main: main, over: nil, y: zone.minY, letters: main.rows.reduce(0) { $0 + $1.count }, types: false)
-        }
-        if i.style == "log" {
-            let over = (i.prev ?? "").trimmingCharacters(in: .whitespaces)
-            var o: Block? = nil
-            if !over.isEmpty { var b = wrap("> " + over, sizes: [25], height: 44); if b.rows.count > 2 { b.rows = Array(b.rows.prefix(2)) }; o = b }
-            let used = o.map { $0.height + 10 } ?? 0
-            let main = wrap(i.line, sizes: [46, 40, 34, 29], height: zone.height - used)
-            return Scene(main: main, over: o, y: zone.minY + used, letters: main.rows.reduce(0) { $0 + $1.count }, types: false)
-        }
-        let main = wrap(i.line, sizes: [52, 46, 40, 34, 29], height: zone.height)
-        return Scene(main: main, over: nil, y: zone.minY + 6, letters: main.rows.reduce(0) { $0 + $1.count }, types: true)
+    private struct Scene { var main: Block; var letters: Int; var types: Bool; var moves: Bool; var from: Double; var to: Double }
+    private static func scene(_ i: LockArt.Input, _ part: ClosedRange<Double>) -> Scene {
+        let title = i.style == "title", main = wrap(title ? i.title : i.line, sizes: title ? [44, 38, 32, 27] : [47, 41, 36, 31, 27], height: zone.height)
+        return Scene(main: main, letters: main.rows.reduce(0) { $0 + $1.count }, types: i.style == "print", moves: i.style != "log", from: part.lowerBound, to: part.upperBound)
     }
 
-    private static func draw(_ g: CGContext, _ s: Scene, _ a: Assets, letters: Int, cursor: Bool) {
-        UIColor(red: 13 / 255, green: 13 / 255, blue: 12 / 255, alpha: 1).setFill(); g.fill(CGRect(origin: .zero, size: size))
-        if let land = a.land { UIImage(cgImage: land).draw(at: .zero) }
-        if let o = s.over { write(o, at: zone.minY, letters: Int.max / 2, color: boneColor.withAlphaComponent(0.6), glow: nil, cursor: nil, g) }
-        write(s.main, at: s.y, letters: letters, color: boneColor, glow: a.accent, cursor: cursor ? a.accent : nil, g)
+    private struct Step { var t: Double; var letters: Int; var cursor: Bool; var n: Int }
+
+    /// at: 0 to 1 through the clip
+    private static func draw(_ g: CGContext, _ s: Scene, _ a: Assets, _ step: Step, at: Double) {
+        g.interpolationQuality = .none
+        if let page = a.page { UIImage(cgImage: page, scale: scale, orientation: .up).draw(at: .zero) } else { UIColor.black.setFill(); g.fill(CGRect(origin: .zero, size: size)) }
+        let k = max(0, min(1, s.from + (s.to - s.from) * at)), cut = (Double(art.height) * k / dot).rounded(.down) * dot
+        if let cover = a.cover {
+            let picture = UIImage(cgImage: cover, scale: scale, orientation: .up)
+            // all rows that have played, and under them the row being printed: blocks of the picture falling into place
+            var blocks = [CGRect(x: Double(art.minX), y: Double(art.minY), width: Double(art.width), height: cut)]
+            for row in 0..<5 {
+                let y = cut + Double(row) * dot
+                guard y + dot <= Double(art.height) else { break }
+                let least: Double = 0.25 + Double(row) * 0.17, seed: Double = Double(row) * 131 + Double(step.n) * 17.3
+                for col in 0..<Int(Double(art.width) / dot) where scatter(seed + Double(col) * 3.7) > least {
+                    blocks.append(CGRect(x: Double(art.minX) + Double(col) * dot, y: Double(art.minY) + y, width: dot, height: dot))
+                }
+            }
+            g.saveGState(); g.clip(to: blocks); picture.draw(at: art.origin); g.restoreGState()
+        }
+        if k < 1 {
+            let y = art.minY + CGFloat(cut)
+            a.accent.setFill(); g.fill(CGRect(x: art.minX - 12, y: y - 1.4, width: art.width + 24, height: 2.8))
+            let trips: Double = Double(s.main.rows.count + 1), swing: Double = s.moves ? cos(at * 2 * Double.pi * trips) : 0
+            let x = art.minX + art.width * CGFloat(0.5 - 0.5 * swing)   // there and back, and the loop has no jump
+            boneColor.setFill(); g.fill(CGRect(x: x - 8, y: y - 5.6, width: 16, height: 11.2))
+        }
+        write(s.main, at: zone.minY, letters: step.letters, color: boneColor, glow: a.accent, cursor: step.cursor ? a.accent : nil, g)
     }
 
     // MARK: - making a clip
 
     // The moments something changes: a few letters at a time (at most 12 a second, the whole line within 2.4 s), then the
-    // cursor's slow blink.
-    private static func steps(_ s: Scene, dur: Double) -> [(t: Double, letters: Int, cursor: Bool)] {
-        guard s.types, s.letters > 1 else { return [(0, s.letters, true), (dur / 2, s.letters, true)] }
-        let typing = min(2.4, dur * 0.6), n = max(2, min(s.letters, Int(typing * 12)))
-        var out: [(t: Double, letters: Int, cursor: Bool)] = []
-        for k in 0..<n {
-            let part = Double(k + 1) / Double(n), shown = Int((part * Double(s.letters)).rounded())
-            out.append((t: Double(k) / Double(n) * typing, letters: max(1, shown), cursor: true))
+    // print head and the cursor's slow blink, 4 a second.
+    private static func steps(_ s: Scene, dur: Double) -> [Step] {
+        guard s.moves else { return [Step(t: 0, letters: s.letters, cursor: true, n: 0), Step(t: dur / 2, letters: s.letters, cursor: true, n: 0)] }
+        var out: [Step] = [], t = 0.0
+        if s.types, s.letters > 1 {
+            let typing = min(2.4, dur * 0.6), n = max(2, min(s.letters, Int(typing * 12)))
+            for k in 0..<n {
+                let part = Double(k + 1) / Double(n), shown = Int((part * Double(s.letters)).rounded())
+                out.append(Step(t: Double(k) / Double(n) * typing, letters: max(1, shown), cursor: true, n: k))
+            }
+            t = typing
         }
-        var t = typing + 0.5, on = false
-        while t < dur - 0.1 { out.append((t, s.letters, on)); on.toggle(); t += 0.6 }
+        var k = 0
+        while t < dur - 0.1 { out.append(Step(t: t, letters: s.letters, cursor: k % 6 < 3, n: out.count)); k += 1; t += 0.25 }
         return out
     }
 
-    static func make(_ i: LockArt.Input, seconds: Double, assets a: Assets, name: String, stale: @escaping () -> Bool = { false }) -> Clip? {
-        let dur = max(2.5, min(12, seconds)), s = scene(i), plan = steps(s, dur: dur)
-        let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = true
-        let preview = UIGraphicsImageRenderer(size: size, format: f).image { ctx in draw(ctx.cgContext, s, a, letters: plan[0].letters, cursor: plan[0].cursor) }
+    /// part: how much of the song has played when the clip starts and ends, 0 to 1.
+    static func make(_ i: LockArt.Input, seconds: Double, part: ClosedRange<Double>, assets a: Assets, name: String, stale: @escaping () -> Bool = { false }) -> Clip? {
+        let dur = max(2.5, min(12, seconds)), s = scene(i, part), plan = steps(s, dur: dur)
+        let f = UIGraphicsImageRendererFormat(); f.scale = scale; f.opaque = true
+        let preview = UIGraphicsImageRenderer(size: size, format: f).image { ctx in draw(ctx.cgContext, s, a, plan[0], at: 0) }
         let safe = name.replacingOccurrences(of: "[^A-Za-z0-9_-]", with: "_", options: .regularExpression)
         for codec in [AVVideoCodecType.h264, AVVideoCodecType.jpeg] {
             let url = dir.appendingPathComponent("\(safe)-\(codec == .h264 ? "h" : "j").mov")
@@ -250,12 +254,12 @@ enum LockMotion {
         return nil
     }
 
-    private static func film(_ s: Scene, _ plan: [(t: Double, letters: Int, cursor: Bool)], dur: Double, _ a: Assets, to url: URL, codec: AVVideoCodecType, stale: () -> Bool) -> Bool {
+    private static func film(_ s: Scene, _ plan: [Step], dur: Double, _ a: Assets, to url: URL, codec: AVVideoCodecType, stale: () -> Bool) -> Bool {
         let tmp = url.deletingLastPathComponent().appendingPathComponent(".part-\(UUID().uuidString).mov")
         guard let w = try? AVAssetWriter(outputURL: tmp, fileType: .mov) else { return false }
         var settings: [String: Any] = [AVVideoCodecKey: codec, AVVideoWidthKey: W, AVVideoHeightKey: H]
         settings[AVVideoCompressionPropertiesKey] = codec == .h264
-            ? [AVVideoAverageBitRateKey: 2_400_000, AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel, AVVideoExpectedSourceFrameRateKey: 12, AVVideoAllowFrameReorderingKey: false]
+            ? [AVVideoAverageBitRateKey: 4_000_000, AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel, AVVideoExpectedSourceFrameRateKey: 12, AVVideoAllowFrameReorderingKey: false]
             : [AVVideoQualityKey: 0.72]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
@@ -277,9 +281,9 @@ enum LockMotion {
                 CVPixelBufferLockBaseAddress(buf, [])
                 if let g = CGContext(data: CVPixelBufferGetBaseAddress(buf), width: W, height: H, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buf),
                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
-                    g.translateBy(x: 0, y: CGFloat(H)); g.scaleBy(x: 1, y: -1)
+                    g.translateBy(x: 0, y: CGFloat(H)); g.scaleBy(x: scale, y: -scale)
                     UIGraphicsPushContext(g)
-                    draw(g, s, a, letters: step.letters, cursor: step.cursor)
+                    draw(g, s, a, step, at: step.t / dur)
                     UIGraphicsPopContext()
                 }
                 CVPixelBufferUnlockBaseAddress(buf, [])
