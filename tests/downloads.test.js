@@ -39,3 +39,7 @@ test('remove everything, and it stays removed', async () => {
   const p = await phone(); await p.call('downloadAll'); await p.call('removeDownloads', 'all'); assert.equal(has(p), '');
   await p.call('addToPlaylist', 1, song(6)); assert.equal(has(p), ''); assert.equal((await p.call('likes')).length, 3);
 });
+test('a song that plays is fetched first, and one whose download was removed is only borrowed', async () => {
+  const p = await phone(); await p.call('earFetch', song(8)); assert.ok(p.files.has('song8')); assert.equal(p.sent.at(-1).front, true); await p.call('earDone', 'song8'); assert.ok(p.files.has('song8'));
+  await p.call('downloadAll'); await p.call('removeDownloads', ['song4']); await p.call('earFetch', song(4)); assert.ok(p.files.has('song4')); await p.call('earDone', 'song4'); assert.ok(!p.files.has('song4'));
+});
