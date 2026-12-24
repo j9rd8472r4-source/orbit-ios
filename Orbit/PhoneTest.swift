@@ -28,7 +28,7 @@ import AVFoundation
         for _ in 0..<60 where FileManager.default.fileExists(atPath: f.path) { await rest(0.25) }
     }
     private static func web() -> WKWebView? {
-        func look(_ v: UIView) -> WKWebView? { if let w = v as? WKWebView, w.bounds.height > 400 { return w }; for s in v.subviews { if let w = look(s) { return w } }; return nil }
+        func look(_ v: UIView) -> WKWebView? { if let w = v as? WKWebView, w.url?.scheme == "orbit" { return w }; for s in v.subviews { if let w = look(s) { return w } }; return nil }
         for case let s as UIWindowScene in UIApplication.shared.connectedScenes { for w in s.windows { if let f = look(w) { return f } } }
         return nil
     }
