@@ -2,7 +2,7 @@
 // Orbit for iPhone, the words of the song in the full player's picture (the desktop's player-fx.js, pop). A line is shown a few words at
 // a time, set as large as it fits. Every syllable is its own piece: as heavy and large as it is sung, "in" from just before its moment,
 // "now" while it is sung, "was" after. Backing words come in smaller underneath, and a long pause counts down to the next line.
-// How they look is the song's look (vibes-term.js, STYLE) and words-term.css.
+// How they look is the song's look (vibes-term.js, STYLE) and words-term.css. The lettering itself is retro-term.js.
 (() => {
   const V = window.OrbitVibe, still = window.OrbitStill, clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
   const SMALL = new Set("a an and are as at be been but by can cause cuz did do for from get got had has have he her his i i'd i'll i'm im in is it it's its just let like me my no not of oh on or our out she so than that that's the their them then there they this to too up us was we were what when who will with you you're your ya yeah uh de der die das und ich du ist la le les el los las un une ein eine y et en que es".split(' '));
@@ -25,7 +25,7 @@
     window.OrbitCoverTones(url).then(c => { if (c) el.style.setProperty('--a', `rgb(${c[0].map(Math.round)})`); });
     const clear = burst => { if (box && burst && !still.matches) { const old = box; old.classList.add('out'); setTimeout(() => old.remove(), 340); } else box?.remove(); bar?.remove(); box = bar = null; W = []; B = []; at = -1; };
     const lay = c => {
-      const st = V.STYLE[kind], [x0, x1, y0, y1] = room(), bv = c.bv, w = x1 - x0, h = (y1 - y0) * (bv ? .74 : 1) * .98, best = rows(c.ws, w, h, clamp(h * (st.even ? .4 : .56), 30, st.even ? 62 : 104), st.rows + 1, kind); turn = (turn + 1) % 3;
+      const st = V.STYLE[kind], [x0, x1, y0, y1] = room(), bv = c.bv, w = x1 - x0, h = (y1 - y0) * (bv ? .74 : 1) * .98, best = rows(c.ws, w, h, clamp(h * .92, 26, 92), st.rows + 1, kind); turn = (turn + 1) % 3;
       box = document.createElement('div'); box.className = `pw s${turn}`; Object.assign(box.style, { left: `${x0}px`, width: `${w}px`, top: `${y0}px`, height: `${y1 - y0}px` });
       box.innerHTML = `<p dir="auto">${best.R.map((r, a) => `<em style="font-size:${best.f[a].toFixed(1)}px">${r.map(x => `<span>${x.sy.map(q => `<i style="--m:${q.m.toFixed(2)}">${esc(q.x)}</i>`).join('')}</span>`).join(' ')}</em>`).join('')}${bv ? `<small>${bv.words.map(q => `<b>${esc(q.w)}</b>`).join(' ')}</small>` : ''}</p>`;
       el.append(box); const N = [...box.querySelectorAll('span')], F = best.R.flat(); W = N.map((n, i) => ({ w: F[i], sy: [...n.children] })); B = [...box.querySelectorAll('small > b')];
@@ -38,9 +38,9 @@
       bar.style.setProperty('--p', clamp((t - from) / (next - from)).toFixed(3)); const x = `${Math.max(1, Math.ceil(next - t))}`; if (bar.firstChild.textContent !== x) bar.firstChild.textContent = x;
     };
     const line = M => { const out = []; M.lines.forEach(l => { const G = sets(l, kind); G.forEach((ws, j) => { const z = ws[ws.length - 1], bv = j === G.length - 1 && l.bv || null; out.push({ ws, bv, t: ws[0].t, e: Math.max(z.t + z.d, bv ? bv.end : 0) }); }); }); return out; };
-    const relay = () => { if (box) clear(false); }; new ResizeObserver(relay).observe(stage); document.fonts?.ready.then(relay);
-    return { el, clear, beat(b) { el.style.setProperty('--b', b.toFixed(2)); }, step(M, t) {
-      const k = V.of(current(), M); if (k !== kind) { clear(false); kind = k; el.dataset.v = k; seqOf = null; } if (seqOf !== M) { clear(false); seq = line(M); seqOf = M; }
+    let deep = 0; const relay = () => { if (box || bar) clear(false); }; new ResizeObserver(relay).observe(stage); document.fonts?.ready.then(relay);
+    return { el, clear, step(M, t) {
+      const k = V.of(current(), M); if (k !== kind) { clear(false); kind = k; el.dataset.v = k; seqOf = null; } if (seqOf !== M) { clear(false); seq = line(M); seqOf = M; } const y1 = room()[3]; if (Math.abs(y1 - deep) > 4) { deep = y1; clear(false); }
       const lead = still.matches ? 0 : V.STYLE[kind].lead; let j = -1; if (at >= 0 && seq[at]?.t - lead <= t) j = at; while (j + 1 < seq.length && seq[j + 1].t - lead <= t) j++;
       // the next words are set out as soon as these have been sung, so they can be read coming
       if (seq[j + 1] && t > (seq[j]?.e ?? 0) + .08 && seq[j + 1].t - t < .7) j++; const c = seq[j], next = seq[j + 1], gap = next ? next.t - (c?.e ?? 0) : 0;

@@ -1,0 +1,67 @@
+'use strict';
+// The lettering of the words in the full player's picture and the readouts over it (the desktop's, approved 2026-12-24), with places
+// and sizes for a tall phone picture. words-term.js decides which words are up and where in them the singer is.
+(() => {
+  const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), INK = '#0d0d0c', BONE = '#f3efe6', RED = '#ff6240', still = window.OrbitStill;
+  // A syllable types itself out as it is sung, letter by letter behind the cursor, and glows like an old screen: it flares, splits into
+  // colours and jumps on its first moment, by how hard it is sung, and the glow fades after it. What is still to come is a row of dashes.
+  // st: 0 to come, 1 being sung, 2 sung; p: how far; m: how hard; age: seconds since it began
+  function letter(s, st, p, m, age, all) {
+    const L = [...s.word], n = st === 0 ? 0 : st === 2 || still.matches ? L.length : Math.min(L.length, Math.ceil(clamp(p * 2.2) * L.length)), key = st ? n : -1;
+    if (s.shown !== key) { s.shown = key; s.innerHTML = `<s>${esc(L.slice(0, n).join(''))}</s><u>${esc(L.slice(n).join(''))}</u>`; if (all.at === s) s.firstChild.append(all.cur); }
+    if (st === 1 && !still.matches) { const g = m * Math.exp(-age * 5) + .12; s.style.setProperty('--g', g.toFixed(2)); s.style.setProperty('--x', age < .16 && m > .5 ? `${((Math.random() - .5) * .16 * m).toFixed(3)}em` : '0em'); all.cur.style.transform = `scale(${(1 + (n === L.length ? p * .45 * m : 0)).toFixed(2)},${(1 + .25 * m * clamp(1 - age * 4)).toFixed(2)})`; }
+  }
+  // the lettering of the words that are up in pop (words-term.js, el)
+  function lettering(pop, now, all) {
+    const I = pop.querySelectorAll('.pw:not(.out) i'); if (!I.length) return; all.cur ??= Object.assign(document.createElement('b'), { className: 'cur' }); let at = I[0], live = false;
+    const state = n => (n.classList.contains('now') ? 1 : n.classList.contains('was') || (n.classList.contains('in') && n.began) ? 2 : 0);
+    for (const n of I) { n.word ??= n.textContent; const st = state(n); if (st && !n.began) n.began = now; if (st) { at = n; live = st === 1; } }
+    all.at = at; for (const n of I) letter(n, state(n), +n.style.getPropertyValue('--p') || 0, clamp(+n.style.getPropertyValue('--m') || .3, .15), n.began ? (now - n.began) / 1000 : 0, all);
+    if (all.cur.parentNode !== at.firstChild) at.firstChild.append(all.cur); if (!live) all.cur.style.transform = ''; all.cur.classList.toggle('idle', !live);
+  }
+
+  // ---- where things go. One set of measures for the readouts and the words, so they can't meet: the planet's frame at the top, the
+  // meters and the log side by side above the sound wave at the bottom, and the words in between. When the picture is too low for all of
+  // that (a small iPhone with the queue showing), the meters and the log step aside and the words get the room.
+  const STRIP = 22, PANEL = 66, GAP = 10, ROOM = 58, SIDE = 12;
+  function measures(box, heard) {
+    const e = box.art, W = box.clientWidth, H = box.clientHeight; if (!e?.sun || !H) return null;
+    const x = e.sun.x * e.c, y = e.sun.y * e.c, r = e.sun.r / 1.15 / (1 + (e.ear ? .2 : .1) * (e.kick || 0)) * e.c, under = H * (e.lowAt || .42) + reach(r, 1) + 8, bottom = H - (heard ? STRIP + 8 : 10), full = heard && bottom - PANEL - GAP - under >= ROOM, w = (W - SIDE * 2 - GAP) / 2;
+    return { W, H, x, y, r, under, full, bottom, floor: full ? bottom - PANEL - GAP : bottom, bars: full ? [SIDE, bottom - PANEL, w, PANEL] : null, log: full ? [SIDE + w + GAP, bottom - PANEL, w, PANEL] : null };
+  }
+  const reach = (r, k) => r * (1.5 + .28 * k);
+  const hears = () => !still.matches && !!(window.OrbitEar && window.OrbitEar.now && window.OrbitEar.song && current() && window.OrbitEar.song(current().id));
+  // [left, right, top, bottom] of the place for the words
+  window.OrbitZone = box => { const q = measures(box, hears()); return q ? [14, q.W - 14, Math.min(q.under, q.floor - 40), q.floor] : [14, box.clientWidth - 14, box.clientHeight * .5, box.clientHeight - 10]; };
+
+  const mmss = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`, SUB = '#b5b0a5', PLATE = '#0d0d0cf2', NONE = { low: 0, kick: 0, snare: 0, voice: 0 };
+  // the readouts: what Orbit hears, over everything else. The lines of the crosshair stop at the words (hole)
+  function hud(g, m, d, q, s, t, hole, head) {
+    const { W, H, x, y, bars, log } = m, r = reach(m.r, d.kick), top = Math.max(y - r, head + 2), end = s ? H - STRIP : H; g.clearRect(0, 0, W, H); g.lineWidth = 2; g.strokeStyle = g.fillStyle = RED; g.font = '600 12px Term, monospace'; g.textBaseline = 'middle';
+    const line = (a, b, c, e) => { if (c - a < 4 && e - b < 4) return; g.beginPath(); g.moveTo(a, b); g.lineTo(c, e); g.stroke(); };
+    g.globalAlpha = .5; g.setLineDash([3, 6]); line(0, y, x - r, y); line(x + r, y, W, y); if (hole && x > hole[0] && x < hole[2]) { line(x, y + r, x, hole[1]); line(x, hole[3], x, end); } else line(x, y + r, x, end); g.setLineDash([]); g.globalAlpha = 1;
+    for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const Y = b < 0 ? top : y + r; g.beginPath(); g.moveTo(x + a * r, Y - b * 10); g.lineTo(x + a * r, Y); g.lineTo(x + a * (r - 10), Y); g.stroke(); }
+    const tw = 104, right = x + r + 8 + tw < W, tx = right ? x + r + 8 : x - r - 8 - tw, ty = y + 7; g.fillStyle = PLATE; g.fillRect(tx, ty, tw, 20); g.fillStyle = BONE; g.fillText(`x ${x.toFixed(0).padStart(3, '0')} y ${y.toFixed(0).padStart(3, '0')}`, tx + 5, ty + 10.5); if (t % 1 < .5) { g.fillStyle = RED; g.fillRect(tx + 92, ty + 4, 7, 12); }
+    if (!s) return;
+    for (const [n, v] of [['kick', d.kick], ['snare', d.snare], ['voice', d.voice]]) { if (v > .5 && !(q[n] > .5)) { q.log.unshift(`${mmss(t)} ${n.padEnd(5)} ${v.toFixed(2)}`); q.log.length = Math.min(4, q.log.length); } q[n] = v; }
+    if (bars) {
+      g.fillStyle = PLATE; g.fillRect(...bars); const n = Math.max(6, Math.floor((bars[2] - 56) / 9)); [['bass', d.low], ['kick', d.kick], ['snare', d.snare], ['voice', d.voice]].forEach(([k, v], i) => { const Y = bars[1] + 11 + i * 15; g.fillStyle = SUB; g.fillText(k, bars[0] + 7, Y); for (let j = 0; j < n; j++) { g.fillStyle = j < v * n ? (j > n * .78 ? BONE : RED) : '#3a332e'; g.fillRect(bars[0] + 50 + j * 9, Y - 5, 7, 10); } });
+      g.fillStyle = PLATE; g.fillRect(...log); q.log.forEach((l, i) => { g.fillStyle = i ? SUB : BONE; g.fillText(l, log[0] + 7, log[1] + 56 - i * 15); });
+    }
+    g.fillStyle = INK; g.fillRect(0, H - STRIP, W, STRIP); const n = Math.ceil(W / 7); for (let i = 0; i < n; i++) { const v = s.band(t - (n - 1 - i) * .02, .5 + .4 * Math.sin(i)), hh = Math.max(2, Math.round(v * 6) * 3); g.fillStyle = i > n - 6 ? BONE : RED; g.fillRect(i * 7 + 1, H - 2 - hh, 5, hh); }
+  }
+
+  // One for each picture (.fp-sky). step(pop, busy, d): draws the lettering and the readouts for this moment; busy: a finger is on the
+  // picture, whose own label has the bottom then; pop: the words, or null
+  window.OrbitRetro = box => {
+    const cv = document.createElement('canvas'), g = cv.getContext('2d'), q = { log: [] }, all = {}; cv.className = 'fp-hud'; cv.setAttribute('aria-hidden', 'true'); box.append(cv); let w = 0, h = 0, last = 0;
+    return { el: cv, box, step(pop, busy, d, head) {
+      const now = performance.now(); if (pop) lettering(pop, now, all); if (now - last < 30) return; last = now; cv.classList.toggle('hush', busy);
+      const k = Math.min(devicePixelRatio || 1, 2), W = box.clientWidth, H = box.clientHeight; if (w !== W || h !== H) { w = W; h = H; cv.width = W * k; cv.height = H * k; g.setTransform(k, 0, 0, k, 0, 0); }
+      const s = hears() ? window.OrbitEar.song(current().id) : null, m = measures(box, !!s); if (!m) return;
+      const up = pop && pop.querySelector('.pw:not(.out)'); if (up && !up.hole) { const o = box.getBoundingClientRect(), E = [...up.querySelectorAll('em,small')].map(n => { const c = n.children, a = c[0].getBoundingClientRect(), b = c[c.length - 1].getBoundingClientRect(); return [a.left, a.top, b.right, a.bottom]; }); if (E.length) up.hole = [Math.min(...E.map(r => r[0])) - o.left - 12, Math.min(...E.map(r => r[1])) - o.top - 2, Math.max(...E.map(r => r[2])) - o.left + 30, Math.max(...E.map(r => r[3])) - o.top + 2]; }
+      hud(g, m, d || NONE, q, s, songClock() + .02, up && up.hole, head);
+    } };
+  };
+  window.OrbitRetro.measures = box => measures(box, hears());
+})();

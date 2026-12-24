@@ -58,11 +58,3 @@ html #player.fp > .fp-top { position:absolute !important; left:0; right:0; top:0
 html #player.fp > .fp-top { z-index:4 !important; }
 .cover-off .fp-uncover { top:auto; bottom:138px; z-index:2; }
 [data-layout=cover].cover-off .fp-uncover { bottom:112px; } [data-layout=rings].cover-off .fp-uncover { top:auto; bottom:112px; }
-/* the lyrics view: the app's own lettering, plain, each word lit as it is sung */
-#player.fp .fp-ly.theatre { padding:0; overflow:hidden; } #player.fp .lyx { inset:0; color:#f3efe6; } #player.fp .lyx .rd { -webkit-mask-image:linear-gradient(#0000,#000 10%,#000 84%,#0000); mask-image:linear-gradient(#0000,#000 10%,#000 84%,#0000); } #player.fp .lyx .rd-in { padding:0 18px; }
-#player.fp .lyx.sk-sung .rd-en { font:700 24px/1.24 Term,DelaJP,sans-serif; letter-spacing:-.04em; } #player.fp .lyx.sk-sung .rd-en .w { background:none; color:inherit; -webkit-text-fill-color:currentColor; text-shadow:none; }
-.lyx.sk-sung .w i { font-style:normal; opacity:.45; transition:opacity .2s,color .5s; } .lyx.sk-sung .rd-l:not(.on) .w i { opacity:1; } .lyx.sk-sung .rd-l.on .w i.in { opacity:1; } .lyx.sk-sung .rd-l.on .w i.now { color:#ff7a5c; transition-duration:.06s; }
-.lyx.sk-sung .rd-l.on .w.ru { opacity:calc(.45 + var(--p) * .55); } #player.fp .lyx.sk-sung .rd-bv { font:500 17px/1.25 Term,DelaJP,sans-serif; color:#ff7a5c; } #player.fp .lyx.sk-sung .rd-bv .w { background:none; color:inherit; -webkit-text-fill-color:currentColor; }
-#player.fp .lyx.sk-sung :is(.rd-tr,.rd-rom) { font:400 15px/1.35 var(--tf); color:#c9c4b8; margin:5px 0 0; } #player.fp .lyx .cd i { width:9px; height:9px; border-radius:0; background:#ff7a5c; }
-#player.fp .lyx-bar { inset:auto 6px 4px auto; height:44px; padding:0; } #player.fp .lyx-btn { width:44px; height:44px; border-radius:0; background:#1b1b19; color:#f3efe6; }
-@media (prefers-reduced-motion:reduce) { .lyx.sk-sung i { transition:none !important; } }

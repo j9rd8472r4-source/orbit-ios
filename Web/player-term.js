@@ -42,7 +42,7 @@
   }
   const $$ = (s, r) => [...r.querySelectorAll(s)], relay = () => $$('.fp-sky', el).forEach(b => clear(b));
   // the planet's highest point stays under the clock and the song's name
-  const clear = b => { const e = b.art, h = b.clientHeight; if (!e || !h) return; const top = parseFloat(getComputedStyle(doc).getPropertyValue('--sat')) || 0; e.sunY = clamp((top + (b.classList.contains('low') ? 26 : 84)) / h, .2, .5); e.topAt = Math.max(.58, e.sunY + .25); if (b.classList.contains('low')) e.from = .13; e.roof = e.sunY - .02; b.lay(); b.go(); };
+  const clear = b => { const e = b.art, h = b.clientHeight; if (!e || !h) return; const top = parseFloat(getComputedStyle(doc).getPropertyValue('--sat')) || 0; e.sunY = clamp((top + (b.classList.contains('low') ? 26 : 84)) / h, .2, .5); e.topAt = Math.max(.58, e.sunY + .25); e.lowAt = b.classList.contains('low') ? 0 : Math.min(.42, e.sunY + .06); if (b.classList.contains('low')) e.from = .13; e.roof = e.sunY - .02; b.lay(); b.go(); };
   function wake(e) {
     clearTimeout(idleTimer); const was = el.classList.contains('quiet');
     if (was && e && e.target.closest && !e.target.closest('.fp-ctl,.fp-seek,.fp-sky,.fp-rings,.fp-art')) quiet(false);
@@ -55,8 +55,36 @@
   // ---- the picture: the song now and the ones after it are the ridges
   function skyline(box, o = {}) {
     const t = current(), base = P.index, ts = P.queue.slice(base, base + 14);
-    T.world(box, ts, t.art, 'q', { plays: counts, play: i => { if (i) send('jump', { index: base + i }); }, ...o }).then(e => { if (e) clear(box); });
+    T.world(box, ts, t.art, 'q', { plays: counts, dress: true, play: i => { if (i) send('jump', { index: base + i }); }, ...o }).then(e => { if (e) clear(box); });
   }
+  // the song's look changed (vibes-term.js): the land on screen is dressed again
+  window.OrbitVibe.on(() => $$('.fp-sky', el).forEach(b => { if (b.art) clear(b); }));
+  // ---- the words in the picture, under the planet, while the song plays (words-term.js). Turned off from the menu or Settings.
+  // The readouts of what Orbit hears go over it, and the words keep to the room between them (retro-term.js).
+  let words = null, hud = null, model = null, asked = '';
+  const modelOf = t => {
+    if (model && model.id === t.id) return model.M;
+    if (asked !== t.id) {
+      asked = t.id;
+      ensureLyrics(t).then(ly => { const M = ly && ly.synced && ly.synced.length ? window.OrbitVibe.guess(window.OrbitLyrics.model(ly, t.duration || P.duration)) : null; model = { id: t.id, M: M && M.lines.length ? M : null }; },
+        () => { model = { id: t.id, M: null }; setTimeout(() => { if (model && model.id === t.id && !model.M) { model = null; asked = ''; } }, 20000); });
+    }
+    return null;
+  };
+  const undo = () => { if (words) { words.el.remove(); words = null; } };
+  function sing() {
+    const open = el.classList.contains('open') && !document.hidden, t = open && current(), box = t && npView === 'art' && $('.fp-sky', el), e = box && box.art;
+    if (!open) { setTimeout(sing, 400); return; }
+    if (t) window.OrbitVibe.of(t, model && model.id === t.id ? model.M : null);
+    if (!e) { undo(); hud = null; if (t) modelOf(t); setTimeout(sing, 200); return; }
+    if (!popLyricsOn()) undo(); else if (!words || words.box !== box || words.id !== t.id) { undo(); words = window.OrbitWords(box, safeImg(t.art), () => window.OrbitZone(box)); words.box = box; words.id = t.id; }
+    if (!hud || hud.box !== box) hud = window.OrbitRetro(box);
+    const M = modelOf(t), busy = !!(e.over || e.peek >= 0), drag = e.drag != null, d = P.playing && window.OrbitEar && window.OrbitEar.drive ? window.OrbitEar.drive(songClock()) : null;
+    if (words) { words.el.classList.toggle('hush', busy || drag); if (M && (P.playing || words.el.firstChild)) words.step(M, lyricClock() + window.OrbitLyrics.offOf(t.id)); else words.clear(); }
+    hud.step(words && words.el, busy || drag, d, el.classList.contains('quiet') ? 0 : $('.fp-top', el).offsetHeight);
+    if (P.playing || drag) requestAnimationFrame(sing); else setTimeout(sing, 150);
+  }
+  setTimeout(sing, 1500);
   const info = t => `<div class="fp-panel"><small data-state></small><span data-fit="44" data-h="${layout() === 'horizon' ? 74 : 64}"><h1>${esc(t.title)}</h1></span><p>${(t.artists || []).filter(a => a && a.name).map(a => (a.id ? `<button data-artist-id="${esc(a.id)}">${esc(a.name)}</button>` : `<span>${esc(a.name)}</span>`)).join(', ') || esc(artistLine(t))}</p></div>`;
   const heart = '<button class="fp-like" data-cmd="like"></button>', uncover = `<button class="bk fp-uncover" data-cmd="uncover"><span>Show cover</span></button>`;
   function art(st, t) {
