@@ -191,14 +191,18 @@ function next() {
 }
 function bar(s, mine) { if (!beater) return null; const n = windows(s), at = mine ? Math.min(n - 1, Math.max(0, Math.floor((now.t + 10) * score.FPS / NEXT))) : 0; for (let i = 0; i < n; i++) { const w = (at + i) % n; if (s.beats.has(w)) continue; const [a, b] = wants(s, w); if (has(s, a, b)) return [s, w, a, b, 'beat']; } return null; }
 function finish(s) { match(s); s.finished = true; tell(s); s.L = s.R = s.V = s.got = s.clean = null; s.beats.clear(); for (const h of s.heard.values()) if (!worded(s)) h.E = h.P = null; }
+// On battery it rests between pieces that are not needed yet, so it never holds several processor cores for long. Nothing is heard
+// differently, only later; a jump in the song or a new song ends the rest at once.
+const NEAR = 12, idle = ms => new Promise(f => setTimeout(f, ms)), urgent = j => j[0].id === now.id && j[2] / SR < now.t + NEAR && j[3] / SR > now.t;
+async function breathe(took) { for (const end = performance.now() + Math.min(4000, took * 2); plain && performance.now() < end;) { const j = next(); if (!j || urgent(j)) return; await idle(Math.min(200, end - performance.now())); } }
 async function work() {
   if (busy || !(ear || beater)) return; busy = true;
   try {
     for (let j; (j = next());) {
-      const [s, k, a, b, kind] = j, sung = kind === 'sung'; job = { s, sung: kind !== 'heard' }; hurry(soon()); if (sung && !(await open())) continue; let t = performance.now(); const lap = n => { const q = performance.now(); spent[n] = Math.round((spent[n] || 0) + q - t); t = q; };
-      if (kind === 'beat') { await beat(s, k); lap('beat'); match(s); tell(s); continue; }
+      const [s, k, a, b, kind] = j, sung = kind === 'sung'; job = { s, sung: kind !== 'heard' }; hurry(soon()); if (sung && !(await open())) continue; let t = performance.now(); const began = t; const lap = n => { const q = performance.now(); spent[n] = Math.round((spent[n] || 0) + q - t); t = q; };
+      if (kind === 'beat') { await beat(s, k); lap('beat'); match(s); tell(s); await breathe(performance.now() - began); continue; }
       if (sung) for (let q = Math.max(0, Math.floor((a - SIDE) / PIECE)); q * PIECE < b; q++) if (!s.sung.has(q)) { await sing(s, q); lap('voice'); clean(s, q); lap('drums'); }
-      await hear(s, k, sung); lap('listen'); match(s); lap('match'); if (sung) tell(s);
+      await hear(s, k, sung); lap('listen'); match(s); lap('match'); if (sung) tell(s); await breathe(performance.now() - began);
     }
   } catch (e) { say({ error: String(e && e.stack || e).slice(0, 600) }); }
   busy = false; clearTimeout(rested); rested = setTimeout(quiet, 12000);
