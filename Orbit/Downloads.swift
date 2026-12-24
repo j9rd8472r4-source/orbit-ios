@@ -83,11 +83,22 @@ final class Downloads {
     func remove(_ gone: [String], all: Bool) {
         let list = all ? Array(Set(ids).union(gone)) : gone, set = Set(list)
         waiting.removeAll { all || set.contains($0.id) }
+        if all { failed.removeAll() }
         cancelled.formUnion(all ? active : active.intersection(set))
-        for id in list { if let url = path(id) { try? FileManager.default.removeItem(at: url) }; touched[id] = nil }
+        for id in list { failed[id] = nil; if let url = path(id) { try? FileManager.default.removeItem(at: url) }; touched[id] = nil }
         onChange?()
     }
 
+    // A download that broke off (a busy server, no internet, the app left) is tried again, up to four times: after 20 s, 40 s, ...
+    private var failed = [String: Int]()
+    private func again(_ t: Track) {
+        let n = (failed[t.id] ?? 0) + 1; failed[t.id] = n
+        guard n <= 4 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20 * Double(n)) { [weak self] in
+            guard let self, self.failed[t.id] == n, !self.active.contains(t.id), !self.waiting.contains(where: { $0.id == t.id }) else { return }   // taken off the phone in the meantime: failed is empty
+            self.waiting.append(t); self.pump()
+        }
+    }
     private func pump() {
         while active.count < parallel, !waiting.isEmpty {
             let t = waiting.removeFirst()
@@ -97,7 +108,8 @@ final class Downloads {
                 await MainActor.run {
                     guard let self else { return }
                     self.active.remove(t.id)
-                    if self.cancelled.remove(t.id) != nil, let url = self.path(t.id) { try? FileManager.default.removeItem(at: url) }
+                    if self.cancelled.remove(t.id) != nil { if let url = self.path(t.id) { try? FileManager.default.removeItem(at: url) } }
+                    else if let url = self.path(t.id), !FileManager.default.fileExists(atPath: url.path) { self.again(t) } else { self.failed[t.id] = nil }
                     self.trim()
                     self.onChange?()
                     self.pump()

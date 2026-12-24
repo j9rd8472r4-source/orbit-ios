@@ -25,6 +25,8 @@ const safeImg = u => (typeof u === 'string' && /^https:\/\//.test(u) ? u : '');
 const artistLine = t => (t.artists || []).map(a => a && a.name).filter(Boolean).join(', ');
 // The same names as buttons: a tap on one opens that artist, whoever else is on the song. They are spans, because most of
 // them sit inside a song's own button. A name that came without its page (data-artist-name) is looked up when tapped.
+// in lists the names are only text, so a tap anywhere on a row belongs to the row (Go to artist is in every song's menu)
+const artistNames = t => esc((t.artists || []).filter(a => a && a.name).map(a => a.name).join(', '));
 const artistLinks = t => (t.artists || []).filter(a => a && a.name).map(a => `<span class="al" role="link" ${a.id ? `data-artist-id="${esc(a.id)}"` : `data-artist-name="${esc(a.name)}"`}>${esc(a.name)}</span>`).join(', ');
 const clock = s => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 // Orbit 4.2: list and card pictures use a 300 px copy of an album cover (a 1200 px cover decoded for a 44 px row made
@@ -359,7 +361,7 @@ const fromRef = ref => { const [k, i] = String(ref).split(':'); const l = lists.
 // your plays: "You: N plays" under the title from 10 plays), len (the length in mono on the right).
 const trow = (t, list, i, opts = {}) => {
   const plays = (opts.plays && opts.plays[t.id]) || 0, bare = opts.number;   // an album's rows leave out the cover and the artist: both are at the top of the page
-  const sub = bare ? `${OrbitTerm.meter(plays, opts.top || plays)}${plays ? plural(plays, 'play') : 'Not played yet'}` : opts.stat && t.plays ? esc(t.plays) : artistLinks(t);
+  const sub = bare ? `${OrbitTerm.meter(plays, opts.top || plays)}${plays ? plural(plays, 'play') : 'Not played yet'}` : opts.stat && t.plays ? esc(t.plays) : artistNames(t);
   return `<div class="trow${opts.grip || opts.qi != null ? ' has-grip' : ''}" data-id="${esc(t.id)}"${opts.qi != null ? ` data-qi="${opts.qi}"` : ''}>
   <button class="trow-main" data-play="${list}:${i}"><span class="ln">${i + 1}</span>${bare ? '' : img(t.art, 'art')}
     <span class="meta"><span class="t">${opts.hl ? hl(t.title, opts.hl) : esc(t.title)}${t.explicit ? ' <b class="e">E</b>' : ''}</span><span class="s${bare || (opts.stat && t.plays) ? ' quiet' : ''}">${offlineIds.has(t.id) ? `<i class="dl-mark" aria-label="Downloaded">${icon('downloaded')}</i>` : ''}${sub}</span></span>
@@ -402,7 +404,7 @@ function warm(tracks) {
 const tlist = (tracks, ctx, opts) => { warm(tracks.slice(0, 8)); const k = reg(tracks, ctx); return tracks.map((t, i) => trow(t, k, i, opts)).join(''); };
 const card = (title, sub, art, attrs, round = false) => `<button class="card ${round ? 'round' : ''}" ${attrs}>${img(art)}<span class="ct">${esc(title)}</span>${sub ? `<span class="cs">${sub.html ?? esc(sub)}</span>` : ''}</button>`;
 const shelf = (title, inner, kind = '') => (inner ? `<div class="shelf" data-kind="${esc(kind)}"><h2 class="th2">${esc(title)}</h2><div class="row-scroll">${inner}</div></div>` : '');
-const trackCards = (tracks, ctx = {}) => { warm(tracks.slice(0, 6)); const k = reg(tracks, ctx); return tracks.map((t, i) => card(t.title, { html: artistLinks(t) }, t.art, `data-play="${k}:${i}"`)).join(''); };
+const trackCards = (tracks, ctx = {}) => { warm(tracks.slice(0, 6)); const k = reg(tracks, ctx); return tracks.map((t, i) => card(t.title, { html: artistNames(t) }, t.art, `data-play="${k}:${i}"`)).join(''); };
 // A playlist's picture: your own (a photo, or a song's cover you picked), else like Spotify a 2x2 of the first four
 // different album covers (local.js artsOf, cached there), or the first cover when there are fewer than four.
 const coverOk = c => typeof c === 'string' && (/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(c) || !!safeImg(c));
@@ -726,7 +728,7 @@ async function paintLead(root, recent, key, layout) {
   const queue = () => {
     const box = $('.branch', root); if (!box) return; const q = current() ? P.queue.slice(P.index + 1, P.index + 5) : [], ts = q.length ? q : recent.slice(1, 5), s = ts.map(t => t.id).join() + !!q.length; if (s === qs) return; qs = s;
     $('[data-q-t]', root).textContent = q.length ? 'Next in queue' : 'Recently played'; $('[data-q-n]', root).textContent = q.length ? P.queue.length - P.index - 1 : recent.length;
-    const i0 = P.index; box.innerHTML = ts.map((t, i) => `<button data-n="${i}">${img(t.art)}<span><b>${esc(t.title)}</b><small>${artistLinks(t)}</small></span><time>${t.duration ? clock(t.duration) : ''}</time></button>`).join('');
+    const i0 = P.index; box.innerHTML = ts.map((t, i) => `<button data-n="${i}">${img(t.art)}<span><b>${esc(t.title)}</b><small>${artistNames(t)}</small></span><time>${t.duration ? clock(t.duration) : ''}</time></button>`).join('');
     box.onclick = e => { const b = e.target.closest('[data-n]'); if (!b) return; buzz('light'); if (q.length) send('jump', { index: i0 + 1 + +b.dataset.n }); else play(recent, 1 + +b.dataset.n); };
   };
   T.on(el, () => { draw(); queue(); }); const tick = setInterval(() => { if (!el.isConnected) return clearInterval(tick); if (P.playing && el.offsetParent) draw(); }, 500);
@@ -1564,7 +1566,7 @@ async function importSpotifyPlaylist(p, step = '') {
 // Settings (the gear in Library): Spotify, Now playing, your PC, about.
 // Orbit 3.0 Settings (Riot A, grouped): PLAYER, LIBRARY, DOWNLOADS, YOUR PC, ABOUT. Lime group labels over rounded
 // cards; lime switches. (No app icon picker: alternate icons don't ship in this release.)
-const APP_VERSION = (window.APP_INFO && window.APP_INFO.version) || '6.4.0';
+const APP_VERSION = (window.APP_INFO && window.APP_INFO.version) || '6.5.0';
 // Orbit 4.4: Settings, rebuilt. One card per subject, each row a coloured icon, a short name and its value on the right
 // (no paragraphs); switches where it is on/off. Everything that was experimental is gone or folded in.
 function SettingsScreen(body, setTitle) {
@@ -1591,7 +1593,7 @@ function SettingsScreen(body, setTitle) {
           + (sp ? row('data-sp="link"', 'Import a Spotify link', 'Any public playlist or album', 'Paste') : '')
           + row('data-manage', 'Downloads', `${plural(off.ids.length, 'song')} on this phone, ${mb(off.bytes || 0)}`, 'Manage') + `<div class="st-store" role="img" aria-label="${mb(off.bytes || 0)} of 4 GB"><i style="--n:${off.bytes ? Math.max(1, Math.round(used / 100 * 30)) : 0}"></i></div>`)}
       ${sec('pc', 'Your PC', `<div class="st-link"></div>${pcPanel(pc)}`)}
-      ${sec('app', 'App', `<div class="st-row static"><span><b>Version</b></span><i>${esc(APP_VERSION)}</i></div><div class="st-row static"><span><b>Hears the music</b><small>So the pictures can move with it</small></span><i>${window.OrbitEar ? OrbitEar.says() : 'No'}</i></div>${NATIVE ? row('data-sound-log', 'Sound log', 'If the sound cuts out: copy this and send it', 'Copy') : ''}${row('data-lab-reset', 'Reset appearance', 'Your library is not touched', 'Reset', 'danger')}`)}
+      ${sec('app', 'App', `<div class="st-row static"><span><b>Version</b></span><i>${esc(APP_VERSION)}</i></div><div class="st-row static"><span><b>Hears the music</b><small>${(window.OrbitEar && OrbitEar.progress()) || 'So the pictures can move with it'}</small></span><i>${window.OrbitEar ? OrbitEar.says() : 'No'}</i></div>${NATIVE ? row('data-sound-log', 'Sound log', 'If the sound cuts out: copy this and send it', 'Copy') : ''}${row('data-lab-reset', 'Reset appearance', 'Your library is not touched', 'Reset', 'danger')}`)}
 `;
     { const b = $('[data-sound-log]', body); if (b) b.onclick = () => { send('soundLog'); buzz('success'); toast('Copied'); }; }
     $('[data-manage]', body).onclick = () => push(ManageDownloadsScreen);
@@ -2427,20 +2429,10 @@ function lightLyric(position, immediate = false) {
 }
 
 // ---------------------------------------------------------------- taps
-// A thumb rarely lands right on a name: a tap just under or beside one counts for it. A tap on the title still plays.
-function artistNear(e, el) {
-  if (el.matches('.al')) return el;
-  const box = el.closest('.trow,.card') || el; if (!box.matches('.trow,.card,[data-play],[data-n]') || e.target.closest('.more,[data-menu],[data-like],.grip')) return null;
-  for (const a of box.querySelectorAll('.al')) {
-    const r = a.getBoundingClientRect(), p = a.parentElement.getBoundingClientRect(), right = Math.min(r.right, p.right);
-    if (r.left < right && e.clientX > r.left - 6 && e.clientX < right + 6 && e.clientY > r.top - 1 && e.clientY < r.bottom + 14) return a;
-  }
-  return null;
-}
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-back],[data-play],[data-menu],[data-go],[data-tab],[data-cmd],[data-link],[data-shuffle],[data-radio],[data-remove],[data-artist-id],[data-artist-name]');
   if (!el) return;
-  const d = (artistNear(e, el) || el).dataset;
+  const d = el.dataset;
   if (d.artistId || d.artistName) { buzz('light'); if (!$('#sheet').hidden) { const x = $('#sheet .sh-x'); if (x) x.click(); } return d.artistId ? go('artist', d.artistId) : artistByName(d.artistName); }
   if (d.back !== undefined) return back();
   if (d.tab) return switchTab(d.tab);

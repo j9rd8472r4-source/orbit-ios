@@ -81,13 +81,17 @@
     // what moves the picture right now, or null
     drive(t) { const s = ear.now(); return s ? s.drive(t, ear.force()) : null; },
     song: id => songs.get(id) || null,
-    now() { if (window.OrbitLab?.get('coverMotion') === 'off') return null; const t = current(); if (!t) return null; ear.live = t.id; const s = songs.get(t.id); return s && (!s.d || !P.duration || Math.abs(s.d - P.duration) < 3) ? s : null; },
+    now() { if (window.OrbitLab?.get('coverMotion') === 'off') return null; const t = current(); if (!t) return null; ear.live = t.id; const s = songs.get(t.id); return s && (s.file || !s.d || !P.duration || Math.abs(s.d - P.duration) < 3) ? s : null; },
   };
   // For Settings and the player's meters: does it hear the song that is playing?
   ear.says = () => { const t = current(); return !t ? 'Ready' : ear.now() ? 'Yes' : kept().includes(t.id) ? 'Getting this song ready' : 'As soon as this song is saved'; };
 
+  // how many of the downloads are read
+  ear.progress = () => { const l = kept(); return l.length ? `${l.filter(id => ready.has(id)).length} of ${l.length} downloads ready` : ''; };
+
   // A song is read once, and what is found is kept on the phone (IndexedDB, about 0.6 MB a song, the newest 700 and every download):
-  // the one you are on first, then the next one, and the other downloads while nothing plays. A streamed song is read from the copy Orbit
+  // the one you are on first, then the next one, and the other downloads:
+  // one after the other while nothing plays, one every 12 s while a downloaded song plays (its sound doesn't need the network). A streamed song is read from the copy Orbit
   // saves of every song you play, so it starts reacting a few seconds in; the next song in the queue is saved ahead (local.js, earFetch).
   const ready = new Set(), kept = () => { try { return [...offlineIds]; } catch { return []; } };
   const store = new Promise(yes => { try { const q = indexedDB.open('orbit-ear', 1); q.onupgradeneeded = () => q.result.createObjectStore('songs', { keyPath: 'id' }); q.onsuccess = () => yes(q.result); q.onerror = () => yes(null); } catch { yes(null); } });
@@ -98,7 +102,8 @@
   async function use(r) {
     if (songs.has(r.id) || making.has(r.id)) return; making.add(r.id);
     try {
-      const s = new Song(r.d || 0), step = 1000; for (let f = 0; f < r.n; f += step) { const n = Math.min(step, r.n - f); s.add(f, n, r.b.subarray(f * 24, (f + n) * 24), r.m.subarray(f / 2 * 49, (f + n) / 2 * 49)); await rest(); }
+      // the length iOS reports for these files can be twice the real one: what was read says how long it is, and it is the very file that plays
+      const s = new Song(r.n / 50), step = 1000; s.file = true; for (let f = 0; f < r.n; f += step) { const n = Math.min(step, r.n - f); s.add(f, n, r.b.subarray(f * 24, (f + n) * 24), r.m.subarray(f / 2 * 49, (f + n) / 2 * 49)); await rest(); }
       s.beats(); await rest(); s.force(); await rest(); s.sections();
       if (r.tags) s.tags = r.tags; songs.set(r.id, s); while (songs.size > KEEP) songs.delete(songs.keys().next().value);
     } finally { making.delete(r.id); }
@@ -133,7 +138,7 @@
       if (fetchable(t) && P.playing && songClock() > 1) { asked.add(t.id); call('earFetch', t).catch(() => {}); }
       else if (fetchable(after) && P.playing && songClock() > 8 && (songs.has(t.id) || songClock() > 40)) { asked.add(after.id); call('earFetch', after).catch(() => {}); }
       if (t && songs.has(t.id) && !songs.get(t.id).tags && ids.has(t.id) && !named.has(t.id)) { named.add(t.id); await band(t.id); return; }
-      if (can(t)) next = t; else if (now - last > 4000) { next = [P.queue[P.index + 1]].find(can) || null; if (!next && now - quiet > 2500 && [...ids].some(id => !ready.has(id))) next = (await call('offlineTracks').catch(() => [])).find(can) || null; }
+      if (can(t)) next = t; else if (now - last > (busy ? 12000 : 400)) { next = [P.queue[P.index + 1]].find(can) || null; if (!next && (now - quiet > 2500 || (P.playing && t && ids.has(t.id) && songs.has(t.id) && songClock() > 15)) && [...ids].some(id => !ready.has(id))) next = (await call('offlineTracks').catch(() => [])).find(can) || null; }
       if (!next) return; last = now; tried.set(next.id, (tried.get(next.id) || 0) + 1);
       const r = await read(next.id); if (!r) return; ready.add(r.id); if (current() && [current().id, (P.queue[P.index + 1] || {}).id].includes(r.id)) await use(r);
       await ask('readwrite', s => s.put(r)); call('earDone', r.id).catch(() => {}); tidy(); ensureLyrics(next).then(ly => { if (ly) return ask('readonly', s => s.get(r.id)).then(o => ask('readwrite', s => s.put({ ...(o || r), ly }))); }).catch(() => {});

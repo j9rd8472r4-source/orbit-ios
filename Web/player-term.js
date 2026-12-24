@@ -165,7 +165,7 @@
     const then = P.repeat === 'all' ? 'Then this list plays again' : P.repeat === 'one' ? 'This song repeats until you turn repeat off' : `Then songs similar to ${t.title}`;
     if (!old) st.innerHTML = '<div class="fp-sky low"></div><div class="fp-now"></div><div class="fp-list"></div>';
     if (st.dataset.for !== t.id || !old) { st.dataset.for = t.id; const o = $('.fp-sky', st), n = document.createElement('div'); n.className = 'fp-sky low'; o.replaceWith(n); skyline(n); }
-    $('.fp-now', st).innerHTML = `${img(t.art)}<span><b>${esc(t.title)}</b><small>${artistLinks(t)}</small></span><time data-left></time>`;
+    $('.fp-now', st).innerHTML = `${img(t.art)}<span><b>${esc(t.title)}</b><small>${artistNames(t)}</small></span><time data-left></time>`;
     $('.fp-list', st).innerHTML = `${mine.length ? `<h2 class="th2">Next up<span>${mine.length}, ${mins(mine.reduce((s, [x]) => s + (x.duration || 0), 0))}</span></h2>${mine.map(row).join('')}` : '<p class="fp-none">Nothing else is queued.</p>'}
       ${auto.length ? `<h2 class="th2">Similar songs<span>${auto.length}</span></h2>${auto.map((x, n) => row(x, mine.length + n)).join('')}` : ''}<p class="fp-then">${esc(then)}</p>`;
     $('.fp-list', st).dataset.total = total; $('.fp-list', st).scrollTop = kept;
