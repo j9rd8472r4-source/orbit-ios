@@ -14,13 +14,13 @@
     const size = () => { W = Math.ceil(el.clientWidth / C); H = Math.ceil(el.clientHeight / C); if (!W || !H) return; cv.width = W; cv.height = H; im = g.createImageData(W, H); bars = new Float32Array(W); past = Array.from({ length: 10 }, () => bars); drawn = ''; };
     new ResizeObserver(size).observe(el); size();
     // the foot of the cover sinks into ink, pixel by pixel, deeper while there are words to read on it, and the land of the full player
-    // rises out of that: a few ridges made of the sound, in the shape of the song's look (vibes-term.js)
-    const N = 5, land = (put, t) => {
-      const V = window.OrbitVibe, k = V.kind, high = V.SHAPE.high[k], y0 = H * (.8 - .42 * dark), tones = [BONE, RED, mix(RED, .72), mix(RED, .5), mix(RED, .34)];
+    // rises out of that: a few ridges made of the sound
+    const N = 5, land = put => {
+      const y0 = H * (.8 - .42 * dark), tones = [BONE, RED, mix(RED, .72), mix(RED, .5), mix(RED, .34)];
       for (let y = Math.max(0, y0 | 0); y < H; y++) for (let x = 0; x < W; x++) if ((y - y0) / (H * (.3 - .14 * dark)) > B8[y & 7][x & 7]) put(x, y, INK);
-      for (let i = 0; i < N; i++) { const b = H * (.84 + .15 * i / (N - 1)); let py = null; for (let x = 0; x < W; x++) { const X = clamp(V.SHAPE.block(k, x), 0, W - 1), v = past[i * 2 % past.length][X], y = Math.round(b - high(v * .95, x / W, i, t, beat) * H * .15), a = py == null ? y : Math.min(y, py + 1), z = py == null ? y : Math.max(y, py - 1); for (let q = z + 1; q < b + 2; q++) put(x, q, INK); for (let q = a; q <= z; q++) put(x, q, tones[i]); py = y; } }
+      for (let i = 0; i < N; i++) { const b = H * (.84 + .15 * i / (N - 1)); let py = null; for (let x = 0; x < W; x++) { const v = past[i * 2 % past.length][x], y = Math.round(b - v * .95 * H * .15), a = py == null ? y : Math.min(y, py + 1), z = py == null ? y : Math.max(y, py - 1); for (let q = z + 1; q < b + 2; q++) put(x, q, INK); for (let q = a; q <= z; q++) put(x, q, tones[i]); py = y; } }
     };
-    const draw = (t = 0) => { const d = im.data; d.fill(0); land((x, y, c) => { x |= 0; y |= 0; if (x < 0 || y < 0 || x >= W || y >= H) return; const j = (y * W + x) * 4; d[j] = c[0]; d[j + 1] = c[1]; d[j + 2] = c[2]; d[j + 3] = 255; }, t); g.putImageData(im, 0, 0); };
+    const draw = () => { const d = im.data; d.fill(0); land((x, y, c) => { x |= 0; y |= 0; if (x < 0 || y < 0 || x >= W || y >= H) return; const j = (y * W + x) * 4; d[j] = c[0]; d[j + 1] = c[1]; d[j + 2] = c[2]; d[j + 3] = 255; }); g.putImageData(im, 0, 0); };
     const seen = () => el.offsetParent && !window.orbitAsleep && !document.hidden && !$('.studio-np:not([hidden])');
     const lyrics = async () => { asked = true; let ly = lyricsCache.get(track.id); if (ly === undefined) { ly = await call('lyrics', track).catch(() => null); lyricsCache.set(track.id, ly); } const m = ly && window.OrbitLyrics?.model(ly, track.duration || P.duration, track); if (m?.lines.length) M = m; };
     const loop = () => {
@@ -36,7 +36,7 @@
         for (const k of s.between('notes', a, t)) S.key(k.n, k.v * (.3 + .5 * f) * (.35 + .65 * w.notes));
         for (const k of s.openings(a, t)) { if (f < .55 || !k.big) S.scene('stars'); else { S.open(el.clientWidth / 2, el.clientHeight / 2); cover.blast(24, 24, 130 * f); } }
       }
-      window.OrbitVibe.of(track, M); draw(t); if (!asked && t > 1) lyrics().catch(() => {});
+      window.OrbitVibe.of(track, M); draw(); if (!asked && t > 1) lyrics().catch(() => {});
       if (M && lab('skyLyrics')) { s?.words(M); words.step(M, t - .02 + window.OrbitLyrics.offOf(track.id)); low.style.setProperty('--b', beat.toFixed(2)); } else words.clear();
       window.OrbitBeat(loop, 22);
     }; loop();

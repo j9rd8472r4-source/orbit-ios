@@ -1,23 +1,26 @@
-/* Orbit desktop, the lettering of the words in the picture. Goes with vibes-term.js (sizes, how many words, how hard they hit) and
-   player-fx.js (which puts in, now and was on every syllable, an <i>). A syllable is as heavy and large as it is sung (--m, 0 to 1), and
-   is so from the start, so nothing moves aside while the line is sung. No outlines, no bouncing. --a: the cover's colour, --b: the kick
-   drum, --p: how far a syllable has been sung, --y: the note a held one has bent to. */
-@font-face { font-family:Fraunces; src:url(Fraunces.woff2); font-weight:100 900; }
+/* Orbit desktop, the lettering of the words in the picture: an old computer screen. Goes with retro-term.js (which types the syllables
+   out, <s> what is typed and <u> what is still to come), vibes-term.js (sizes, how many words) and player-fx.js (which puts in, now and
+   was on every syllable, an <i>). --a: the cover's colour, --g: how hard a syllable flares, --x: how far it jumps aside. */
+@font-face { font-family:VT323; src:url(VT323.woff2); }
+@font-face { font-family:VT323; src:url(VT323ext.woff2); unicode-range:U+0100-02BA,U+1E00-1E9F,U+1EF2-1EFF; }
 html[data-look="g"][data-sides="on"].studio .fp-pop {
-  position:absolute; inset:0; overflow:hidden; pointer-events:none; z-index:1; --a:#ff6240; --ink:#f3efe6; --bg:#0d0d0c; --f:Fraunces; --rest:.5;
-  :is(p,em,span,i,small,b,.fp-wait b) { font-family:var(--f),Term,DelaJP,sans-serif !important; font-style:normal; letter-spacing:-.012em; word-spacing:.12em; }
-  > div { position:absolute; display:flex; align-items:center; transform-origin:50% 60%; } p { margin:0; width:100%; color:var(--ink); text-align:center; } em { display:block; white-space:nowrap; line-height:1.02; }
-  .s0 p { text-align:left; } .s2 p { text-align:right; }
-  span, i { position:relative; display:inline-block; }
-  i { font-size:calc(.84em + var(--m,.5) * .32em); font-weight:calc(330 + var(--m,.5) * 540); opacity:var(--rest); transform:translateY(.07em); transform-origin:50% 88%; text-shadow:0 0 .1em var(--bg),0 0 .22em var(--bg),0 0 .45em var(--bg); transition:opacity .3s,transform .5s cubic-bezier(.2,.8,.3,1),color .7s; }
-  i.in { opacity:1; transform:none; } i.now { color:var(--a); transition-duration:.06s,.14s,.06s; transform:translateY(calc(var(--m,.5) * -.07em + var(--y,0) * 1em)); }
-  i.long { transform:translateY(calc(var(--m,.5) * -.07em + var(--y,0) * 1em)) scaleY(calc(1 + var(--p) * .3)); }
-  /* the loud looks: heavier, larger steps, and there at once */
-  &:is([data-v=pop],[data-v=rap],[data-v=rock],[data-v=club]) { --rest:.46; em { line-height:.98; } i { font-size:calc(.78em + var(--m,.5) * .44em); font-weight:calc(480 + var(--m,.5) * 420); transform:translateY(.04em); transition:opacity .08s,transform .22s cubic-bezier(.2,.8,.3,1),color .3s; } i.in { transform:none; } i.now { transform:translateY(calc(var(--m,.5) * -.09em)); } i.long { transform:translateY(calc(var(--m,.5) * -.09em + var(--y,0) * 1em)) scaleY(calc(1 + var(--p) * .4)); } > div:not(.fp-wait) { scale:calc(1 + var(--b,0) * .035); } }
-  small { display:block; margin-top:.5em; font-size:clamp(18px,2.3cqi,34px); line-height:1.2; color:var(--a); } small b { display:inline-block; opacity:0; font-weight:600; text-shadow:0 0 .2em var(--bg),0 0 .4em var(--bg),0 0 .1em var(--bg); transition:opacity .25s; } small .in { opacity:1; }
-  .out { opacity:0; filter:blur(7px); translate:0 -14px; transition:opacity .32s,filter .32s,translate .32s; }
-  .fp-wait { flex-direction:column; justify-content:center; align-items:center; gap:14px; } .fp-wait b { font-size:clamp(64px,24cqh,190px); line-height:1; font-weight:calc(200 + var(--p,0) * 650); color:var(--ink); text-shadow:0 0 .1em var(--bg),0 0 .3em var(--bg); }
-  .fp-wait s { display:block; text-decoration:none; width:60%; height:4px; background:linear-gradient(90deg,var(--a) calc(var(--p,0) * 100%),#f3efe640 0); }
+  position:absolute; inset:0; overflow:hidden; pointer-events:none; z-index:1; --a:#ff6240; --ink:#f3efe6; --bg:#0d0d0c;
+  :is(p,em,span,i,s,u,small,b) { font-family:VT323,Term,DelaJP,sans-serif !important; font-style:normal; font-weight:400; letter-spacing:-.01em; word-spacing:normal; text-decoration:none; }
+  > div { position:absolute; display:flex; align-items:center; } p { margin:0; width:100%; max-width:none; text-align:center; } em { display:block; white-space:nowrap; line-height:.86; }
+  span, i, s, u { position:relative; display:inline-block; font-size:inherit; line-height:inherit; }
+  i { color:color-mix(in srgb,var(--a) 22%,#fff3e8); transform-origin:50% 85%; text-shadow:0 0 .08em color-mix(in srgb,var(--a) 75%,#0000),0 0 .3em color-mix(in srgb,var(--a) 50%,#0000),0 0 .1em var(--bg),0 0 .16em var(--bg); transition:text-shadow 1.2s; }
+  u { color:#0000; text-shadow:none; background:repeating-linear-gradient(90deg,color-mix(in srgb,var(--a) 60%,#a9a59b) 0 .31em,#0000 .31em .39em) 0 82%/100% .065em no-repeat; }
+  i.now { color:#fff; transition:none; text-shadow:calc(var(--g,0) * -.09em) 0 0 #ff3b30,calc(var(--g,0) * .09em) 0 0 #ffb84d,0 0 .1em var(--a),0 0 .28em var(--a),0 0 .45em var(--a); transform:translateX(var(--x,0)) scaleY(calc(1 + var(--g,0) * .12)); }
+  .cur { position:absolute; left:100%; bottom:.17em; width:.36em; height:.58em; margin-left:.03em; background:var(--a); box-shadow:0 0 .2em var(--a); transform-origin:0 100%; } .cur.idle { animation:fp-blink 1s steps(2,jump-none) infinite; }
+  small { display:block; margin-top:.3em; font-size:clamp(18px,2.3cqi,34px); line-height:1.1; color:var(--a); } small b { display:inline-block; opacity:0; text-shadow:0 0 .2em var(--bg),0 0 .4em var(--bg),0 0 .1em var(--bg); } small .in { opacity:1; }
+  .out { display:none; }
+  .fp-wait { flex-direction:column; justify-content:center; align-items:center; gap:calc(var(--h) * .06); } .fp-wait b { font-size:calc(var(--h) * .8); line-height:.8; color:#fff; text-shadow:0 0 .1em var(--a),0 0 .28em var(--a),0 0 .1em var(--bg); }
+  .fp-wait s { display:block; width:60%; height:6px; background:repeating-linear-gradient(90deg,#0000 0 10px,#0d0d0c 10px 14px),linear-gradient(90deg,var(--a) calc(var(--p,0) * 100%),#3a332e 0); }
 }
-html[data-look="g"][data-sides="on"].studio .sd-low .fp-pop { --rest:.5; em { line-height:1; } i { text-shadow:0 0 .12em var(--bg),0 0 .3em var(--bg); } p { text-align:left !important; } }
-@media (prefers-reduced-motion:reduce) { html[data-look="g"][data-sides="on"].studio .fp-pop :is(i,span,div) { animation:none !important; transition:none !important; transform:none; } }
+@keyframes fp-blink { to { opacity:0; } }
+.fp-hud { position:absolute; left:0; top:0; z-index:2; pointer-events:none; } .fp-hud[hidden], .fp.with-words .fp-hud { display:none; }
+/* the button that changes how this song looks: at the top, clear of the readouts, while the mouse is on the picture */
+html[data-look="g"][data-sides="on"].studio .fp-look { position:absolute; right:62px; top:14px; z-index:4; display:flex; flex-direction:column; align-items:flex-end; gap:8px; opacity:0; transition:opacity .15s;
+  .fp-look-all { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px; } [aria-pressed=true] { background:var(--red); color:#0d0d0c; } [aria-pressed=true]::before, [aria-pressed=true]::after { color:inherit; } }
+html[data-look="g"][data-sides="on"].studio :is(.fp-stage:hover > .fp-look,.fp-look:focus-within,.fp-look:has(.fp-look-all)) { opacity:1; } html[data-look="g"][data-sides="on"].studio .fp.with-words .fp-look { display:none; }
+@media (prefers-reduced-motion:reduce) { html[data-look="g"][data-sides="on"].studio .fp-pop :is(i,s,u,span,div,b) { animation:none !important; transition:none !important; transform:none; } }

@@ -45,10 +45,10 @@
     const { w, h, A, t } = e, put = (x, y, c) => { x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= w || y >= h) return; const j = (y * w + x) * 4; o[j] = c[0]; o[j + 1] = c[1]; o[j + 2] = c[2]; };
     if (e.starsFor !== w + 'x' + h) { e.starsFor = w + 'x' + h; e.starry = Array.from({ length: w * h / 120 | 0 }, () => [rnd(w), rnd(h * .62), rnd(1, .25), rnd(6)]); }
     const par = e.near * (e.mx / e.c / w - .5) * -9; for (const [x, y, z, p] of e.starry) put(((x + par * z + t * z * .9 + e.fly * z) % w + w) % w, y, mix(INK, BONE, Math.min(1, z * (.36 + .26 * Math.sin(t * 2 + p) + .9 * e.flash))));
-    const p = e.drag ?? e.part, r = h * .16 * (1 + (e.ear ? .2 : .1) * (e.kick || 0)), cx = r + (w - 2 * r) * p, cy = h * (.5 - .31 * Math.sin(Math.PI * p) ** .55 - .05 * e.lift - .03 * e.voice * e.pitch), hot = e.drag != null || e.onSun; e.sun = { x: cx, y: cy, r: r * 1.15 };
+    const p = e.drag ?? e.part, r = h * .16 * (1 + (e.ear ? .2 : .1) * (e.kick || 0)), cx = r + (w - 2 * r) * p, cy = h * (.5 - .31 * Math.sin(Math.PI * p) ** .55 - .05 * e.lift), hot = e.drag != null || e.onSun; e.sun = { x: cx, y: cy, r: r * 1.15 };
     // a big chorus: beams of light turn around the planet and reach across the picture
     const lf = e.lift * (e.force ?? 1); if (lf > .12) { const far = w * .75, c = mix(INK, e.a || RED, .5), hi = mix(e.a || RED, BONE, .45), h0 = Math.min(h, h * .75 | 0), pw = lf * (.8 + .6 * e.kick), ray = Float32Array.from({ length: 256 }, (_, i) => { const a = i / 256 * Math.PI * 2; return pw * (Math.max(0, Math.cos(a * 6 + t * .5)) ** 5 + .6 * Math.max(0, Math.cos(a * 10 - t * .35)) ** 9); }); for (let y = 0; y < h0; y++) for (let x = 0; x < w; x++) { const dx = x - cx, dy = y - cy, q = Math.sqrt(dx * dx + dy * dy); if (q > far) continue; const l = ray[Math.atan2(dy, dx) * 40.7437 + 256 & 255] * Math.sqrt(1 - q / far); if (l > B8[y & 7][x & 7] + .06) put(x, y, l > .78 ? hi : c); } }
-    const R = r * (hot ? 3.2 : 2.4 + .8 * (e.lift || 0) + .9 * e.voice), gl = A.show(A.glow), spin = t * 2.2 + (e.drag ?? 0) * 60, rim = A.ramp[4];
+    const R = r * (hot ? 3.2 : 2.6 + .8 * (e.lift || 0)), gl = A.show(A.glow), spin = t * 2.2 + (e.drag ?? 0) * 60, rim = A.ramp[4];
     for (let y = Math.max(0, cy - R | 0); y < Math.min(h, cy + R); y++) for (let x = Math.max(0, cx - R | 0); x < Math.min(w, cx + R); x++) { const q = Math.hypot(x - cx, y - cy) / R; if (q < 1 && (1 - q) ** 1.6 * .85 > B8[y & 7][x & 7]) put(x, y, mix(INK, gl, .42)); }
     const ring = front => { const n = r * 14 | 0; for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; if (Math.sin(a) > 0 !== front) continue; for (const k of [1.62, 1.8]) { const x = Math.cos(a) * r * k, y = Math.sin(a) * r * k * .26; put(cx + x * .95 + y * .3, cy + y * .95 - x * .3, k > 1.7 ? mix(INK, BONE, .55) : hot ? BONE : rim); } } };
     ring(false);
@@ -108,16 +108,16 @@
     return best;
   }
   function pop(stage, art, S, url) {
-    const el = document.createElement('div'); el.className = 'fp-pop'; el.setAttribute('aria-hidden', 'true'); stage.append(el); let at = -1, box = null, W = [], B = [], bar = null, turn = 0, kind = '', seq = null, seqOf = null, stale = false;
+    const el = document.createElement('div'), type = window.OrbitRetro.typist(el); el.className = 'fp-pop'; el.setAttribute('aria-hidden', 'true'); stage.append(el); let at = -1, box = null, W = [], B = [], bar = null, turn = 0, kind = '', seq = null, seqOf = null, stale = false;
     window.OrbitCoverTones?.(url).then(c => { if (!c) return; ['--a', '--a2', '--a3'].forEach((n, i) => el.style.setProperty(n, `rgb(${c[i].map(Math.round)})`)); S.tint?.(c[0]); });
     const clear = burst => {
       if (box && burst && !still.matches && V.STYLE[kind].soft) { const old = box; old.classList.add('out'); setTimeout(() => old.remove(), 360); box = null; }
       else if (burst && !still.matches) { const r0 = stage.getBoundingClientRect(); for (const n of [...W.map(w => w.n), ...B]) if (n.className.includes('in')) { const r = n.getBoundingClientRect(); S.crumble({ left: r.left - r0.left, top: r.top - r0.top, width: r.width, height: r.height }); } }
       box?.remove(); bar?.remove(); box = bar = null; W = []; B = []; at = -1;
     };
-    const mini = () => stage.clientWidth < 480, room = () => { const w = stage.clientWidth, h = stage.clientHeight, m = Math.max(mini() ? 14 : 24, w * .035); return [m, w - m - (mini() ? 0 : 30), h * (mini() ? .03 : .2), h * (mini() ? .97 : .95)]; };
+    const mini = () => stage.clientWidth < 480, room = () => { const z = !mini() && window.OrbitRetro.zone(stage); if (z) return z; const w = stage.clientWidth, h = stage.clientHeight, m = Math.max(mini() ? 14 : 24, w * .035); return [m, w - m - (mini() ? 0 : 30), h * (mini() ? .03 : .2), h * (mini() ? .97 : .95)]; };
     const lay = c => {
-      const st = V.STYLE[kind], ws = c.ws, [x0, x1, y0, y1] = room(), bv = c.bv, w = Math.min(x1 - x0, (y1 - y0) * 4.4), small = mini(), h = (y1 - y0) * (bv ? (small ? .64 : .8) : 1) * .98, best = rows(ws, w, h, Math.max(small ? 26 : 34, h * st.cap * (small && st.even ? 2.1 : 1)), st.rows + (small ? 1 : 0), kind), put = x => esc(st.up ? x.toUpperCase() : st.low ? x.toLowerCase() : x); let n = 0; turn = (turn + 1) % 3;
+      const st = V.STYLE[kind], ws = c.ws, [x0, x1, y0, y1] = room(), bv = c.bv, small = mini(), w = x1 - x0 - (y1 - y0) * (small ? .25 : .5), h = (y1 - y0) * (bv ? (small ? .64 : .8) : 1) * .98, best = rows(ws, w, h, Math.max(small ? 26 : 34, h * st.cap * (small && st.even ? 2.1 : 1)), st.rows + (small ? 1 : 0), kind), put = x => esc(st.up ? x.toUpperCase() : st.low ? x.toLowerCase() : x); let n = 0; turn = (turn + 1) % 3;
       box = document.createElement('div'); box.dataset.i = c.i; box.className = `pw s${turn}`; Object.assign(box.style, { left: `${x0}px`, width: `${x1 - x0}px`, top: `${y0}px`, height: `${y1 - y0}px` });
       box.innerHTML = `<p dir="auto">${best.R.map((r, a) => `<em style="font-size:${best.f[a].toFixed(1)}px">${r.map(x => `<span data-k="${x.k}" data-w="${esc(x.w)}" class="${x.hard ? 'hard' : ''}" style="--n:${n++};--r:${rnd(1, -1).toFixed(2)}">${x.sy.map((q, i) => `<i style="--i:${i};--m:${q.m.toFixed(2)}">${put(q.x)}</i>`).join('')}</span>`).join(' ')}</em>`).join('')}${bv ? `<small>${bv.words.map(q => `<b>${esc(q.w)}</b>`).join(' ')}</small>` : ''}</p>`;
       el.append(box); const N = [...box.querySelectorAll('span')]; W = N.map((n, i) => ({ n, w: best.R.flat()[i], sy: [...n.children] })); B = [...box.querySelectorAll('small > b')];
@@ -137,7 +137,7 @@
     };
     // nothing is sung for a while: how long until the next line
     const wait = (from, next, t) => {
-      if (!bar) { const [x0, x1, y0, y1] = room(), c = Math.max(8, Math.floor(Math.min(720, x1 - x0) / 24)); bar = document.createElement('div'); bar.className = 'fp-wait'; bar.innerHTML = '<b></b><s></s>'; Object.assign(bar.style, { left: `${Math.round((x0 + x1 - c * 24) / 2)}px`, width: `${c * 24}px`, top: `${y0}px`, height: `${y1 - y0}px` }); bar.style.setProperty('--c', `${c}px`); el.append(bar); }
+      if (!bar) { const [x0, x1, y0, y1] = room(), c = Math.max(8, Math.floor(Math.min(720, x1 - x0) / 24)); bar = document.createElement('div'); bar.className = 'fp-wait'; bar.innerHTML = '<b></b><s></s>'; Object.assign(bar.style, { left: `${Math.round((x0 + x1 - c * 24) / 2)}px`, width: `${c * 24}px`, top: `${y0}px`, height: `${y1 - y0}px` }); bar.style.setProperty('--c', `${c}px`); bar.style.setProperty('--h', `${y1 - y0}px`); el.append(bar); }
       const p = clamp((t - from) / (next - from)); bar.style.setProperty('--n', Math.round(p * 24)); bar.style.setProperty('--p', p.toFixed(3)); const x = `${Math.max(1, Math.ceil(next - t))}`; if (bar.firstChild.textContent !== x) { bar.firstChild.textContent = x; if (+x <= 3 && !still.matches && !V.STYLE[kind].soft) bar.firstChild.animate([{ transform: 'scale(1.7)' }, { transform: 'scale(1)' }], { duration: 200, easing: 'cubic-bezier(.2,.8,.3,1)' }); }
     };
     const line = M => { const out = []; M.lines.forEach((l, i) => { const G = sets(l, kind); G.forEach((ws, j) => { const last = j === G.length - 1, z = ws[ws.length - 1], bv = last && l.bv || null; out.push({ i, ws, bv, sure: l.how !== 0, t: ws[0].t, e: Math.max(z.t + z.d, bv ? bv.end : 0) }); }); }); return out; };
@@ -152,7 +152,7 @@
       if (j !== at || !box) { const go = at >= 0 && j === at + 1 && P.playing; clear(go); at = j; lay(c); }
       W.forEach(({ n, w, sy }, a) => { const nx = c.ws[a + 1], z = w.t + w.d, on = t >= w.t && (nx ? t < nx.t : true), cl = `${w.hard ? 'hard' : ''}${t >= w.t - lead ? ' in' : ''}${on ? ' hit' : ''}${on && w.d > .6 && t < z ? ' long' : ''}`; if (n.className !== cl) n.className = cl;
         w.sy.forEach((q, i) => { const s = sy[i], now = t >= q.t && t < Math.min(q.e, w.sy[i + 1]?.t ?? q.e), v = `${t >= q.t - lead ? 'in' : ''}${now ? ' now' : t >= q.t ? ' was' : ''}${now && q.e - q.t > .45 ? ' long' : ''}`; if (t >= q.h && !s.landed) { s.landed = true; if (c.sure && t < q.h + .2) land(s, w.hard, !i, q.m); } if (s.className !== v) s.className = v; if (now) { s.style.setProperty('--p', clamp((t - q.t) / (q.e - q.t)).toFixed(2)); if (q.bend?.length > 1) { let g = q.bend[0]; for (const z of q.bend) if (z[0] <= t) g = z; s.style.setProperty('--y', clamp((g[1] - q.bend[0][1]) * -.035, -.2, .2).toFixed(3)); } } }); });
-      B.forEach((n, k) => { const v = t >= c.bv.words[k].t ? 'in' : ''; if (n.className !== v) n.className = v; });
+      B.forEach((n, k) => { const v = t >= c.bv.words[k].t ? 'in' : ''; if (n.className !== v) n.className = v; }); type(t);
     } };
   }
 
@@ -199,6 +199,6 @@
       if (beat !== was) words.el.style.setProperty('--b', beat.toFixed(2)); const h = e.lift > (holy ? .45 : .65) && f > .3; if (h !== holy) { holy = h; words.el.classList.toggle('holy', h); }
       e.force = .35 + .65 * f; e.box && art.go?.(); window.OrbitBeat(music, 20);
     }; music();
-    fp.fx = me; return me;
+    window.OrbitRetro.readouts(fp); fp.fx = me; return me;
   };
 })();

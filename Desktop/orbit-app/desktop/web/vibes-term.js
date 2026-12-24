@@ -1,43 +1,19 @@
 'use strict';
 // Orbit desktop, the look of a song. Every song gets one of seven looks: still (slow and sad), folk (acoustic), dream (R&B, hazy), pop,
-// rap, rock and club (dance). The picture in the full player is the same land for all of them; the look dresses it (OrbitDress below)
-// and sets the lettering of the words in it (OrbitVibe.STYLE, used by player-fx.js, with vibes-term.css).
+// rap, rock and club (dance). The picture in the full player is the same land for all of them, and its shape is never changed; the look
+// sets the weather and the light around it (OrbitDress below) and how hard the words in it hit (OrbitVibe.STYLE, used by player-fx.js).
 // Which one: the genre Apple lists for the song (meta.js), what the music does (music-ear.js) and the words. It may be wrong, so the
 // full player has a button to choose another for that song; the choice is kept.
 (() => {
   const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), KEY = 'orbit.vibes';
   const NAMES = { still: 'Quiet', folk: 'Acoustic', dream: 'Dreamy', pop: 'Pop', rap: 'Rap', rock: 'Rock', club: 'Electronic' }, KINDS = Object.keys(NAMES);
-  // One typeface, Fraunces italic, which goes from thin to black. A syllable is set as heavy and as large as it is sung (its m), so a line
-  // can be read the way it sounds. The loud looks set it larger, in rows of different sizes, and use more of its weight.
-  // font: weight and family to measure with; wide: how much wider than measured; cap: largest lettering, as part of the picture's height;
-  // most: words shown at once; lead: how long before its moment a syllable sets off; hit: how hard the picture is struck; fx: how much
-  // flies about; even: all rows one size; soft: words fade away instead of breaking into pixels
-  const calm = { font: '600 100px Fraunces', lh: 1.02, even: 1, soft: 1, rows: 2, hit: 0, wide: 1.06 }, loud = { font: '800 100px Fraunces', lh: .98, rows: 3, wide: 1.1 };
-  const STYLE = {
-    still: { ...calm, cap: .25, most: 7, chars: 32, lead: .12, fx: .12 },
-    folk: { ...calm, cap: .27, most: 7, chars: 32, lead: .07, fx: .25 },
-    dream: { ...calm, cap: .27, most: 6, chars: 28, lead: .1, fx: .4 },
-    pop: { ...loud, cap: .42, most: 5, chars: 24, lead: .05, hit: .3, fx: .8 },
-    rap: { ...loud, cap: .5, most: 5, chars: 24, lead: .02, hit: 1, fx: 1 },
-    rock: { ...loud, cap: .52, most: 5, chars: 24, lead: .03, hit: 1, fx: 1 },
-    club: { ...loud, cap: .38, most: 4, chars: 20, lead: .03, hit: .5, fx: 1 },
-  };
-
-  // ---- the shape of the ridges in each look
-  const TAU = Math.PI * 2, rnd = i => Math.abs(Math.sin(i * 12.9898 + 4.1) * 43758.5453) % 1;
-  // where along the line to read (block), and how high it stands there. v: 0 to about 1.6, u: 0 to 1 across, i: which line, k: the beat
-  const SHAPE = {
-    block: (kind, x) => (kind === 'rap' ? (x / 7 | 0) * 7 + 3 : kind === 'club' ? (x / 3 | 0) * 3 : x),
-    high: {
-      still: (v, u, i, t) => (i < 3 ? v * .62 : .05 + .035 * Math.sin(u * 34 + i * 2.1 - t * 1.3) + v * .06),
-      folk: (v, u, i, t) => v * .55 + .16 + .13 * Math.sin(u * (5 + i % 3) + i * 1.7 + t * .12),
-      dream: (v, u, i, t) => v * .42 + .24 + .2 * Math.sin(u * 7 + i * .55 - t * .7) + .08 * Math.sin(u * 15 - i + t * .5),
-      pop: (v, u, i, t, k) => v * .8 * (1 + (i & 1 ? .42 : -.12) * k) + .16 * Math.abs(Math.sin(u * 14 + i)) * (.4 + k),
-      rap: (v, u, i, t, k) => Math.round((v * 1.05 + .1 * k) * 9) / 9,
-      rock: (v, u, i, t, k) => v * (.8 + .2 * k) + (Math.abs(((u * 23 + rnd(i) * 7) % 1) - .5) * .42 + Math.abs(((u * 61 + i * .37) % 1) - .5) * .2) * (.35 + v),
-      club: (v, u, i, t, k) => (v * .75 + .22 + .1 * k) * Math.min(1, Math.abs(u - .5) * 2.7) ** 1.3 * 1.25,
-    },
-  };
+  // One lettering, VT323, the letters of an old computer screen (retro-term.js types them out, vibes-term.css makes them glow). One line
+  // at a time, as large as the free part of the picture allows.
+  // font: weight and family to measure with; wide: how much wider than measured; cap: largest lettering, as part of the height it may
+  // use; most: words shown at once; lead: how long before its moment a syllable sets off; hit: how hard the picture is struck; fx: how
+  // much flies about; even: all rows one size; soft: words don't break into pixels when they go
+  const look = (hit, fx) => ({ font: '400 100px VT323', cap: 1.06, lh: .86, rows: 1, even: 1, soft: 1, most: 4, chars: 15, lead: .05, hit, fx });
+  const STYLE = { still: look(0, .04), folk: look(0, .08), dream: look(0, .12), pop: look(.15, .24), rap: look(.5, .3), rock: look(.5, .3), club: look(.25, .3) };
 
   // ---- which look a song gets
   let mine = {}, found = {}; try { ({ mine = {}, found = {} } = JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* start again */ }
@@ -76,7 +52,7 @@
   // letter widths, so a row fits before it is drawn
   const widths = new Map(), g2 = document.createElement('canvas').getContext('2d'); const wide = (k, w) => { const id = k + w; let v = widths.get(id); if (v == null) { g2.font = `${STYLE[k].font}, Term, DelaJP, sans-serif`; v = g2.measureText(w).width / 100 * (STYLE[k].wide || 1); widths.set(id, v); } return v; };
   window.OrbitVibe = {
-    NAMES, KINDS, STYLE, SHAPE, of, wide, load, judge, sound, text, on: f => { on.add(f); return () => on.delete(f); }, get kind() { return now.kind; }, chosen: id => mine[id] || null,
+    NAMES, KINDS, STYLE, of, wide, load, judge, sound, text, on: f => { on.add(f); return () => on.delete(f); }, get kind() { return now.kind; }, chosen: id => mine[id] || null,
     choose(t, k) { if (k) mine[t.id] = k; else { delete mine[t.id]; delete found[t.id]; now.id = ''; } keep(); of(t); say(); },
     // the syllables of a word: letters a to b, sung from t to e. h: the moment its vowel comes, which is when it is felt to land;
     // m: how hard it is sung against the ones around it, 0 to 1; bend: the notes it moves over, when there are several
@@ -84,45 +60,48 @@
   };
 
   // ======== the dress of a song. The full player always shows the same land: the queue as ridges, and the song as a record planet that
-  // crosses the sky (album-term.js, ridges; player-fx.js, sky). The song's look changes the shape of the ridges, the sky behind the
-  // planet and what is in front. The cover in the side panel uses the same shapes (side-term.js).
-  //   still  far hills over calm water, the planet mirrored in it        folk  dusk, dark hills, grass and fireflies
-  //   dream  a slow swell under northern lights                          pop   a sunburst that turns with the beat, hopping hills
-  //   rap    ridges cut in blocks, rings of bass round the planet        rock  jagged peaks, a storm, embers
-  //   club   a valley of light lines that runs towards you, a warp sky
+  // crosses the sky (album-term.js, ridges; player-fx.js, sky). Around it: weather that suits the song, light on the horizon that is the
+  // sound itself, and what Orbit hears (notes, the singer, the bar).
+  //   still  snow            folk  fireflies                  dream  slow twinkling stars       pop  squares that jump on the beat
+  //   rap    embers          rock  rain, and embers in it     club   streaks of stars
   window.OrbitDress = ({ B8, mix, lift, BONE, INK }) => {
-    const bay = (x, y) => B8[y & 7][x & 7], sat = c => Math.max(...c) - Math.min(...c), lead = A => (sat(A.glow) > 40 ? lift(A.glow, 225) : [255, 98, 64]);
-    const pen = (e, o) => { const { w, h } = e; return (x, y, c) => { x |= 0; y |= 0; if (x < 0 || y < 0 || x >= w || y >= h) return; const j = (y * w + x) * 4; o[j] = c[0]; o[j + 1] = c[1]; o[j + 2] = c[2]; }; };
-    // every point of the sky, down to where the ridges begin
-    const over = (e, o, f) => { const { w } = e, H = Math.min(e.h, e.top + 4 | 0); for (let y = 0; y < H; y++) for (let x = 0; x < w; x++) { const c = f(x, y, bay(x, y)); if (c) { const j = (y * w + x) * 4; o[j] = c[0]; o[j + 1] = c[1]; o[j + 2] = c[2]; } } };
-    const fresh = (e, f) => { for (const q of e.hits) if (!q.used) { q.used = 1; f(q); } for (const n of e.notes || []) if (!n.used) { n.used = 1; f(null, n); } }, sun = e => e.sun || { x: e.w / 2, y: e.h * .3, r: e.h * .18 };
-    const D = {
-      still: { make(e) { e.rip = []; }, back(e, o) { const a = e.a, c = mix(INK, a, .3), g = .3 + .35 * e.voice + .25 * e.lift; over(e, o, (x, y, b) => ((y / e.top) ** 3 * g > b ? c : null)); },
-        front(e, o) {
-          const { w, h, t, a } = e, put = pen(e, o), hz = e.base(3) | 0, s = sun(e), dim = mix(INK, a, .55), pale = mix(BONE, a, .2);
-          fresh(e, (q, n) => { if (q) e.rip.push({ x: q.x * w, y: hz + (h - hz) * (.25 + .6 * Math.random()), t, p: q.p }); else e.rip.push({ x: n.n * w, y: hz + (h - hz) * .15, t, p: n.v * .4 }); if (e.rip.length > 10) e.rip.shift(); });
-          for (let y = hz; y < h; y++) { const k = (y - hz) / (h - hz), half = s.r * (.45 + .9 * k) * (.7 + .3 * Math.sin(y * 1.9 - t * 1.7)) * (1 + .35 * e.voice), m = s.x + Math.sin(y * .8 - t * 1.3) * (1 + 5 * k); for (let x = m - half | 0; x < m + half; x++) { const l = (1 - Math.abs(x - m) / half) * (1.15 - .6 * k) * (.7 + .4 * Math.sin(y * 2.7 + t * 2) + .4 * e.voice); if (l > bay(x, y)) put(x, y, l > .7 ? pale : dim); } }
-          e.rip = e.rip.filter(r => t - r.t < 3.4); for (const r of e.rip) { const g = t - r.t, k = (r.y - hz) / (h - hz); for (const d of [0, 6]) { const q = g * 15 * (.5 + k) * (1 + r.p * .5) - d; if (q < 1) continue; const l = (1 - g / 3.4) * (d ? .7 : 1.15), n = q * 6 | 0; for (let i = 0; i < n; i++) { const an = i / n * TAU, x = r.x + Math.cos(an) * q, y = r.y + Math.sin(an) * q * .26; if (y > hz && l > bay(x | 0, y | 0)) put(x, y, d ? dim : pale); } } }
-        } },
-      folk: { solid: .5, make(e) { const { w, h } = e; e.bend = new Float32Array(w); e.bugs = Array.from({ length: 26 }, (_, i) => ({ x: rnd(i) * w, y: h * (.36 + .5 * rnd(i + 40)), f: rnd(i + 80) * 6, n: rnd(i + 120), l: 0 })); e.gust = []; },
-        back(e, o) { const a = e.a, s = [mix(INK, a, .22), mix(INK, a, .42), mix(a, BONE, .12)], u = sun(e); over(e, o, (x, y, b) => { const k = (y / e.top) ** 1.6 * (1.35 + .4 * e.lift) + .7 * e.voice * Math.max(0, 1 - Math.hypot(x - u.x, y - u.y) / (e.h * .62)), i = Math.min(2, k | 0); return k - i > b ? s[i] : i ? s[i - 1] : null; }); },
-        front(e, o, dt) {
-          const { w, h, t, a } = e, put = pen(e, o), tip = mix(INK, e.A.ramp[3], .8), mid = mix(INK, e.A.ramp[2], .45), glow = mix(BONE, a, .3), mx = e.mx / e.c;
-          fresh(e, (q, n) => { if (q) e.gust.push({ x: q.x * w, t, p: q.p }); else for (const f of e.bugs) if (Math.abs(f.n - n.n) < .13) f.l = 1; }); e.gust = e.gust.filter(g => t - g.t < 1.8);
-          for (let x = 0; x < w; x++) { const b = rnd(x * 3 + 1), L = h * (.05 + .13 * b * b + .02 * Math.sin(x * .09)); let to = (Math.sin(t * 1.4 + x * .06) * 1.6 + Math.sin(t * 2.9 + x * .15) * .7) * e.amt; for (const g of e.gust) { const q = Math.abs(x - g.x) - (t - g.t) * 80; to += Math.sign(x - g.x || 1) * 6 * g.p * Math.exp(-q * q / 240) * (1 - (t - g.t) / 1.8); } if (e.near > .05 && Math.abs(x - mx) < 18) to += Math.sign(x - mx || 1) * (1 - Math.abs(x - mx) / 18) * 7 * e.near; e.bend[x] += (to - e.bend[x]) * Math.min(1, dt * 9 || 1); for (let i = 0; i < L; i++) { const k = i / L; put(x + e.bend[x] * k * k, h - 1 - i, k > .8 && b > .4 ? tip : k > .5 ? mid : INK); } }
-          for (const f of e.bugs) { f.l = Math.max(0, f.l - dt * 1.3); const x = f.x + Math.sin(t * .5 + f.f) * 9, y = f.y + Math.cos(t * .7 + f.f * 2) * 5, l = .5 * Math.sin(t * 1.6 + f.f * 5) + f.l * 1.4 + .25 * e.lift; if (l < .2) continue; put(x, y, BONE); if (l > .45) for (const [p, q] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) put(x + p, y + q, glow); if (l > .9) for (const [p, q] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) put(x + p, y + q, a); }
-        } },
-      dream: { back(e, o) { const { w, t, top } = e, cs = [mix(INK, e.a, .5), mix(INK, e.b, .5)], pw = .4 + .5 * e.voice + .4 * e.lift, Y = [0, 1].map(k => Float32Array.from({ length: w }, (_, x) => top * (.62 - .2 * k + .16 * Math.sin(x * .025 + t * .3 + k * 2) + .07 * Math.sin(x * .07 - t * .5 + k)))), P = [0, 1].map(k => Float32Array.from({ length: w }, (_, x) => pw * (.6 + .4 * Math.sin(x * .19 + t * .9 + k * 3 + 2 * Math.sin(x * .03 - t * .2))))); over(e, o, (x, y, b) => { for (const k of [0, 1]) { const d = Y[k][x] - y; if (d < 0 || d > top * .55) continue; if (P[k][x] * (1 - d / (top * .55)) ** 1.5 > b) return cs[k]; } return null; }); } },
-      pop: { make(e) { e.turn = 0; }, back(e, o, dt) { const s = sun(e), c1 = mix(INK, e.a, .5), c2 = mix(INK, e.b, .3), pw = .5 + .3 * e.lift + .3 * e.kick; e.turn += dt * e.amt * (.12 + 1.5 * e.kick + .2 * e.lift); over(e, o, (x, y, b) => { const dx = x - s.x, dy = y - s.y, q = Math.hypot(dx, dy) / e.w, ray = ((Math.atan2(dy, dx) / TAU + .5) * 14 + e.turn + q * .8) % 2 < 1; return pw * (1.15 - q * 1.1) > b ? (ray ? c1 : c2) : null; }); } },
-      rap: { make(e) { e.boom = []; e.was = 0; }, back(e, o) { const { t, a, w } = e, s = sun(e), c = mix(INK, a, .6), haze = mix(INK, a, .28); if (e.kick > .5 && e.was < .5) { e.boom.push(t); if (e.boom.length > 5) e.boom.shift(); } e.was = e.kick; e.boom = e.boom.filter(b => t - b < 1.4); const R = e.boom.map(b => [s.r * 1.2 + (t - b) * w * .42, 1 - (t - b) / 1.4]); over(e, o, (x, y, b) => { const q = Math.hypot(x - s.x, y - s.y); for (const [r, l] of R) if (q > r && q < r + 5 && l * 1.15 > b) return c; return (y / e.top) ** 2.5 * (.35 + .6 * e.low) > b ? haze : null; }); } },
-      rock: { make(e) { e.bolt = null; e.sparks = Array.from({ length: 42 }, (_, i) => ({ x: rnd(i), y: rnd(i + 60), v: .5 + rnd(i + 90), f: rnd(i + 20) * 6 })); },
-        back(e, o) { const { t, w, a, top } = e, lit = mix(INK, a, .3 + .5 * e.flash), low = mix(INK, a, .34), pale = mix(a, BONE, .6); over(e, o, (x, y, b) => { const c = .5 + .3 * Math.sin(x * .05 + t * .35 + Math.sin(y * .13)) + .22 * Math.sin(x * .13 - t * .5 + y * .2); if (c * (1 - y / (top * .75)) * (.75 + .5 * e.flash + .3 * e.lift) > b) return lit; return (y / top) ** 4 * (.5 + .5 * e.lift + .4 * e.kick) > b ? low : null; });
-          if (e.flash > .7 && (!e.bolt || t - e.bolt.t > .5)) { let x = w * (.1 + .8 * Math.random()), y = 0; const L = [[x, y]]; while (y < top) { x += (Math.random() - .5) * 16; y += 3 + Math.random() * 6; L.push([x, y]); } e.bolt = { L, t }; } if (e.bolt && t - e.bolt.t < .22) { const put = pen(e, o); e.bolt.L.forEach(([x1, y1], i) => { if (!i) return; const [x0, y0] = e.bolt.L[i - 1]; for (let k = 0; k <= 10; k++) for (const d of [0, 1]) put(x0 + (x1 - x0) * k / 10 + d, y0 + (y1 - y0) * k / 10, d ? BONE : pale); }); } },
-        front(e, o, dt) { const put = pen(e, o), { w, h, a, t } = e, hot = [255, 190, 120]; for (const s of e.sparks) { s.y -= dt * s.v * e.amt * (.16 + .5 * e.lift + .5 * e.kick); if (s.y < 0) { s.y += 1; s.x = Math.random(); } const x = s.x * w + Math.sin(t * 2 + s.f) * 3, y = s.y * h; if (s.y * 1.3 > bay(x | 0, s.f * 9 | 0)) put(x, y, s.v > 1.1 ? hot : a); } } },
-      club: { make(e) { e.z = 0; }, back(e, o, dt) { const { w, top, t } = e, cx = w / 2, cy = top * .98, C = [mix(INK, e.a, .62), mix(INK, e.b, .55), mix(INK, e.a, .3)]; e.z += dt * e.amt * (.7 + 1.4 * e.lift + 3.5 * e.kick); over(e, o, (x, y, b) => { const dx = (x - cx) / w * 2, dy = (y - cy) / top * 1.05, m = Math.max(Math.abs(dx), Math.abs(dy), (Math.abs(dx) + Math.abs(dy)) * .72, .03), z = 1.1 / m + e.z, k = Math.floor(z), f = z - k; if (f < .07 * Math.min(2, 1 / m) && m * 1.5 + .2 + .4 * e.kick > b) return C[k & 1]; const s = (Math.atan2(dy, dx) / TAU + .5) * 24, l = e.ear ? e.ear.band(e.et, Math.abs((s | 0) - 12) / 12) : .2; return l * .7 * Math.min(1, m * 2.2) > b + .12 ? C[2] : null; }); },
-        front(e, o) { const { w, h, a } = e, put = pen(e, o), y0 = e.top + 2, c = mix(INK, a, .5), hi = mix(a, BONE, .4 * e.kick); for (let i = -9; i <= 9; i++) for (let y = y0 | 0; y < h; y++) { const k = (y - y0) / (h - y0), x = w / 2 + i * (w * .012 + w * .13 * k); if ((.35 + .5 * k + .4 * e.low) > bay(x | 0, y)) put(x, y, k > .7 && e.kick > .3 ? hi : c); } } },
+    const rnd = i => Math.abs(Math.sin(i * 12.9898 + 4.1) * 43758.5453) % 1, bay = (x, y) => B8[y & 7][x & 7], sat = c => Math.max(...c) - Math.min(...c), WARM = [255, 206, 120], HOT = [255, 190, 120];
+    const pen = (e, o) => (x, y, c) => { x |= 0; y |= 0; if (x < 0 || y < 0 || x >= e.w || y >= e.h) return; const j = (y * e.w + x) * 4; o[j] = c[0]; o[j + 1] = c[1]; o[j + 2] = c[2]; }, SQ = [[0, 0], [1, 0], [0, 1], [1, 1]], PLUS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    // squares that rise from the bottom and thin out on the way
+    const embers = (e, o, n) => { const put = pen(e, o); for (let i = 0; i < n; i++) { const v = .5 + rnd(i + 9), y = 1 - (rnd(i + 60) + (e.up2 || 0) * v) % 1; if (y * 1.4 < bay(i, i * 3)) continue; const x = rnd(i) * e.w + Math.sin(e.t * 2 + i) * 3; for (const [p, q] of SQ) put(x + p, y * e.h + q, v > 1.1 ? HOT : e.a); } };
+    const weather = {
+      still: { back(e, o, dt) { e.fall = (e.fall || 0) + dt * (3 + 14 * e.voice); const put = pen(e, o); for (let i = 0; i < 110; i++) { const z = .4 + rnd(i) * .8, y = (rnd(i + 90) * e.h + e.fall * z) % (e.h * .72), x = rnd(i + 40) * e.w + Math.sin(e.t * .5 + i) * 4, c = mix(INK, BONE, .35 + .5 * z * (.6 + .4 * e.voice)); if (z > .95) for (const [p, q] of SQ) put(x + p, y + q, c); else put(x, y, c); } } },
+      folk: { front(e, o) { const put = pen(e, o); for (let i = 0; i < 38; i++) { const x = rnd(i) * e.w + Math.sin(e.t * .5 + i * 2) * 8, y = e.h * (.4 + .5 * rnd(i + 40)) + Math.cos(e.t * .7 + i) * 4, l = Math.sin(e.t * 1.5 + i * 5) + .8 * e.voice + 1.2 * e.kick; if (l < .1) continue; put(x, y, BONE); if (l > .5) for (const [p, q] of PLUS) put(x + p, y + q, WARM); } } },
+      dream: { back(e, o) { const put = pen(e, o); for (let i = 0; i < 60; i++) { const z = .3 + rnd(i), x = ((rnd(i + 30) * e.w - e.t * 3 * z) % e.w + e.w) % e.w, y = rnd(i + 70) * e.h * .6 + Math.sin(e.t * .4 + i) * 3, l = .5 * Math.sin(e.t * .8 + i * 3) + .5 * z + .6 * e.voice; if (l < .35) continue; put(x, y, mix(INK, BONE, Math.min(1, l))); if (l > .8) for (const [p, q] of PLUS) put(x + p, y + q, e.a); if (l > 1.15) for (const [p, q] of PLUS) put(x + 2 * p, y + 2 * q, mix(INK, e.a, .6)); } } },
+      pop: { front(e, o, dt) { const put = pen(e, o); e.hop = Math.max(e.kick, (e.hop || 0) - dt * 2.2); e.fall = (e.fall || 0) + dt * 5; for (let i = 0; i < 44; i++) { const z = .4 + rnd(i + 9), y = (rnd(i + 60) * e.h + e.fall * z) % e.h - e.hop * e.h * .14 * z, x = rnd(i) * e.w + Math.sin(e.t * 1.3 + i) * 2, c = i % 3 === 0 ? BONE : i % 3 === 1 ? e.a : HOT; for (const [p, q] of SQ) if (z > .8 || !q) put(x + p, y + q, c); } } },
+      rap: { front(e, o) { embers(e, o, 34); }, back(e, o, dt) { e.up2 = (e.up2 || 0) + dt * (.07 + .5 * e.kick); } },
+      rock: { front(e, o) { embers(e, o, 26); }, back(e, o, dt) { e.up2 = (e.up2 || 0) + dt * (.12 + .7 * e.kick); e.go2 = (e.go2 || 0) + dt * (60 + 130 * e.kick + 60 * e.lift); const put = pen(e, o), c = mix(INK, BONE, .3 + .5 * e.flash); for (let i = 0; i < 70; i++) { const z = .6 + rnd(i) * .6, L = 3 + 6 * z, y = (rnd(i + 70) * e.h + e.go2 * z) % (e.h * .75), x = ((rnd(i + 5) * e.w * 1.3 - y * .35) % e.w + e.w) % e.w; for (let q = 0; q < L; q++) put(x + q * .35, y - q, c); } } },
+      club: { back(e, o, dt) { e.go2 = (e.go2 || 0) + dt * (25 + 170 * e.kick + 60 * e.lift); const put = pen(e, o); for (let i = 0; i < 44; i++) { const z = .4 + rnd(i), x = e.w * 1.2 - (rnd(i + 5) * e.w * 1.2 + e.go2 * z) % (e.w * 1.3), y = rnd(i + 70) * e.h * .56, L = 5 + 14 * z * (.3 + e.kick); for (let q = 0; q < L; q++) if (1 - q / L > bay(x + q | 0, y | 0)) put(x + q, y, q < 2 ? BONE : mix(INK, e.a, .8)); } } },
     };
-    return { of: k => D[k] || null, tint(e) { e.a = lead(e.A); const far = c => Math.abs(c[0] - e.a[0]) + Math.abs(c[1] - e.a[1]) + Math.abs(c[2] - e.a[2]); e.b = e.A.vis.map(c => lift(c, 200)).sort((p, q) => far(q) + sat(q) * .7 - far(p) - sat(p) * .7)[0]; } };
+    // the light on the horizon is the sound itself: every column stands as high as its part of the spectrum, bass on the left. How bright
+    // it is follows the part of the music that carries this look; the quiet one glows paler
+    const LIGHT = { still: [.28, e => e.voice, .6], folk: [.3, e => .3 + .7 * e.voice], dream: [.3, e => .25 + .75 * e.voice, .25], pop: [.24, e => Math.max(e.kick, .7 * e.voice)], rap: [.22, e => Math.max(e.kick, .6 * e.voice)], rock: [.22, e => Math.max(e.kick, .8 * e.flash, .5 * e.voice)], club: [.24, e => Math.max(e.kick, .7 * e.low)] };
+    const glow = (k, e, o) => {
+      const [base, f, pale] = LIGHT[k], c = pale ? mix(e.a, BONE, pale) : e.a, H = Math.min(e.h, e.top + 6 | 0), l = f(e), dark = mix(INK, c, .34), mid = mix(INK, c, .62), hot = mix(c, BONE, .35);
+      for (let x = 0; x < e.w; x++) { const v = e.ear ? e.ear.band(e.et, (x >> 2 << 2) / e.w) : .3; e.col[x] += (v - e.col[x]) * (v > e.col[x] ? .5 : .16); const up = H * clamp(base + (.18 + .62 * l) * e.col[x] + .22 * e.lift, .1, .92); for (let y = Math.max(0, H - up | 0); y < H; y++) { const k = 1 - (H - y) / up, b = bay(x, y); if (k * 1.5 * (.55 + .5 * l) > b) { const j = (y * e.w + x) * 4, q = k - .82 + .3 * l > b ? hot : k - .4 > b ? mid : dark; o[j] = q[0]; o[j + 1] = q[1]; o[j + 2] = q[2]; } } }
+    };
+    // what Orbit hears, drawn into the picture. Which of these stand out follows what leads the song just then (music-ear.js, drive().lead)
+    const heard = {
+      // struck notes become stars, placed by pitch and joined up in the order they were played
+      back(e, o, d) { const put = pen(e, o), k = .35 + .65 * d.lead.notes; for (const n of e.notes || []) if (!n.used) { n.used = 1; e.con.push({ x: e.w * (.06 + .88 * n.n), y: e.h * (.44 - .38 * n.n + .08 * Math.sin(n.n * 40 + e.con.length)), t: e.t, v: n.v }); } e.con = e.con.filter(n => e.t - n.t < 2.6).slice(-9);
+        e.con.forEach((n, i) => { const l = (1 - (e.t - n.t) / 2.6) * k, p = e.con[i - 1]; if (p) { const L = Math.max(Math.abs(n.x - p.x), Math.abs(n.y - p.y)); for (let q = 2; q < L - 1; q += 2) if (l * .9 > bay(q, i)) put(p.x + (n.x - p.x) * q / L, p.y + (n.y - p.y) * q / L, mix(INK, BONE, .5)); } if (l < .08) return; put(n.x, n.y, BONE); const r = 1 + Math.round(2 * n.v * l * (e.t - n.t < .25 ? 1.6 : 1)); for (let q = 1; q <= r; q++) for (const [a, b] of [[q, 0], [-q, 0], [0, q], [0, -q]]) put(n.x + a, n.y + b, q === r ? e.a : BONE); }); },
+      // the singer's melody is a line of light that streams out of the planet, as high as they sing and as bright as they are loud;
+      // a moon runs along the ring once a bar and comes past the front on the first beat
+      front(e, o, d) {
+        const put = pen(e, o), s = e.sun; if (!s) return; const T = e.et, k = .45 + .55 * d.lead.voice; if (e.mel.length && T < e.mel[0][0]) e.mel = []; if (!e.mel.length || T - e.mel[0][0] > .028) e.mel.unshift([T, d.pitch, d.voice]); if (e.mel.length > 170) e.mel.length = 170;
+        let py = null; const x0 = s.x; for (let i = 0; i < e.mel.length; i++) { const [a, p, v] = e.mel[i], dx = (T - a) * 30, y = s.y + (.42 - p) * e.h * .55 * clamp(dx / 26); if (dx < s.r * 1.1) { py = y; continue; } for (const side of [-1, 1]) { const x = x0 + side * dx; if (x < 0 || x >= e.w || v < .1) continue; const l = v * k * (1 - dx / (e.w * .75)) * 1.6, lo = Math.min(y, py ?? y), hi = Math.max(y, py ?? y); for (let q = lo | 0; q <= hi; q++) { if (l > bay(x, q) * .7) put(x, q, l > .75 ? BONE : e.a); if (l > .5 && l - .3 > bay(x, q + 1)) put(x, q + 1, e.a); } } py = y; }
+        const B = d.beat && e.ear.beats?.()?.[d.beat.i]; if (B) { const a = ((B[1] - 1 + d.beat.k) / 4) * Math.PI * 2 + Math.PI / 2, r = s.r / 1.15 * 1.72, x = Math.cos(a) * r, y = Math.sin(a) * r * .26, on = d.pulse > .5; if (Math.sin(a) > -.35) for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if (on || !(i && j)) put(s.x + x * .95 + y * .3 + i, s.y + y * .95 - x * .3 + j, on && B[1] === 1 ? e.a : BONE); }
+      },
+    };
+    const dress = k => ({ make(e) { e.con = []; e.mel = []; e.col = new Float32Array(e.w); },
+      back(e, o, dt) { e.now2 = e.ear ? window.OrbitEar.drive(e.et, window.OrbitEar.force()) : null; glow(k, e, o); weather[k].back?.(e, o, dt); if (e.now2) heard.back(e, o, e.now2); },
+      front(e, o, dt) { weather[k].front?.(e, o, dt); if (e.now2) heard.front(e, o, e.now2); } });
+    const all = Object.fromEntries(KINDS.map(k => [k, dress(k)])); return { of: k => all[k] || null, tint(e) { e.a = sat(e.A.glow) > 40 ? lift(e.A.glow, 225) : [255, 98, 64]; } };
   };
   load('pop');
 })();
