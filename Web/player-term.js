@@ -72,17 +72,20 @@
     return null;
   };
   const undo = () => { if (words) { words.el.remove(); words = null; } };
-  function sing() {
+  // It runs right after each picture of the land (e.after), so the phone puts the land, the words and the readouts up in one go.
+  const sing = () => setTimeout(sing, step());
+  function step(led) {
     const open = el.classList.contains('open') && !document.hidden, t = open && current(), box = t && npView === 'art' && $('.fp-sky', el), e = box && box.art;
-    if (!open) { setTimeout(sing, 400); return; }
+    if (!open) return 400;
     if (t) window.OrbitVibe.of(t, model && model.id === t.id ? model.M : null);
-    if (!e) { undo(); hud = null; if (t) modelOf(t); setTimeout(sing, 200); return; }
+    if (!e) { undo(); hud = null; if (t) modelOf(t); return 200; }
+    if (!led) { e.after ??= () => { e.led = performance.now(); step(true); }; if (performance.now() - (e.led || 0) < 90) return 60; }   // the land is leading
     if (!popLyricsOn()) undo(); else if (!words || words.box !== box || words.id !== t.id) { undo(); words = window.OrbitWords(box, safeImg(t.art), () => window.OrbitZone(box)); words.box = box; words.id = t.id; }
     if (!hud || hud.box !== box) hud = window.OrbitRetro(box);
     const M = modelOf(t), busy = !!(e.over || e.peek >= 0), drag = e.drag != null, d = P.playing && window.OrbitEar && window.OrbitEar.drive ? window.OrbitEar.drive(songClock()) : null;
     if (words) { words.el.classList.toggle('hush', busy || drag); if (M && (P.playing || words.el.firstChild)) words.step(M, lyricClock() + window.OrbitLyrics.offOf(t.id)); else words.clear(); }
     hud.step(words && words.el, busy || drag, d, el.classList.contains('quiet') ? 0 : $('.fp-top', el).offsetHeight);
-    if (P.playing || drag) requestAnimationFrame(sing); else setTimeout(sing, 150);
+    return P.playing || drag ? 60 : 150;
   }
   setTimeout(sing, 1500);
   const info = t => `<div class="fp-panel"><small data-state></small><span data-fit="44" data-h="${layout() === 'horizon' ? 74 : 64}"><h1>${esc(t.title)}</h1></span><p>${(t.artists || []).filter(a => a && a.name).map(a => (a.id ? `<button data-artist-id="${esc(a.id)}">${esc(a.name)}</button>` : `<span>${esc(a.name)}</span>`)).join(', ') || esc(artistLine(t))}</p></div>`;

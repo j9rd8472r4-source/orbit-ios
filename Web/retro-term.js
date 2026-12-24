@@ -9,7 +9,9 @@
   function letter(s, st, p, m, age, all) {
     const L = [...s.word], n = st === 0 ? 0 : st === 2 || still.matches ? L.length : Math.min(L.length, Math.ceil(clamp(p * 2.2) * L.length)), key = st ? n : -1;
     if (s.shown !== key) { s.shown = key; s.innerHTML = `<s>${esc(L.slice(0, n).join(''))}</s><u>${esc(L.slice(n).join(''))}</u>`; if (all.at === s) s.firstChild.append(all.cur); }
-    if (st === 1 && !still.matches) { const g = m * Math.exp(-age * 5) + .12; s.style.setProperty('--g', g.toFixed(2)); s.style.setProperty('--x', age < .16 && m > .5 ? `${((Math.random() - .5) * .16 * m).toFixed(3)}em` : '0em'); all.cur.style.transform = `scale(${(1 + (n === L.length ? p * .45 * m : 0)).toFixed(2)},${(1 + .25 * m * clamp(1 - age * 4)).toFixed(2)})`; }
+    // the glow dies down in six steps after it (a smooth fade would make the phone paint the letters again on every frame)
+    const w = st === 2 && !still.matches ? Math.ceil(clamp(1 - (s.done ? (performance.now() - s.done) / 1200 : (s.done = performance.now(), 0))) * 6) / 6 : 0; if (s.warm !== w) s.style.setProperty('--w', ((s.warm = w)).toFixed(2));
+    if (st === 1 && !still.matches) { const g = (Math.round((m * Math.exp(-age * 5) + .12) * 12) / 12).toFixed(2); if (s.glow !== g) s.style.setProperty('--g', (s.glow = g)); const x = age < .16 && m > .5 ? `${((Math.random() - .5) * .16 * m).toFixed(3)}em` : '0em'; if (s.jog !== x) s.style.setProperty('--x', (s.jog = x)); all.cur.style.transform = `scale(${(1 + (n === L.length ? p * .45 * m : 0)).toFixed(2)},${(1 + .25 * m * clamp(1 - age * 4)).toFixed(2)})`; }
   }
   // the lettering of the words that are up in pop (words-term.js, el)
   function lettering(pop, now, all) {
@@ -74,8 +76,8 @@
   window.OrbitRetro = box => {
     const cv = document.createElement('canvas'), g = cv.getContext('2d'), all = {}; cv.className = 'fp-hud'; cv.setAttribute('aria-hidden', 'true'); box.append(cv); let w = 0, h = 0, last = 0;
     return { el: cv, box, step(pop, busy, d, head) {
-      const now = performance.now(); if (pop) lettering(pop, now, all); if (now - last < 30) return; last = now; cv.classList.toggle('hush', busy);
-      const k = Math.min(devicePixelRatio || 1, 2), W = box.clientWidth, H = box.clientHeight; if (w !== W || h !== H) { w = W; h = H; cv.width = W * k; cv.height = H * k; g.setTransform(k, 0, 0, k, 0, 0); }
+      const now = performance.now(); if (pop) lettering(pop, now, all); if (now - last < 15) return; last = now; cv.classList.toggle('hush', busy);
+      const k = Math.min(devicePixelRatio || 1, 1.5), W = box.clientWidth, H = box.clientHeight; if (w !== W || h !== H) { w = W; h = H; cv.width = W * k; cv.height = H * k; g.setTransform(k, 0, 0, k, 0, 0); }
       const s = hears() ? window.OrbitEar.song(current().id) : null, m = measures(box, !!s), t = songClock(); look(t, d); if (!m) return;
       const up = pop && pop.querySelector('.pw:not(.out)'); if (up && !up.hole) { const o = box.getBoundingClientRect(), E = [...up.querySelectorAll('em,small')].map(n => { const c = n.children, a = c[0].getBoundingClientRect(), b = c[c.length - 1].getBoundingClientRect(); return [a.left, a.top, b.right, a.bottom]; }); if (E.length) up.hole = [Math.min(...E.map(r => r[0])) - o.left - 12, Math.min(...E.map(r => r[1])) - o.top - 2, Math.max(...E.map(r => r[2])) - o.left + 30, Math.max(...E.map(r => r[3])) - o.top + 2]; }
       hud(g, m, d || NONE, s, t + .02, up && up.hole, head);
