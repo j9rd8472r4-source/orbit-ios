@@ -140,6 +140,10 @@
     songs: q => remember(`ss:${Search.fold(q)}`, 5 * 60e3, () => yt.songs(q)),
     all: q => remember(`sa:${Search.fold(q)}`, 5 * 60e3, () => yt.searchAll(q)),
     suggest: q => remember(`sug:${String(q).toLowerCase()}`, 10 * 60e3, () => yt.suggest(String(q).slice(0, 100))),
+    // a famous song missing from the song search: Apple's catalogue names its album, YouTube Music's album page has it
+    original: (title, who) => remember(`so:${Search.fold(title)}|${Search.fold(who)}`, 5 * 60e3, () => Search.fromAlbum(title, who, { net, yt })),
+    // the words of one found song, to recognise a half-remembered line (kept like any lyrics Orbit has shown)
+    lyrics: async t => { const l = await lyrics.forTrack(slim(t)); return l ? (l.synced.length ? l.synced.map(x => x.text) : l.plain) : []; },
   };
   // A pick or a "not this version" for a query (bounded to the last 300 queries).
   function searchFeedback(kind, q, id, on = true) {
@@ -552,9 +556,9 @@
     async searchSmart(s, kind, typing, exact) {
       s = String(s).slice(0, 200);
       const ctx = searchCtx();
-      if (kind === 'songs') return { top: null, artists: [], albums: [], artist: null, songs: Search.arrange(s, await provider.songs(s), null, { ...ctx, typing: !!typing }).songs };
       if (kind === 'artists' || kind === 'albums') return { songs: [], artist: null, ...(await remember(`sk:${kind}:${Search.fold(s)}`, 5 * 60e3, () => yt.searchAll(s, kind))) };
       const r = await Search.smartSearch(s, provider, { ctx, vocabulary: musicTaste().vocabulary, typing: !!typing, exact: !!exact });
+      if (kind === 'songs') return { top: null, artists: [], albums: [], artist: null, songs: r.songs, showing: r.showing };
       return { songs: r.songs, artist: r.artist, artists: r.artists, albums: r.albums, showing: r.showing };
     },
     // Instant results from your own library (likes, playlists, plays) while the network answer is on its way.

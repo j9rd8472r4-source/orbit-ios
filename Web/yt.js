@@ -157,7 +157,7 @@
         }
         const rs = rows(j);
         const uniq = (l, k) => [...new Map(l.map(x => [x[k], x])).values()];
-        return { top, artists: uniq(rs.map(artistOf).filter(Boolean), 'id').slice(0, 6), albums: uniq(rs.map(albumOf).filter(Boolean), 'id').slice(0, 8) };
+        return { top, songs: rs.map(r => songOf(r)).filter(s => s && s.kind === 'official' && s.artists.length), artists: uniq(rs.map(artistOf).filter(Boolean), 'id').slice(0, 6), albums: uniq(rs.map(albumOf).filter(Boolean), 'id').slice(0, 8) };
       },
       async artist(id) {
         if (!BROWSE_ID.test(id)) throw new Error('bad id');
