@@ -10,9 +10,9 @@ This is the editable source for the installed Windows Orbit app. The approved na
 
 ## A look for every song (23 December 2026)
 
-`desktop/web/vibes-term.js` gives each song one of seven looks: quiet, acoustic, dreamy, pop, rap, rock or electronic. A look is a moving picture for the full player plus the lettering of the words that pop up in it and on the side cover (`vibes-term.css`). The look comes from the genre Apple lists for the song (`meta.js`, kept with the cover lookup), what the music does (`music-ear.js`) and the words. The button in the corner of the picture changes it for one song. Settings, Look, "Full player picture" goes back to the album page picture.
+The full player always shows the same land: the queue as ridges, with the song as a record planet that crosses the sky (`ridges` in `album-term.js`, `sky()` in `player-fx.js`). `desktop/web/vibes-term.js` gives each song one of seven looks that dress it: `SHAPE` bends the ridges, `OrbitDress` draws the sky behind the planet and what stands in front (quiet: calm water; acoustic: dusk, grass, fireflies; dreamy: northern lights; pop: a turning sunburst; rap: blocks and rings of bass; rock: jagged peaks, a storm, embers; electronic: a warp sky over a valley of light lines). The look comes from the genre Apple lists for the song (`meta.js`), what the music does (`music-ear.js`) and the words. The button in the corner of the picture changes it for one song. The cover in the side panel (`side-term.js`) uses the same shapes.
 
-Every syllable is its own element with the classes `in`, `now` and `was`, set by `pop()` in `player-fx.js`. Fonts (all SIL Open Font License 1.1, from Fontsource): Fraunces, Nanum Pen Script, Unbounded, Bagel Fat One, Anton, Protest Revolution, Anybody.
+The words are set in one typeface, Fraunces italic (SIL Open Font License 1.1). Every syllable is its own element with the classes `in`, `now` and `was`, set by `pop()` in `player-fx.js`, and `--m`, how hard it is sung (0 to 1), which sets its weight and size from the start (`vibes-term.css`). A held syllable grows taller and moves with the notes it bends to.
 
 ## Exact lyric timing and the song's score (23 and 24 December 2026)
 

@@ -1,62 +1,23 @@
-/* Orbit desktop, the lettering of the words in the picture: one style for each look of a song. Goes with vibes-term.js (sizes, how many
-   words, how hard they hit) and player-fx.js (which puts in, now and was on every syllable, an <i>). --a, --a2, --a3: the cover's colours,
-   --b: the kick drum, --p: how far a syllable has been sung, --n: the word's number, --r: a random number for the word, -1 to 1. */
-@font-face { font-family:Fraunces; src:url(Fraunces.woff2); font-weight:100 900; } @font-face { font-family:NanumPen; src:url(NanumPen.woff2); } @font-face { font-family:Unbounded; src:url(Unbounded.woff2); font-weight:200 900; }
-@font-face { font-family:BagelFat; src:url(BagelFat.woff2); } @font-face { font-family:Anton; src:url(Anton.woff2); } @font-face { font-family:Protest; src:url(Protest.woff2); } @font-face { font-family:Anybody; src:url(Anybody.woff2); font-weight:100 900; font-stretch:50% 150%; }
+/* Orbit desktop, the lettering of the words in the picture. Goes with vibes-term.js (sizes, how many words, how hard they hit) and
+   player-fx.js (which puts in, now and was on every syllable, an <i>). A syllable is as heavy and large as it is sung (--m, 0 to 1), and
+   is so from the start, so nothing moves aside while the line is sung. No outlines, no bouncing. --a: the cover's colour, --b: the kick
+   drum, --p: how far a syllable has been sung, --y: the note a held one has bent to. */
+@font-face { font-family:Fraunces; src:url(Fraunces.woff2); font-weight:100 900; }
 html[data-look="g"][data-sides="on"].studio .fp-pop {
-  position:absolute; inset:0; overflow:hidden; pointer-events:none; z-index:1; --a:#ff6240; --a2:#ffb27a; --a3:#f3efe6; --ink:#f3efe6; --bg:#0d0d0c; --f:Term; --ls:0em;
-  &[data-v=still] { --f:Fraunces; } &[data-v=folk] { --f:NanumPen; } &[data-v=dream] { --f:Unbounded; --ls:.01em; } &[data-v=pop] { --f:BagelFat; } &[data-v=rap] { --f:Anton; } &[data-v=rock] { --f:Protest; } &[data-v=club] { --f:Anybody; }
-  :is(p,em,span,i,u,small,b,.fp-wait b) { font-family:var(--f),Term,DelaJP,sans-serif !important; font-style:normal; font-weight:400; letter-spacing:var(--ls); }
-  > div { position:absolute; display:flex; align-items:center; transform-origin:50% 60%; } p { margin:0; width:100%; color:var(--ink); text-align:center; } em { display:block; white-space:nowrap; line-height:1; }
-  span, i { position:relative; display:inline-block; } .fp-wait s { display:block; text-decoration:none; } u { position:absolute; inset:0; text-decoration:none; color:#0000 !important; -webkit-text-stroke:.022em var(--a) !important; text-shadow:none !important; }
-  small { display:block; margin-top:.5em; font-size:clamp(18px,2.3cqi,34px); line-height:1.2; color:var(--a); } small b { display:inline-block; opacity:0; text-shadow:0 0 .2em var(--bg),0 0 .4em var(--bg),0 0 .1em var(--bg); transition:opacity .25s; } small .in { opacity:1; }
-  .out { opacity:0; filter:blur(7px); translate:0 -14px; transition:opacity .65s,filter .65s,translate .65s; }
-  .fp-wait { flex-direction:column; justify-content:center; align-items:center; gap:14px; } .fp-wait b { font-size:clamp(64px,24cqh,190px); line-height:1; color:var(--ink); }
-  .fp-wait s { width:100%; height:3px; background:linear-gradient(90deg,var(--a) calc(var(--p,0) * 100%),#f3efe640 0); }
-
-  /* quiet: the line is there, barely; each syllable fills with light as it is sung, and stays */
-  &[data-v=still] { .pw p { padding-top:9cqh; padding-top:3.2cqi; } em { line-height:1.16; } i, em, span { font-weight:340; } i { color:#f3efe6; opacity:.2; text-shadow:0 0 .12em var(--bg),0 0 .3em var(--bg),0 0 .6em var(--bg),0 0 .9em var(--bg); transition:opacity .5s,transform .7s cubic-bezier(.2,.7,.3,1),color .9s; transform:translateY(.05em); }
-    i.in { opacity:1; transform:none; } i.now { color:var(--a); transition-duration:.18s; } i.long { transform:translateY(calc(var(--p) * -.07em)); font-weight:calc(340 + var(--p) * 260); } .fp-wait b { font-weight:200; } .fp-wait s { width:50%; height:2px; } }
-
-  /* acoustic: written by hand, each syllable for as long as it is sung */
-  &[data-v=folk] { > div:not(.fp-wait) { rotate:-2.5deg; align-items:flex-start; padding-top:1%; } p { text-align:left; } .s1 p { text-align:center; } .s2 p { text-align:right; } em { line-height:.92; } span { translate:0 calc(var(--r) * .05em); rotate:calc(var(--r) * 1.5deg); } i { clip-path:inset(-30% 100% -30% -6%); text-shadow:.03em .04em 0 var(--bg),0 0 .16em var(--bg),0 0 .3em var(--bg); transition:color .5s; }
-    i.now { color:var(--a); clip-path:inset(-30% calc(106% - min(1,var(--p) * 1.35) * 114%) -30% -6%); } i.was { clip-path:inset(-30% -8%); }
-    .hard::after { content:""; position:absolute; left:-2%; right:-2%; bottom:.02em; height:.16em; border-bottom:.035em solid var(--a); border-radius:0 0 60% 40%/0 0 100% 80%; clip-path:inset(-10% 100% -40% 0); transition:clip-path .5s .15s; } .hard.hit::after, .hard.in:not(.hit)::after { clip-path:inset(-10% -4% -40% 0); } .fp-wait s { background:repeating-linear-gradient(90deg,#f3efe6 0 6px,#0000 6px 16px); clip-path:inset(0 calc(100% - var(--p,0) * 100%) 0 0); } }
-
-  /* dreamy: thin and wide, riding a slow wave; a sung syllable swells and leaves two echoes sinking under it */
-  &[data-v=dream] { em { line-height:1.34; } span { translate:0 calc(sin(var(--n) * 1.25) * .16em); } i { font-weight:250; opacity:.22; text-shadow:0 0 .2em var(--bg),0 0 .5em var(--bg); transition:opacity .35s,font-weight .3s,text-shadow .8s,transform .8s cubic-bezier(.2,.7,.3,1); transform:translateY(.22em); }
-    i.in { opacity:1; transform:none; } i.now { color:var(--a3); font-weight:600; text-shadow:0 .17em 0 color-mix(in srgb,var(--a) 62%,#0000),0 .34em 0 color-mix(in srgb,var(--a) 34%,#0000),0 .51em 0 color-mix(in srgb,var(--a) 16%,#0000),0 0 .3em var(--bg); transition-duration:.12s; } i.long { font-weight:calc(600 + var(--p) * 300); } .fp-wait b { font-weight:200; } .fp-wait s { width:60%; } }
-
-  /* pop: fat letters that bounce in one syllable at a time */
-  &[data-v=pop] { em { line-height:.98; } span { rotate:calc(var(--r) * 4deg); margin:0 .02em; } i { visibility:hidden; -webkit-text-stroke:.17em var(--bg); paint-order:stroke fill; text-shadow:.05em .08em 0 var(--bg); transform-origin:50% 95%; } small b { -webkit-text-stroke:.25em var(--bg); paint-order:stroke fill; }
-    i.in { visibility:visible; animation:vb-bounce .42s both; } span:nth-child(3n+2) i { color:color-mix(in srgb,var(--a2) 55%,#fff); } i.now { color:color-mix(in srgb,var(--a) 72%,#fff) !important; } i.long { scale:calc(1 + var(--p) * .12) calc(1 + var(--p) * .3); } > div { scale:calc(1 + var(--b,0) * .07) calc(1 - var(--b,0) * .05); }
-    .fp-wait b { -webkit-text-stroke:.14em var(--bg); paint-order:stroke fill; } .fp-wait s { height:24px; background:radial-gradient(circle at 50%,var(--ink) 8px,var(--bg) 9px 11px,#0000 12px) 0 0/var(--c) 24px; clip-path:inset(0 calc(100% - var(--n,0) / 24 * 100%) 0 0); } }
-
-  /* rap: the words stand there in outline and each syllable is stamped solid, with no travel at all */
-  &[data-v=rap] { em { line-height:1.02; } .s0 p { text-align:left; } .s2 p { text-align:right; } i { color:var(--bg); -webkit-text-stroke:max(3px,.03em) #f3efe6b0; paint-order:stroke fill; transform-origin:50% 100%; }
-    i.in { color:var(--ink); -webkit-text-stroke:max(5px,.07em) var(--bg); } i.now { color:var(--a); animation:vb-stamp .13s steps(3) both; z-index:2; } .hard i.now { animation:vb-stamp2 .16s steps(4) both; } i.long { scale:1 calc(1 + var(--p) * .12); } > div { scale:calc(1 + var(--b,0) * .04); }
-    small { text-transform:uppercase; } small b { -webkit-text-stroke:.2em var(--bg); paint-order:stroke fill; } .fp-wait b { font-size:clamp(90px,46cqh,360px); -webkit-text-stroke:.05em var(--bg); paint-order:stroke fill; } .fp-wait s { height:20px; background:repeating-linear-gradient(90deg,var(--a) 0 calc(var(--c) - 4px),var(--bg) 0 var(--c)) 0 0/calc(var(--n,0) * var(--c)) 100% no-repeat,repeating-linear-gradient(90deg,#45443e 0 calc(var(--c) - 4px),var(--bg) 0 var(--c)); } }
-
-  /* rock: torn brush lettering, thrown on crooked and still shaking while it is sung */
-  &[data-v=rock] { em { line-height:.92; } > div:not(.fp-wait) { rotate:-3deg; } .s1 { rotate:2deg !important; } span { rotate:calc(var(--r) * 6deg); translate:0 calc(var(--r) * .06em); margin:0 -.01em; } i { visibility:hidden; -webkit-text-stroke:.1em var(--bg); paint-order:stroke fill; text-shadow:.05em .05em 0 var(--bg); }
-    i.in { visibility:visible; animation:vb-throw .2s steps(4) both; } i.now { color:var(--a); } i.now.long { animation:vb-shake .12s steps(2) infinite; scale:calc(1.05 + var(--p) * .2); } .hard i.in:nth-child(odd) { scale:1.12; } small b { -webkit-text-stroke:.2em var(--bg); paint-order:stroke fill; } > div { scale:calc(1 + var(--b,0) * .06); }
-    .fp-wait b { rotate:-6deg; -webkit-text-stroke:.08em var(--bg); paint-order:stroke fill; } .fp-wait s { height:12px; clip-path:polygon(0 30%,12% 0,30% 34%,52% 6%,74% 30%,100% 10%,98% 70%,80% 100%,55% 72%,33% 100%,10% 74%); } }
-
-  /* electronic: letters that stretch with the voice: squeezed before, as wide as they go while sung, half way after */
-  &[data-v=club] { em { line-height:.96; } em, span, i { font-weight:900; } i { font-stretch:60%; color:var(--bg); -webkit-text-stroke:max(2px,.025em) color-mix(in srgb,var(--a) 70%,#fff); paint-order:stroke fill; transition:font-stretch .16s cubic-bezier(.2,.8,.3,1); }
-    i.in { color:var(--ink); -webkit-text-stroke:max(4px,.08em) var(--bg); font-stretch:96%; } i.now { color:var(--a); font-stretch:128%; transition-duration:.05s; text-shadow:-.045em 0 0 var(--a2),.045em 0 0 var(--a3); } i.long { font-stretch:calc(128% + var(--p) * 22%); } > div { scale:calc(1 + var(--b,0) * .1) 1; }
-    small b { font-weight:700; -webkit-text-stroke:.2em var(--bg); paint-order:stroke fill; } .fp-wait b { font-weight:900; font-stretch:calc(50% + var(--p,0) * 100%); -webkit-text-stroke:.06em var(--bg); paint-order:stroke fill; } .fp-wait s { height:10px; background:repeating-linear-gradient(90deg,var(--a) 0 4px,#0000 4px 8px); clip-path:inset(0 calc(50% - var(--p,0) * 50%)); } }
+  position:absolute; inset:0; overflow:hidden; pointer-events:none; z-index:1; --a:#ff6240; --ink:#f3efe6; --bg:#0d0d0c; --f:Fraunces; --rest:.34;
+  :is(p,em,span,i,small,b,.fp-wait b) { font-family:var(--f),Term,DelaJP,sans-serif !important; font-style:normal; letter-spacing:-.012em; word-spacing:.12em; }
+  > div { position:absolute; display:flex; align-items:center; transform-origin:50% 60%; } p { margin:0; width:100%; color:var(--ink); text-align:center; } em { display:block; white-space:nowrap; line-height:1.02; }
+  .s0 p { text-align:left; } .s2 p { text-align:right; }
+  span, i { position:relative; display:inline-block; }
+  i { font-size:calc(.84em + var(--m,.5) * .32em); font-weight:calc(330 + var(--m,.5) * 540); opacity:var(--rest); transform:translateY(.07em); transform-origin:50% 88%; text-shadow:0 0 .1em var(--bg),0 0 .22em var(--bg),0 0 .45em var(--bg); transition:opacity .3s,transform .5s cubic-bezier(.2,.8,.3,1),color .7s; }
+  i.in { opacity:1; transform:none; } i.now { color:var(--a); transition-duration:.06s,.14s,.06s; transform:translateY(calc(var(--m,.5) * -.07em + var(--y,0) * 1em)); }
+  i.long { transform:translateY(calc(var(--m,.5) * -.07em + var(--y,0) * 1em)) scaleY(calc(1 + var(--p) * .3)); }
+  /* the loud looks: heavier, larger steps, and there at once */
+  &:is([data-v=pop],[data-v=rap],[data-v=rock],[data-v=club]) { --rest:.3; em { line-height:.98; } i { font-size:calc(.78em + var(--m,.5) * .44em); font-weight:calc(480 + var(--m,.5) * 420); transform:translateY(.04em); transition:opacity .08s,transform .22s cubic-bezier(.2,.8,.3,1),color .3s; } i.in { transform:none; } i.now { transform:translateY(calc(var(--m,.5) * -.09em)); } i.long { transform:translateY(calc(var(--m,.5) * -.09em + var(--y,0) * 1em)) scaleY(calc(1 + var(--p) * .4)); } > div:not(.fp-wait) { scale:calc(1 + var(--b,0) * .035); } }
+  small { display:block; margin-top:.5em; font-size:clamp(18px,2.3cqi,34px); line-height:1.2; color:var(--a); } small b { display:inline-block; opacity:0; font-weight:600; text-shadow:0 0 .2em var(--bg),0 0 .4em var(--bg),0 0 .1em var(--bg); transition:opacity .25s; } small .in { opacity:1; }
+  .out { opacity:0; filter:blur(7px); translate:0 -14px; transition:opacity .32s,filter .32s,translate .32s; }
+  .fp-wait { flex-direction:column; justify-content:center; align-items:center; gap:14px; } .fp-wait b { font-size:clamp(64px,24cqh,190px); line-height:1; font-weight:calc(200 + var(--p,0) * 650); color:var(--ink); text-shadow:0 0 .1em var(--bg),0 0 .3em var(--bg); }
+  .fp-wait s { display:block; text-decoration:none; width:60%; height:4px; background:linear-gradient(90deg,var(--a) calc(var(--p,0) * 100%),#f3efe640 0); }
 }
-/* over the cover in the side panel the words need an edge to be read against any picture */
-html[data-look="g"][data-sides="on"].studio .sd-low .fp-pop:is([data-v=still],[data-v=folk],[data-v=dream]) { i, small b { -webkit-text-stroke:.14em #0d0d0c; paint-order:stroke fill; } i.now { text-shadow:0 0 .3em #0d0d0c; } }
-html[data-look="g"][data-sides="on"].studio .sd-low .fp-pop .pw p { padding-top:0; }
-@keyframes vb-bounce { from { transform:translateY(-.5em) scale(.3,1.5); } 28% { transform:none; } 42% { transform:scale(1.24,.7); } 62% { transform:translateY(-.13em) scale(.92,1.14); } 82% { transform:scale(1.05,.95); } to { transform:none; } }
-@keyframes vb-stamp { from { transform:scale(1.1,1.22); } to { transform:none; } } @keyframes vb-stamp2 { from { transform:scale(1.32); } to { transform:none; } }
-@keyframes vb-throw { from { transform:scale(2.4) rotate(calc(var(--r) * -28deg)); opacity:0; } 50% { transform:scale(.92) rotate(3deg); opacity:1; } to { transform:none; } }
-@keyframes vb-shake { from { transform:translate(-.025em,.02em) rotate(-1.4deg); } to { transform:translate(.025em,-.02em) rotate(1.4deg); } }
+html[data-look="g"][data-sides="on"].studio .sd-low .fp-pop { --rest:.42; em { line-height:1; } i { text-shadow:0 0 .12em var(--bg),0 0 .3em var(--bg); } p { text-align:left !important; } }
 @media (prefers-reduced-motion:reduce) { html[data-look="g"][data-sides="on"].studio .fp-pop :is(i,span,div) { animation:none !important; transition:none !important; transform:none; } }
-
-/* the name of the look, in the corner of the picture: it shows when the mouse is over it */
-html[data-look="g"][data-sides="on"].studio .fp-look { position:absolute; left:24px; bottom:16px; z-index:4; display:flex; flex-direction:column-reverse; align-items:flex-start; gap:8px; opacity:0; transition:opacity .15s;
-  .fp-look-all { display:flex; flex-wrap:wrap; gap:6px; } [aria-pressed=true] { background:var(--red); color:#0d0d0c; } [aria-pressed=true]::before, [aria-pressed=true]::after { color:inherit; } }
-html[data-look="g"][data-sides="on"].studio :is(.fp-stage:hover,.fp-look:focus-within,.fp-look:has(.fp-look-all)) > .fp-look, html[data-look="g"][data-sides="on"].studio .fp-look:focus-within { opacity:1; } html[data-look="g"][data-sides="on"].studio .fp.with-words .fp-look { display:none; }
