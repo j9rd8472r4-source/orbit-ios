@@ -212,7 +212,23 @@ function syncSeam() {
     if (window.OrbitMonolith) window.OrbitMonolith.setColour(c);
   });
 }
-window.orbitState = s => setPlayer(s);
+// The buttons answer in the same moment: the page shows what a tap will do (send, below) and the phone's own word follows. For a
+// third of a second an older word from before the tap is held back, so nothing flickers; after that the phone is always right.
+let told = null;
+function tell() { const s = told && told.last; if (told) clearTimeout(told.timer); told = null; if (s) setPlayer(s); }
+window.orbitState = s => {
+  if (!told) return setPlayer(s);
+  const { queue, ...rest } = s; told.last = { ...told.last, ...rest, ...(queue ? { queue } : {}) }; if (told.same(s)) tell();
+};
+function foretell(patch, same) { if (told) { clearTimeout(told.timer); told = null; } setPlayer(patch); told = { same, last: null, timer: setTimeout(tell, 350) }; }
+function ahead(cmd, d) {
+  const n = P.queue.length, to = (i, tracks) => { const t = (tracks || P.queue)[i]; if (t) foretell({ ...(tracks ? { queue: tracks } : {}), index: i, loading: true, error: null, position: 0, duration: t.duration || 0 }, s => s.index === i && (tracks ? !!s.queue || s.loading : true)); };
+  if (cmd === 'play') to(d.index || 0, d.tracks); else if (cmd === 'jump') to(d.index); else if (cmd === 'next') { if (P.index + 1 < n) to(P.index + 1); }
+  else if (cmd === 'previous') { if (songClock() <= 3 && P.index > 0) to(P.index - 1); else setPlayer({ position: 0 }); }
+  else if (cmd === 'toggle') { if (current() && !P.loading) { const on = !P.playing; foretell({ playing: on, position: songClock() }, s => s.playing === on || s.loading); } }
+  else if (cmd === 'shuffle') { const on = !P.shuffle; foretell({ shuffle: on }, s => s.shuffle === on); }
+  else if (cmd === 'repeat') { const r = { off: 'all', all: 'one', one: 'off' }[P.repeat]; foretell({ repeat: r }, s => s.repeat === r); }
+}
 /* Validated native PCM records arrive independently of playback and never
    restart the song or mutate its already visible slab. On a later visit,
    confidence-gated selection can use the saved reading. */
@@ -236,7 +252,7 @@ function monoMini(t, w = 84, extra = '') {
 }
 // Paint the seams of the mini slabs under root from their own covers.
 function tintMonos(root) { root.querySelectorAll('.mono[data-tint-art]').forEach(m => { if (m.dataset.tintArt) tintOf(m.dataset.tintArt).then(c => { if (c && m.isConnected) m.style.setProperty('--seam', seamHex(c)); }); m.removeAttribute('data-tint-art'); }); }
-const send = NATIVE ? (cmd, data = {}) => window.webkit.messageHandlers.orbit.postMessage({ cmd, ...data }) : (cmd, data = {}) => webPlayer(cmd, data);
+const send = NATIVE ? (cmd, data = {}) => { window.webkit.messageHandlers.orbit.postMessage({ cmd, ...data }); ahead(cmd, data); } : (cmd, data = {}) => webPlayer(cmd, data);
 const play = (tracks, index = 0) => { if (tracks && tracks.length) { buzz('light'); send('play', { tracks, index }); } };
 // Orbit 2.1 haptics: one short, quiet tap per deliberate action (WebShell.swift: light, medium, soft, rigid, selection,
 // success, warning). Never two within 45 ms, so a burst of events feels like one.
@@ -1593,7 +1609,7 @@ function SettingsScreen(body, setTitle) {
           + (sp ? row('data-sp="link"', 'Import a Spotify link', 'Any public playlist or album', 'Paste') : '')
           + row('data-manage', 'Downloads', `${plural(off.ids.length, 'song')} on this phone, ${mb(off.bytes || 0)}`, 'Manage') + `<div class="st-store" role="img" aria-label="${mb(off.bytes || 0)} of 4 GB"><i style="--n:${off.bytes ? Math.max(1, Math.round(used / 100 * 30)) : 0}"></i></div>`)}
       ${sec('pc', 'Your PC', `<div class="st-link"></div>${pcPanel(pc)}`)}
-      ${sec('app', 'App', `<div class="st-row static"><span><b>Version</b></span><i>${esc(APP_VERSION)}</i></div><div class="st-row static"><span><b>Hears the music</b><small>${(window.OrbitEar && OrbitEar.progress()) || 'So the pictures can move with it'}</small></span><i>${window.OrbitEar ? OrbitEar.says() : 'No'}</i></div>${NATIVE ? row('data-sound-log', 'Sound log', 'If the sound cuts out: copy this and send it', 'Copy') : ''}${row('data-lab-reset', 'Reset appearance', 'Your library is not touched', 'Reset', 'danger')}`)}
+      ${sec('app', 'App', `<div class="st-row static"><span><b>Version</b></span><i>${esc(APP_VERSION)}</i></div><div class="st-row static"><span><b>Hears the music</b><small>${(window.OrbitEar && OrbitEar.progress()) || 'So the pictures can move with it'}</small></span><i>${window.OrbitEar ? OrbitEar.says() : 'No'}</i></div>${NATIVE ? row('data-sound-log', 'Problem log', 'Sound, Lock Screen and artist pictures: copy this and send it', 'Copy') : ''}${row('data-lab-reset', 'Reset appearance', 'Your library is not touched', 'Reset', 'danger')}`)}
 `;
     { const b = $('[data-sound-log]', body); if (b) b.onclick = () => { send('soundLog'); buzz('success'); toast('Copied'); }; }
     $('[data-manage]', body).onclick = () => push(ManageDownloadsScreen);
@@ -1897,7 +1913,7 @@ function songMenu(ref) {
     if (act === 'labNight' && window.labNightstand) window.labNightstand(true);
     if (act === 'next') { send('playNext', { track: t }); toast('Plays next'); }
     if (act === 'queue') { send('addToQueue', { track: t }); toast('Added to queue'); }
-    if (act === 'radio') send('radio', { track: t });
+    if (act === 'radio') { send('radio', { track: t }); toast('Starting radio'); }
     if (act === 'like') toggleLike(t);
     if (act === 'pop') { setPopLyrics(!popLyricsOn()); toast(popLyricsOn() ? 'Pop-up lyrics on' : 'Pop-up lyrics off'); }
     if (act === 'look') { const V = window.OrbitVibe, mine = V.chosen(t.id); setTimeout(() => sheet('<div class="sheet-title">Look of this song</div>', [['Automatic', 'auto', mine ? '' : 'checked'], ...V.KINDS.map(k => [V.NAMES[k], k, mine === k ? 'checked' : ''])], k => { if (k) V.choose(t, k === 'auto' ? null : k); }, 'float'), 220); }
@@ -1922,12 +1938,13 @@ function songMenu(ref) {
 async function artistByName(name) {
   const same = (a, b) => a.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '') === b.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   const find = async n => { const r = await call('searchSmart', n, 'artists'); return (r.artists || []).find(a => a && a.id && same(a.name || '', n)); };
+  const wait = setTimeout(() => toast(`Finding ${name}`), 150);
   try {
-    const hit = await find(name); if (hit) return go('artist', hit.id);
+    const hit = await find(name); clearTimeout(wait); if (hit) return go('artist', hit.id);
     const parts = name.split(/\s*(?:,|&|\bfeat\.?|\bft\.?|\bx\b)\s*/i).filter(Boolean);
     if (parts.length > 1) return sheet('<div class="sheet-title">Go to artist</div>', parts.map(p => [p, p]), p => { if (p) artistByName(p); });
     toast(`Couldn't find a page for ${name}`);
-  } catch (e) { toast(navigator.onLine ? e.message : 'You\'re offline'); }
+  } catch (e) { clearTimeout(wait); toast(navigator.onLine ? e.message : 'You\'re offline'); }
 }
 function pickArtist(t) {
   const all = (t.artists || []).filter(a => a && a.name), open = a => (a.id ? go('artist', a.id) : artistByName(a.name));

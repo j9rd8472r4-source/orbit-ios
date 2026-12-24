@@ -30,12 +30,25 @@ final class ArtistLoop: @unchecked Sendable {
         c.allowsExpensiveNetworkAccess = false; c.allowsConstrainedNetworkAccess = false; c.timeoutIntervalForRequest = 20; c.timeoutIntervalForResource = 120
         return URLSession(configuration: c)
     }()
+    // for the photo somebody is looking at right now: an answer in seconds or none
+    private let quick: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 5; c.timeoutIntervalForResource = 7
+        return URLSession(configuration: c)
+    }()
+    // what was tried for each artist and why it stopped (Settings, Problem log)
+    private var lines = [String]()
+    private func note(_ s: String) {
+        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; lock.lock(); lines.append(f.string(from: Date()) + " " + s); if lines.count > 80 { lines.removeFirst(lines.count - 80) }; lock.unlock()
+    }
+    var log: [String] { lock.lock(); defer { lock.unlock() }; return lines }
     // no colour conversions: what goes in comes out
     private let ci = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull(), .cacheIntermediates: false])
     private let dir: URL = {
         var d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("artist-loops-2", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: d.deletingLastPathComponent().appendingPathComponent("artist-loops", isDirectory: true))   // 6.3's own files, in another format
+        for f in (try? FileManager.default.contentsOfDirectory(at: d, includingPropertiesForKeys: nil)) ?? [] where f.pathExtension == "none" { try? FileManager.default.removeItem(at: f) }   // 6.4 gave up on these: try again
         var v = URLResourceValues(); v.isExcludedFromBackup = true; try? d.setResourceValues(v)
         return d
     }()
@@ -53,7 +66,7 @@ final class ArtistLoop: @unchecked Sendable {
     @MainActor func answer(kind: String, id: String, name: String, art: String, more: [String] = [], pose: Int = 0, busy: @escaping @MainActor () -> Bool) async -> Data? {
         guard id.range(of: #"^[A-Za-z0-9_-]{4,64}$"#, options: .regularExpression) != nil else { return nil }
         let clip = kind != "photo", nth = min(9, max(0, pose)), key = id + (clip ? ".clip" : nth == 0 ? ".photo2" : ".photo2-\(nth)")
-        let file = dir.appendingPathComponent(key), none = dir.appendingPathComponent(key + ".none")
+        let file = dir.appendingPathComponent(key), none = dir.appendingPathComponent(key + ".no")
         if let d = try? Data(contentsOf: file) { touch(file); return d }
         if kind == "kept" { return nil }
         if let made = (try? FileManager.default.attributesOfItem(atPath: none.path))?[.modificationDate] as? Date, Date().timeIntervalSince(made) < 14 * 86400 { return nil }
@@ -61,12 +74,13 @@ final class ArtistLoop: @unchecked Sendable {
         let job = Task(priority: clip ? .utility : .userInitiated) { () -> Data? in
             if clip { await self.turn(id) }
             defer { if clip { Task { @MainActor in self.next() } } }
+            let began = Date(), what = "\(name), \(clip ? "video" : "photo \(nth)")"
             for _ in 0..<3 {
-                guard await self.calm(busy) else { return nil }
+                guard await (clip ? self.calm(busy) : self.soon(busy)) else { self.note("\(what): gave up waiting, heat \(ProcessInfo.processInfo.thermalState.rawValue)"); return nil }
                 do {
                     let d = clip ? try await self.makeClip(name) : try await self.makePhoto(name, art, more, nth)
-                    try d.write(to: file, options: .atomic); self.trim(); return d
-                } catch Stop.nothing { try? Data().write(to: none); return nil } catch { if !self.stopped { return nil } }   // you left the app: again when you're back
+                    try d.write(to: file, options: .atomic); self.trim(); self.note(what + String(format: ": made in %.1f s", Date().timeIntervalSince(began))); return d
+                } catch Stop.nothing { self.note("\(what): nothing usable"); try? Data().write(to: none); return nil } catch { self.note("\(what): stopped, \(error)"); if !self.stopped { return nil } }   // you left the app: again when you're back
             }
             return nil
         }
@@ -83,6 +97,14 @@ final class ArtistLoop: @unchecked Sendable {
         for _ in 0..<600 {
             if !stopped, !tired, await !busy() { return true }
             try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+        return false
+    }
+    // One photo is little work and somebody is looking at the page: at most two seconds for a song that is starting, warm phone or not.
+    private func soon(_ busy: @MainActor () -> Bool) async -> Bool {
+        for k in 0..<240 {
+            if !stopped, ProcessInfo.processInfo.thermalState != .critical { if k >= 8 { return true }; if await !busy() { return true } }
+            try? await Task.sleep(nanoseconds: 250_000_000)
         }
         return false
     }
@@ -217,7 +239,7 @@ final class ArtistLoop: @unchecked Sendable {
         return out
     }
     private func picture(_ u: String) async -> Data? {
-        guard u.hasPrefix("https://"), let url = URL(string: u), let (d, res) = try? await URLSession.shared.data(from: url), (res as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        guard u.hasPrefix("https://"), let url = URL(string: u), let (d, res) = try? await quick.data(from: url), (res as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return d
     }
     /// Their own photo when it is a good one; otherwise the best of everything that can be found.
@@ -228,7 +250,7 @@ final class ArtistLoop: @unchecked Sendable {
         }
         if let d = await picture(art) { try await look(d, own: true) }
         if nth > 0 || (found.first?.score ?? 0) < 4.6 {
-            let stills = Self.stills(of: (try? await videos(name, over: .shared)) ?? [])
+            let stills = Self.stills(of: (try? await videos(name, over: quick)) ?? [])
             let all = stills.map { ($0, true) } + more.prefix(5).map { ($0, false) }
             await withTaskGroup(of: (Int, Data?).self) { g in
                 for (i, a) in all.enumerated() { g.addTask { (i, await self.picture(a.0)) } }
@@ -238,6 +260,7 @@ final class ArtistLoop: @unchecked Sendable {
         }
         if got == 0 { throw Stop.later }
         let best = found.sorted { $0.score > $1.score }
+        note("\(name): \(got) pictures, \(best.count) with somebody in them, best \(best.first.map { String(format: "%.1f", $0.score) } ?? "none")")
         guard !best.isEmpty else { throw Stop.nothing }
         // a sleeping or half-hidden face is still better than nobody
         for k in 0..<best.count { if let d = try await onQueue(photos, { try self.photo(best[(nth + k) % best.count]) }) { return d } }
@@ -250,8 +273,11 @@ final class ArtistLoop: @unchecked Sendable {
         let pic = crop(CIImage(cgImage: f.image, options: [.colorSpace: NSNull()]), c), r = outliner(.accurate)
         var mask: CVPixelBuffer?
         if f.thing { mask = thing(pic) } else { do { try VNImageRequestHandler(ciImage: pic).perform([r]) } catch { throw Stop.later }; mask = r.results?.first?.pixelBuffer }
-        guard let mask else { return nil }
-        let s = share(mask); guard s > 0.06, s < 0.96, let jpg = jpeg(sheet(pic, mask, CGSize(width: Self.picW, height: Self.picH)), 0.86) else { return nil }
+        // no usable outline of a person: whatever stands out in the picture
+        if !f.thing, !(0.06...0.96).contains(mask.map { share($0) } ?? 0), let other = thing(pic) { mask = other }
+        guard let mask else { note("  no outline"); return nil }
+        let s = share(mask); guard s > 0.06, s < 0.96 else { note(String(format: "  outline covers %.2f", s)); return nil }
+        guard let jpg = jpeg(sheet(pic, mask, CGSize(width: Self.picW, height: Self.picH)), 0.86) else { return nil }
         return pack([jpg], fps: 0, face: part(f.face, of: c), top: topEdge(mask))
     }
     private static func stills(of l: [Hit]) -> [String] {

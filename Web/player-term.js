@@ -20,7 +20,7 @@
     const s = $('.fp-seek', el), at = e => { const r = s.getBoundingClientRect(); return clamp((e.clientX - r.left - 16) / (r.width - 32)); };
     s.addEventListener('pointerdown', e => { if (!len()) return; e.stopPropagation(); s.setPointerCapture(e.pointerId); drag = at(e); seeking = true; buzz('selection'); s.classList.add('drag'); tick(); });
     s.addEventListener('pointermove', e => { if (drag == null) return; const was = drag * 20 | 0; drag = at(e); if ((drag * 20 | 0) !== was) buzz('selection'); tick(); });
-    const up = e => { if (drag == null) return; const p = drag; drag = null; seeking = false; s.classList.remove('drag'); if (e.type === 'pointerup') jump(p * len()); tick(); };
+    const up = e => { if (drag == null) return; const p = drag; drag = null; seeking = false; s.classList.remove('drag'); if (e.type === 'pointerup') { $$('.fp-sky', el).forEach(b => { if (b.art) b.art.hold = [p, performance.now() + 900]; }); jump(p * len()); } tick(); };
     s.addEventListener('pointerup', up); s.addEventListener('pointercancel', up);
     s.addEventListener('keydown', e => { const d = { ArrowLeft: -5, ArrowRight: 5 }[e.key]; if (d) { e.preventDefault(); jump(clamp(songClock() + d, 0, len())); } });
     el.addEventListener('click', e => {
@@ -40,10 +40,12 @@
 
   // ---- left alone for 7 seconds, or after a tap on the picture: the buttons fold away and the picture takes their room. Then the
   // whole player is one big target: a tap anywhere brings the buttons back and does nothing else.
-  const isQuiet = () => el.classList.contains('quiet'), quiet = on => { if (isQuiet() === on) return; el.classList.toggle('quiet', on); for (const ms of [60, 120, 180, 240, 310]) setTimeout(relay, ms); };   // the land is set out again at each of the five steps
+  const isQuiet = () => el.classList.contains('quiet'), quiet = on => { if (isQuiet() === on) return; el.classList.toggle('quiet', on); };
+  // the picture always reaches down to the bar: set out again the moment its height changes, whatever changed it (folding, a tap halfway, a new song)
+  const follow = b => { if (b._follow) return; let h = b.clientHeight; b._follow = new ResizeObserver(() => { if (b.clientHeight && b.clientHeight !== h) { h = b.clientHeight; clear(b); } }); b._follow.observe(b); };
   const $$ = (s, r) => [...r.querySelectorAll(s)], relay = () => $$('.fp-sky', el).forEach(b => clear(b));
   // the planet's highest point stays under the clock and the song's name
-  const clear = b => { const e = b.art, h = b.clientHeight; if (!e || !h) return; const top = parseFloat(getComputedStyle(doc).getPropertyValue('--sat')) || 0; const land = e.kind === 'land', R = land ? Math.min(b.clientWidth * .17, h * (isQuiet() ? .125 : .1)) : 0; e.sunR = R; e.sunY = clamp((top + (b.classList.contains('low') ? 26 : land ? (isQuiet() ? 24 : 54) + R : 84)) / h, .2, .5); e.topAt = Math.max(.58, e.sunY + .25); e.lowAt = b.classList.contains('low') ? 0 : Math.min(.42, e.sunY + .06); if (b.classList.contains('low')) e.from = .13; e.roof = e.sunY - .02; if (e.kind === 'land') e.sun = null; b.lay(); b.go(); };
+  const clear = b => { follow(b); const e = b.art, h = b.clientHeight; if (!e || !h) return; const top = parseFloat(getComputedStyle(doc).getPropertyValue('--sat')) || 0; const land = e.kind === 'land', R = land ? Math.min(b.clientWidth * .17, h * (isQuiet() ? .125 : .1)) : 0; e.sunR = R; e.idle = isQuiet(); e.sunY = clamp((top + (b.classList.contains('low') ? 26 : land ? (isQuiet() ? 24 : 54) + R : 84)) / h, .2, .5); e.topAt = Math.max(.58, e.sunY + .25); e.lowAt = b.classList.contains('low') ? 0 : Math.min(.42, e.sunY + .06); if (b.classList.contains('low')) e.from = .13; e.roof = e.sunY - .02; if (e.kind === 'land') e.sun = null; b.lay(); b.go(); };
   function wake() {
     clearTimeout(idleTimer); quiet(false);
     if (npView === 'art' && el.classList.contains('open')) idleTimer = setTimeout(() => { if (npView === 'art' && P.playing && el.classList.contains('open') && drag == null && $('#sheet').hidden) quiet(true); }, 7000);
@@ -197,7 +199,7 @@
   // ---- twice a second and on every change: only what is different is written
   function tick() {
     const t = current(); if (!t || !el.dataset.built) return; const d = len(), at = drag != null ? drag * d : songClock(), p = d ? clamp(at / d) : 0, s = $('.fp-seek', el);
-    s.style.setProperty('--p', p); s.setAttribute('aria-valuenow', Math.round(p * 100)); s.setAttribute('aria-valuetext', `${clock(at)} of ${clock(d)}`); const ring = $('.fp-rings', el); if (!ring || !ring.held) put('[data-at]', clock(at)); put('[data-len]', clock(d)); put('[data-msg]', P.error || (P.loading ? 'Loading' : ''));
+    s.style.setProperty('--p', p); $$('.fp-sky', el).forEach(b => { if (!b.art) return; const v = drag != null ? p : null; if (b.art.scrub !== v) { b.art.scrub = v; b.go(); } }); s.setAttribute('aria-valuenow', Math.round(p * 100)); s.setAttribute('aria-valuetext', `${clock(at)} of ${clock(d)}`); const ring = $('.fp-rings', el); if (!ring || !ring.held) put('[data-at]', clock(at)); put('[data-len]', clock(d)); put('[data-msg]', P.error || (P.loading ? 'Loading' : ''));
     if (npView === 'queue') { const l = $('.fp-list', el); if (l) put('[data-left]', P.repeat === 'off' && P.playing ? `${clock(at)} / ${clock(d)}` : `${clock(at)} / ${clock(d)}`); }
   }
   setInterval(() => { if (el.classList.contains('open') && !document.hidden) tick(); }, 250);

@@ -214,7 +214,10 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         #endif
         // Player state to the page whenever it changes (position updates twice a second while playing).
         watch = player.objectWillChange
-            .debounce(for: .milliseconds(60), scheduler: RunLoop.main)
+            // the first change goes out at once and the rest at most every 60 ms. Before 6.5 every change started the wait again, and
+            // RunLoop.main stands still while a finger scrolls, so a tap could be answered late
+            .receive(on: DispatchQueue.main)
+            .throttle(for: .milliseconds(60), scheduler: DispatchQueue.main, latest: true)
             .sink { [weak self] _ in self?.pushState() }
         path.pathUpdateHandler = { [weak self] p in
             guard p.status == .satisfied else { return }   // a moment offline isn't a new network
@@ -281,7 +284,13 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                                     autoMB: (body["autoMB"] as? NSNumber)?.doubleValue, parallel: int("parallel"))
         // Settings › Downloads: files off the phone; the songs stay in the library.
         case "offlineRemove": Downloads.shared.remove(body["ids"] as? [String] ?? [], all: body["all"] as? Bool ?? false)
-        case "soundLog": UIPasteboard.general.string = ([player.soundLog.isEmpty ? "Nothing interrupted the sound." : player.soundLog.joined(separator: "\n"), player.lockState] + player.lockLog).joined(separator: "\n")
+        case "soundLog":
+            #if !SIGNAL && !VIDEOS
+            let artistLog = ["Artist pictures:"] + ArtistLoop.shared.log
+            #else
+            let artistLog = [String]()
+            #endif
+            UIPasteboard.general.string = ([player.soundLog.isEmpty ? "Nothing interrupted the sound." : player.soundLog.joined(separator: "\n"), player.lockState] + player.lockLog + artistLog).joined(separator: "\n")
         case "save": if let data = body["data"] as? String { Library.save(data) }
         case "play": if let tracks = decode([Track].self, body["tracks"]) { tars.queueReplaced(); video.close(); player.play(tracks, at: int("index") ?? 0) }
         // TARS: a broadcast starts (its songs play from the first), its lines are reworded, it ends, a one-off line, quiet.

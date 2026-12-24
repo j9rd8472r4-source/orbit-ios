@@ -188,7 +188,7 @@
 
   // ---- one picture. low: the sky and the planet, top: the ridges
   function picture(low, top, S, mask) {
-    const { W, H, t } = S, C = B ? state(t) : { K: 0, flat: 1, con: 0 }, K = S.deaf ? 0 : C.K, flat = S.deaf ? 1 : C.flat, con = S.deaf ? 0 : C.con, mid = [.5, S.sunY, S.R / W];
+    const { W, H, t } = S, C = B ? state(t) : { K: 0, flat: 1, con: 0 }, K = S.deaf ? 0 : C.K, flat = S.deaf ? 1 : C.flat, con = S.deaf ? 0 : C.con, mid = [.2 + .6 * S.px, S.sunY, S.R / W];
     top.d.fill(0); box(low, INK, 0, 0, W, H); const fill = !B || S.deaf ? 0 : t >= B.t1 ? 1 - ease(span(t, B.t1 - .1, B.t1 + .8)) : B.kind === 'mid' || B.kind === 'out' ? ease(span(t, B.c0 + .15, B.c0 + 1)) : 1, last = B && B.kind === 'out' ? 1 - ease(span(t, B.t1 - 1.6, B.t1 - .2)) : 1;
     let P = mid; const near = (a, b, k) => a.map((v, i) => mix(v, b[i], k));
     if (fill > 0) {
@@ -196,10 +196,11 @@
       const hits = S.beats.reduce((m, e) => Math.max(m, e.v * Math.exp(-(t - e.t) / .3) * 1.1), 0), bl = blow(t); veil(low, S, fill * last * .6 * Math.min(1, Math.max(bl.pow * Math.exp(-bl.age * 7) * 1.3 * S.f, hits * mix(.35, 1, S.f)))); glowSky(low, S, fill * last * S.fresh);
       // under the line the sky is mirrored, so the count is never on black
       const h = R(H * S.lineAt), dim = .45; for (let y = h; y < H; y++) { const from = 2 * h - y - 1; if (from < 0) break; for (let x = 0; x < W; x++) low.d[y * W + x] = bay(x, y) < dim ? INK : low.d[from * W + x]; }
-      const side = [.77, S.sunY, .14], play = [.74, S.sunY, .15], hub = [.5, (S.head + S.end) / 2, .17];
+      // beside the prompt it keeps to the right half, and still moves on with the song
+      const side = [.68 + .15 * S.px, S.sunY, .13], play = B.kind === 'all' ? mid : side, hub = [.5, (S.head + S.end) / 2, .17];
       if (B.kind === 'mid' || B.kind === 'out') P = near(near(mid, side, ease(span(t, B.c0, B.c0 + .4))), play, ease(span(t, B.t0 + .6, B.t0 + 1.3))); else P = near(mid, play, B.kind === 'all' ? 1 : ease(span(t, B.c0, B.c0 + .8)));
       if (B.kind !== 'out' && B.kind !== 'all') { const k = B.slam ? ease(span(t, B.c1 - .1, B.c1 + .5)) : 0; if (k) P = near(P, hub, k); P = near(P, mid, ease(span(t, B.t1 + .1, B.t1 + .75))); }
-    } else { if (S.aside) P = near(mid, [.76, S.sunY, .13], S.aside); stars(low, S); horizon(low, S, S.first + .03, S.grow); sparks(low, S); }
+    } else { if (S.aside) P = near(mid, [.68 + .15 * S.px, S.sunY, .13], S.aside); stars(low, S); horizon(low, S, S.first + .03, S.grow); sparks(low, S); }
     const x = P[0] * W, y = P[1] * H, r = P[2] * W * (1 + (fill ? .17 : .02 + .08 * S.k) * S.kick), count = K && C.held; S.sun = [x, y, r]; S.P = P[2] * W;
     if (K && !count) for (const e of S.beats) { const age = t - e.t; if (e.kick !== false && age < .8) for (let j = 0; j < 2; j++) { const q = r + 4 + age * 120 - j * 5; if (q > r + 2 && S.k > .3) ring(low, dots(j ? S.A : BONE, S.k), x, y, q, !j && age < .2 ? 2 : 1); } }
     if (count) { hush(low, S, C.left, C.age); wave(low, S, x, y, r); cracks(low, S, x, y, r + 4); rings(low, S, C.left, C.age, x, y, r); }
@@ -224,7 +225,10 @@
       const { S } = e, calm = still.matches, now = performance.now(), s = !calm && window.OrbitEar && window.OrbitEar.now() || null; S.t = calm ? 0 : songClock() + (P.playing ? .02 : 0); S.s = s; S.f = s ? window.OrbitEar.force() : 0;
       // readings that arrive in the middle of a song come up from nothing over two seconds
       if (s !== e.had) { e.had = s; e.hadAt = s && S.t > 3 ? now : -9e9; } S.fresh = s ? ease((now - e.hadAt) / 2000) : 0; S.k = s ? (.2 + .8 * S.f) * S.fresh : 0;
-      S.sunY = e.sunY; S.R = (e.sunR || Math.min(e.cw * .17, e.ch * .125)) / e.c; S.first = Math.max(.47, e.sunY + .22); S.end = e.end || .97; S.head = e.headAt || .1; S.lineAt = Math.min(.7, S.end - .12); S.stackAt = Math.max(.36, S.sunY + .1); S.grow = calm ? 1 : ease(e.grow); S.labels.length = 0; S.sun = [e.w * .5, e.sunY * e.h, S.R];
+      { const to = e.idle ? 1 : 0; e.fold = calm ? to : (e.fold ?? to) + (to - (e.fold ?? to)) * Math.min(1, (dt || 0) * 6); if (Math.abs(to - e.fold) < .01) e.fold = to; }   // left alone: the ridges sink a little with the bar
+      S.sunY = e.sunY; S.R = (e.sunR || Math.min(e.cw * .17, e.ch * .125)) / e.c; S.first = Math.max(.47, e.sunY + .22) + .07 * e.fold; S.end = e.end || .97; S.head = e.headAt || .1; S.lineAt = Math.min(.7, S.end - .12); S.stackAt = Math.max(.36, S.sunY + .1) + .06 * e.fold; S.grow = calm ? 1 : ease(e.grow); S.labels.length = 0; // left to right with the song; after a skip or on a new song it glides there, and it follows a finger on the bar
+      const px = clamp(e.scrub ?? e.part), off = px - (e.px ?? px); S.px = e.px = calm || Math.abs(off) < .004 ? px : e.px + off * Math.min(1, (dt || 0) * 7); e.moving = S.px !== px || e.fold !== (e.idle ? 1 : 0);
+      S.sun = [e.w * (.2 + .6 * S.px), e.sunY * e.h, S.R];
       e.before?.(dt); B = calm ? null : e.pause || null;
       // without readings the planet steps out of the prompt's way
       S.deaf = !s; { const q = e.pause; S.aside = !q || s ? 0 : calm ? +(songClock() < q.t1) : ease(span(S.t, q.c0, q.c0 + .8)) * (1 - ease(span(S.t, q.t1 - .4, q.t1 + .3))); }

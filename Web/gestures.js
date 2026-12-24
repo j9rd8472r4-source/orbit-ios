@@ -4,7 +4,7 @@
 //  - full player: drag down (off the cover) to minimise (it follows the finger, snaps back if you don't go far enough);
 //    the cover is yours to play with: drag it to turn it in 3D, flick it to spin, double tap to flip it (the song's details
 //    are on the back), pinch it closed to hide it and see Pulsar (pinch open, double tap or Show cover brings it back); the
-//    cover sideways for next/previous, swipe up for the queue, pull the queue or lyrics down to go back to the cover
+//    cover sideways for next/previous, the queue opens from its button only; pull the queue or lyrics down to go back to the cover
 //  - mini player: drag up to open the full player, swipe sideways for next/previous
 //  - back: drag from the left edge; the screen follows the finger with the previous one underneath
 //  - song rows: swipe right to add to the queue, left to like (in the queue: left removes); hold for the menu
@@ -130,14 +130,14 @@
   document.addEventListener('touchstart', e => {
     cancelHold(); held = false;
     if (e.touches.length !== 1 || !e.target.closest) return;
-    const el = e.target.closest('[data-play], [data-go], .fp-list .trow');
-    if (!el || e.target.closest('[data-grip], input, .btn, .actions, .fp-top, .fp-ctl')) return;
+    const el = e.target.closest('[data-play], [data-go], .fp-list .trow, .fp-info, #mini');
+    if (!el || e.target.closest('[data-grip], input, .btn, .actions, .fp-top, .fp-ctl, .fp-like, .mini-play, #tabs')) return;
     const open = holdMenu(el);
     if (!open) return;
     const p = e.touches[0];
     hold = { x: p.clientX, y: p.clientY, t: setTimeout(() => { hold = null; held = true; haptic('medium'); open(); }, 450) };
   }, { passive: true });
-  document.addEventListener('touchmove', e => { if (hold && (!e.touches.length || Math.hypot(e.touches[0].clientX - hold.x, e.touches[0].clientY - hold.y) > 6)) cancelHold(); }, { passive: true });
+  document.addEventListener('touchmove', e => { if (hold && (!e.touches.length || Math.hypot(e.touches[0].clientX - hold.x, e.touches[0].clientY - hold.y) > 10)) cancelHold(); }, { passive: true });
   document.addEventListener('scroll', cancelHold, { capture: true, passive: true });
   const lift = () => { cancelHold(); if (held) { held = false; liftedAt = Date.now(); } };
   document.addEventListener('touchend', lift, { passive: true });
@@ -149,6 +149,7 @@
   function holdMenu(el) {
     const qrow = el.closest('.fp-list .trow');
     if (qrow) return qrow.dataset.qi != null ? () => queueMenu(+qrow.dataset.qi) : null;
+    if (el.matches('.fp-info, #mini')) return current() ? () => songMenu(`${reg([current()], { player: true })}:0`) : null;   // the song playing: the same menu as its three dots
     if (el.closest('#player')) return null;
     const d = el.dataset;
     if (d.play) {
@@ -404,13 +405,13 @@
       if (axis === 'x') { if (!c.skip) return false; c.mode = 'skip'; return true; }   // the cover and the title: a sideways swipe changes the song
       if (c.list && (dy < 0 || c.list.scrollTop > 0)) return false;   // the list scrolls
       if (npView !== 'art') { if (dy < 0) return false; c.mode = 'stage'; return true; }   // pull the queue / lyrics down: back to the cover
-      c.mode = dy < 0 && npView === 'art' ? 'queue' : 'close';
-      return true;
+      if (dy < 0) return false;   // the queue opens from its button only
+      c.mode = 'close'; return true;
     },
     move(c, dx, dy) {
       if (c.mode === 'close') { const y = c.base + dy; dragPlayer(y < 0 ? rubber(y, 50) : y); return; }
-      if (c.mode === 'queue' || c.mode === 'stage') {
-        const d = c.mode === 'queue' ? Math.min(0, dy) : Math.max(0, dy), shown = c.mode === 'queue' ? rubber(d, 140) : d;
+      if (c.mode === 'stage') {
+        const d = Math.max(0, dy), shown = d;
         if (!c.armed !== !(Math.abs(d) > 80)) { c.armed = Math.abs(d) > 80; if (c.armed) haptic(); }
         c.stage.style.transition = 'none';
         c.stage.style.transform = `translateY(${shown}px)`;
@@ -427,9 +428,9 @@
         settlePlayer(!close, vy);
         return;
       }
-      if (c.mode === 'queue' || c.mode === 'stage') {
-        const go = c.mode === 'queue' ? dy < -80 || vy < -FLICK : dy > 80 || vy > FLICK;
-        if (go) { npView = c.mode === 'queue' ? 'queue' : 'art'; player.dataset.track = ''; drawPlayer(); }
+      if (c.mode === 'stage') {
+        const go = dy > 80 || vy > FLICK;
+        if (go) { npView = 'art'; player.dataset.track = ''; drawPlayer(); }
         glide(c.stage, '', go ? 0 : vy); c.stage.style.opacity = '';
         return;
       }
@@ -524,6 +525,32 @@
       backTimer = setTimeout(() => { const f = backFinish; backFinish = null; if (f) f(); }, ms + 20);
     },
   });
+
+  // ------------------------------------------------------------ pop-ups: pull down to close, from anywhere on them. A long one that is
+  // scrolled goes back to its top first.
+  recognizer($('#sheet'), {
+    begin(e) { const c = e.target.closest('.sheet-card'); return c && !e.target.closest('input, textarea, .crop-frame, [data-grip]') ? { c, top: c.scrollTop <= 0 && !under(e.target, c) } : null; },
+    accept: (g, axis, dx, dy) => g.top && axis === 'y' && dy > 0,
+    move(g, dx, dy) { g.c.style.transition = 'none'; g.c.style.transform = `translateY(${Math.max(0, dy)}px)`; },
+    end(g, dx, dy, vx, vy) {
+      const x = $('.sh-x', g.c), shut = x && (dy > Math.min(110, g.c.offsetHeight * .3) || (vy > FLICK && dy > 24));
+      if (!shut) { glide(g.c, '', vy); return; }
+      haptic(); glide(g.c, 'translateY(100%)', vy); x.click();
+    },
+  });
+  // a list inside the pop-up that has been scrolled keeps the finger
+  function under(n, top) { for (; n && n !== top; n = n.parentElement) if (n.scrollTop > 0) return true; return false; }
+
+  // ------------------------------------------------------------ to the top: a tap on a page's header (or beside the clock)
+  document.addEventListener('click', e => {
+    if (openNow() || !$('#sheet').hidden || !e.target.closest || e.target.closest('button, a, input')) return;
+    const s = stacks[tab][stacks[tab].length - 1], sat = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat')) || 0;
+    if (s && s.el.scrollTop > 0 && (e.clientY < sat || e.target.closest('.topbar'))) { haptic(); s.el.scrollTo({ top: 0, behavior: motion.matches ? 'auto' : 'smooth' }); }
+  });
+  // ------------------------------------------------------------ the keyboard goes away when you scroll what it covers
+  let typeY = 0;
+  document.addEventListener('touchstart', e => { typeY = e.touches[0].clientY; }, { passive: true });
+  document.addEventListener('touchmove', e => { const a = document.activeElement; if (a && a.matches('#screens input') && !e.target.closest('input') && Math.abs(e.touches[0].clientY - typeY) > 12) a.blur(); }, { passive: true });
 
   // ------------------------------------------------------------ song rows: swipe for a quick action
   function rowActions(row) {

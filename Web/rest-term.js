@@ -49,13 +49,6 @@
   }
   document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('.sh-like:not(.on), .add-btn:not(.on)'); if (b) { const r = b.getBoundingClientRect(), o = $('#phone') ? $('#phone').getBoundingClientRect() : { left: 0, top: 0 }; pop(r.left + r.width / 2 - o.left, r.top + r.height / 2 - o.top, b.matches('.sh-like')); } }, true);
 
-  // ======== pull a pop-up down by its coral head to close it (the x does the same)
-  let pull = null; const sh = $('#sheet');
-  sh.addEventListener('pointerdown', e => { const h = e.target.closest('.sheet-head, .sheet-title'), c = h && h.closest('.sheet-card'); if (!c || e.target.closest('button')) return; pull = { c, y: e.clientY, t: e.timeStamp, d: 0 }; h.setPointerCapture(e.pointerId); });
-  sh.addEventListener('pointermove', e => { if (!pull) return; pull.d = Math.max(0, e.clientY - pull.y); pull.c.style.transition = 'none'; pull.c.style.transform = `translateY(${pull.d}px)`; });
-  const drop = e => { if (!pull) return; const { c, d, t } = pull; pull = null; c.style.transition = ''; if (e.type === 'pointerup' && (d > 90 || (d > 24 && d / Math.max(1, e.timeStamp - t) > .5))) { c.style.transform = 'translateY(100%)'; $('.sh-x', c).click(); } else c.style.transform = ''; };
-  sh.addEventListener('pointerup', drop); sh.addEventListener('pointercancel', drop);
-
   // ======== Stats
   // The week as seven lines, one a day, midnight to midnight; a line rises where you played more. Slide along one to read it.
   function week(box, st) {

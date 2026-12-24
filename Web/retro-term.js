@@ -45,7 +45,7 @@
     const line = (a, b, c, e) => { if (c - a < 4 && e - b < 4) return; g.beginPath(); g.moveTo(a, b); g.lineTo(c, e); g.stroke(); };
     const tw = 104, right = x + r + 8 + tw < W, tx = right ? x + r + 8 : Math.max(3, x - r - 8 - tw), ty = y + 7;
     if (!alone) { g.globalAlpha = .5; g.setLineDash([3, 6]); line(0, y, x - r, y); line(x + r, y, W, y); if (hole && x > hole[0] && x < hole[2]) { line(x, y + r, x, hole[1]); line(x, hole[3], x, end); } else line(x, y + r, x, end); g.setLineDash([]); g.globalAlpha = 1;
-    for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const Y = b < 0 ? top : y + r; g.beginPath(); g.moveTo(x + a * r, Y - b * 10); g.lineTo(x + a * r, Y); g.lineTo(x + a * (r - 10), Y); g.stroke(); }
+    for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const Y = b < 0 ? top : y + r, X = clamp(x + a * r, 3, W - 3); g.beginPath(); g.moveTo(X, Y - b * 10); g.lineTo(X, Y); g.lineTo(X - a * 10, Y); g.stroke(); }
     g.fillStyle = PLATE; g.fillRect(tx, ty, tw, 20); g.fillStyle = BONE; g.fillText(`x ${x.toFixed(0).padStart(3, '0')} y ${y.toFixed(0).padStart(3, '0')}`, tx + 5, ty + 10.5); if (t % 1 < .5) { g.fillStyle = RED; g.fillRect(tx + 92, ty + 4, 7, 12); }
     }
     if (!list && log[0] && !alone) { g.fillStyle = PLATE; g.fillRect(tx, ty + 20, tw, 17); g.fillStyle = RED; g.fillText(log[0].slice(log[0].indexOf(' ') + 1), tx + 5, ty + 27.5); }   // no room for the log: its last line

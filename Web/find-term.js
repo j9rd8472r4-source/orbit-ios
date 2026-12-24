@@ -58,15 +58,15 @@
   const scope = root => $$('.fscope', root).forEach(s => { const cv = $('canvas', s); let t = 1; const wrap = document.createElement('i'); cv.replaceWith(wrap); wrap.append(cv); add(s, dt => { t += dt * 1.9; const [w, h] = size(cv, 4); if (!w) return; paint(cv, w, h, (x, y, th) => {
     const X = x + .5 - w / 2, Y = y + .5 - h / 2, r = Math.hypot(X, Y) / (h / 2), a = (((Math.atan2(Y, X) - t) % TAU) + TAU) % TAU; if (r > .97) return null; if (r > .9) return RED; if (Math.abs(r - .5) < .035 || Math.abs(X) < .6 || Math.abs(Y) < .6) return DEEP; const v = Math.max(0, 1 - (TAU - a) / 2.2); return v > .97 ? BONE : v * .8 > th ? RED : INK; }); }); });
 
-  // ---- the Library's shelf: covers you flick through with a thumb. The one in the middle stands up and says its name, and a
-  // tap on any of them opens it. The scrolling is the phone's own.
+  // ---- the Library's shelf: covers you flick through with a thumb. It starts at the left edge and ends at the right one, so there is
+  // never a gap: the one that stands up and says its name moves from the first to the last as you go. A tap on any of them opens it. The scrolling is the phone's own.
   function shelf(box, items) {
     items = items.slice(0, 40); const n = items.length; if (n < 2) { box.remove(); return; }
     box.innerHTML = `<div class="shelf-row">${items.map((x, i) => `<button ${x.attrs} data-i="${i}" aria-label="${esc(x.title)}">${safeImg(x.pic) ? `<img src="${safeImg(x.pic)}" alt="" loading="lazy" draggable="false">` : '<canvas></canvas>'}</button>`).join('')}</div><p class="shelf-cap"><b></b><small></small></p>`;
     const row = $('.shelf-row', box), cap = $('.shelf-cap', box), B = [...row.children]; let at = -1, raf = 0;
     B.forEach((b, i) => { const cv = $('canvas', b); if (cv) { b.classList.add('gl'); requestAnimationFrame(() => sign(cv, items[i].glyph || 'note', 3)); } });
     const mid = quiet => {
-      raf = 0; const step = B[1].offsetLeft - B[0].offsetLeft; if (!step) return; const i = clamp(Math.round(row.scrollLeft / step), 0, n - 1); if (i === at) return;
+      raf = 0; const far = row.scrollWidth - row.clientWidth, i = far > 1 ? clamp(Math.round(row.scrollLeft / far * (n - 1)), 0, n - 1) : 0; if (i === at) return;
       if (at >= 0) B[at].classList.remove('up'); at = i; B[i].classList.add('up'); $('b', cap).textContent = items[i].title; $('small', cap).textContent = items[i].sub.replace(/^(Playlist|Album) · /, '').replace(' · ', ', '); if (!quiet) buzz('selection');
     };
     row.addEventListener('scroll', () => { raf ||= requestAnimationFrame(() => mid()); }, { passive: true });

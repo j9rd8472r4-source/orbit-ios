@@ -39,5 +39,6 @@ window.ArtistLetters = (() => {
     const nx = Math.floor(W / B), ny = Math.floor(H / B), sm = document.createElement('canvas'); sm.width = nx; sm.height = ny; const q = sm.getContext('2d', { willReadFrequently: true }); q.imageSmoothingQuality = 'high';
     q.drawImage(big, 0, 0, nx, ny); const d = q.getImageData(0, 0, nx, ny).data; g.fillStyle = '#ff6240'; for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (d[(j * nx + i) * 4 + 3] > 118) g.fillRect((o.x + i * B) * 2, (o.y + j * B) * 2, B * 2, B * 2);
   }
-  return { draw, pick, ready, F, HAND };
+  const lines = (name, f) => rowsOf(name, f[2], 3).length;
+  return { lines, draw, pick, ready, F, HAND };
 })();
