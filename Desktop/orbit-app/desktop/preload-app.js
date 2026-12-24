@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('orbitDesktop', {
   onMusic: cb => ipcRenderer.on('orbit:ytmMusic', (_e, m) => cb(m)),   // what the hidden page hears in a song
   lyricTimes: (id, lines) => ipcRenderer.invoke('orbit:lyricTimes', String(id), lines),   // the exact time of every syllable (lyric-times.js)
   onLyricTimes: cb => ipcRenderer.on('orbit:lyricTimes', (_e, m) => cb(m)),
+  songScore: id => ipcRenderer.invoke('orbit:songScore', String(id)),   // the beat, the singer and the drums of a song (song-score.js)
+  onSongScore: cb => ipcRenderer.on('orbit:songScore', (_e, m) => cb(m)),
   wordSync: on => ipcRenderer.invoke('orbit:wordSync', !!on),
   onYtmRemote: cb => ipcRenderer.on('orbit:ytmRemote', (_e, r) => cb(r)),
   showYtm: () => ipcRenderer.invoke('orbit:showYtm'),

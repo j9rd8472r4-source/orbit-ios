@@ -10,19 +10,28 @@ This is the editable source for the installed Windows Orbit app. The approved na
 
 ## A look for every song (23 December 2026)
 
-`desktop/web/vibes-term.js` gives each song one of seven looks: quiet, acoustic, dreamy, pop, rap, rock or electronic. A look is a moving picture for the full player plus the lettering of the words that pop up in it and on the side cover (`vibes-term.css`). The look comes from the genre Apple lists for the song (`meta.js`, kept with the cover lookup), what the music does (`music-ear.js`) and the words. The button in the corner of the picture changes it for one song. Settings, Look, "Full player picture" goes back to the album page picture.
+The full player always shows the same land: the queue as ridges, with the song as a record planet that crosses the sky (`ridges` in `album-term.js`, `sky()` in `player-fx.js`). Its shape is never changed. `desktop/web/vibes-term.js` gives each song one of seven looks, and `OrbitDress` draws around the land: weather that suits the look (quiet: snow; acoustic: fireflies; dreamy: twinkling stars; pop: squares that jump on the beat; rap: embers; rock: rain and embers; electronic: streaks of stars), light on the horizon that is the sound's own spectrum, notes as joined-up stars, the singer's melody as a line out of the planet, and a moon that circles the ring once a bar. The look comes from the genre Apple lists for the song (`meta.js`), what the music does (`music-ear.js`) and the words. The button at the top of the picture changes it for one song.
 
-Every syllable is its own element with the classes `in`, `now` and `was`, set by `pop()` in `player-fx.js`. Fonts (all SIL Open Font License 1.1, from Fontsource): Fraunces, Nanum Pen Script, Unbounded, Bagel Fat One, Anton, Protest Revolution, Anybody.
+`desktop/web/retro-term.js` is the old computer in the picture. `typist()` types each syllable out behind a cursor as it is sung, in VT323 (SIL Open Font License 1.1), and sets how hard it flares (`--g`) and jumps (`--x`); the glow is in `vibes-term.css`. `readouts()` draws the crosshair, the meters, the log and the waveform over the picture. The log (`watch()`) is never empty: it reacts to play, pause, skip, back, restart, a jump in the song and the volume, counts down to the words, marks the time, choruses and the beat, and lists what is heard. `zone()` gives the words the largest place that is free of the planet and the readouts. Both use `measures()`, so change sizes there. The cover in the side panel (`side-term.js`) has the same lettering, without the readouts.
 
-## Exact lyric timing (23 December 2026)
+## Exact lyric timing and the song's score (23 and 24 December 2026)
 
-`desktop/lyric-ear.js` listens to the playing song and matches the known lyrics to the voice, down to the syllable. It needs two models and onnxruntime, which are not in this repository. Put them in `%APPDATA%\orbit\ear\`:
+`desktop/lyric-ear.js` listens to the playing song in a process of its own. It matches the known lyrics to the voice, down to the syllable, and writes the score that the moving picture plays. The models and onnxruntime are not in this repository. Put them in `%APPDATA%\orbit\ear\`; each one that is missing only leaves its own part out:
 
-- `mms-int8.onnx`: Meta's MMS forced aligner, 8-bit (hears letters; runs on the processor).
+- `mms-int8.onnx`: Meta's MMS forced aligner, 8-bit (hears letters; CC BY-NC 4.0, for personal use).
+- `phones-int8.onnx`: wav2vec2-lv-60-espeak-cv-ft, 8-bit (hears speech sounds; Apache 2.0). From huggingface.co/onnx-community/wav2vec2-lv-60-espeak-cv-ft-ONNX, `onnx/model_int8.onnx`.
+- `beat-small.onnx`: Beat This, small (the beat and the bar; MIT). From huggingface.co/jenila-ai/beat-this-small0-onnx, `beat_this_small0.onnx`.
 - `kim2.onnx`: Kim Vocal 2 (separates the voice; optional, runs on the graphics chip through DirectML).
 - `node_modules\onnxruntime-node` and `node_modules\onnxruntime-common`.
+- `desktop/pitch.onnx` (SwiftF0, MIT) is small enough to be in the repository.
 
-Without them the lyrics keep their usual timing. The times found are kept in `%APPDATA%\orbit\lyric-times\`, one file per recording; the sound itself is never saved.
+How a time is found: `lyric-sounds.js` gives the sounds and syllables of a word (`sounds.gz`, from the CMU dictionary; rules for the rest). `lyric-align.js` finds the path that fits what each listener heard. `lyric-solve.js` puts the two together: where they agree, the time stands; where they don't, the line is done again between words that are sure, and if that doesn't help it is shown by word or by line instead of by syllable (`how`: 2, 1, 0). `lyric-shape.js` measures how loud the voice is. Every syllable also gets the moment its vowel comes and how hard it is sung (0 to 1), which is when and how strongly it lands on screen.
+
+Measured on the first 80 seconds of 24 JamendoLyrics songs with hand-made word times (line times moved by up to 0.3 s at random). On the 9 songs that the numbers were not set on, 5.5 put 69% of words within 0.05 s and 89% within 0.1 s; 5.6 puts 78% and 93%. The set has word times only, so syllables inside a word are not measured.
+
+How the picture uses the music: `music-ear.js`, `drive()`, gives each part of the music one job, whatever the look: the beat carries the movement, kick and bass are weight, the singer is the light the eye follows, a new section opens the scene, the snare is a short accent, notes are small things. At most three lead at a time, calm songs swell instead of hitting, and there are never more than three bright flashes a second. Without the listening process the beat is worked out from the page's own measurements (`beat-grid.js`).
+
+Without the models the lyrics keep their usual timing. What is found is kept in `%APPDATA%\orbit\lyric-times\` and `song-scores\`, one file per recording; the sound itself is never saved.
 
 ## iPhone access (21 November 2026)
 

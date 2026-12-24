@@ -2,7 +2,7 @@
 // The lyric listener with a stand-in for the models: which parts of a song it listens to, and in what order.
 const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), path = require('path'), os = require('os');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ear-')), mod = path.join(dir, 'node_modules', 'onnxruntime-node');
-fs.mkdirSync(mod, { recursive: true });
+fs.mkdirSync(mod, { recursive: true }); fs.writeFileSync(path.join(dir, 'mms-int8.onnx'), '');
 fs.writeFileSync(path.join(mod, 'index.js'), `globalThis.__heard = [];
 exports.Tensor = class { constructor(t, data, dims) { this.data = data; this.dims = dims; } };
 exports.InferenceSession = { create: async () => ({ inputNames: ['x'], outputNames: ['y'], run: async f => { const n = f.x.dims[1], T = Math.floor(n / 320); globalThis.__heard.push(n); return { y: { dims: [1, T, 31], data: new Float32Array(T * 31) } }; } }) };`);

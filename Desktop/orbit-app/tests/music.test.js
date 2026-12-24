@@ -9,7 +9,7 @@ const read = f => fs.readFileSync(path.join(__dirname, '..', 'desktop', f), 'utf
 
 function ear() {
   const w = {}, P = { duration: 0 };
-  vm.runInNewContext(read('web/music-ear.js'), { window: w, P, console });
+  vm.runInNewContext(['beat-grid', 'song-ear', 'music-ear'].map(n => read(`web/${n}.js`)).join('\n;'), { window: w, P, console });
   return w.OrbitEar;
 }
 // quiet music with a kick every half second and a snare between them; from `loudFrom` on everything is much fuller

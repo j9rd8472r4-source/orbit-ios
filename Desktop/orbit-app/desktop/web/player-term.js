@@ -33,9 +33,9 @@
     let ly = lyricsCache.get(t.id); if (ly === undefined) { ly = await call('lyrics', t).catch(() => null); lyricsCache.set(t.id, ly); } if (!fp.isConnected) return;
     const M = ly && window.OrbitLyrics?.model(ly, t.duration || P.duration, t), b = $('[data-fp=words]', fp); if (M?.lines.length) { b.hidden = false; fp.lyr = [M, t]; follow(fp, fx); if (showWords) sing(fp, true); }
   }
-  // the picture follows the song's look (vibes-term.js), unless Settings says to use the one from the album pages. The button in its
+  // the picture is the ridges, dressed for the song's look (vibes-term.js), unless Settings says to use the one from the album pages. The button in its
   // corner names that look and gives this song another one
-  const scene = () => (window.OrbitLab?.raw('playerArt') === 'album' ? null : window.OrbitVibe.of(current()));
+  const scene = () => (window.OrbitLab?.raw('playerArt') === 'album' ? null : 'ridges');
   function looks(fp, t) {
     const V = window.OrbitVibe, d = document.createElement('div'); d.className = 'fp-look'; $('.fp-stage', fp).append(d); const open = () => $('.fp-look-all', d);
     const draw = (all = !!open()) => { const mine = V.chosen(t.id); d.innerHTML = `${btn(`data-look="" aria-expanded="${all}" title="Change how this song looks"`, `Look: ${V.NAMES[V.kind]}`)}${all ? `<div class="fp-look-all" role="group" aria-label="Look for this song">${[['', 'Auto'], ...V.KINDS.map(k => [k, V.NAMES[k]])].map(([k, n]) => `<button type="button" class="pg-b" data-look-to="${k}" aria-pressed="${(mine || '') === k}"><span>${n}</span></button>`).join('')}</div>` : ''}`; };
