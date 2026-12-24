@@ -187,25 +187,30 @@ final class ArtistLoop: @unchecked Sendable {
 
     // MARK: clip
 
-    private struct Hit: Decodable { let artistName: String?; let trackName: String?; let previewUrl: String? }
+    private struct Hit: Decodable { let artistName: String?; let artistId: Int?; let trackName: String?; let previewUrl: String? }
     private struct Hits: Decodable { let results: [Hit] }
     private static let picW = 960, picH = 720
 
     private func plain(_ s: String) -> String {
         s.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil).filter { $0.isLetter || $0.isNumber }
     }
-    /// Their music videos with an HD preview, at most four. Lyric videos and the like have no artist in them.
-    private func previews(_ name: String) async throws -> [URL] {
-        var c = URLComponents(string: "https://itunes.apple.com/search")!
-        c.queryItems = [.init(name: "term", value: name), .init(name: "entity", value: "musicVideo"), .init(name: "attribute", value: "artistTerm"), .init(name: "country", value: "AU"), .init(name: "limit", value: "40")]
+    private func ask(_ path: String, _ q: [String: String]) async throws -> [Hit] {
+        var c = URLComponents(string: "https://itunes.apple.com/" + path)!
+        c.queryItems = (q.merging(["country": "AU"]) { a, _ in a }).map { URLQueryItem(name: $0.key, value: $0.value) }
         guard let u = c.url, let (d, res) = try? await wifi.data(from: u), (res as? HTTPURLResponse)?.statusCode == 200, let hits = try? JSONDecoder().decode(Hits.self, from: d) else { throw Stop.later }
-        let me = plain(name)
-        var out = [URL]()
-        for h in hits.results {
-            guard let a = h.artistName, me.count > 1, plain(a) == me || a.components(separatedBy: CharacterSet(charactersIn: "&,")).contains(where: { plain($0) == me }), let p = h.previewUrl, p.hasPrefix("https://"), let url = URL(string: p) else { continue }
+        return hits.results
+    }
+    /// Their music videos with an HD preview, at most four: the artist first, then the artist's own list (a search for videos by
+    /// name misses most). Only videos they are named first on. Lyric videos and the like have no artist in them.
+    private func previews(_ given: String) async throws -> [URL] {
+        let name = plain(given) == "ye" ? "Kanye West" : given, me = plain(name)   // Apple keeps his videos under the old name
+        guard let who = try await ask("search", ["term": name, "entity": "musicArtist", "limit": "10"]).first(where: { plain($0.artistName ?? "") == me })?.artistId else { return [] }
+        var out = [URL](), titles = Set<String>()
+        for h in try await ask("lookup", ["id": String(who), "entity": "musicVideo", "limit": "100"]) {
+            guard let a = h.artistName, h.artistId == who || plain(a).hasPrefix(me), let p = h.previewUrl, p.hasPrefix("https://"), let url = URL(string: p) else { continue }
             let title = (h.trackName ?? "").lowercased()
-            if ["lyric", "visuali", "audio", "karaoke", "animated"].contains(where: { title.contains($0) }) { continue }
-            guard let w = p.range(of: #"\d{3,4}w"#, options: .regularExpression), (Int(p[w].dropLast()) ?? 0) >= 1280, !out.contains(url) else { continue }
+            if ["lyric", "visuali", "audio", "karaoke", "animated", "behind the"].contains(where: { title.contains($0) }) { continue }
+            guard let w = p.range(of: #"\d{3,4}w"#, options: .regularExpression), (Int(p[w].dropLast()) ?? 0) >= 1280, titles.insert(plain(title)).inserted else { continue }
             out.append(url); if out.count == 4 { break }
         }
         return out
