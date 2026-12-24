@@ -698,7 +698,7 @@ function downloadsList(box) {
     markPlaying();
   }).catch(e => { box.innerHTML = errBox(e.message); });
 }
-function DownloadsScreen(body, setTitle) { setTitle('Downloads'); body.classList.add('tm'); body.closest('.screen').classList.add('tm-screen'); body.innerHTML = '<div></div>'; downloadsList(body.firstChild); }
+function DownloadsScreen(body, setTitle) { setTitle('Downloads'); body.classList.add('tm'); body.closest('.screen').classList.add('tm-screen'); body.innerHTML = '<div class="dl-page"></div>'; downloadsList(body.firstChild); }
 const th2 = (t, n) => `<h2 class="th2">${esc(t)}${n ? `<span>${n}</span>` : ''}</h2>`;
 // runs once, when the element first comes near the screen
 const nearby = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { nearby.unobserve(e.target); e.target._near && e.target._near(); } }), { rootMargin: '300px' });
@@ -825,6 +825,9 @@ function SearchScreen(body) {
       if (!live) call('addSearch', q).catch(() => {});
       const artists = (r.artists || []).filter(a => a.id && (!r.artist || a.id !== r.artist.id));
       const ql = q.toLowerCase(), mine = (cat === 'all' || cat === 'playlists' ? playlists : []).filter(p => p.name.toLowerCase().includes(ql)).slice(0, cat === 'playlists' ? 30 : 4);
+      // the best answer is the Top hit even when it's already in your library (it used to be skipped, and a cover took its place)
+      const lead = cat === 'all' && !(r.artist && r.artist.id) ? (r.songs || [])[0] : null;
+      if (lead && local.q === q) local.list = local.list.filter(t => t.id !== lead.id);
       const mineIds = new Set(cat === 'all' && local.q === q ? local.list.map(t => t.id) : []), songs = (r.songs || []).filter(t => !mineIds.has(t.id));
       const plRows = mine.map((p, i) => llRow(`data-go="playlist" data-arg="${p.id}"`, i + 1, llPic({ html: plArt(p) }), hl(p.name, q), plural(p.count, 'song'))).join('');
       // the Top hit: the artist when the search named one, else the first song, on a card in its own cover's colour
@@ -833,7 +836,7 @@ function SearchScreen(body) {
       const own = top && top.kind === 'artist' ? await call('artistPlays', top.a.id).catch(() => 0) : 0, topArt = top && (top.kind === 'artist' ? top.a.art : top.t.art), mineAt = top && top.kind === 'artist' ? songs.findIndex(t => (t.artists || []).some(a => a.id === top.a.id || a.name === top.a.name)) : -1;
       if (my !== seq || input.value.trim() !== q) return;
       const topHtml = !top ? '' : `<section class="fhit">${top.kind === 'artist' ? `<button class="n-cov" data-go="artist" data-arg="${esc(top.a.id)}" aria-label="Open ${esc(top.a.name)}">` : `<button class="n-cov" data-play="${topKey}:0" aria-label="Play ${esc(top.t.title)}">`}${img(topArt, '', true)}</button>
-        <div class="n-panel"><small>Top hit, ${top.kind}</small><span data-fit="34" data-h="50"><h1>${esc(top.kind === 'artist' ? top.a.name : top.t.title)}</h1></span><p>${top.kind === 'artist' ? (own ? plural(own, 'play') : '') : artistLinks(top.t)}</p>
+        <div class="n-panel"><small class="fh-why">${top.kind === 'song' && top.t.sung ? `“${esc(top.t.sung)}”` : `Top hit, ${top.kind}`}</small><span data-fit="34" data-h="50"><h1>${esc(top.kind === 'artist' ? top.a.name : top.t.title)}</h1></span><p>${top.kind === 'artist' ? (own ? plural(own, 'play') : '') : artistLinks(top.t)}</p>
         <div class="n-row">${top.kind === 'artist' ? `${mineAt >= 0 ? bk('Play', `data-play="${reg(songs, { from: ['search', q] })}:${mineAt}"`) : ''}${bk('Open', `data-go="artist" data-arg="${esc(top.a.id)}"`)}` : bk('Play', `data-play="${topKey}:0"`)}</div></div></section>`;
       const none = !songs.length && !mine.length && !top && !artists.length && !(r.albums || []).length && !mineIds.size, five = (html, len) => `<div class="tlist${cat === 'all' ? '' : ' all'}">${html}</div>${cat === 'all' && len > 5 ? bk(`Show all ${len}`, 'data-tall', 'wide') : ''}`;
       const restSongs = top && top.kind === 'song' ? songs.slice(1) : songs;
