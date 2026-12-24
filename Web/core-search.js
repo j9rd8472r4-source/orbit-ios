@@ -50,7 +50,7 @@ const COVERISH = /\b(karaoke|tribute|covers?|in the style of|originally|made (fa
 const OTHER_VERSION = /\b(?!(album|hits|single|original|radio|explicit|clean|studio|lp|ep|main)\b)\w+ version\b/;
 function versionsOf(song) {
   // "(Single Mix)", "- Radio Edit": the release itself, not somebody's remix
-  const { deco } = splitTitle(String(song.title || '').replace(/\b(single|album|original|radio|main)\s+(mix|edit|version)\b/gi, ''));
+  const { deco } = splitTitle(String(song.title || '').replace(/(\b(single|album|original|radio|main|video)\s+(mix|edit|version)\b|[([]\s*edit\s*[)\]])/gi, ''));
   const v = new Set(deco.map(w => QWORD.get(w)).filter(Boolean));
   const artists = fold((song.artists || []).map(a => (a && a.name) || '').join(' '));
   const d = deco.join(' ');
@@ -233,7 +233,7 @@ function rankSongs(query, songs, ctx = {}) {
 // Which song leads. The text match alone puts "Today Is Gonna Be the Day" by nobody above Wonderwall, so a song the
 // service itself lists at the top may take first place when far more people play it. Never over a song that is yours
 // (liked, played, picked for this query), over one whose artist was typed, or as a version nobody asked for.
-const FAR = 20, FAMOUS = 2e7;   // at least 20 times the plays, and at least 20 million
+const FAR = 15, FAMOUS = 2e7;   // at least 15 times the plays, and at least 20 million
 function lead(q, ranked, listed, topSong, ctx = {}) {
   const first = ranked[0];
   if (!first) return ranked;
@@ -248,13 +248,17 @@ function lead(q, ranked, listed, topSong, ctx = {}) {
   const mine = playCount(first.plays);
   const better = heads.find(s => {
     if (s.id === first.id) return false;
-    if (first._rank.grade < 2) return true;   // no title fits: the service's own first answer
+    // no title fits: the service's own first answer, unless one or two words were typed and only another song has them
+    if (first._rank.grade < 2) return q.words.length > 2 || first._rank.grade <= (ranked.find(x => x.id === s.id) || { _rank: { grade: 0 } })._rank.grade;
     const n = playCount(s.plays);
+    // on top, and by the artist people type with these words: a song can be well known without 20 million plays
+    if (s === topSong && n != null && n >= 5 * (mine ?? 1e6) && ctx.hint && (s.artists || []).some(a => words(a && a.name).some(w => w.length >= 3 && ctx.hint.has(w)))) return true;
+    if (s === topSong && n >= 1e6 && mine != null && mine < 1e4) return true;   // next to nobody plays the exact title
     return n != null && n >= FAMOUS && n >= FAR * (mine ?? 1e6);
   });
   if (!better || (first._rank.grade < 2 && heads[0] && heads[0].id === first.id)) return ranked;
   // the same song by whoever is known best for it: Eurythmics' "Sweet Dreams", not the cover listed above it
-  const core = compact(splitTitle(better.title).core.join(' ')), known = ranked.filter(s => !wrong(s) && isPlain(s) && compact(splitTitle(s.title).core.join(' ')) === core)
+  const core = titleKey(better), known = ranked.filter(s => !wrong(s) && isPlain(s) && titleKey(s) === core)
     .sort((a, b) => (playCount(b.plays) || 0) - (playCount(a.plays) || 0))[0];
   const star = known && (playCount(known.plays) || 0) >= (better === topSong ? 4 : 2) * (playCount(better.plays) ?? Infinity) ? known : better;
   const at = ranked.findIndex(s => s.id === star.id);
@@ -263,7 +267,15 @@ function lead(q, ranked, listed, topSong, ctx = {}) {
 
 // ---------------------------------------------------------------- half-remembered lyrics
 const SAME = { gonna: 'going to', wanna: 'want to', gotta: 'got to', cause: 'because', cuz: 'because', coz: 'because', til: 'until', till: 'until', em: 'them', ya: 'you', u: 'you', ur: 'your', r: 'are', im: 'i m', dont: 'don t', cant: 'can t', wont: 'won t', ive: 'i ve', youre: 'you re', thats: 'that s', its: 'it s', didnt: 'didn t', aint: 'ain t' };
-const sung = s => words(String(s || '').replace(/(\w)in['’](?!\w)/g, '$1ing')).flatMap(w => (SAME[w] || w).split(' '));
+// "99" is sung "ninety nine", "1999" "nineteen ninety nine"
+const ONES = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' '), TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
+const spoken = w => {
+  if (!/^(\d{1,2}|[1-9]00|1[1-9]\d\d)$/.test(w)) return w;
+  const n = +w, two = k => (k < 20 ? ONES[k] : TENS[Math.floor(k / 10) - 2] + (k % 10 ? ` ${ONES[k % 10]}` : ''));
+  if (n < 1000) return n < 100 ? two(n) : `${ONES[n / 100]} hundred`;
+  return `${two(Math.floor(n / 100))} ${n % 100 ? two(n % 100) : 'hundred'}`;
+};
+const sung = s => words(String(s || '').replace(/(\w)in['’](?!\w)/g, '$1ing')).flatMap(w => (SAME[w] || spoken(w)).split(' '));
 // How much of what was typed is sung in one place of these lyrics: 0..1 and the line it is on. One pass over the song
 // (local alignment): words may be wrong, missing or extra, but have to come in order.
 function sungIn(query, lines) {
@@ -282,40 +294,54 @@ function sungIn(query, lines) {
   });
   return { score: best / q.length, line: line >= 0 ? String(lines[line]).trim() : '' };
 }
+// Two titles that are the same song: "Girls Just Wanna Have Fun" is "Girls Just Want to Have Fun".
+const titleKey = s => sung(splitTitle(s.title).core.join(' ')).join('');
+// A music video's title without the uploader's extras: "Gnarls Barkley - Crazy (Official Video) [4K Remaster]" is "Crazy".
+function tidy(s) {
+  if (!s || s.kind !== 'video') return s;
+  let t = String(s.title || '').replace(/\s*[([][^)\]]*\b(official|video|lyrics?|audio|visuali[sz]er|hd|hq|4k)\b[^)\]]*[)\]]/gi, '').trim();
+  const m = /^(.+?)\s+[-–—|]\s+(.+)$/.exec(t), by = (s.artists || []).map(a => fold(a && a.name));
+  if (m && by.some(a => a && (fold(m[1]).includes(a) || a.includes(fold(m[1]))))) t = m[2];
+  return t && t !== s.title ? { ...s, title: t } : s;
+}
 const SUNG = 0.7;   // "seven of ten words in order": a real memory of the line, not a coincidence
 // Reads the lyrics of the likeliest few (the service's order first) and puts the song that has the words on top, the
 // best known one if several do (covers sing the same words). wait: what isn't answered by then doesn't count.
 async function byLyrics(q, found, listed, p, wait = 2500) {
-  const seen = new Set(), key = s => compact(splitTitle(s.title).core.join(' ')) + '|' + compact(((s.artists || [])[0] || {}).name);
+  const seen = new Set(), key = s => titleKey(s) + '|' + compact(((s.artists || [])[0] || {}).name);
   const few = [found.songs[0], found.topSong, ...listed].filter(s => s && isPlain(s) && !seen.has(key(s)) && seen.add(key(s))).slice(0, 8);
-  const hits = [];
+  const need = sung(q.raw).length < 5 ? 0.9 : SUNG;   // three or four words turn up in any song: they have to be right
+  const hits = []; let sure = () => {};
   await Promise.race([
-    Promise.all(few.map((s, i) => Promise.resolve().then(() => p.lyrics(s)).then(lines => { const h = sungIn(q.raw, lines); if (h.score >= SUNG) hits.push({ s, i, ...h }); }).catch(() => {}))),
+    Promise.all(few.map((s, i) => Promise.resolve().then(() => p.lyrics(s)).then(lines => { const h = sungIn(q.raw, lines); if (h.score >= need) hits.push({ s, i, ...h }); if (i < 2 && h.score >= 0.9 && playCount(s.plays) >= 1e8) sure(); }).catch(() => {}))),
+    new Promise(r => { sure = r; }),   // the likeliest, famous, and word for word: no need to hear from the others
     new Promise(r => setTimeout(r, wait)),
   ]);
   if (!hits.length) return found;
-  const best = Math.max(...hits.map(h => h.score));
-  // the service's own top result counts for more than a slightly busier cover of it
-  const top = found.topSong, weight = s => (playCount(s.plays) ?? 1e6) * (top && s.id === top.id ? 4 : 1);
-  let w = hits.filter(h => h.score >= best - 0.15).sort((a, b) => weight(b.s) - weight(a.s) || a.i - b.i)[0];
+  // How well the words fit, and how well the song is known (ten times the plays is worth one wrong word in ten); the
+  // service's own top result counts as four times as well known.
+  const top = found.topSong, value = h => h.score + 0.1 * Math.log10((playCount(h.s.plays) ?? 1e6) * (top && h.s.id === top.id ? 4 : 1) + 1);
+  let w = hits.sort((a, b) => value(b) - value(a) || a.i - b.i)[0];
   // Only a cover was listed ("Smells Like Teen Spirit" by Malia J)? Its title finds the one everybody knows.
   const n = playCount(w.s.plays);
   if ((n ?? 0) < 1e8) {
-    const title = splitTitle(w.s.title).core.join(' '), by = top && w.s.id === top.id;
+    const title = fold(w.s.title.replace(/[([]?\b(feat|ft)\..*$/i, '')), by = top && w.s.id === top.id;
     let star = await famousOf(title, w.s, p, by ? FAR : 1);
     // the music video is on top but the song itself wasn't listed: from its album
     if (!star && w.s.kind === 'video' && p.original) star = await p.original(title, w.s.artists.map(a => a.name).join(' ')).catch(() => null);
-    if (star) w = { ...w, s: star };
+    // the same title can be another song ("Blue"): it has to have the words too
+    const h = star && await Promise.race([Promise.resolve().then(() => p.lyrics(star)).then(l => sungIn(q.raw, l)).catch(() => null), new Promise(r => setTimeout(r, wait * 0.8))]);
+    if (h && h.score >= SUNG) w = { ...w, s: star };
   }
   const known = found.songs.find(s => s.id === w.s.id) || w.s;
-  return { ...found, artist: null, songs: [{ ...known, sung: w.line }, ...found.songs.filter(s => s.id !== w.s.id)] };
+  return { ...found, artist: null, songs: [{ _rank: { grade: 0, S: 0 }, ...known, sung: w.line }, ...found.songs.filter(s => s.id !== w.s.id)] };
 }
 
 // The best known plain song of exactly this title, if it has at least `times` the plays of the one in hand; else null.
 async function famousOf(text, than, p, times) {
-  const core = compact(splitTitle(than.title).core.join(' '));
+  const core = titleKey(than);
   const list = await p.songs(text).catch(() => []);
-  const top = list.filter(s => isPlain(s) && compact(splitTitle(s.title).core.join(' ')) === core).sort((a, b) => (playCount(b.plays) || 0) - (playCount(a.plays) || 0))[0];
+  const top = list.filter(s => isPlain(s) && titleKey(s) === core).sort((a, b) => (playCount(b.plays) || 0) - (playCount(a.plays) || 0))[0];
   return top && top.id !== than.id && (playCount(top.plays) || 0) >= times * (playCount(than.plays) ?? 1e6) ? top : null;
 }
 // The best grade in a ranked list (weak results: worth one corrected search).
@@ -360,7 +386,7 @@ async function fromAlbum(title, who, { net, yt }) {
   const hit = ((await r.json()).results || []).find(x => is(x.trackName) && words(x.artistName).some(w => w.length >= 3 && named.has(w)) && isPlain({ title: x.trackName, artists: [{ name: x.artistName }] }));
   if (!hit) return null;
   const album = String(hit.collectionName || '').replace(/ - (Single|EP)$/i, ''), artist = fold(hit.artistName);
-  const page = (await yt.searchAll(`${album} ${hit.artistName}`, 'albums')).albums.find(a => (a.artists || []).some(n => artist.includes(fold(n))) && compact(splitTitle(a.title).core.join(' ')) === compact(splitTitle(album).core.join(' ')));
+  const page = (await yt.searchAll(`${album} ${hit.artistName}`, 'albums')).albums.find(a => (a.artists || []).some(n => artist.includes(fold(n))) && titleKey(a) === compact(splitTitle(album).core.join(' ')));
   if (!page) return null;
   return (await yt.album(page.id)).tracks.find(t => is(t.title) && isPlain(t)) || null;
 }
@@ -368,18 +394,23 @@ async function fromAlbum(title, who, { net, yt }) {
 // drake"): that search is asked for the same title. (YouTube sometimes leaves the original out of the short query.)
 async function wellKnown(raw, found, p) {
   const first = found.songs[0], n = first && playCount(first.plays), low = fold(raw);
-  if (!first || found.artist || first._rank.grade < 3 || (n != null && n >= 5e8) || compact(splitTitle(first.title).core.join(' ')) !== compact(raw)) return found;
-  const more = (await p.suggest(raw).catch(() => [])).find(x => fold(x).startsWith(`${low} `) && !words(x).some(w => QWORD.has(w) || w === 'lyrics'));
+  if (!first || found.artist || first._rank.grade < 3 || (n != null && n >= 5e8) || titleKey(first) !== sung(raw).join('')) return found;
+  const sug = await p.suggest(raw).catch(() => []), top = found.topSong;
+  let more = sug.find(x => fold(x).startsWith(`${low} `) && !words(x).some(w => QWORD.has(w) || w === 'lyrics'));
+  // the top result is a music video of that title, by someone people do type with it: that's who ("danger zone kenny loggins")
+  const star0 = top && top.kind === 'video' && titleKey(top) === titleKey(first) && (top.artists || []).map(a => a && a.name).find(a => words(a).some(w => w.length >= 3 && sug.some(x => words(x).includes(w))));
+  if (star0) more = `${raw} ${star0}`;
   if (!more || (first.artists || []).some(a => words(a && a.name).some(w => w.length >= 3 && words(more.slice(raw.length)).includes(w)))) return found;
   // A song people do know leads already: only an artist the whole list lacks is worth another look ("cruel summer"
   // without Taylor Swift), and three times the plays.
   const who = words(more.slice(raw.length)).filter(w => w.length >= 3 && !MINOR.has(w)), quiet = n == null || n < FAMOUS / 2;
   if (!quiet && (!who.length || found.listed.some(s => (s.artists || []).some(a => words(a && a.name).some(w => who.includes(w)))))) return found;
+  const other = quiet && p.original ? Promise.resolve().then(() => p.original(raw, more.slice(raw.length))).catch(() => null) : null;   // asked alongside
   const star = await famousOf(more, first, p, quiet ? FAR : 3);
   // Not in any song list ("One Dance" by Drake is missing from YouTube's song search altogether): Apple says which
   // album it's on, and the album page has it. Only when the artist is the one people type after the title.
-  if (!star && quiet && p.original) {
-    const s = await p.original(raw, more.slice(raw.length)).catch(() => null);
+  if (!star && other) {
+    const s = await other;
     return s ? { ...found, songs: [{ ...s, _rank: first._rank }, ...found.songs.filter(x => x.id !== s.id)] } : found;
   }
   return star && playCount(star.plays) >= FAMOUS ? { ...found, songs: [{ ...star, _rank: first._rank }, ...found.songs.filter(s => s.id !== star.id)] } : found;
@@ -387,7 +418,9 @@ async function wellKnown(raw, found, p) {
 // Could these words be a line of a song? Not when they already name a song people know, or a song and its artist.
 function maybeSung(q, first) {
   if (sung(q.raw).length < 3) return false;
-  if (!first || first._rank.grade < 2) return true;
+  if (!first) return true;
+  if (titleKey(first).startsWith(sung(q.raw).join('')) && playCount(first.plays) >= FAMOUS) return false;   // the start of its title
+  if (first._rank.grade < 2) return true;
   const n = playCount(first.plays), title = new Set(splitTitle(first.title).core);
   if (q.words.some(w => !title.has(w) && (first.artists || []).some(a => words(a && a.name).includes(w)))) return false;
   return n != null && n < FAMOUS;
@@ -401,7 +434,7 @@ async function smartSearch(query, p, opts = {}) {
     let sug = [];
     if (words(text).length <= 4) p.suggest(text).then(l => { sug = l; }, () => {});
     const [songs, all] = await Promise.all([p.songs(text), p.all(text).catch(() => ({ top: null, artists: [], albums: [] }))]);
-    const more = sug.find(x => fold(x).startsWith(`${fold(text)} `)), hint = new Set(more ? words(more).slice(words(text).length).filter(w => !QWORD.has(w)) : []);
+    const f = fold(text), own = new Set(words(text)), more = sug.find(x => fold(x).startsWith(`${f} `) || fold(x).endsWith(` ${f}`)), hint = new Set(more ? words(more).filter(w => !own.has(w) && !QWORD.has(w)) : []);
     return arrange(text, songs, all, { ...ctx, hint, typing: !!opts.typing && text === raw });
   };
   const lanes = ['typed'];
@@ -442,13 +475,15 @@ async function smartSearch(query, p, opts = {}) {
     if (typed.songs[0] && typed.songs[0].sung) return { ...typed, showing: null, lanes: ['typed', 'lyrics'] };
   }
   // Half a title ("how to sa") that matches nothing people play: what they usually go on to type.
-  if (opts.typing && !own && raw.length >= 5 && !typed.artist && (playCount((typed.songs[0] || {}).plays) ?? 0) < FAMOUS / 2) {
+  if (opts.typing && !own && raw.length >= 5 && (playCount((typed.songs[0] || {}).plays) ?? 0) < FAMOUS / 2) {
     const c = (await p.suggest(raw).catch(() => []))[0], low = fold(raw);
     const alt = c && fold(c).startsWith(low) && fold(c) !== low && await run(c).catch(() => null), star = alt && alt.songs[0];
     if (star && star._rank.grade >= 2 && playCount(star.plays) >= FAMOUS) return { ...alt, showing: null, lanes: ['typed', 'completion'] };
   }
   if (!own) typed = await wellKnown(raw, typed, p);
-  if (opts.typing || bestGrade(typed.songs) >= 2 || typed.artist || raw.length < 4) return { ...typed, showing: null, lanes };
+  // One slip in the name of a song everybody plays, and the service understood it ("californicatiom"): nothing to correct.
+  const lead1 = typed.songs[0], got = lead1 && lead1._rank.grade === 1 && playCount(lead1.plays) >= FAMOUS && lead1.id === (typed.listed[0] || {}).id;
+  if (opts.typing || got || bestGrade(typed.songs) >= 2 || typed.artist || raw.length < 4) return { ...typed, showing: null, lanes };
   let fix = local;
   if (!fix) {
     const sug = await (sugP || p.suggest(raw).catch(() => []));
@@ -472,11 +507,17 @@ function arrange(text, songs, all, ctx) {
   // Everything found, in the service's own order: the songs-only list and the songs of the mixed answer.
   const ids = new Set(), listed = [...(songs || []), ...((all && all.songs) || [])].filter(s => s && !ids.has(s.id) && ids.add(s.id));
   // The top result is often the music video: the same song in the list stands in for it (it has the album's sound).
-  const same = (a, b) => compact(splitTitle(a.title).core.join(' ')) === compact(splitTitle(b.title).core.join(' ')) && (a.artists || []).some(x => (b.artists || []).some(y => fold(x.name) === fold(y.name)));
-  let topSong = top && top.type !== 'artist' ? top.song || null : null;
-  if (topSong) topSong = listed.find(s => s.id === topSong.id) || (isPlain(topSong) && listed.find(s => isPlain(s) && same(s, topSong))) || topSong;
+  const same = (a, b) => titleKey(a) === titleKey(b) && (a.artists || []).some(x => (b.artists || []).some(y => fold(x.name) === fold(y.name)));
+  let topSong = top && top.type !== 'artist' ? tidy(top.song || null) : null;
+  if (topSong) topSong = listed.find(s => s.id === topSong.id) || listed.find(s => isPlain(s) && same(s, topSong)) || topSong;
   const list = topSong && !ids.has(topSong.id) ? [topSong, ...listed] : listed;
   let ranked = rankSongs(q, list, { ...ctx, topId: topSong ? topSong.id : null });
+  // "clint eastwood" is a singer nobody plays here and a Gorillaz song everybody knows: then the song is the answer.
+  if (artist) {
+    const by = s => (s.artists || []).some(a => a.id === artist.id || fold(a.name) === fold(artist.name)), most = f => Math.max(0, ...ranked.filter(f).map(s => playCount(s.plays) || 0));
+    const called = most(s => !by(s) && isPlain(s) && titleKey(s) === sung(text).join(''));
+    if (called >= FAMOUS && called >= FAR * most(by)) { all = { ...all, artists: [artist, ...((all && all.artists) || []).filter(a => a.id !== artist.id)] }; artist = null; }
+  }
   if (artist) {
     const theirs = s => (s.artists || []).some(a => a.id === artist.id || fold(a.name) === fold(artist.name));
     // Only the artist's name was typed ("abba"): their songs are the exact matches. Otherwise their songs go first

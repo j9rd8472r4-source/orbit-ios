@@ -35,6 +35,11 @@ const first = async (q, w, opts = {}) => (await S.smartSearch(q, world(w), opts)
   const small = song('One Dance', 'Earl', '53K'), drake = song('One Dance', 'Drake', null);
   assert.equal((await first('one dance', { songs: [small], suggest: ['one dance', 'one dance drake'], original: async () => drake })).id, drake.id, 'missing from the song list: from its album');
 
+  const hugo = song('99 Problems', 'Hugo', '44M'), jay = song('99 Problems', 'Jay-Z', '57M');
+  assert.equal((await first('i got 99 problems', { songs: [jay, hugo], lyrics: { [jay.id]: ["I got ninety-nine problems but a dog ain't one"], [hugo.id]: ["I got 99 problems"] } })).id, jay.id, 'numbers are read as they are sung');
+  const kc = song('Californication', 'Red Hot Chili Peppers', '1.9B');
+  assert.equal((await first('californicatiom', { songs: [kc], suggest: ['california love'], more: { 'california love': [song('California Love', '2Pac', '1B')] } })).id, kc.id, 'a slip the service understood is not corrected away');
+
   const slow = Date.now();
   assert.equal((await S.smartSearch('today is gonna be the day', { ...world({ songs: [oasis, nobody] }), lyrics: () => new Promise(() => {}) }, { lyricWait: 200 })).songs[0].id, oasis.id, 'no answer from the lyrics service');
   assert(Date.now() - slow < 1500);
