@@ -8,15 +8,18 @@ html[data-look="g"][data-sides="on"].studio .fp-pop {
   :is(p,em,span,i,s,u,small,b) { font-family:VT323,Term,DelaJP,sans-serif !important; font-style:normal; font-weight:400; letter-spacing:-.01em; word-spacing:normal; text-decoration:none; }
   > div { position:absolute; display:flex; align-items:center; } p { margin:0; width:100%; max-width:none; text-align:center; } em { display:block; white-space:nowrap; line-height:.86; }
   span, i, s, u { position:relative; display:inline-block; font-size:inherit; line-height:inherit; }
-  i { color:color-mix(in srgb,var(--a) 22%,#fff3e8); transform-origin:50% 85%; text-shadow:0 0 .08em color-mix(in srgb,var(--a) 75%,#0000),0 0 .3em color-mix(in srgb,var(--a) 50%,#0000),0 0 .1em var(--bg),0 0 .16em var(--bg); transition:text-shadow 1.2s; }
+  i { color:color-mix(in srgb,var(--a) 22%,#fff3e8); transform-origin:50% 85%; text-shadow:0 0 .08em color-mix(in srgb,var(--a) 75%,#0000),0 0 .28em color-mix(in srgb,var(--a) 55%,#0000),0 0 .14em var(--bg); }
   u { color:#0000; text-shadow:none; background:repeating-linear-gradient(90deg,color-mix(in srgb,var(--a) 60%,#a9a59b) 0 .31em,#0000 .31em .39em) 0 82%/100% .065em no-repeat; }
-  i.now { color:#fff; transition:none; text-shadow:calc(var(--g,0) * -.09em) 0 0 #ff3b30,calc(var(--g,0) * .09em) 0 0 #ffb84d,0 0 .1em var(--a),0 0 .28em var(--a),0 0 .45em var(--a); transform:translateX(var(--x,0)) scaleY(calc(1 + var(--g,0) * .12)); }
-  .cur { position:absolute; left:100%; bottom:.17em; width:.36em; height:.58em; margin-left:.03em; background:var(--a); box-shadow:0 0 .2em var(--a); transform-origin:0 100%; } .cur.idle { animation:fp-blink 1s steps(2,jump-none) infinite; }
+  i.now { color:#fff; text-shadow:calc(var(--g,0) * -.09em) 0 0 #ff3b30,calc(var(--g,0) * .09em) 0 0 #ffb84d,0 0 .1em var(--a),0 0 .36em var(--a); transform:translateX(var(--x,0)) scaleY(calc(1 + var(--g,0) * .12)); }
+  .cur { position:absolute; left:100%; bottom:.17em; width:.36em; height:.58em; margin-left:.03em; background:var(--a); box-shadow:0 0 .2em var(--a); transform-origin:0 100%; will-change:transform; } .cur.idle { animation:fp-blink 1s steps(2,jump-none) infinite; }
   small { display:block; margin-top:.3em; font-size:clamp(18px,2.3cqi,34px); line-height:1.1; color:var(--a); } small b { display:inline-block; opacity:0; text-shadow:0 0 .2em var(--bg),0 0 .4em var(--bg),0 0 .1em var(--bg); } small .in { opacity:1; }
   .out { display:none; }
   .fp-wait { flex-direction:column; justify-content:center; align-items:center; gap:calc(var(--h) * .06); } .fp-wait b { font-size:calc(var(--h) * .8); line-height:.8; color:#fff; text-shadow:0 0 .1em var(--a),0 0 .28em var(--a),0 0 .1em var(--bg); }
   .fp-wait s { display:block; width:60%; height:6px; background:repeating-linear-gradient(90deg,#0000 0 10px,#0d0d0c 10px 14px),linear-gradient(90deg,var(--a) calc(var(--p,0) * 100%),#3a332e 0); }
 }
+/* a computer that is short of breath, or on battery (retro-term.js, weigh): one glow for each letter, then none */
+html[data-look="g"][data-sides="on"][data-load="1"].studio .fp-pop { i { text-shadow:0 0 .14em color-mix(in srgb,var(--a) 70%,var(--bg)); } i.now { text-shadow:calc(var(--g,0) * -.09em) 0 0 #ff3b30,calc(var(--g,0) * .09em) 0 0 #ffb84d,0 0 .22em var(--a); } }
+html[data-look="g"][data-sides="on"][data-load="2"].studio .fp-pop { i { text-shadow:.03em .03em 0 var(--bg); } i.now { text-shadow:calc(var(--g,0) * -.09em) 0 0 #ff3b30,calc(var(--g,0) * .09em) 0 0 #ffb84d; } .cur { box-shadow:none; } }
 @keyframes fp-blink { to { opacity:0; } }
 .fp-hud { position:absolute; left:0; top:0; z-index:2; pointer-events:none; } .fp-hud[hidden], .fp.with-words .fp-hud { display:none; }
 /* the button that changes how this song looks: at the top, clear of the readouts, while the mouse is on the picture */

@@ -14,7 +14,7 @@
     const letter = (s, st, t) => {
       const L = (s.letters ??= [...s.textContent]), p = +s.style.getPropertyValue('--p') || 0, m = clamp(+s.style.getPropertyValue('--m') || .3, .15), n = st === 0 ? 0 : st === 2 ? L.length : Math.min(L.length, Math.ceil(clamp(p * 2.2) * L.length)), key = st ? n : -1;
       if (s.shown !== key) { s.shown = key; s.innerHTML = `<s>${esc(L.slice(0, n).join(''))}</s><u>${esc(L.slice(n).join(''))}</u>`; }
-      if (st !== 1) return; const age = Math.max(0, t - s.began), g = (Math.round((m * Math.exp(-age * 5) + .12) * 20) / 20).toFixed(2), x = age < .16 && m > .5 && !still.matches ? `${((Math.random() - .5) * .16 * m).toFixed(3)}em` : '0em';
+      if (st !== 1) return; const age = Math.max(0, t - s.began), g = (Math.round((m * Math.exp(-age * 5) + .12) * 10) / 10).toFixed(1), x = age < .16 && m > .5 && !still.matches ? `${((Math.random() - .5) * .16 * m).toFixed(3)}em` : '0em';
       if (s.g !== g) s.style.setProperty('--g', (s.g = g)); if (s.x !== x) s.style.setProperty('--x', (s.x = x)); cur.style.transform = still.matches ? '' : `scale(${(1 + (n === L.length ? p * .45 * m : 0)).toFixed(2)},${(1 + .25 * m * clamp(1 - age * 4)).toFixed(2)})`;
     };
     return t => {
@@ -22,6 +22,18 @@
       for (const s of I) { const now = s.classList.contains('now'), past = s.classList.contains('was'); if (now && s.began == null) s.began = t; letter(s, now ? 1 : past ? 2 : 0, t); if (now || past) { holder = s; live = now; } }
       if (cur.parentNode !== holder.firstChild) holder.firstChild.append(cur); if (!live) cur.style.transform = ''; cur.classList.toggle('idle', !live);
     };
+  }
+
+  // ---- how much this computer can take: 0 everything; 1 fewer pictures a second and a simpler glow, also used on battery; 2 the least.
+  // It is worked out from how evenly the screen is being drawn while a song plays, and only goes back up after a long smooth stretch.
+  const work = { level: 0, floor: 0, late: 0, fine: 0, n: 0, last: 0, gaps: [] }, load = () => Math.max(work.level, work.floor);
+  const show = () => { work.level = Math.min(2, work.level); document.documentElement.dataset.load = load(); };
+  navigator.getBattery?.().then(b => { const f = () => { work.floor = b.charging ? 0 : 1; show(); }; b.onchargingchange = f; f(); }).catch(() => {});
+  function weigh(playing) {
+    const now = performance.now(); if (work.busy || !playing || now - work.last < 2500) return; work.busy = true; work.gaps = []; let was = 0;
+    const look = t => { if (was) work.gaps.push(t - was); was = t; if (work.gaps.length < 40 && !document.hidden) return requestAnimationFrame(look); work.busy = false; work.last = performance.now(); if (work.gaps.length < 40) return;
+      const g = work.gaps.sort((a, b) => a - b), bad = g.filter(x => x > 30).length > 8, good = g[36] < 24; work.late = bad ? work.late + 1 : 0; work.fine = good ? work.fine + 1 : 0;
+      if (work.late >= 2 && work.level < 2) { work.level = load() + 1; work.late = work.fine = 0; show(); } else if (work.fine >= 24 && work.level > 0) { work.level--; work.fine = 0; show(); } }; requestAnimationFrame(look);
   }
 
   // ---- where things go, in a picture of W by H
@@ -56,7 +68,7 @@
     } else {
       const step = t - B.t;
       if (P.playing !== B.playing) { if (P.playing) write(`${clock(t)} > playing`, YOU); else B.stopped = now; B.playing = P.playing; }
-      if (Math.abs(step - (P.playing ? gone : 0)) > 1.5) { const k = Math.round(Math.abs(step)); write(t < 2 && step < 0 ? '0:00 << restart' : step > 0 ? `${clock(B.t)} >> ${clock(t)} +${k}s` : `${clock(t)} << ${clock(B.t)} -${k}s`, YOU); B.far = Math.floor(t / 30); B.half = t > len / 2; B.end = len - t < 12; }
+      if (Math.abs(step - (P.playing ? gone : 0)) > 2.5 && Math.abs(step) > 2) { const k = Math.round(Math.abs(step)); write(t < 2 && step < 0 ? '0:00 << restart' : step > 0 ? `${clock(B.t)} >> ${clock(t)} +${k}s` : `${clock(t)} << ${clock(B.t)} -${k}s`, YOU); B.far = Math.floor(t / 30); B.half = t > len / 2; B.end = len - t < 12; }
       if (Math.abs(step) > .001) { B.moved = now; if (B.stuck) { B.stuck = false; write(`${clock(t)} > playing`, MARK); } }
     }
     if (!P.playing) write(`${clock(t)} || paused ${Math.min(999, Math.floor((now - (B.stopped ??= now)) / 1000))}s`, YOU, 'paused'); else if (P.loading || now - B.moved > 700) { B.stuck = true; write(`loading${'.'.repeat(1 + Math.floor(now / 300) % 3)}`, MARK, 'loading'); }
@@ -104,15 +116,15 @@
   }
   function readouts(fp) {
     const stage = fp.querySelector('.fp-stage'), cv = document.createElement('canvas'), g = cv.getContext('2d'), np = fp.closest('.studio-np'); cv.className = 'fp-hud'; cv.setAttribute('aria-hidden', 'true'); stage.append(cv);
-    let W = 0, H = 0, held = null, hole = null; new ResizeObserver(() => { W = stage.clientWidth; H = stage.clientHeight; const k = Math.min(2, devicePixelRatio || 1); cv.width = W * k; cv.height = H * k; cv.style.width = W + 'px'; cv.style.height = H + 'px'; g.setTransform(k, 0, 0, k, 0, 0); held = null; }).observe(stage);
+    let W = 0, H = 0, held = null, hole = null; new ResizeObserver(() => { W = stage.clientWidth; H = stage.clientHeight; const k = Math.min(1.5, devicePixelRatio || 1); cv.width = W * k; cv.height = H * k; cv.style.width = W + 'px'; cv.style.height = H + 'px'; g.setTransform(k, 0, 0, k, 0, 0); held = null; }).observe(stage);
     const loop = () => {
       if (!fp.isConnected) return; const e = sun(stage), seen = W && !np?.hidden && !window.orbitAsleep && !fp.classList.contains('with-words'), M = fp.lyr?.[0], live = seen && !still.matches && (P.playing || performance.now() - book.lit < 1000); cv.hidden = !e;
       if (seen && e) {
         const t = songClock() + .02, s = window.OrbitEar?.now(), d = still.matches ? null : s?.drive(t, window.OrbitEar.force()), box = stage.querySelector('.fp-pop > :not(.out)'); if (box !== held) { held = box; hole = box && around(stage, box); }
-        watch(M); draw(g, W, H, e, P.playing ? levels(s, t, M) : {}, s, t, still.matches ? 0 : Math.max(d?.kick || 0, 1.4 * clamp(1 - (performance.now() - book.lit) / 400)), hole);
+        weigh(P.playing); watch(M); draw(g, W, H, e, P.playing ? levels(s, t, M) : {}, s, t, still.matches ? 0 : Math.max(d?.kick || 0, 1.4 * clamp(1 - (performance.now() - book.lit) / 400)), hole);
       }
-      window.OrbitBeat(loop, live ? 26 : 200);
+      window.OrbitBeat(loop, live ? [28, 45, 60][load()] : 200);
     }; loop();
   }
-  window.OrbitRetro = { typist, zone, readouts, measures };
+  window.OrbitRetro = { typist, zone, readouts, measures, load };
 })();
