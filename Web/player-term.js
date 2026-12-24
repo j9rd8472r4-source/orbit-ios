@@ -28,13 +28,19 @@
       const j = e.target.closest('[data-jump]'); if (j) { buzz('light'); send('jump', { index: +j.dataset.jump }); return; }
       if (e.target.closest('.fp-art') && npView === 'art') { buzz('medium'); send('toggle'); }
     });
-    ['pointerdown', 'keydown'].forEach(k => el.addEventListener(k, wake, { capture: true, passive: true }));
+    el.addEventListener('pointerdown', () => { if (!isQuiet()) wake(); }, { capture: true, passive: true }); el.addEventListener('keydown', wake, { capture: true, passive: true });
+    el.addEventListener('click', e => {
+      if (isQuiet()) { e.stopPropagation(); e.preventDefault(); buzz('light'); return wake(); }
+      const s = npView === 'art' && $('.fp-sky', el), r = s && s.getBoundingClientRect(); if (!r || e.target.closest('button,a,input,.fp-info,.fp-prog,.fp-ctl,.fp-views') || e.clientY < r.top || e.clientY > r.bottom) return;
+      clearTimeout(idleTimer); buzz('light'); quiet(true);
+    }, true);
   }
   const jump = s => { P.position = s; posAt = performance.now(); send('seek', { seconds: s }); buzz('rigid'); lineAt = -2; };
   function show(v) { npView = v; lineAt = -2; drawPlayer(true); }
 
-  // ---- untouched for a while: the names of things fade back. Nothing moves, so a button is always where the thumb expects it.
-  const quiet = on => el.classList.toggle('quiet', on);
+  // ---- left alone for 7 seconds, or after a tap on the picture: the buttons fold away and the picture takes their room. Then the
+  // whole player is one big target: a tap anywhere brings the buttons back and does nothing else.
+  const isQuiet = () => el.classList.contains('quiet'), quiet = on => { if (isQuiet() === on) return; el.classList.toggle('quiet', on); for (const ms of [60, 120, 180, 240, 310]) setTimeout(relay, ms); };   // the land is set out again at each of the five steps
   const $$ = (s, r) => [...r.querySelectorAll(s)], relay = () => $$('.fp-sky', el).forEach(b => clear(b));
   // the planet's highest point stays under the clock and the song's name
   const clear = b => { const e = b.art, h = b.clientHeight; if (!e || !h) return; const top = parseFloat(getComputedStyle(doc).getPropertyValue('--sat')) || 0; e.sunY = clamp((top + (b.classList.contains('low') ? 26 : 84)) / h, .2, .5); e.topAt = Math.max(.58, e.sunY + .25); e.lowAt = b.classList.contains('low') ? 0 : Math.min(.42, e.sunY + .06); if (b.classList.contains('low')) e.from = .13; e.roof = e.sunY - .02; b.lay(); b.go(); };
@@ -87,7 +93,7 @@
   const info = t => `<div class="fp-panel"><small data-state></small><span data-fit="44" data-h="${layout() !== 'horizon' ? 64 : artistLine(t).length > 20 ? 54 : 72}"><h1>${esc(t.title)}</h1></span><p class="fp-by">${artistLinks(t)}</p></div>`;
   // A new song's title and artist start under marker strokes, like a secret file, and the strokes pull away from left to right,
   // line by line, in about half a second. They only lie on top: the names under them can be tapped all along.
-  let veiled = '';
+  let veiled = '', inked = false;
   function veil() {
     veiled = (current() || {}).id; const p = $('.fp-stage .fp-panel', el); if (!p || still.matches || npView !== 'art' || !el.classList.contains('open')) return;
     $$('.fp-ink', p).forEach(x => x.remove()); const o = p.getBoundingClientRect(), box = document.createElement('div'), lines = []; box.className = 'fp-ink'; box.setAttribute('aria-hidden', 'true');
@@ -202,16 +208,16 @@
     if (view !== key) {
       const change = view && view.split('|')[0] !== npView, fresh = veiled !== t.id; view = key; sig = ''; el.dataset.layout = layout(); ({ art, queue, connect, lyrics })[npView](st, t); if (change && !still.matches) st.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160 });
       const f = playingFrom && P.queue.some(x => x.id === playingFrom.id) ? playingFrom : null; put('[data-from-k]', f ? `Playing from ${f.kind}` : t.album ? 'Album' : ''); put('[data-from]', f ? f.name : t.album || '');
-      el.querySelectorAll('[data-pane]').forEach(b => b.setAttribute('aria-pressed', b.dataset.pane === npView)); ensureLyrics(t).then(ly => lockLyrics(t, ly)).catch(() => {}); if (fresh) veil();
+      el.querySelectorAll('[data-pane]').forEach(b => b.setAttribute('aria-pressed', b.dataset.pane === npView)); ensureLyrics(t).then(ly => lockLyrics(t, ly)).catch(() => {}); inked = fresh;
     } else if (npView === 'art' && $('.fp-sky', st) && nextSig && nextSig !== q) { const o = $('.fp-sky', st), n = document.createElement('div'); n.className = o.className; o.replaceWith(n); skyline(n); }
     nextSig = q;
     const s = `${P.playing}${P.shuffle}${P.repeat}${liked.has(t.id)}${npView}${t.id}`;
     if (s !== sig || force) {
       sig = s; $('.fp-play', el).innerHTML = T.px(P.playing ? 'pause' : 'play', 2); el.classList.toggle('playing', !!P.playing); $('.fp-shuffle', el).setAttribute('aria-pressed', !!P.shuffle); const r = $('.fp-repeat', el); r.setAttribute('aria-pressed', P.repeat !== 'off'); r.classList.toggle('one', P.repeat === 'one');
       const h = $('.fp-like', el); if (h) { h.innerHTML = T.px(liked.has(t.id) ? 'heartOn' : 'heart'); h.setAttribute('aria-pressed', liked.has(t.id)); h.setAttribute('aria-label', liked.has(t.id) ? 'Remove from Liked songs' : 'Like'); }
-      const c = counts[t.id] || 0; put('[data-state]', `${P.playing ? 'Now playing' : 'Paused'}${c ? `, ${c} ${c === 1 ? 'play' : 'plays'}` : ''}`); if (!P.playing && el.classList.contains('quiet')) quiet(false); wake();
+      const c = counts[t.id] || 0; put('[data-state]', `${P.playing ? 'Now playing' : 'Paused'}${c ? `, ${c} ${c === 1 ? 'play' : 'plays'}` : ''}`); if (!isQuiet()) wake();
     }
-    tick(); markPlaying();
+    tick(); markPlaying(); if (inked) { inked = false; veil(); }
   };
   new MutationObserver(() => { if (!el.classList.contains('open')) veiled = ''; else if (!veiled) requestAnimationFrame(() => requestAnimationFrame(() => { if (!veiled) veil(); })); }).observe(el, { attributes: true, attributeFilter: ['class'] });
   window.OrbitPlayer = { again() { view = ''; drawPlayer(true); }, layout: v => { doc.dataset.player = v; view = ''; if (npView !== 'art') npView = 'art'; quiet(false); drawPlayer(true); }, show };
