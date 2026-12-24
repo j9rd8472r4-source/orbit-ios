@@ -32,7 +32,7 @@
   // a full-width message with a picture. btns: ready-made buttons
   const blank = (kind, head, text, btns = '') => `<div class="rt-blank"><px-pic kind="${kind}"></px-pic><h2>${esc(head)}</h2><p>${esc(text)}</p>${btns ? `<div class="pt-btns">${btns}</div>` : ''}</div>`;
   const error = msg => { const off = !navigator.onLine, plain = /undefined|null|not a function|JSON|Error:/.test(msg || '') ? 'Something went wrong on this page.' : msg; return `<div class="err">${blank('signal', off ? 'You\'re offline' : 'That didn\'t load', off ? 'Downloaded songs still play.' : plain || 'Something went wrong on this page.', '<button class="bk" data-retry><span>Try again</span></button><button class="bk" data-downloads><span>Show downloads</span></button>')}</div>`; };
-  document.addEventListener('click', e => { if (!e.target.closest || !e.target.closest('[data-downloads]')) return; closePlayer(); switchTab('library'); while (stacks.library.length > 1) back(); setTimeout(() => { const b = $('.screen:not([hidden]) [data-lf=offline]'); if (b && !b.classList.contains('on')) b.click(); }, 60); });
+  document.addEventListener('click', e => { if (!e.target.closest || !e.target.closest('[data-downloads]')) return; closePlayer(); if (!$('#sheet').hidden) return; push(DownloadsScreen); });
 
   // ======== offline: a thin line above the bar, and pages that failed try again once you are back
   function net() {

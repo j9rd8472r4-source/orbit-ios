@@ -51,9 +51,18 @@
     window.dispatchEvent(new Event('orbit-offline'));
   };
   const offlinePlaylists = () => D.playlists.filter(p => (D.offlinePl || []).includes(p.id));
+  // Everything to keep: downloaded playlists, and the whole library after Download all (Library). Songs whose download was
+  // removed in Settings stay away until their playlist, or everything, is downloaded again.
+  const libraryTracks = () => { const m = new Map(); for (const t of [...D.likes.map(l => l.t), ...D.playlists.flatMap(p => p.tracks)]) if (t && t.id && !m.has(t.id)) m.set(t.id, t); return m; };
+  function offlineWanted() {
+    const skip = new Set(D.offlineSkip || []), m = D.offlineAll ? libraryTracks() : new Map();
+    for (const p of offlinePlaylists()) for (const t of p.tracks) if (!m.has(t.id)) m.set(t.id, t);
+    for (const id of skip) m.delete(id);
+    return m;
+  }
   function offlinePost(want) {
     if (!NATIVE) return;
-    const kept = [...new Set(offlinePlaylists().flatMap(p => p.tracks.map(t => t.id)))];
+    const kept = [...offlineWanted().keys()];
     keptSig = kept.join(',');
     configP.then(cfg => {
       const o = cfg.offline || {};
@@ -62,9 +71,9 @@
   }
   // after any change: a downloaded playlist that gained songs fetches them (and lost ones stop being kept)
   function offlineKeep() {
-    const tracks = offlinePlaylists().flatMap(p => p.tracks);
-    if (tracks.map(t => t.id).filter((id, i, a) => a.indexOf(id) === i).join(',') === keptSig) return;
-    offlinePost(tracks.filter(t => !offline.ids.has(t.id)));
+    const m = offlineWanted();
+    if ([...m.keys()].join(',') === keptSig) return;
+    offlinePost([...m.values()].filter(t => !offline.ids.has(t.id)));
   }
   const cacheGet = k => D.cache[k] || null;
   const cacheSet = (k, data) => {
@@ -697,17 +706,44 @@
     setPlaylistOffline(id, on) {
       const p = playlistById(id); if (!p) return false;
       D.offlinePl = (D.offlinePl || []).filter(x => x !== p.id).concat(on ? [p.id] : []);
+      if (on) { const ids = new Set(p.tracks.map(t => t.id)); D.offlineSkip = (D.offlineSkip || []).filter(x => !ids.has(x)); }
       keptSig = null; save(); return !!on;
+    },
+    // Library › Download all: every liked song and every playlist's songs, now and as they are added. Asked again, it
+    // fetches whatever is still missing.
+    downloadAll() { D.offlineAll = true; D.offlineSkip = []; keptSig = null; save(); return true; },
+    stopDownloadAll() { D.offlineAll = false; keptSig = null; save(); return true; },
+    // Settings › Downloads: takes the files off the phone. The songs stay in the library and in their playlists.
+    // what: 'all', { playlist: id } or a list of song ids
+    removeDownloads(what) {
+      let ids;
+      if (what === 'all') { ids = [...offline.ids]; D.offlineAll = false; D.offlinePl = []; D.offlineSkip = []; }
+      else if (what && what.playlist != null) {
+        const p = playlistById(what.playlist); if (!p) return 0;
+        D.offlinePl = (D.offlinePl || []).filter(x => x !== p.id); const still = offlineWanted(); ids = p.tracks.map(t => t.id).filter(id => offline.ids.has(id) && !still.has(id));
+      } else { ids = what; D.offlineSkip = [...new Set([...(D.offlineSkip || []), ...ids])]; }
+      ids.forEach(id => offline.ids.delete(id)); keptSig = null; save();
+      if (NATIVE) window.webkit.messageHandlers.orbit.postMessage({ cmd: 'offlineRemove', ids, all: what === 'all' });
+      return ids.length;
     },
     // Orbit 3.0 (Home › Offline): the songs kept on this phone, newest plays first.
     offlineTracks() {
       const seen = new Set(), out = [];
       for (const t of [...D.history.slice().reverse().map(h => h.t), ...D.likes.map(l => l.t), ...D.playlists.flatMap(p => p.tracks)]) if (t && offline.ids.has(t.id) && !seen.has(t.id)) { seen.add(t.id); out.push(t); }
-      return out.slice(0, 300);
+      return out;
+    },
+    // your plays of one artist: how many, for how long, since when, and your most played songs of theirs
+    artistMine(id, name) {
+      const n = String(name || '').toLowerCase(), by = new Map(); let plays = 0, ms = 0, first = 0;
+      for (const h of D.history) {
+        if (!h.t || !(h.listened == null || h.listened >= 30e3) || !(h.t.artists || []).some(a => a && ((a.id && a.id === id) || String(a.name || '').toLowerCase() === n))) continue;
+        plays++; ms += h.listened || (h.t.duration || 0) * 1000; if (!first || h.at < first) first = h.at; const e = by.get(h.t.id); if (e) e.n++; else by.set(h.t.id, { t: h.t, n: 1 });
+      }
+      return { plays, ms, first, top: [...by.values()].sort((a, b) => b.n - a.n).slice(0, 5).map(e => ({ ...e.t, plays: `${e.n} ${e.n === 1 ? 'play' : 'plays'}` })) };
     },
     // plays of an artist's songs (any credited artist with this id), for the artist page's sticker
     artistPlays(id) { let n = 0; for (const h of D.history) if (h.t && (h.listened == null || h.listened >= 30e3) && (h.t.artists || []).some(a => a && a.id === id)) n++; return n; },
-    offlineState: () => ({ ids: [...offline.ids], playlists: D.offlinePl || [], bytes: offline.bytes, native: NATIVE }),
+    offlineState: () => { const lib = [...libraryTracks().keys()]; return { ids: [...offline.ids], playlists: D.offlinePl || [], bytes: offline.bytes, native: NATIVE, all: !!D.offlineAll, total: lib.length, have: lib.filter(id => offline.ids.has(id)).length }; },
     addToPlaylist(id, t) { const p = playlistById(id); if (p) { p.tracks.push(slim(t)); save(); } },
     // Drag-to-reorder (gestures.js) and Move up/down. Order stays on the phone: the PC sync matches songs, not their order.
     movePlaylistTrack(id, from, to) {
@@ -731,7 +767,7 @@
     addHistory(t, ms) {
       const h = { id: D.nextId++, t: slim(t), at: Date.now(), startup: ms ?? null, listened: null };
       D.history.push(h); if (D.history.length > 10000) D.history.splice(0, D.history.length - 10000);
-      if (!offline.ids.has(h.t.id)) offlinePost([h.t]);   // every song you play is kept for offline
+      if (!offline.ids.has(h.t.id) && !(D.offlineSkip || []).includes(h.t.id)) offlinePost([h.t]);   // every song you play is kept for offline
       save(); return h.id;
     },
     setListened(id, ms) { const h = D.history.find(x => x.id === +id); if (h) { h.listened = Math.max(0, Math.round(+ms) || 0); save(); } },

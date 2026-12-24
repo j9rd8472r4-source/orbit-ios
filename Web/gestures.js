@@ -171,11 +171,11 @@
   // Your own playlists (playlistId) also rename, download and delete here.
   function collectionMenu(title, fetchTracks, playlistId = null) {
     const mine = playlistId != null;
-    sheet(`<div class="sheet-title">${esc(title)}</div>`, [['Add to queue', 'queue'], ...(mine ? [['Rename', 'rename'], downloadItem(playlistId), ['Delete playlist', 'delete', 'danger']] : [])], async act => {
+    sheet(`<div class="sheet-title">${esc(title)}</div>`, [['Add to queue', 'queue'], ...(mine ? [['Rename', 'rename'], ...downloadItem(playlistId), ['Delete playlist', 'delete', 'danger']] : [])], async act => {
       if (!act) return;
       if (act === 'rename') return renamePlaylist(playlistId, title);
       if (act === 'delete') return deletePlaylist(playlistId);
-      if (act === 'download' || act === 'undownload') return setPlaylistDownload(playlistId, act === 'download');
+      if (act === 'download') return setPlaylistDownload(playlistId);
       try {
         const tracks = (await fetchTracks()) || [];
         if (!tracks.length) { toast('Nothing to play here yet.'); return; }

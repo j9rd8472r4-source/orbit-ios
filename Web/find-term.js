@@ -58,28 +58,19 @@
   const scope = root => $$('.fscope', root).forEach(s => { const cv = $('canvas', s); let t = 1; const wrap = document.createElement('i'); cv.replaceWith(wrap); wrap.append(cv); add(s, dt => { t += dt * 1.9; const [w, h] = size(cv, 4); if (!w) return; paint(cv, w, h, (x, y, th) => {
     const X = x + .5 - w / 2, Y = y + .5 - h / 2, r = Math.hypot(X, Y) / (h / 2), a = (((Math.atan2(Y, X) - t) % TAU) + TAU) % TAU; if (r > .97) return null; if (r > .9) return RED; if (Math.abs(r - .5) < .035 || Math.abs(X) < .6 || Math.abs(Y) < .6) return DEEP; const v = Math.max(0, 1 - (TAU - a) / 2.2); return v > .97 ? BONE : v * .8 > th ? RED : INK; }); }); });
 
-  // ---- the Library's shelf: everything in the list below as record spines. Slide a finger along it and each cover comes out;
-  // let go to open the one that is out, slide off the shelf to put it back.
+  // ---- the Library's shelf: covers you flick through with a thumb. The one in the middle stands up and says its name, and a
+  // tap on any of them opens it. The scrolling is the phone's own.
   function shelf(box, items) {
-    items = items.slice(0, 44); const n = items.length; if (n < 2) { box.remove(); return; }
-    box.innerHTML = `<div class="shelf-row">${items.map((x, i) => `<button ${x.attrs} tabindex="-1" aria-hidden="true" data-i="${i}"><canvas></canvas></button>`).join('')}</div><p class="shelf-cap"><b></b><small></small></p>`;
-    const row = $('.shelf-row', box), cap = $('.shelf-cap', box), B = [...row.children]; let at = -1, frac = .5, mode = '', x0 = 0, y0 = 0, off = false;
-    B.forEach((b, i) => { const x = items[i], cv = b.firstChild, url = safeImg(x.pic); if (url) load(url).then(im => { if (!im || !cv.isConnected) return; cv.width = cv.height = 40; const g = cv.getContext('2d'), k = Math.max(40 / im.width, 40 / im.height); g.drawImage(im, (40 - im.width * k) / 2, (40 - im.height * k) / 2, im.width * k, im.height * k); const big = new Image(); big.alt = ''; big.src = url; big.draggable = false; b.append(big); }); else { b.classList.add('gl'); requestAnimationFrame(() => sign(cv, x.glyph || 'note', 3)); } });
-    const lay = () => {
-      const W = row.clientWidth, H = row.clientHeight, u = W / n; if (!W) return; B.forEach((b, i) => b.classList.toggle('up', i === at));
-      if (at < 0) { B.forEach(b => { b.style.width = Math.min(H, u) + 'px'; }); const p = B.findIndex(b => b.classList.contains('live')); $('b', cap).textContent = p >= 0 ? `Playing from ${items[p].title}` : `${n} on the shelf`; $('small', cap).textContent = p >= 0 ? '' : 'Slide to flick through'; cap.classList.remove('lit'); return; }
-      if (u < H) { const X = (at + frac) * u, L = clamp(X - frac * H, 0, W - H), side = (from, to, room) => { const l = []; for (let i = from; i !== to; i += Math.sign(to - from)) l.push(i); if (!l.length) return; const w = l.map((_, k) => 1 + 2.4 * Math.exp(-k * .9)), sum = w.reduce((a, c) => a + c, 0); l.forEach((i, k) => { B[i].style.width = w[k] / sum * room + 'px'; }); }; const left = at ? L : 0; B[at].style.width = H + 'px'; side(at - 1, -1, left); side(at + 1, n, W - H - left); }
-      $('b', cap).textContent = items[at].title; $('small', cap).textContent = off ? 'Let go to cancel' : mode ? 'Let go to open' : 'Tap to open'; cap.classList.add('lit'); };
-    const pick = e => { const r = row.getBoundingClientRect(), u = Math.min(r.height, r.width / n), k = (e.clientX - r.left) / u, was = at; off = e.clientY < r.top - 40 || e.clientY > r.bottom + 60; at = clamp(Math.floor(k), 0, n - 1); frac = clamp(k - at); if (at !== was) buzz('selection'); lay(); };
-    const go = () => { const b = B[at]; buzz('light'); b._ok = true; b.click(); b._ok = false; }, rest = ms => setTimeout(() => { if (!mode) { at = -1; lay(); } }, ms); let timer = 0;
-    row.addEventListener('click', e => { const b = e.target.closest('button'); if (b && !b._ok) { e.stopPropagation(); e.preventDefault(); } }, true);
-    row.addEventListener('pointerdown', e => { clearTimeout(timer); mode = 'wait'; x0 = e.clientX; y0 = e.clientY; });
-    row.addEventListener('pointermove', e => { if (!mode) return; if (mode === 'wait') { if (Math.abs(e.clientX - x0) < 8 || Math.abs(e.clientX - x0) < Math.abs(e.clientY - y0)) return; mode = 'slide'; row.setPointerCapture(e.pointerId); } pick(e); });
-    row.addEventListener('pointerup', e => { const m = mode; mode = ''; if (m === 'slide') { if (off) { timer = rest(0); off = false; } else { go(); timer = rest(500); } } else if (m === 'wait') { const b = e.target.closest('button'), i = b ? B.indexOf(b) : -1; off = false; if (i >= 0 && i === at) go(); else { pick(e); timer = rest(3500); } } });
-    row.addEventListener('pointercancel', () => { mode = ''; off = false; timer = rest(0); });
-    // the record you are playing from stands a little higher
-    OrbitTerm.on(box, () => { const t = current(); let ch = false; B.forEach((b, i) => { const x = items[i], y = !!t && P.playing && ((b.dataset.go === 'album' && x.id === t.albumId) || (b.dataset.go === 'playlist' && !!playingFrom && playingFrom.kind === 'playlist' && playingFrom.name === x.title)); if (b.classList.contains('live') !== y) { b.classList.toggle('live', y); ch = true; } }); if (ch && at < 0) lay(); });
-    new ResizeObserver(() => { if (row._w !== row.clientWidth) { row._w = row.clientWidth; lay(); } }).observe(row); lay();
+    items = items.slice(0, 40); const n = items.length; if (n < 2) { box.remove(); return; }
+    box.innerHTML = `<div class="shelf-row">${items.map((x, i) => `<button ${x.attrs} data-i="${i}" aria-label="${esc(x.title)}">${safeImg(x.pic) ? `<img src="${safeImg(x.pic)}" alt="" loading="lazy" draggable="false">` : '<canvas></canvas>'}</button>`).join('')}</div><p class="shelf-cap"><b></b><small></small></p>`;
+    const row = $('.shelf-row', box), cap = $('.shelf-cap', box), B = [...row.children]; let at = -1, raf = 0;
+    B.forEach((b, i) => { const cv = $('canvas', b); if (cv) { b.classList.add('gl'); requestAnimationFrame(() => sign(cv, items[i].glyph || 'note', 3)); } });
+    const mid = quiet => {
+      raf = 0; const step = B[1].offsetLeft - B[0].offsetLeft; if (!step) return; const i = clamp(Math.round(row.scrollLeft / step), 0, n - 1); if (i === at) return;
+      if (at >= 0) B[at].classList.remove('up'); at = i; B[i].classList.add('up'); $('b', cap).textContent = items[i].title; $('small', cap).textContent = items[i].sub.replace(/^(Playlist|Album) · /, '').replace(' · ', ', '); if (!quiet) buzz('selection');
+    };
+    row.addEventListener('scroll', () => { raf ||= requestAnimationFrame(() => mid()); }, { passive: true });
+    cap.onclick = () => at >= 0 && B[at].click(); requestAnimationFrame(() => mid(true));
   }
   window.OrbitFind = { add, tiles, browse, scope, scopeBox, shelf };
 })();

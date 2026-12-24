@@ -16,7 +16,6 @@
       <div class="fp-stage"></div>
       <div class="fp-prog"><div class="fp-seek" role="slider" tabindex="0" aria-label="Place in the song" aria-valuemin="0" aria-valuemax="100"><i class="blocks"></i></div><div class="fp-times"><time data-at></time><span data-msg aria-live="polite"></span><time data-len></time></div></div>
       <div class="fp-ctl">${cmd('shuffle', 'Shuffle', 'shuffle', 'fp-shuffle')}${cmd('previous', 'Previous', 'prev')}<button data-cmd="toggle" class="fp-play" aria-label="Play or pause"></button>${cmd('next', 'Next', 'next')}<button data-cmd="repeat" class="fp-repeat" aria-label="Repeat">${T.px('repeat')}<i>1</i></button></div>
-      <section class="fp-next"><button class="fp-nh" data-pane="queue"><span>Next in queue</span><small></small></button><div class="fp-nl"></div></section>
       <nav class="fp-views">${[['lyrics', 'Lyrics', 'mic'], ['queue', 'Queue', 'queue'], ['connect', 'Connect', 'devices']].map(([k, l, i]) => `<button data-pane="${k}" aria-pressed="false">${T.px(i)}<span>${l}</span></button>`).join('')}</nav>`;
     const s = $('.fp-seek', el), at = e => { const r = s.getBoundingClientRect(); return clamp((e.clientX - r.left - 16) / (r.width - 32)); };
     s.addEventListener('pointerdown', e => { if (!len()) return; e.stopPropagation(); s.setPointerCapture(e.pointerId); drag = at(e); seeking = true; buzz('selection'); s.classList.add('drag'); tick(); });
@@ -34,25 +33,21 @@
   const jump = s => { P.position = s; posAt = performance.now(); send('seek', { seconds: s }); buzz('rigid'); lineAt = -2; };
   function show(v) { npView = v; lineAt = -2; drawPlayer(true); }
 
-  // ---- untouched for a while: the rows at the bottom step away and the picture takes their room. Any touch brings them back.
-  function quiet(on) {
-    if (el.classList.contains('quiet') === on) return; const parts = $$('.fp-info,.fp-prog,.fp-ctl', el), y = parts.map(x => x.getBoundingClientRect().top);
-    el.classList.toggle('quiet', on); relay(); if (still.matches) return;
-    parts.forEach((x, i) => { const d = y[i] - x.getBoundingClientRect().top; if (d) x.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.2,.8,.2,1)' }); });
-  }
+  // ---- untouched for a while: the names of things fade back. Nothing moves, so a button is always where the thumb expects it.
+  const quiet = on => el.classList.toggle('quiet', on);
   const $$ = (s, r) => [...r.querySelectorAll(s)], relay = () => $$('.fp-sky', el).forEach(b => clear(b));
   // the planet's highest point stays under the clock and the song's name
   const clear = b => { const e = b.art, h = b.clientHeight; if (!e || !h) return; const top = parseFloat(getComputedStyle(doc).getPropertyValue('--sat')) || 0; e.sunY = clamp((top + (b.classList.contains('low') ? 26 : 84)) / h, .2, .5); e.topAt = Math.max(.58, e.sunY + .25); e.lowAt = b.classList.contains('low') ? 0 : Math.min(.42, e.sunY + .06); if (b.classList.contains('low')) e.from = .13; e.roof = e.sunY - .02; b.lay(); b.go(); };
-  function wake(e) {
-    clearTimeout(idleTimer); const was = el.classList.contains('quiet');
-    if (was && e && e.target.closest && !e.target.closest('.fp-ctl,.fp-seek,.fp-sky,.fp-rings,.fp-art')) quiet(false);
+  function wake() {
+    clearTimeout(idleTimer); quiet(false);
     if (npView === 'art' && el.classList.contains('open')) idleTimer = setTimeout(() => { if (npView === 'art' && P.playing && el.classList.contains('open') && drag == null && $('#sheet').hidden) quiet(true); }, 7000);
   }
   // The cover can be put away (pinch it, as before); "Show cover" or spreading two fingers brings it back.
   let off = false; window.coverIsHidden = () => off; window.coverShown = v => { off = !v; el.classList.toggle('cover-off', off); if (layout() === 'cover') { view = ''; drawPlayer(true); } else relay(); };
   window.stageIdle = () => { quiet(false); wake(); };
 
-  // ---- the picture: the song now and the ones after it are the ridges
+  // ---- the picture: the song now and the ones after it are the ridges. It is only for looking at (player-term.css), so a
+  // thumb that lands on it can't skip or change the song
   function skyline(box, o = {}) {
     const t = current(), base = P.index, ts = P.queue.slice(base, base + 14);
     T.world(box, ts, t.art, 'q', { plays: counts, dress: true, play: i => { if (i) send('jump', { index: base + i }); }, ...o }).then(e => { if (e) clear(box); });
@@ -83,12 +78,13 @@
     if (!popLyricsOn()) undo(); else if (!words || words.box !== box || words.id !== t.id) { undo(); words = window.OrbitWords(box, safeImg(t.art), () => window.OrbitZone(box)); words.box = box; words.id = t.id; }
     if (!hud || hud.box !== box) hud = window.OrbitRetro(box);
     const M = modelOf(t), busy = !!(e.over || e.peek >= 0), drag = e.drag != null, d = P.playing && window.OrbitEar && window.OrbitEar.drive ? window.OrbitEar.drive(songClock()) : null;
-    if (words) { words.el.classList.toggle('hush', busy || drag); if (M && (P.playing || words.el.firstChild)) words.step(M, lyricClock() + window.OrbitLyrics.offOf(t.id)); else words.clear(); }
+    if (words) { words.el.classList.toggle('hush', busy || drag); const L = M || (window.OrbitEar && OrbitEar.song(t.id) ? (words.none ||= { lines: [] }) : null);   // no words, but its sound is known: the instruments
+      if (L && (P.playing || words.el.firstChild)) words.step(L, lyricClock() + window.OrbitLyrics.offOf(t.id)); else words.clear(); }
     hud.step(words && words.el, busy || drag, d, el.classList.contains('quiet') ? 0 : $('.fp-top', el).offsetHeight, M);
     return P.playing || drag ? 60 : 150;
   }
   setTimeout(sing, 1500);
-  const info = t => `<div class="fp-panel"><small data-state></small><span data-fit="44" data-h="${layout() === 'horizon' ? 74 : 64}"><h1>${esc(t.title)}</h1></span><p>${(t.artists || []).filter(a => a && a.name).map(a => (a.id ? `<button data-artist-id="${esc(a.id)}">${esc(a.name)}</button>` : `<span>${esc(a.name)}</span>`)).join(', ') || esc(artistLine(t))}</p></div>`;
+  const info = t => `<div class="fp-panel"><small data-state></small><span data-fit="44" data-h="${layout() !== 'horizon' ? 64 : artistLine(t).length > 20 ? 54 : 72}"><h1>${esc(t.title)}</h1></span><p class="fp-by">${artistLinks(t)}</p></div>`;
   const heart = '<button class="fp-like" data-cmd="like"></button>', uncover = `<button class="bk fp-uncover" data-cmd="uncover"><span>Show cover</span></button>`;
   function art(st, t) {
     const L = layout(), pic = `<div class="fp-art" role="button" aria-label="Play or pause"><img src="${safeImg(bigArt(t.art)) || safeImg(t.art)}" alt=""><canvas aria-hidden="true"></canvas></div>`;
@@ -142,7 +138,7 @@
     const then = P.repeat === 'all' ? 'Then this list plays again' : P.repeat === 'one' ? 'This song repeats until you turn repeat off' : `Then songs similar to ${t.title}`;
     if (!old) st.innerHTML = '<div class="fp-sky low"></div><div class="fp-now"></div><div class="fp-list"></div>';
     if (st.dataset.for !== t.id || !old) { st.dataset.for = t.id; const o = $('.fp-sky', st), n = document.createElement('div'); n.className = 'fp-sky low'; o.replaceWith(n); skyline(n); }
-    $('.fp-now', st).innerHTML = `${img(t.art)}<span><b>${esc(t.title)}</b><small>${esc(artistLine(t))}</small></span><time data-left></time>`;
+    $('.fp-now', st).innerHTML = `${img(t.art)}<span><b>${esc(t.title)}</b><small>${artistLinks(t)}</small></span><time data-left></time>`;
     $('.fp-list', st).innerHTML = `${mine.length ? `<h2 class="th2">Next up<span>${mine.length}, ${mins(mine.reduce((s, [x]) => s + (x.duration || 0), 0))}</span></h2>${mine.map(row).join('')}` : '<p class="fp-none">Nothing else is queued.</p>'}
       ${auto.length ? `<h2 class="th2">Similar songs<span>${auto.length}</span></h2>${auto.map((x, n) => row(x, mine.length + n)).join('')}` : ''}<p class="fp-then">${esc(then)}</p>`;
     $('.fp-list', st).dataset.total = total; $('.fp-list', st).scrollTop = kept;
@@ -191,10 +187,7 @@
       const f = playingFrom && P.queue.some(x => x.id === playingFrom.id) ? playingFrom : null; put('[data-from-k]', f ? `Playing from ${f.kind}` : t.album ? 'Album' : ''); put('[data-from]', f ? f.name : t.album || '');
       el.querySelectorAll('[data-pane]').forEach(b => b.setAttribute('aria-pressed', b.dataset.pane === npView)); ensureLyrics(t).then(ly => lockLyrics(t, ly)).catch(() => {});
     } else if (npView === 'art' && $('.fp-sky', st) && nextSig && nextSig !== q) { const o = $('.fp-sky', st), n = document.createElement('div'); n.className = o.className; o.replaceWith(n); skyline(n); }
-    if (nextSig !== q) {
-      nextSig = q; const up = upcoming(); put('.fp-nh small', up.length ? `${up.length}, ${mins(up.reduce((s, x) => s + (x.duration || 0), 0))}` : '');
-      $('.fp-nl', el).innerHTML = up.length ? up.slice(0, 3).map((x, i) => `<button data-jump="${P.index + 1 + i}"><span class="ln">${i + 1}</span>${img(x.art)}<b>${esc(x.title)}</b><small>${esc(artistLine(x))}</small></button>`).join('') : '<p>Similar songs play next</p>';
-    }
+    nextSig = q;
     const s = `${P.playing}${P.shuffle}${P.repeat}${liked.has(t.id)}${npView}${t.id}`;
     if (s !== sig || force) {
       sig = s; $('.fp-play', el).innerHTML = T.px(P.playing ? 'pause' : 'play', 2); el.classList.toggle('playing', !!P.playing); $('.fp-shuffle', el).setAttribute('aria-pressed', !!P.shuffle); const r = $('.fp-repeat', el); r.setAttribute('aria-pressed', P.repeat !== 'off'); r.classList.toggle('one', P.repeat === 'one');
@@ -204,6 +197,6 @@
     tick(); markPlaying();
   };
   window.OrbitPlayer = { again() { view = ''; drawPlayer(true); }, layout: v => { doc.dataset.player = v; view = ''; if (npView !== 'art') npView = 'art'; quiet(false); drawPlayer(true); }, show };
-  // a finger on the planet, the ring's moon or a slide across the ridges isn't also a swipe of the player
-  window.OrbitPlayerHeld = () => { const s = $('.fp-sky', el), r = $('.fp-rings', el); return !!((s && s.art && (s.art.drag != null)) || (r && r.held)); };
+  // a finger on the ring's moon isn't also a swipe of the player
+  window.OrbitPlayerHeld = () => { const r = $('.fp-rings', el); return !!(r && r.held); };
 })();

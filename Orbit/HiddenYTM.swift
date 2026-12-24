@@ -119,6 +119,10 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         run("window.__orbitVol = \(v); (function(){ const m = document.querySelector('video'); if (m) m.volume = \(v); })()")
     }
     // Terminal failure or Orbit stopped: the page is told to pause and nothing is waiting any more.
+    // The app is being left with a stream playing: the page answers iOS's own pause by itself for the next seconds.
+    func leaving() { run("window.__orbitLeaving = Date.now() + 6000") }
+    // A song kept on the phone plays now: the page's player lets its media go completely.
+    func release() { stop(); run("window.__orbit && window.__orbit.release()") }
     func stop() { pendingId = nil; wantPlaying = false; readyWait?.cancel(); run("window.__orbit && window.__orbit.pause()") }
 
     private func run(_ js: String) { web?.evaluateJavaScript(js, completionHandler: nil) }
@@ -196,7 +200,7 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     // iOS may pause a web page's media when Orbit goes to the background. If it was playing, ask it to keep going.
     @objc private func background() {
         guard pendingId != nil else { return }
-        for delay in [0.3, 1.2, 3.0] {
+        for delay in [0.05, 0.3, 1.2, 3.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 self?.run("window.__orbit && window.__orbit.keepGoing()")
             }
@@ -461,12 +465,18 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             if (wantPlay && v.paused) v.play().catch(() => {});
           } catch (e) { report('error', { message: 'seek: ' + e.name }); }
         },
+        release() { wantPlay = false; try { const p = player(); if (p && p.stopVideo) p.stopVideo(); } catch (e) {} },
         keepGoing() { const v = video(); if (v && wantPlay && v.paused && !v.ended) v.play().catch(() => {}); }
       };
 
       // 4. What the <video> does, to Orbit (media events don't bubble, so they're caught on the way down).
       for (const t of ['playing', 'pause', 'ended', 'error', 'waiting', 'loadedmetadata']) {
-        document.addEventListener(t, e => { if (e.target && e.target.tagName === 'VIDEO') report(t, t === 'error' && e.target.error ? { message: 'media error ' + e.target.error.code } : null); }, true);
+        document.addEventListener(t, e => {
+          if (!e.target || e.target.tagName !== 'VIDEO') return;
+          // iOS pauses the page as the app is left or the screen locks: play on in the same moment
+          if (t === 'pause' && wantPlay && !e.target.ended && Date.now() < (window.__orbitLeaving || 0)) e.target.play().catch(() => {});
+          report(t, t === 'error' && e.target.error ? { message: 'media error ' + e.target.error.code } : null);
+        }, true);
       }
 
       // 5. Every quarter second: report, skip any ad that slipped through, keep the volume up, keep "you're there".

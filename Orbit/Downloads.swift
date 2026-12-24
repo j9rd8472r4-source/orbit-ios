@@ -20,6 +20,8 @@ final class Downloads {
     private var parallel = 2
     private var waiting: [Track] = []
     private var active = Set<String>()
+    private var cancelled = Set<String>()  // removed while being fetched: the file is dropped when it arrives
+    private var touched: [String: Date] = [:]
 
     private init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -39,7 +41,11 @@ final class Downloads {
     // A kept song's file (and it counts as just played, for the auto space), or nil.
     func file(for id: String) -> URL? {
         guard let url = path(id), FileManager.default.fileExists(atPath: url.path) else { return nil }
-        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+        // the date is written once an hour at most: this is asked for many times while one song plays
+        if Date().timeIntervalSince(touched[id] ?? .distantPast) > 3600 {
+            touched[id] = Date()
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+        }
         return url
     }
 
@@ -60,11 +66,23 @@ final class Downloads {
         }
         if let autoMB, autoMB >= 0 { autoLimit = Int64(autoMB * 1_000_000) }
         if let p, p > 0 { parallel = min(p, 4) }
-        for t in want where path(t.id) != nil && file(for: t.id) == nil && !active.contains(t.id) && !waiting.contains(where: { $0.id == t.id }) {
+        let have = Set(ids)
+        for t in want { cancelled.remove(t.id) }
+        var queued = Set(waiting.map { $0.id })
+        for t in want where path(t.id) != nil && !have.contains(t.id) && !active.contains(t.id) && queued.insert(t.id).inserted {
             waiting.append(t)
         }
         pump()
         trim()
+    }
+
+    // Takes files off the phone (Settings › Downloads). The page has already stopped asking for them.
+    func remove(_ gone: [String], all: Bool) {
+        let list = all ? Array(Set(ids).union(gone)) : gone, set = Set(list)
+        waiting.removeAll { all || set.contains($0.id) }
+        cancelled.formUnion(all ? active : active.intersection(set))
+        for id in list { if let url = path(id) { try? FileManager.default.removeItem(at: url) }; touched[id] = nil }
+        onChange?()
     }
 
     private func pump() {
@@ -76,6 +94,7 @@ final class Downloads {
                 await MainActor.run {
                     guard let self else { return }
                     self.active.remove(t.id)
+                    if self.cancelled.remove(t.id) != nil, let url = self.path(t.id) { try? FileManager.default.removeItem(at: url) }
                     self.trim()
                     self.onChange?()
                     self.pump()
