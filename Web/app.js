@@ -698,7 +698,7 @@ function downloadsList(box) {
     markPlaying();
   }).catch(e => { box.innerHTML = errBox(e.message); });
 }
-function DownloadsScreen(body, setTitle) { setTitle('Downloads'); body.classList.add('tm'); body.closest('.screen').classList.add('tm-screen'); body.innerHTML = '<div></div>'; downloadsList(body.firstChild); }
+function DownloadsScreen(body, setTitle) { setTitle('Downloads'); body.classList.add('tm'); body.closest('.screen').classList.add('tm-screen'); body.innerHTML = '<div class="dl-page"></div>'; downloadsList(body.firstChild); }
 const th2 = (t, n) => `<h2 class="th2">${esc(t)}${n ? `<span>${n}</span>` : ''}</h2>`;
 // runs once, when the element first comes near the screen
 const nearby = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { nearby.unobserve(e.target); e.target._near && e.target._near(); } }), { rootMargin: '300px' });
