@@ -29,7 +29,7 @@ async function hear(type, file, cut) {
 }
 function page(posts) {
   const g = { console, performance, atob, setInterval: () => {}, P: { duration: LEN, playing: true }, current: () => ({ id: 'abcdefghijk' }), songClock: () => 10, send() {} }; g.window = g;
-  vm.createContext(g); vm.runInContext(W('ear-measure.js'), g); vm.runInContext(W('music-ear.js'), g); for (const m of posts) g.orbitMusic(JSON.parse(JSON.stringify(m))); return g;
+  vm.createContext(g); vm.runInContext(W('ear-measure.js'), g); vm.runInContext(W('song-ear.js'), g); vm.runInContext(W('beat-grid.js'), g); vm.runInContext(W('music-ear.js'), g); for (const m of posts) g.orbitMusic(JSON.parse(JSON.stringify(m))); return g;
 }
 const beats = s => { const k = s.between('kicks', 1, LEN - 1), off = k.map(e => Math.abs(e.t * 2 - Math.round(e.t * 2)) / 2); return [k.length, off.length ? Math.max(...off) : 9]; };
 (async () => {

@@ -44,8 +44,8 @@
     $$('.fb', root).forEach(b => {
       const [n, k] = TILES.find(t => t[0] === b.dataset.tile), f = SCENES[n], tone = TONES[k], cv = b.firstChild, m = { x: 0, y: 0, k: 0 }; let t = TILES.findIndex(x => x[0] === n) * 3.7 + 2, held = false, at = 0;
       const j = add(b, dt => {
-        const ear = P.playing && window.OrbitEar && OrbitEar.now(), now = ear ? songClock() : 0; m.k += ((held ? 1 : 0) - m.k) * Math.min(1, dt * 9); if (m.k < .02) m.k = 0; j.busy = held || m.k > 0;
-        t += dt * (ear ? .55 + .8 * ear.lift(now) * ear.force : .3) + (ear && dt ? ear.between('kicks', at, now).slice(-1).reduce((a, x) => a + x.v * .1 * ear.force, 0) : 0) + dt * m.k * 1.2; at = now;
+        const ear = P.playing && window.OrbitEar && OrbitEar.now(), now = ear ? songClock() : 0, pull = ear ? OrbitEar.force() : 0; m.k += ((held ? 1 : 0) - m.k) * Math.min(1, dt * 9); if (m.k < .02) m.k = 0; j.busy = held || m.k > 0;
+        t += dt * (ear ? .55 + .8 * ear.lift(now) * pull : .3) + (ear && dt ? ear.between('kicks', at, now).slice(-1).reduce((a, x) => a + x.v * .1 * pull, 0) : 0) + dt * m.k * 1.2; at = now;
         const [w, h] = size(cv, 5); if (!w || !h) return; const r = w / h;
         paint(cv, w, h, (px, py, th) => { let x = px / h, y = py / h; if (m.k) { const dx = x - m.x, dy = y - m.y, d = Math.hypot(dx, dy); if (d < .5 && d > .001) { const q = m.k * (1 - d / .5) * .24 / d; x -= dx * q; y -= dy * q; } } const l = clamp(f(x, y, t, r, m)) * 2.999, i = Math.min(2, l | 0); return tone[i + (l - i > th ? 1 : 0)]; });
       });

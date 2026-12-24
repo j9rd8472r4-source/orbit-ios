@@ -55,38 +55,8 @@
   // ---- the picture: the song now and the ones after it are the ridges
   function skyline(box, o = {}) {
     const t = current(), base = P.index, ts = P.queue.slice(base, base + 14);
-    T.world(box, ts, t.art, 'q', { plays: counts, dress: true, play: i => { if (i) send('jump', { index: base + i }); }, ...o }).then(e => { if (e) clear(box); });
+    T.world(box, ts, t.art, 'q', { plays: counts, play: i => { if (i) send('jump', { index: base + i }); }, ...o }).then(e => { if (e) clear(box); });
   }
-  // the song's look changed (vibes-term.js): the land on screen is dressed again
-  window.OrbitVibe.on(() => $$('.fp-sky', el).forEach(b => { if (b.art) clear(b); }));
-  // ---- the words in the picture, under the planet, while the song plays (words-term.js). Turned off from the menu or Settings.
-  let words = null, model = null, asked = '', beat = 0;
-  const modelOf = t => {
-    if (model && model.id === t.id) return model.M;
-    if (asked !== t.id) {
-      asked = t.id;
-      ensureLyrics(t).then(ly => { const M = ly && ly.synced && ly.synced.length ? window.OrbitVibe.guess(window.OrbitLyrics.model(ly, t.duration || P.duration)) : null; model = { id: t.id, M: M && M.lines.length ? M : null }; },
-        () => { model = { id: t.id, M: null }; setTimeout(() => { if (model && model.id === t.id && !model.M) { model = null; asked = ''; } }, 20000); });
-    }
-    return null;
-  };
-  function sing() {
-    const open = el.classList.contains('open') && !document.hidden, t = open && current(), box = t && npView === 'art' && $('.fp-sky', el), e = box && box.art;
-    if (!open) { setTimeout(sing, 400); return; }
-    if (t) window.OrbitVibe.of(t, model && model.id === t.id ? model.M : null);
-    if (!e || !popLyricsOn()) { if (words) { words.clear(); words.el.remove(); words = null; } if (t) modelOf(t); setTimeout(sing, 200); return; }
-    if (!words || words.box !== box || words.id !== t.id) {
-      if (words) words.el.remove();
-      words = window.OrbitWords(box, safeImg(t.art), () => { const w = box.clientWidth, h = box.clientHeight, sun = e.sun ? h * e.sunY + e.sun.r * e.c + 10 : h * .45; return [14, w - 14, Math.min(sun, h * .6), h - 10]; });
-      words.box = box; words.id = t.id;
-    }
-    const M = modelOf(t), busy = e.over || e.drag != null || e.peek >= 0; words.el.classList.toggle('hush', !!busy);
-    if (M && (P.playing || words.el.firstChild)) words.step(M, lyricClock() + window.OrbitLyrics.offOf(t.id)); else words.clear();
-    const d = P.playing && !still.matches && window.OrbitEar && window.OrbitEar.drive ? window.OrbitEar.drive(songClock()) : null, b = d ? Math.max(d.kick, d.pulse * .45) * d.force : 0;
-    if (Math.abs(b - beat) > .03) { beat = b; words.beat(b); }
-    if (P.playing) requestAnimationFrame(() => requestAnimationFrame(sing)); else setTimeout(sing, 150);
-  }
-  setTimeout(sing, 1500);
   const info = t => `<div class="fp-panel"><small data-state></small><span data-fit="44" data-h="${layout() === 'horizon' ? 74 : 64}"><h1>${esc(t.title)}</h1></span><p>${(t.artists || []).filter(a => a && a.name).map(a => (a.id ? `<button data-artist-id="${esc(a.id)}">${esc(a.name)}</button>` : `<span>${esc(a.name)}</span>`)).join(', ') || esc(artistLine(t))}</p></div>`;
   const heart = '<button class="fp-like" data-cmd="like"></button>', uncover = `<button class="bk fp-uncover" data-cmd="uncover"><span>Show cover</span></button>`;
   function art(st, t) {

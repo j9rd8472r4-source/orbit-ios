@@ -1570,7 +1570,7 @@ function SettingsScreen(body, setTitle) {
       <nav class="tchips st-tabs st-jump" aria-label="Parts of Settings">${[['look', 'Look'], ['lyrics', 'Lyrics'], ['library', 'Library'], ['pc', 'PC'], ['app', 'App']].map(([k, l]) => `<button class="chip" data-to="${k}">${l}</button>`).join('')}</nav>
       ${L.safeHtml()}
       ${sec('look', 'Look', lab('coverMotion', 'Moving pictures', 'Landscapes and tiles move with the music') + lab('dockHide', 'Bottom bar') + lab('nightstand'))}
-      ${sec('lyrics', 'Lyrics', lab('lockStyle') + sw('pop', popLyricsOn(), 'Pop-up lyrics', 'Words over the full player')
+      ${sec('lyrics', 'Lyrics', lab('lockStyle')
         + (X ? row('data-lyx-lang', 'Translate to', 'For lyrics in another language', X.langName(X.prefs().lang)) + row('data-genius', 'Genius notes', 'What a line means, from Genius', X.token() ? 'Connected' : 'Add token') : ''))}
       ${sec('library', 'Library', (sp && sp.signedIn ? row('data-sp="all"', 'Import from Spotify', sp.name ? `Signed in as ${sp.name}` : 'Everything at once', 'Import')
           + row('data-sp="pick"', 'Choose what to import', 'Pick playlists yourself', 'Choose') + row('data-sp="out"', 'Sign out of Spotify', '', 'Sign out', 'danger')
@@ -1844,7 +1844,7 @@ function songMenu(ref) {
   const items = r.ctx.player
     ? [mi('Appearance…', 'labCustom', 'hanger'), mi(window.labSleepLabel ? window.labSleepLabel() : 'Sleep timer…', 'labSleep', 'clock'), mi('Nightstand', 'labNight', 'bulb'), SEP,
       mi('Add to queue', 'queue', 'queue'), mi('Add to playlist…', 'addto', 'plus'), SEP, ...goArtist, ...goAlbum, SEP,
-      mi(popLyricsOn() ? 'Turn off pop-up lyrics' : 'Turn on pop-up lyrics', 'pop', 'mic'), mi(`Look: ${window.OrbitVibe.NAMES[window.OrbitVibe.of(t)]}`, 'look', 'bulb'),
+     
       ...(M && M.ok() && window.OrbitLab && window.OrbitLab.get('object') === 'monolith' ? [mi('Next metal', 'slabNext', 'swap'), ...(M.isManual(t) ? [mi('Automatic metal', 'slabAuto', 'refresh')] : []), mi(M.showingBack() ? 'Turn the slab to the front' : 'Turn the slab around', 'flip', 'flipIcon')] : [])]
     : [mi('Play next', 'next', 'playNext'), mi('Add to queue', 'queue', 'queue'), mi('Start radio', 'radio', 'live'), SEP,
       mi('Add to playlist', 'addto', 'plus'), ...(goArtist.length || goAlbum.length ? [SEP, ...goArtist, ...goAlbum] : []), SEP,
@@ -1861,7 +1861,6 @@ function songMenu(ref) {
     if (act === 'radio') send('radio', { track: t });
     if (act === 'like') toggleLike(t);
     if (act === 'pop') { setPopLyrics(!popLyricsOn()); toast(popLyricsOn() ? 'Pop-up lyrics on' : 'Pop-up lyrics off'); }
-    if (act === 'look') { const V = window.OrbitVibe, mine = V.chosen(t.id); setTimeout(() => sheet('<div class="sheet-title">Look of this song</div>', [['Automatic', 'auto', mine ? '' : 'checked'], ...V.KINDS.map(k => [V.NAMES[k], k, mine === k ? 'checked' : ''])], k => { if (k) V.choose(t, k === 'auto' ? null : k); }, 'float'), 220); }
     if (act === 'slabNext' && M) { const n = M.nextMaterial(); if (n) toast(n); }
     if (act === 'slabAuto' && M) { const n = M.autoMaterial(); if (n) toast(`Automatic metal: ${n}`); }
     if (act === 'flip' && M) M.flip();

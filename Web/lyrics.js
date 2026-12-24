@@ -280,7 +280,6 @@
       const S = Object.create(ST[style]), list = style === 'reading' || !!S.skin;
       box.innerHTML = `<div class="lyx lyx-${list ? 'reading' : style}${S.skin ? ' sk-' + S.skin : ''}${o.rm ? ' rm' : ''}"></div>${toolbar(style, list)}`;
       const el = box.querySelector('.lyx');
-      window.OrbitCoverTones(safeImg(track.art)).then(c => { if (c) el.style.setProperty('--ly', `rgb(${c[0].map(Math.round)})`); });
       S.mount(el, M, o);
       cur = { el, box, S, M, o, trackId: track.id };
       if (NATIVE && list) send('lyricsLanguage', { id: track.id, text: M.lines.map(l => l.text).join('\n') });
