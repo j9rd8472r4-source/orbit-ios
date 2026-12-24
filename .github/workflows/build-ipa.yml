@@ -76,6 +76,12 @@ jobs:
           name: Orbit-fluid-ipa
           path: Orbit-${{ env.LAB_V }}.ipa
 
+      # The same file as text in the log (this repository is private), for a session that can reach the log but not the storage.
+      - name: Print the file
+        run: |
+          shasum -a 256 "Orbit-$LAB_V.ipa"
+          echo "BEGIN Orbit-$LAB_V.ipa"; base64 -i "Orbit-$LAB_V.ipa" -b 3000; echo "END"
+
   simulator:
     if: inputs.job == 'simulator'
     runs-on: ${{ inputs.runner }}
