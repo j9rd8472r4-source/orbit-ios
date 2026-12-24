@@ -4,6 +4,7 @@
 // Safari gets songs as MP4 (AAC) or WebM (Opus); an iPhone has ManagedMediaSource where a Mac has MediaSource. When none of this
 // is there the site plays as always and Orbit just doesn't know the beats.
 (() => {
+  return;   // 6.1.3: switched off. It worked on the sound in the same page that plays it, and songs paused on a real iPhone.
   if (window.__orbitEar) return;
   const post = m => { try { webkit.messageHandlers.orbitYTM.postMessage(m); } catch (e) { /* ignore */ } };
   const owner = (name, f) => { for (const c of name) { let p = window[c] && window[c].prototype; while (p && !Object.prototype.hasOwnProperty.call(p, f)) p = Object.getPrototypeOf(p); if (p) return p; } return null; };

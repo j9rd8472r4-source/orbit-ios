@@ -1551,7 +1551,7 @@ async function importSpotifyPlaylist(p, step = '') {
 // Settings (the gear in Library): Spotify, Now playing, your PC, about.
 // Orbit 3.0 Settings (Riot A, grouped): PLAYER, LIBRARY, DOWNLOADS, YOUR PC, ABOUT. Lime group labels over rounded
 // cards; lime switches. (No app icon picker: alternate icons don't ship in this release.)
-const APP_VERSION = (window.APP_INFO && window.APP_INFO.version) || '6.1.2';
+const APP_VERSION = (window.APP_INFO && window.APP_INFO.version) || '6.1.3';
 // Orbit 4.4: Settings, rebuilt. One card per subject, each row a coloured icon, a short name and its value on the right
 // (no paragraphs); switches where it is on/off. Everything that was experimental is gone or folded in.
 function SettingsScreen(body, setTitle) {
@@ -2046,7 +2046,8 @@ function ensureLyrics(t) {
   if (lyricsCache.has(t.id)) return Promise.resolve(lyricsCache.get(t.id));
   if (lyricsJobs.has(t.id)) return lyricsJobs.get(t.id);
   const attempt = n => call('lyrics', t).catch(e => n ? new Promise(r => setTimeout(r, 4000)).then(() => attempt(n - 1)) : Promise.reject(e));
-  const job = attempt(1).then(ly => { lyricsCache.set(t.id, ly); if (!ly) setTimeout(() => { if (lyricsCache.get(t.id) === null) lyricsCache.delete(t.id); }, 10 * 60e3); lyricsLanded(t); return ly; });   // 4.5: "none" is asked again after 10 min
+  const saved = window.OrbitEar && OrbitEar.lyrics ? OrbitEar.lyrics(t.id).catch(() => null) : Promise.resolve(null);   // kept with a downloaded song
+  const job = saved.then(ly => ly || attempt(1)).then(ly => { lyricsCache.set(t.id, ly); if (!ly) setTimeout(() => { if (lyricsCache.get(t.id) === null) lyricsCache.delete(t.id); }, 10 * 60e3); lyricsLanded(t); return ly; });   // 4.5: "none" is asked again after 10 min
   lyricsJobs.set(t.id, job); job.finally(() => lyricsJobs.delete(t.id)).catch(() => {});
   return job;
 }

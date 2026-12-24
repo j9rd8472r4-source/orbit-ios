@@ -84,7 +84,7 @@
     if (!hud || hud.box !== box) hud = window.OrbitRetro(box);
     const M = modelOf(t), busy = !!(e.over || e.peek >= 0), drag = e.drag != null, d = P.playing && window.OrbitEar && window.OrbitEar.drive ? window.OrbitEar.drive(songClock()) : null;
     if (words) { words.el.classList.toggle('hush', busy || drag); if (M && (P.playing || words.el.firstChild)) words.step(M, lyricClock() + window.OrbitLyrics.offOf(t.id)); else words.clear(); }
-    hud.step(words && words.el, busy || drag, d, el.classList.contains('quiet') ? 0 : $('.fp-top', el).offsetHeight);
+    hud.step(words && words.el, busy || drag, d, el.classList.contains('quiet') ? 0 : $('.fp-top', el).offsetHeight, M);
     return P.playing || drag ? 60 : 150;
   }
   setTimeout(sing, 1500);

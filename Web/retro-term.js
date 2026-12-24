@@ -9,8 +9,6 @@
   function letter(s, st, p, m, age, all) {
     const L = [...s.word], n = st === 0 ? 0 : st === 2 || still.matches ? L.length : Math.min(L.length, Math.ceil(clamp(p * 2.2) * L.length)), key = st ? n : -1;
     if (s.shown !== key) { s.shown = key; s.innerHTML = `<s>${esc(L.slice(0, n).join(''))}</s><u>${esc(L.slice(n).join(''))}</u>`; if (all.at === s) s.firstChild.append(all.cur); }
-    // the glow dies down in six steps after it (a smooth fade would make the phone paint the letters again on every frame)
-    const w = st === 2 && !still.matches ? Math.ceil(clamp(1 - (s.done ? (performance.now() - s.done) / 1200 : (s.done = performance.now(), 0))) * 6) / 6 : 0; if (s.warm !== w) s.style.setProperty('--w', ((s.warm = w)).toFixed(2));
     if (st === 1 && !still.matches) { const g = (Math.round((m * Math.exp(-age * 5) + .12) * 12) / 12).toFixed(2); if (s.glow !== g) s.style.setProperty('--g', (s.glow = g)); const x = age < .16 && m > .5 ? `${((Math.random() - .5) * .16 * m).toFixed(3)}em` : '0em'; if (s.jog !== x) s.style.setProperty('--x', (s.jog = x)); all.cur.style.transform = `scale(${(1 + (n === L.length ? p * .45 * m : 0)).toFixed(2)},${(1 + .25 * m * clamp(1 - age * 4)).toFixed(2)})`; }
   }
   // the lettering of the words that are up in pop (words-term.js, el)
@@ -32,7 +30,7 @@
     return { W, H, x, y, r, under, full, bottom, floor: full ? bottom - PANEL - GAP : bottom, bars: full && heard ? [SIDE, bottom - PANEL, w, PANEL] : null, log: !full ? null : heard ? [SIDE + w + GAP, bottom - PANEL, w, PANEL] : [SIDE, bottom - PANEL, W - SIDE * 2, PANEL] };
   }
   const reach = (r, k) => r * (1.5 + .28 * k);
-  const hears = () => !still.matches && !!(window.OrbitEar && window.OrbitEar.now && window.OrbitEar.song && current() && window.OrbitEar.song(current().id));
+  const hears = () => !still.matches && !!(window.OrbitEar && window.OrbitEar.now && window.OrbitEar.now());
   // [left, right, top, bottom] of the place for the words
   window.OrbitZone = box => { const q = measures(box, hears()); return q ? [14, q.W - 14, Math.min(q.under, q.floor - 40), q.floor] : [14, box.clientWidth - 14, box.clientHeight * .5, box.clientHeight - 10]; };
 
@@ -53,11 +51,14 @@
     // a hit counts by how loud that part has been in this song, so a soft song fills the log too
     if (d && on) for (const n of ['kick', 'snare', 'voice']) { const v = level(n, d[n]); if (v > .6 && !(seen.hit[n] > .6)) note(t, `${n.padEnd(5)} ${d[n].toFixed(2)}`); seen.hit[n] = v; }
   }
+  // The meters read the sound itself: how high each part stands in this song, so a soft song moves them too. (drive() is for the
+  // picture, and holds parts back on purpose.) The singer: as loud as the middle of the sound while a word is being sung.
+  const levels = (s, t, M) => { let voice = s.singer(t).loud; if (!s.sung) { const l = M && M.lines.filter(l => l.t <= t).pop(), w = l && l.words && l.words.filter(w => w.t <= t).pop(); voice = w && t < w.t + Math.max(.15, w.d || 0) ? .25 + .75 * (s.band(t, .4) + s.band(t, .55)) / 2 : 0; } return { low: s.bass(t), kick: s.peak('kicks', t, .04, .14), snare: s.peak('snares', t, .04, .14), voice }; };
   const level = (n, v) => { const k = (seen.top[n] = Math.max(.12, v, (seen.top[n] || .12) * .9995)); return v / k; };
 
   // the readouts: what Orbit hears, over everything else. The lines of the crosshair stop at the words (hole)
   function hud(g, m, d, s, t, hole, head) {
-    const { W, H, x, y, bars, log: list } = m, r = reach(m.r, d.kick), top = Math.max(y - r, head + 2), end = s ? H - STRIP : H; g.clearRect(0, 0, W, H); g.lineWidth = 2; g.strokeStyle = g.fillStyle = RED; g.font = '600 12px Term, monospace'; g.textBaseline = 'middle';
+    const { W, H, x, y, bars, log: list } = m, r = reach(m.r, d.hit), top = Math.max(y - r, head + 2), end = s ? H - STRIP : H; g.clearRect(0, 0, W, H); g.lineWidth = 2; g.strokeStyle = g.fillStyle = RED; g.font = '600 12px Term, monospace'; g.textBaseline = 'middle';
     const line = (a, b, c, e) => { if (c - a < 4 && e - b < 4) return; g.beginPath(); g.moveTo(a, b); g.lineTo(c, e); g.stroke(); };
     g.globalAlpha = .5; g.setLineDash([3, 6]); line(0, y, x - r, y); line(x + r, y, W, y); if (hole && x > hole[0] && x < hole[2]) { line(x, y + r, x, hole[1]); line(x, hole[3], x, end); } else line(x, y + r, x, end); g.setLineDash([]); g.globalAlpha = 1;
     for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const Y = b < 0 ? top : y + r; g.beginPath(); g.moveTo(x + a * r, Y - b * 10); g.lineTo(x + a * r, Y); g.lineTo(x + a * (r - 10), Y); g.stroke(); }
@@ -75,12 +76,12 @@
   // picture, whose own label has the bottom then; pop: the words, or null
   window.OrbitRetro = box => {
     const cv = document.createElement('canvas'), g = cv.getContext('2d'), all = {}; cv.className = 'fp-hud'; cv.setAttribute('aria-hidden', 'true'); box.append(cv); let w = 0, h = 0, last = 0;
-    return { el: cv, box, step(pop, busy, d, head) {
+    return { el: cv, box, step(pop, busy, d, head, M) {
       const now = performance.now(); if (pop) lettering(pop, now, all); if (now - last < 15) return; last = now; cv.classList.toggle('hush', busy);
       const k = Math.min(devicePixelRatio || 1, 1.5), W = box.clientWidth, H = box.clientHeight; if (w !== W || h !== H) { w = W; h = H; cv.width = W * k; cv.height = H * k; g.setTransform(k, 0, 0, k, 0, 0); }
-      const s = hears() ? window.OrbitEar.song(current().id) : null, m = measures(box, !!s), t = songClock(); look(t, d); if (!m) return;
+      const s = hears() ? window.OrbitEar.song(current().id) : null, m = measures(box, !!s), t = songClock(), now0 = P.playing && s ? levels(s, t, M) : null; look(t, now0); if (!m) return;
       const up = pop && pop.querySelector('.pw:not(.out)'); if (up && !up.hole) { const o = box.getBoundingClientRect(), E = [...up.querySelectorAll('em,small')].map(n => { const c = n.children, a = c[0].getBoundingClientRect(), b = c[c.length - 1].getBoundingClientRect(); return [a.left, a.top, b.right, a.bottom]; }); if (E.length) up.hole = [Math.min(...E.map(r => r[0])) - o.left - 12, Math.min(...E.map(r => r[1])) - o.top - 2, Math.max(...E.map(r => r[2])) - o.left + 30, Math.max(...E.map(r => r[3])) - o.top + 2]; }
-      hud(g, m, d || NONE, s, t + .02, up && up.hole, head);
+      hud(g, m, { ...NONE, ...now0, hit: d ? d.kick : 0 }, s, t + .02, up && up.hole, head);
     } };
   };
   window.OrbitRetro.measures = box => measures(box, hears()); window.OrbitRetro.log = log;
