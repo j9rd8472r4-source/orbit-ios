@@ -101,7 +101,7 @@ import AVFoundation
         let f = UIGraphicsImageRendererFormat(); f.scale = 1
         save(UIGraphicsImageRenderer(size: CGSize(width: 720, height: 270), format: f).image { _ in
             for (i, k) in [0, n / 2, n - 1].enumerated() { UIImage(data: all[k])?.draw(in: CGRect(x: i * 240, y: 0, width: 240, height: 270)) }
-        }, "clip-" + name.filter { $0.isLetter }); say("  \(n) pictures")
+        }, "clip-" + name.filter { $0.isLetter || $0.isNumber }); say("  \(n) pictures")
     }
 }
 #endif
