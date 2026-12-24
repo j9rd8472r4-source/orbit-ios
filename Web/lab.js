@@ -34,16 +34,9 @@
     lyrics: { group: 'Now playing', label: 'Lyrics', def: 'reading', choices: [
       ['reading', 'Bold', ''], ['plain', 'Plain', ''], ['big', 'Big', ''], ['gold', 'Serif', ''], ['neon', 'Neon', ''], ['chrome', 'Chrome', ''],
     ] },
-    lockStyle: { group: 'Now playing', label: 'Lock Screen', def: 'auto', choices: [
-      ['auto', 'Auto', 'Matched to each song'],
-      ['vinyl', 'Vinyl', 'A spinning record'],
-      ['neon', 'Neon', 'Words flicker on'],
-      ['poster', 'Poster', 'Huge words on the cover colour'],
-      ['messages', 'Messages', 'Lines as chat bubbles'],
-      ['polaroid', 'Polaroid', 'A pinned instant photo'],
-      ['stickers', 'Stickers', 'Cut-out words over the cover'],
-      ['bold', 'Bold', 'Big line, blurred cover'],
-      ['plain', 'Plain', 'Plain line, blurred cover'],
+    lockStyle: { group: 'Now playing', label: 'Lock Screen', def: 'prompt', choices: [
+      ['prompt', 'Prompt', 'Each line types itself out'],
+      ['log', 'Log', 'Still lines, the last one above'],
       ['cover', 'Cover', 'The cover, lyrics under the title'],
       ['off', 'Off', 'Cover and artist only'],
     ] },
@@ -57,7 +50,7 @@
   };
   // Looks: one tap for a whole direction. Each is only a set of the options above.
   const LOOKS = [
-    ['riot', 'Orbit (default)', 'Everything fits each song', { scene: 'auto', object: 'flat', lyrics: 'reading', lockStyle: 'auto' }],
+    ['riot', 'Orbit (default)', 'Everything fits each song', { scene: 'auto', object: 'flat', lyrics: 'reading', lockStyle: 'prompt' }],
     ['studio', 'Studio', 'Pigment field, Chrome lyrics', { scene: 'pigment', object: 'monolith', lyrics: 'chrome' }],
     ['theatre', 'Theatre', 'Beam in haze, Projection lyrics', { scene: 'haze', object: 'monolith', lyrics: 'gold' }],
     ['neon', 'Neon', 'Liquid dye, Neon sign lyrics', { scene: 'dye', object: 'monolith', lyrics: 'neon' }],
@@ -74,6 +67,9 @@
   // Orbit 4.5: the Monolith was the default before 4.4, so many phones still had it saved as their choice and kept
   // seeing the floating slab. Once, it becomes the Artwork cover (anyone who wants the Monolith picks it again).
   if (ls.get('orbit.obj.m45') !== '1') { ls.set('orbit.obj.m45', '1'); if (prefs.object === 'monolith') { prefs.object = 'flat'; try { const sv = JSON.parse(ls.get(KEY) || 'null'); if (sv && sv.p) { sv.p.object = 'flat'; ls.set(KEY, JSON.stringify(sv)); } } catch { /* fine */ } } }
+  // Orbit 6.2: the Lock Screen lyrics were off because they made the sound stutter. They are new and only drawn while the
+  // phone is locked, so they come back on once; Off chosen after this stays off.
+  if (ls.get('orbit.lock.m62') !== '1') { ls.set('orbit.lock.m62', '1'); if (prefs.lockStyle !== 'prompt') { prefs.lockStyle = 'prompt'; try { const sv = JSON.parse(ls.get(KEY) || 'null'); if (sv && sv.p) { sv.p.lockStyle = 'prompt'; ls.set(KEY, JSON.stringify(sv)); } } catch { /* fine */ } } }
   if (!prefs.look) prefs.look = 'riot';
   const save = () => { const { look, ...p } = prefs; ls.set(KEY, JSON.stringify({ v: 3, p, look })); };
 
@@ -87,7 +83,7 @@
   // measured sound (VibeAnalyzer: energy, bass, punch, brightness, tempo, mood tags) and its cover colour, so they suit
   // each other and the song. Decided once per song and kept (orbit.fit.v1), so a song always looks the same; a song
   // first decided without a sound reading is decided again once one exists.
-  const FIT_KEYS = ['scene', 'lockStyle'];   // 4.4: lyrics are a plain choice now (Bold by default)
+  const FIT_KEYS = ['scene'];   // 4.4: lyrics are a plain choice now (Bold by default)
   const FIT_LS = 'orbit.fit.v2';   // 4.4: v2 (Pulsar removed, so every song's choice is made again)
   let fits = {}; try { fits = JSON.parse(ls.get(FIT_LS) || '{}') || {}; } catch { fits = {}; }
   const hues = new Map();

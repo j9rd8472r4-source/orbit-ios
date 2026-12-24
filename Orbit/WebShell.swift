@@ -224,7 +224,13 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         // The PC link in the background (BackgroundSync.swift): leaving the app writes the library and syncs in iOS's
         // grace period; coming back shows the page what happened while it was away.
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
-            Task { @MainActor in BackgroundSync.enteringBackground() }
+            // Orbit 6.2: 7 s later, after the sound has settled and the next songs are ready (6 s of quiet costs nothing)
+            var id = UIBackgroundTaskIdentifier.invalid
+            let end = { if id != .invalid { UIApplication.shared.endBackgroundTask(id); id = .invalid } }
+            id = UIApplication.shared.beginBackgroundTask(withName: "Orbit sync soon") { end() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 7) {
+                Task { @MainActor in if UIApplication.shared.applicationState == .background { BackgroundSync.enteringBackground() }; end() }
+            }
         }
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             self?.sendSyncLog()
@@ -277,6 +283,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "offline":
             Downloads.shared.update(want: decode([Track].self, body["want"]) ?? [], kept: body["kept"] as? [String],
                                     autoMB: (body["autoMB"] as? NSNumber)?.doubleValue, parallel: int("parallel"))
+        // Settings › Downloads: files off the phone; the songs stay in the library.
+        case "offlineRemove": Downloads.shared.remove(body["ids"] as? [String] ?? [], all: body["all"] as? Bool ?? false)
+        case "soundLog": UIPasteboard.general.string = player.soundLog.isEmpty ? "Nothing interrupted the sound." : player.soundLog.joined(separator: "\n")
         case "save": if let data = body["data"] as? String { Library.save(data) }
         case "play": if let tracks = decode([Track].self, body["tracks"]) { tars.queueReplaced(); video.close(); player.play(tracks, at: int("index") ?? 0) }
         // TARS: a broadcast starts (its songs play from the first), its lines are reworded, it ends, a one-off line, quiet.
@@ -438,7 +447,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 guard let t = (d["t"] as? NSNumber)?.doubleValue, t.isFinite, t >= 0 else { return nil }
                 return (t: t, text: String((d["text"] as? String ?? "").prefix(140)))
             }
-            player.setLockLyrics(lines, for: body["id"] as? String ?? "", style: String((body["style"] as? String ?? "vinyl").prefix(20)))
+            player.setLockLyrics(lines, for: body["id"] as? String ?? "", style: String((body["style"] as? String ?? "prompt").prefix(20)))
         // Orbit Lab: Stats › Make a poster: the page draws a PNG; the share sheet saves or sends it
         case "sharePoster":
             if let s = body["png"] as? String, s.count < 12_000_000, let comma = s.firstIndex(of: ","),
