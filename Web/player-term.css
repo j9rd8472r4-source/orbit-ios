@@ -13,7 +13,7 @@ html #player.fp > .fp-top { position:absolute !important; left:0; right:0; top:0
 .fp-art { position:relative; overflow:hidden; background:var(--sf); touch-action:pan-y; } .fp-art img { display:block; width:100%; height:100%; object-fit:cover; border-radius:0; }
 .fp-art canvas { position:absolute; left:0; top:0; opacity:0; transition:opacity .25s steps(4); } .fp:not(.playing) .fp-art canvas { opacity:1; }
 .fp-info { position:relative; flex:none; display:grid; }
-.fp-panel { min-width:0; display:flex; flex-direction:column; } .fp-panel small { font:600 13px/1.3 Term; white-space:nowrap; } .fp-panel > span { flex:1; min-height:0; min-width:0; display:flex; align-items:center; } .fp-panel h1 { width:100%; margin:0; font-family:Term,DelaJP; font-weight:700; line-height:1.06; letter-spacing:-.05em; text-transform:none; overflow-wrap:anywhere; text-shadow:none; }
+.fp-panel { position:relative; min-width:0; display:flex; flex-direction:column; } .fp-panel small { font:600 13px/1.3 Term; white-space:nowrap; } .fp-panel > span { flex:1; min-height:0; min-width:0; display:flex; align-items:center; } .fp-panel h1 { width:100%; margin:0; font-family:Term,DelaJP; font-weight:700; line-height:1.06; letter-spacing:-.05em; text-transform:none; overflow-wrap:anywhere; text-shadow:none; }
 .fp-panel p { margin:0; font:600 15px/1.35 var(--tf); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
 .fp-like { width:52px; height:52px; display:grid; place-items:center; }
 .fp-uncover { display:none; } .cover-off .fp-uncover { display:inline-flex; position:absolute; right:10px; top:calc(var(--sat) + 52px); z-index:3; background:#0d0d0c; }
@@ -55,3 +55,5 @@ html #player.fp > .fp-top { position:absolute !important; left:0; right:0; top:0
 html #player.fp > .fp-top { z-index:4 !important; }
 .cover-off .fp-uncover { top:auto; bottom:138px; z-index:2; }
 [data-layout=cover].cover-off .fp-uncover { bottom:112px; } [data-layout=rings].cover-off .fp-uncover { top:auto; bottom:112px; }
+/* a new song's title and artist start covered by marker strokes that pull away (player-term.js, veil) */
+.fp-ink { position:absolute; inset:0; pointer-events:none; z-index:3; } .fp-ink i { position:absolute; background:#0d0d0c; transform-origin:100% 50%; clip-path:polygon(0 9%,1.2% 0,38% 5%,71% 1%,99% 7%,100% 88%,97% 100%,60% 95%,24% 100%,.6% 94%); animation:fpInk .26s cubic-bezier(.5,0,.3,1) both; } @keyframes fpInk { to { transform:scaleX(0); } }

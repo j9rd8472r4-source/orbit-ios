@@ -209,11 +209,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                   let json = String(data: data, encoding: .utf8) else { return }
             self.web?.evaluateJavaScript("window.orbitVibe && window.orbitVibe(\(json))", completionHandler: nil)
         }
-        player.onMusic = { [weak self] m in
-            guard let self, let data = try? JSONSerialization.data(withJSONObject: m),
-                  let json = String(data: data, encoding: .utf8) else { return }
-            self.web?.evaluateJavaScript("window.orbitMusic && window.orbitMusic(\(json))", completionHandler: nil)
-        }
+        #if targetEnvironment(simulator) && !SIGNAL && !VIDEOS
+        PhoneTest.start(player)
+        #endif
         // Player state to the page whenever it changes (position updates twice a second while playing).
         watch = player.objectWillChange
             .debounce(for: .milliseconds(60), scheduler: RunLoop.main)
@@ -270,11 +268,6 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                     self?.web?.evaluateJavaScript("window.orbitLyricsLanguage && window.orbitLyricsLanguage(\(json))", completionHandler: nil)
                 }
             }
-        case "listen":   // a song started: if it is kept on the phone, its sound goes to the page (SongEar.swift)
-            guard let id = body["id"] as? String, let file = Downloads.shared.file(for: id) else { return }
-            SongEar.listen(id: id, file: file) { [weak self] json in
-                self?.web?.evaluateJavaScript("window.orbitSound && window.orbitSound(\(json))", completionHandler: nil)
-            }
         case "shown":
             LaunchSplash.shared.pageShown()   // the first screen is drawn: the launch screen can go
             // then the hidden player's shell gets ready, silently, once the launch hand-off is over (a Play tap before
@@ -288,7 +281,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                                     autoMB: (body["autoMB"] as? NSNumber)?.doubleValue, parallel: int("parallel"))
         // Settings › Downloads: files off the phone; the songs stay in the library.
         case "offlineRemove": Downloads.shared.remove(body["ids"] as? [String] ?? [], all: body["all"] as? Bool ?? false)
-        case "soundLog": UIPasteboard.general.string = player.soundLog.isEmpty ? "Nothing interrupted the sound." : player.soundLog.joined(separator: "\n")
+        case "soundLog": UIPasteboard.general.string = ([player.soundLog.isEmpty ? "Nothing interrupted the sound." : player.soundLog.joined(separator: "\n"), player.lockState] + player.lockLog).joined(separator: "\n")
         case "save": if let data = body["data"] as? String { Library.save(data) }
         case "play": if let tracks = decode([Track].self, body["tracks"]) { tars.queueReplaced(); video.close(); player.play(tracks, at: int("index") ?? 0) }
         // TARS: a broadcast starts (its songs play from the first), its lines are reworded, it ends, a one-off line, quiet.
@@ -450,7 +443,8 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 guard let t = (d["t"] as? NSNumber)?.doubleValue, t.isFinite, t >= 0 else { return nil }
                 return (t: t, text: String((d["text"] as? String ?? "").prefix(140)))
             }
-            player.setLockLyrics(lines, for: body["id"] as? String ?? "", style: String((body["style"] as? String ?? "print").prefix(20)))
+            if body["ahead"] as? Bool == true { player.knowLockLyrics(lines, for: body["id"] as? String ?? "") }   // a song still to come
+            else { player.setLockLyrics(lines, for: body["id"] as? String ?? "", style: String((body["style"] as? String ?? "print").prefix(20))) }
         // Orbit Lab: Stats › Make a poster: the page draws a PNG; the share sheet saves or sends it
         case "sharePoster":
             if let s = body["png"] as? String, s.count < 12_000_000, let comma = s.firstIndex(of: ","),
@@ -666,6 +660,7 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         #if !SIGNAL && !VIDEOS
         if url.path == "/spotify" { return spotify(task, url) }
         if url.path == "/artist" { return artist(task, url) }
+        if url.path == "/ear" { return ear(task, url) }
         #endif
         let name = url.path == "/" || url.path.isEmpty ? "index.html" : String(url.path.dropFirst())
         guard name.range(of: #"^[A-Za-z0-9_-]+\.[a-z0-9]+$"#, options: .regularExpression) != nil,
@@ -729,13 +724,22 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
     #endif
 
     #if !SIGNAL && !VIDEOS
+    // The readings of a song that is on the phone (SongEar.swift), for the pictures that move with the music.
+    private func ear(_ task: WKURLSchemeTask, _ url: URL) {
+        let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "id" }?.value ?? ""
+        guard let file = Downloads.shared.file(for: id) else { return reply(task, 404, "text/plain", Data("none".utf8)) }
+        Task { @MainActor in
+            if let d = await SongEar.answer(file: file) { self.reply(task, 200, "application/octet-stream", d) }
+            else { self.reply(task, 404, "text/plain", Data("none".utf8)) }
+        }
+    }
     // The looping picture on top of an artist page (ArtistLoop.swift); 404 when there is none (yet)
     private func artist(_ task: WKURLSchemeTask, _ url: URL) {
         var q = [String: String]()
         for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] { q[item.name] = String((item.value ?? "").prefix(600)) }
         Task { @MainActor in
             let got = await ArtistLoop.shared.answer(kind: q["kind"] ?? "", id: q["id"] ?? "", name: q["name"] ?? "", art: q["art"] ?? "") { [weak self] in self?.songLoading?() ?? false }
-            if let got { self.reply(task, 200, got.1, got.0) } else { self.reply(task, 404, "text/plain", Data("none".utf8)) }
+            if let got { self.reply(task, 200, "application/octet-stream", got) } else { self.reply(task, 404, "text/plain", Data("none".utf8)) }
         }
     }
     #endif

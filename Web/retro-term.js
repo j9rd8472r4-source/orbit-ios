@@ -27,7 +27,7 @@
   function measures(box, heard) {
     const e = box.art, W = box.clientWidth, H = box.clientHeight; if (!e?.sun || !H) return null;
     const x = e.sun.x * e.c, y = e.sun.y * e.c, r = e.sun.r / 1.15 / (1 + (e.ear ? .2 : .1) * (e.kick || 0)) * e.c, under = H * (e.lowAt || .42) + reach(r, 1) + 8, bottom = H - (heard ? STRIP + 8 : 10), full = bottom - PANEL - GAP - under >= ROOM, w = (W - SIDE * 2 - GAP) / 2;
-    return { W, H, x, y, r, under, full, bottom, floor: full ? bottom - PANEL - GAP : bottom, bars: full && heard ? [SIDE, bottom - PANEL, w, PANEL] : null, log: !full ? null : heard ? [SIDE + w + GAP, bottom - PANEL, w, PANEL] : [SIDE, bottom - PANEL, W - SIDE * 2, PANEL] };
+    return { W, H, x, y, r, under, full, bottom, floor: full ? bottom - PANEL - GAP : bottom, bars: full ? [SIDE, bottom - PANEL, w, PANEL] : null, log: full ? [SIDE + w + GAP, bottom - PANEL, w, PANEL] : null };
   }
   const reach = (r, k) => r * (1.5 + .28 * k);
   const hears = () => !still.matches && !!(window.OrbitEar && window.OrbitEar.now && window.OrbitEar.now());
@@ -35,14 +35,14 @@
   window.OrbitZone = box => { const q = measures(box, hears()); return q ? [14, q.W - 14, Math.min(q.under, q.floor - 40), q.floor] : [14, box.clientWidth - 14, box.clientHeight * .5, box.clientHeight - 10]; };
 
   const mmss = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`, SUB = '#b5b0a5', PLATE = '#0d0d0cf2', NONE = { low: 0, kick: 0, snare: 0, voice: 0 };
-  // The log: what is heard, and everything you do to the song. It is one list for the whole app, so it is never empty and a skip shows
-  // up on the next song. look() is asked for all the time; after a while away (the player was closed) it doesn't guess at jumps.
+  // The log: what is heard, and everything you do to the song. Every song starts a new one, whose first lines say how you
+  // got there, so it is never empty. look() is asked for all the time; after a while away (the player was closed) it doesn't guess at jumps.
   const log = [], seen = { id: null, index: -1, on: false, t: 0, at: 0, mark: 0, hit: {}, top: {} };
   const note = (t, what) => { log.unshift(`${mmss(Math.max(0, t))} ${what}`); log.length = Math.min(4, log.length); };
   function look(t, d) {
     const now = performance.now(), c = current(), away = now - seen.at > 1500, on = !!P.playing; if (!c) return; const len = P.duration || c.duration || 0;
     if (c.id !== seen.id || P.index !== seen.index) {
-      const by = P.index - seen.index, ended = seen.len && seen.t > seen.len - 4; if (seen.id && !away) note(seen.t, ended ? 'song over' : by < 0 ? 'back' : 'skip'); note(t, on || P.loading ? 'start' : 'ready'); Object.assign(seen, { id: c.id, index: P.index, mark: Math.floor(t / 15), hit: {}, top: {} });
+      const by = P.index - seen.index, ended = seen.len && seen.t > seen.len - 4, came = seen.id && !away; log.length = 0; if (came) note(t, ended ? 'next song' : by < 0 ? 'went back' : 'skipped'); note(t, on || P.loading ? 'start' : 'ready'); Object.assign(seen, { id: c.id, index: P.index, mark: Math.floor(t / 15), hit: {}, top: {} });
     } else if (!away) {
       const moved = t - (seen.t + (seen.on ? (now - seen.at) / 1000 : 0)); if (Math.abs(moved) > 1.5) { note(t, t < 1.5 && moved < 0 ? 'restart' : `jump ${moved > 0 ? '+' : '-'}${Math.round(Math.abs(moved))} s`); seen.mark = Math.floor(t / 15); }
       if (on !== seen.on) note(t, on ? 'play' : 'pause');
@@ -65,7 +65,7 @@
     const tw = 104, right = x + r + 8 + tw < W, tx = right ? x + r + 8 : x - r - 8 - tw, ty = y + 7; g.fillStyle = PLATE; g.fillRect(tx, ty, tw, 20); g.fillStyle = BONE; g.fillText(`x ${x.toFixed(0).padStart(3, '0')} y ${y.toFixed(0).padStart(3, '0')}`, tx + 5, ty + 10.5); if (t % 1 < .5) { g.fillStyle = RED; g.fillRect(tx + 92, ty + 4, 7, 12); }
     if (!list && log[0]) { g.fillStyle = PLATE; g.fillRect(tx, ty + 20, tw, 17); g.fillStyle = RED; g.fillText(log[0].slice(log[0].indexOf(' ') + 1), tx + 5, ty + 27.5); }   // no room for the log: its last line
     if (bars) {
-      g.fillStyle = PLATE; g.fillRect(...bars); const n = Math.max(6, Math.floor((bars[2] - 56) / 9)); [['bass', 'low'], ['kick', 'kick'], ['snare', 'snare'], ['voice', 'voice']].forEach(([k, id], i) => { const v = d[id] ? level(id, d[id]) : 0, Y = bars[1] + 11 + i * 15; g.fillStyle = SUB; g.fillText(k, bars[0] + 7, Y); for (let j = 0; j < n; j++) { g.fillStyle = j < v * n ? (j > n * .78 ? BONE : RED) : '#3a332e'; g.fillRect(bars[0] + 50 + j * 9, Y - 5, 7, 10); } });
+      g.fillStyle = PLATE; g.fillRect(...bars); const n = Math.max(6, Math.floor((bars[2] - 56) / 9)); [['bass', 'low'], ['kick', 'kick'], ['snare', 'snare'], ['voice', 'voice']].forEach(([k, id], i) => { const v = d[id] ? level(id, d[id]) : 0, Y = bars[1] + 11 + i * 15; g.fillStyle = SUB; g.fillText(k, bars[0] + 7, Y); for (let j = 0; j < n; j++) { g.fillStyle = !s && P.playing && !still.matches ? (j === (performance.now() / 90 + i * 2 | 0) % n ? '#8a5a48' : '#3a332e') : j < v * n ? (j > n * .78 ? BONE : RED) : '#3a332e'; g.fillRect(bars[0] + 50 + j * 9, Y - 5, 7, 10); } });
     }
     if (list) { g.fillStyle = PLATE; g.fillRect(...list); log.forEach((l, i) => { g.fillStyle = i ? SUB : BONE; g.fillText(l, list[0] + 7, list[1] + 56 - i * 15); }); }
     if (!s) return;

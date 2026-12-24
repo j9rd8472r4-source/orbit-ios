@@ -41,7 +41,6 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     var onState: ((State) -> Void)?
     var onRemote: ((String) -> Void)?   // "next" / "previous" from the site's media session (lock screen, headphones)
 
-    var onMusic: (([String: Any]) -> Void)?   // what the page hears in a song, a piece at a time (id = the site's)
 
     private var web: WKWebView?
     private var closeButton: UIButton?
@@ -321,7 +320,6 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         guard let d = message.body as? [String: Any] else { return }
         if let remote = d["remote"] as? String { onRemote?(remote); return }
         if d["event"] as? String == "ready" { return pageReadyAck() }
-        if let e = d["event"] as? String, e == "music" || e == "ear" { onMusic?(d); return }
         let num: (String) -> Double = { k in
             let v = (d[k] as? NSNumber)?.doubleValue ?? 0
             return v.isFinite ? v : 0
@@ -336,15 +334,6 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if at > 0, abs(Date().timeIntervalSince1970 - at) < 2 { state.sampledAt = Date(timeIntervalSince1970: at) }
         onState?(state)
     }
-
-    // What is happening in the music (Web/ear-measure.js and ear-listen.js): measured from the pieces of a song as the site
-    // loads them, for the pictures that move with it. Without the files the page plays as before.
-    private static let ear: String? = {
-        let parts = ["ear-measure", "ear-listen"].compactMap { name in
-            Bundle.main.url(forResource: name, withExtension: "js", subdirectory: "Web").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
-        }
-        return parts.count == 2 ? parts.joined(separator: "\n") : nil
-    }()
 
     private static func quote(_ s: String) -> String {
         let data = try? JSONSerialization.data(withJSONObject: [s])

@@ -46,25 +46,85 @@ enum LockMotion {
     private static let bayer: [Double] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map { ($0 + 0.5) / 16 }
     private static func scatter(_ i: Double) -> Double { let v = abs(sin(i * 12.9898 + 4.1) * 43758.5453); return v - v.rounded(.down) }
 
-    /// words: what the cover is written with, the song's own lyrics.
-    static func assets(cover: UIImage?, tint: UIColor, words: String) -> Assets {
-        let n = 131
+    private static let n = 131                         // the cover is read as 131 x 131 dots
+    private static func color(_ c: RGB) -> UIColor { UIColor(red: CGFloat(min(255, c.x) / 255), green: CGFloat(min(255, c.y) / 255), blue: CGFloat(min(255, c.z) / 255), alpha: 1) }
+    private static func sample(_ cover: UIImage?) -> [UInt8] {
         var px = [UInt8](repeating: 0, count: n * n * 4)
-        if let cover {
-            px.withUnsafeMutableBytes { raw in
-                if let g = CGContext(data: raw.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
-                    g.translateBy(x: 0, y: CGFloat(n)); g.scaleBy(x: 1, y: -1)
-                    UIGraphicsPushContext(g); whole(cover, in: CGRect(x: 0, y: 0, width: n, height: n)); UIGraphicsPopContext()
-                }
+        guard let cover else { return px }
+        px.withUnsafeMutableBytes { raw in
+            if let g = CGContext(data: raw.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                g.translateBy(x: 0, y: CGFloat(n)); g.scaleBy(x: 1, y: -1)
+                UIGraphicsPushContext(g); whole(cover, in: CGRect(x: 0, y: 0, width: n, height: n)); UIGraphicsPopContext()
             }
         }
-        func at(_ x: Int, _ y: Int) -> RGB { let j = (y * n + x) * 4; return RGB(Double(px[j]), Double(px[j + 1]), Double(px[j + 2])) }
-        // the cover's own colour: its strong colours count most
+        return px
+    }
+    private static func dotAt(_ px: [UInt8], _ x: Int, _ y: Int) -> RGB { let j = (y * n + x) * 4; return RGB(Double(px[j]), Double(px[j + 1]), Double(px[j + 2])) }
+    /// The cover's own colour, light enough to read on black: its strong colours count most.
+    private static func accent(_ px: [UInt8]) -> RGB {
         var sum = RGB(0, 0, 0), weight = 1e-6
-        for y in 0..<n { for x in 0..<n { let p = at(x, y), m = p.max(), s = (m - p.min()) / 255, w = s * s * m; sum += p * w; weight += w } }
+        for y in 0..<n { for x in 0..<n { let p = dotAt(px, x, y), m = p.max(), s = (m - p.min()) / 255, w = s * s * m; sum += p * w; weight += w } }
         let mean = sum / weight, top = max(mean.max(), 1)
-        var a = top < 20 ? RGB(255, 98, 64) : mean * (235 / top)
-        if a.x * 0.3 + a.y * 0.59 + a.z * 0.11 < 110 { a = mix(a, bone, 0.25) }
+        let a = top < 20 ? RGB(255, 98, 64) : mean * (235 / top)
+        return a.x * 0.3 + a.y * 0.59 + a.z * 0.11 < 110 ? mix(a, bone, 0.25) : a
+    }
+    /// The cover in letters: 48 across, 29 down, each in the colour of the picture behind it, lifted so it reads on black.
+    private static func letters(_ px: [UInt8], _ words: String, in box: CGRect, _ g: CGContext) {
+        let across = 48, down = 29, cw = box.width / 48, ch = box.height / 29, k = box.width / 270
+        var text: [Character] = words.lowercased().prefix(6000).map { (q: Character) -> Character in q.isWhitespace ? "." : q }
+        if text.isEmpty { text = Array("orbit.") }
+        let small = font(12.4 * k)
+        color(ink).setFill(); g.fill(box)
+        for y in 0..<down { for x in 0..<across {
+            let u0 = x * n / across, u1 = max(u0 + 1, (x + 1) * n / across), v0 = y * n / down, v1 = max(v0 + 1, (y + 1) * n / down)
+            var c = RGB(0, 0, 0)
+            for v in v0..<v1 { for u in u0..<u1 { c += dotAt(px, u, v) } }
+            let share: Double = 1.3 / Double((u1 - u0) * (v1 - v0))
+            c = c * share + RGB(62, 62, 62)
+            let letter = String(text[(y * across + x) % text.count]) as NSString
+            letter.draw(at: CGPoint(x: box.minX + CGFloat(x) * cw, y: box.minY + CGFloat(y) * ch - 1.4 * k), withAttributes: [.font: small, .foregroundColor: color(c)])
+        } }
+    }
+
+    // MARK: - the still picture
+
+    // The same picture as one square, for wherever iOS shows no moving artwork: the Lock Screen before a clip is ready or
+    // in Low Power Mode, the Control Center, the car. One per lyric line, a few hundredths of a second each.
+    struct Still { let letters: UIImage; let cover: UIImage?; let accent: UIColor }
+    private static let square = CGSize(width: 1000, height: 1000), box = CGRect(x: 170, y: 30, width: 660, height: 660), under = CGRect(x: 60, y: 716, width: 880, height: 264)
+    static func stillAssets(cover: UIImage?, words: String) -> Still {
+        let px = sample(cover), f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = true
+        let area = CGRect(origin: .zero, size: box.size)
+        let l = UIGraphicsImageRenderer(size: box.size, format: f).image { letters(px, words, in: area, $0.cgContext) }
+        let c = cover.map { c in UIGraphicsImageRenderer(size: box.size, format: f).image { ctx in color(ink).setFill(); ctx.fill(area); ctx.cgContext.interpolationQuality = .high; whole(c, in: area) } }
+        return Still(letters: l, cover: c, accent: color(accent(px)))
+    }
+    /// k: how much of the song has played, 0 to 1.
+    static func still(line: String, at k: Double, _ a: Still) -> UIImage {
+        let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = true
+        return UIGraphicsImageRenderer(size: square, format: f).image { ctx in
+            let g = ctx.cgContext, d = dot * Double(box.width / art.width), cut = (Double(box.height) * max(0, min(1, k)) / d).rounded(.down) * d
+            color(ink).setFill(); g.fill(CGRect(origin: .zero, size: square))
+            a.letters.draw(at: box.origin)
+            if let cover = a.cover {
+                var blocks = [CGRect(x: Double(box.minX), y: Double(box.minY), width: Double(box.width), height: cut)]
+                for row in 0..<5 where cut + Double(row + 1) * d <= Double(box.height) {
+                    let least: Double = 0.25 + Double(row) * 0.17
+                    for col in 0..<Int(Double(box.width) / d) where scatter(Double(row) * 131 + Double(col) * 3.7) > least {
+                        blocks.append(CGRect(x: Double(box.minX) + Double(col) * d, y: Double(box.minY) + cut + Double(row) * d, width: d, height: d))
+                    }
+                }
+                g.saveGState(); g.clip(to: blocks); cover.draw(at: box.origin); g.restoreGState()
+            }
+            if k < 1 { a.accent.setFill(); g.fill(CGRect(x: box.minX - 30, y: box.minY + CGFloat(cut) - 3, width: box.width + 60, height: 6)) }
+            let b = wrap(line, sizes: [132, 116, 102, 88, 76, 64], height: under.height, width: under.width)
+            write(b, at: under.minY, left: under.minX, right: under.maxX, letters: .max, color: boneColor, glow: a.accent, cursor: a.accent, g)
+        }
+    }
+
+    /// words: what the cover is written with, the song's own lyrics.
+    static func assets(cover: UIImage?, tint: UIColor, words: String) -> Assets {
+        let px = sample(cover), a = accent(px)
         var out = [UInt8](repeating: 255, count: gw * gh * 4)
         func put(_ x: Int, _ y: Int, _ c: RGB) {
             guard x >= 0, y >= 0, x < gw, y < gh else { return }
@@ -85,27 +145,12 @@ enum LockMotion {
         let land: CGImage? = CGDataProvider(data: Data(out) as CFData).flatMap {
             CGImage(width: gw, height: gh, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: gw * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: $0, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
         }
-        // the cover in letters: 48 across, 29 down, each in the colour of the picture behind it, lifted so it reads on black
-        let across = 48, down = 29, cw = art.width / 48, ch = art.height / 29
-        var text: [Character] = words.lowercased().prefix(6000).map { (q: Character) -> Character in q.isWhitespace ? "." : q }
-        if text.isEmpty { text = Array("orbit.") }
-        let small = font(12.4)
         let f = UIGraphicsImageRendererFormat(); f.scale = scale; f.opaque = true
         let page = UIGraphicsImageRenderer(size: size, format: f).image { ctx in
             let g = ctx.cgContext
             g.interpolationQuality = .none
             if let land { UIImage(cgImage: land).draw(in: CGRect(origin: .zero, size: size)) }
-            UIColor(red: 13 / 255, green: 13 / 255, blue: 12 / 255, alpha: 1).setFill(); g.fill(art)
-            for y in 0..<down { for x in 0..<across {
-                let u0 = x * n / across, u1 = max(u0 + 1, (x + 1) * n / across), v0 = y * n / down, v1 = max(v0 + 1, (y + 1) * n / down)
-                var c = RGB(0, 0, 0)
-                for v in v0..<v1 { for u in u0..<u1 { c += at(u, v) } }
-                let share: Double = 1.3 / Double((u1 - u0) * (v1 - v0))
-                c = c * share + RGB(62, 62, 62)
-                let color = UIColor(red: CGFloat(min(255, c.x) / 255), green: CGFloat(min(255, c.y) / 255), blue: CGFloat(min(255, c.z) / 255), alpha: 1)
-                let letter = String(text[(y * across + x) % text.count]) as NSString
-                letter.draw(at: CGPoint(x: art.minX + CGFloat(x) * cw, y: art.minY + CGFloat(y) * ch - 1.4), withAttributes: [.font: small, .foregroundColor: color])
-            } }
+            letters(px, words, in: art, g)
         }
         let real = cover.map { c in
             UIGraphicsImageRenderer(size: art.size, format: f).image { ctx in
@@ -114,7 +159,7 @@ enum LockMotion {
                 whole(c, in: CGRect(origin: .zero, size: art.size))
             }
         }
-        return Assets(page: page.cgImage, cover: real?.cgImage, accent: UIColor(red: CGFloat(a.x / 255), green: CGFloat(a.y / 255), blue: CGFloat(a.z / 255), alpha: 1))
+        return Assets(page: page.cgImage, cover: real?.cgImage, accent: color(a))
     }
     /// The whole picture inside the box, never cropped or stretched.
     private static func whole(_ i: UIImage, in r: CGRect) {
@@ -139,7 +184,7 @@ enum LockMotion {
     private static let zone = CGRect(x: 138, y: 448, width: 324, height: 98)
 
     private struct Block { var rows: [String]; var font: UIFont; var height: CGFloat { CGFloat(rows.count) * font.pointSize * 0.82 } }
-    private static func wrap(_ text: String, sizes: [CGFloat], height: CGFloat) -> Block {
+    private static func wrap(_ text: String, sizes: [CGFloat], height: CGFloat, width: CGFloat = zone.width) -> Block {
         var last = Block(rows: [text], font: font(sizes[sizes.count - 1]))
         for s in sizes {
             let f = font(s)
@@ -147,14 +192,14 @@ enum LockMotion {
             var rows: [String] = [], row = ""
             for word in text.split(separator: " ").map(String.init) {
                 var w = word
-                while wide(w) > zone.width, w.count > 1 {      // one very long word (or a language without spaces) is cut
+                while wide(w) > width, w.count > 1 {      // one very long word (or a language without spaces) is cut
                     var k = w.count - 1
-                    while k > 1, wide(String(w.prefix(k))) > zone.width { k -= 1 }
+                    while k > 1, wide(String(w.prefix(k))) > width { k -= 1 }
                     if !row.isEmpty { rows.append(row); row = "" }
                     rows.append(String(w.prefix(k))); w = String(w.dropFirst(k))
                 }
                 let joined = row.isEmpty ? w : row + " " + w
-                if wide(joined) > zone.width, !row.isEmpty { rows.append(row); row = w } else { row = joined }
+                if wide(joined) > width, !row.isEmpty { rows.append(row); row = w } else { row = joined }
             }
             if !row.isEmpty { rows.append(row) }
             last = Block(rows: rows.isEmpty ? [""] : rows, font: f)
@@ -164,20 +209,20 @@ enum LockMotion {
         return last
     }
 
-    private static func write(_ b: Block, at y: CGFloat, letters: Int, color: UIColor, glow: UIColor?, cursor: UIColor?, _ g: CGContext) {
-        var left = letters, x = zone.minX, line = y
+    private static func write(_ b: Block, at y: CGFloat, left edge: CGFloat = zone.minX, right: CGFloat = zone.maxX, letters: Int, color: UIColor, glow: UIColor?, cursor: UIColor?, _ g: CGContext) {
+        var left = letters, x = edge, line = y
         g.saveGState()
         if let glow { g.setShadow(offset: .zero, blur: 12, color: glow.cgColor) }
         for (i, row) in b.rows.enumerated() where left > 0 {
             let part = String(row.prefix(left)); left -= row.count
             line = y + CGFloat(i) * b.font.pointSize * 0.82
-            (part as NSString).draw(at: CGPoint(x: zone.minX, y: line), withAttributes: [.font: b.font, .foregroundColor: color])
-            x = zone.minX + (part as NSString).size(withAttributes: [.font: b.font]).width
+            (part as NSString).draw(at: CGPoint(x: edge, y: line), withAttributes: [.font: b.font, .foregroundColor: color])
+            x = edge + (part as NSString).size(withAttributes: [.font: b.font]).width
         }
         g.restoreGState()
         if let cursor {
             cursor.setFill()
-            g.fill(CGRect(x: min(x + 3, zone.maxX), y: line + b.font.pointSize * 0.22, width: b.font.pointSize * 0.36, height: b.font.pointSize * 0.58))
+            g.fill(CGRect(x: min(x + 3, right), y: line + b.font.pointSize * 0.22, width: b.font.pointSize * 0.36, height: b.font.pointSize * 0.58))
         }
     }
 

@@ -85,6 +85,23 @@
   }
   setTimeout(sing, 1500);
   const info = t => `<div class="fp-panel"><small data-state></small><span data-fit="44" data-h="${layout() !== 'horizon' ? 64 : artistLine(t).length > 20 ? 54 : 72}"><h1>${esc(t.title)}</h1></span><p class="fp-by">${artistLinks(t)}</p></div>`;
+  // A new song's title and artist start under marker strokes, like a secret file, and the strokes pull away from left to right,
+  // line by line, in about half a second. They only lie on top: the names under them can be tapped all along.
+  let veiled = '';
+  function veil() {
+    veiled = (current() || {}).id; const p = $('.fp-stage .fp-panel', el); if (!p || still.matches || npView !== 'art' || !el.classList.contains('open')) return;
+    $$('.fp-ink', p).forEach(x => x.remove()); const o = p.getBoundingClientRect(), box = document.createElement('div'), lines = []; box.className = 'fp-ink'; box.setAttribute('aria-hidden', 'true');
+    for (const n of $$('h1,.fp-by', p)) {
+      const g = document.createRange(); g.selectNodeContents(n);
+      for (const r of g.getClientRects()) {
+        if (r.width < 4 || r.right < o.left || r.left > o.right || r.top > o.bottom) continue;
+        const l = lines.find(q => Math.abs(q.y + q.h / 2 - r.top - r.height / 2) < r.height * .4); if (l) { l.x = Math.min(l.x, r.left); l.r = Math.max(l.r, r.right); } else lines.push({ x: r.left, r: r.right, y: r.top, h: r.height });
+      }
+    }
+    const each = Math.min(110, 330 / Math.max(1, lines.length));
+    lines.forEach((l, i) => { const b = document.createElement('i'), x = Math.max(o.left + 6, l.x - 5); b.style.cssText = `left:${x - o.left}px;top:${l.y - o.top + l.h * .1}px;width:${Math.min(o.right - 4, l.r + 6) - x}px;height:${l.h * .8}px;animation-delay:${Math.round(140 + i * each)}ms`; box.append(b); });
+    p.append(box); setTimeout(() => box.remove(), 140 + lines.length * each + 420);
+  }
   const heart = '<button class="fp-like" data-cmd="like"></button>', uncover = `<button class="bk fp-uncover" data-cmd="uncover"><span>Show cover</span></button>`;
   function art(st, t) {
     const L = layout(), pic = `<div class="fp-art" role="button" aria-label="Play or pause"><img src="${safeImg(bigArt(t.art)) || safeImg(t.art)}" alt=""><canvas aria-hidden="true"></canvas></div>`;
@@ -183,9 +200,9 @@
     if (npView !== 'art') el.classList.remove('quiet');
     if (el.dataset.view !== npView) { if (npView === 'connect') check(); if (el.dataset.view === 'queue') st.innerHTML = ''; el.dataset.view = npView; el.dataset.layout = layout(); }
     if (view !== key) {
-      const change = view && view.split('|')[0] !== npView; view = key; sig = ''; el.dataset.layout = layout(); ({ art, queue, connect, lyrics })[npView](st, t); if (change && !still.matches) st.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160 });
+      const change = view && view.split('|')[0] !== npView, fresh = veiled !== t.id; view = key; sig = ''; el.dataset.layout = layout(); ({ art, queue, connect, lyrics })[npView](st, t); if (change && !still.matches) st.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160 });
       const f = playingFrom && P.queue.some(x => x.id === playingFrom.id) ? playingFrom : null; put('[data-from-k]', f ? `Playing from ${f.kind}` : t.album ? 'Album' : ''); put('[data-from]', f ? f.name : t.album || '');
-      el.querySelectorAll('[data-pane]').forEach(b => b.setAttribute('aria-pressed', b.dataset.pane === npView)); ensureLyrics(t).then(ly => lockLyrics(t, ly)).catch(() => {});
+      el.querySelectorAll('[data-pane]').forEach(b => b.setAttribute('aria-pressed', b.dataset.pane === npView)); ensureLyrics(t).then(ly => lockLyrics(t, ly)).catch(() => {}); if (fresh) veil();
     } else if (npView === 'art' && $('.fp-sky', st) && nextSig && nextSig !== q) { const o = $('.fp-sky', st), n = document.createElement('div'); n.className = o.className; o.replaceWith(n); skyline(n); }
     nextSig = q;
     const s = `${P.playing}${P.shuffle}${P.repeat}${liked.has(t.id)}${npView}${t.id}`;
@@ -196,6 +213,7 @@
     }
     tick(); markPlaying();
   };
+  new MutationObserver(() => { if (!el.classList.contains('open')) veiled = ''; else if (!veiled) requestAnimationFrame(() => requestAnimationFrame(() => { if (!veiled) veil(); })); }).observe(el, { attributes: true, attributeFilter: ['class'] });
   window.OrbitPlayer = { again() { view = ''; drawPlayer(true); }, layout: v => { doc.dataset.player = v; view = ''; if (npView !== 'art') npView = 'art'; quiet(false); drawPlayer(true); }, show };
   // a finger on the ring's moon isn't also a swipe of the player
   window.OrbitPlayerHeld = () => { const r = $('.fp-rings', el); return !!(r && r.held); };

@@ -1,6 +1,7 @@
 'use strict';
-// Orbit for iPhone, what the moving pictures react to (the desktop's music-ear.js). A song's sound is measured before it is heard
-// (ear-measure.js), for downloaded songs only; song-ear.js finds the drums, notes and openings in that, and beat-grid.js the beat. A score of the song from the
+// Orbit for iPhone, what the moving pictures react to (the desktop's music-ear.js). The app reads the sound of any song that is on
+// the phone (SongEar.swift); a streamed song gets there within moments, because Orbit saves every song you play. song-ear.js finds
+// the drums, notes and openings in that, and beat-grid.js the beat. A score of the song from the
 // laptop (its beat, the singer's loudness and pitch) can be handed to ear.score and then takes over; the phone doesn't get one yet.
 // window.OrbitEar.now() is the song that is playing, or null when nothing is known about it. Everything stays in memory.
 //
@@ -82,47 +83,48 @@
     song: id => songs.get(id) || null,
     now() { if (window.OrbitLab?.get('coverMotion') === 'off') return null; const t = current(); if (!t) return null; ear.live = t.id; const s = songs.get(t.id); return s && (!s.d || !P.duration || Math.abs(s.d - P.duration) < 3) ? s : null; },
   };
-  // For Settings: does it hear the song that is playing, and how many downloaded songs are ready?
-  ear.says = () => { const ids = kept(), n = ids.filter(id => ready.has(id)).length; return !current() ? (ids.length ? `${n} of ${ids.length} downloads ready` : 'Downloaded songs only') : ear.now() ? 'Yes' : ids.includes(current().id) ? 'Not yet: getting this song ready while nothing plays' : 'Downloaded songs only'; };
-  window.orbitMusic = m => { if (m.event === 'ear') return; try { ear.hear(m); } catch (e) { console.error(e); } };
+  // For Settings and the player's meters: does it hear the song that is playing?
+  ear.says = () => { const t = current(); return !t ? 'Ready' : ear.now() ? 'Yes' : kept().includes(t.id) ? 'Getting this song ready' : 'As soon as this song is saved'; };
 
-  // Downloaded songs are listened to once, while nothing plays, and what is found is kept on the phone (IndexedDB, about 0.6 MB a
-  // song). Playing one then only reads that. Nothing ever listens while a song plays: on a real iPhone the sound paused.
+  // A song is read once, and what is found is kept on the phone (IndexedDB, about 0.6 MB a song): the one you are on first, then the
+  // next one, and the other downloads while nothing plays.
   const ready = new Set(), kept = () => { try { return [...offlineIds]; } catch { return []; } };
   const store = new Promise(yes => { try { const q = indexedDB.open('orbit-ear', 1); q.onupgradeneeded = () => q.result.createObjectStore('songs', { keyPath: 'id' }); q.onsuccess = () => yes(q.result); q.onerror = () => yes(null); } catch { yes(null); } });
   const ask = async (mode, f) => { const db = await store; if (!db) return null; return new Promise(yes => { try { const q = f(db.transaction('songs', mode).objectStore('songs')); q.onsuccess = () => yes(q.result); q.onerror = () => yes(null); } catch { yes(null); } }); };
   const listed = ask('readonly', s => s.getAllKeys()).then(ids => (ids || []).forEach(id => ready.add(id)));
-  function use(r) { let s = songs.get(r.id); if (s) return; s = new Song(0); songs.set(r.id, s); while (songs.size > KEEP) songs.delete(songs.keys().next().value); s.add(0, r.n, r.b, r.m); }
+  // finding the drums, notes and beat in the numbers, in small steps so the page never stops for it; then the song is there
+  const rest = () => new Promise(r => setTimeout(r, 16)), making = new Set();
+  async function use(r) {
+    if (songs.has(r.id) || making.has(r.id)) return; making.add(r.id);
+    try {
+      const s = new Song(r.d || 0), step = 1000; for (let f = 0; f < r.n; f += step) { const n = Math.min(step, r.n - f); s.add(f, n, r.b.subarray(f * 24, (f + n) * 24), r.m.subarray(f / 2 * 49, (f + n) / 2 * 49)); await rest(); }
+      s.beats(); await rest(); s.force(); await rest(); s.sections();
+      songs.set(r.id, s); while (songs.size > KEEP) songs.delete(songs.keys().next().value);
+    } finally { making.delete(r.id); }
+  }
   // a downloaded song's lyrics, saved with it, so they are there at once and without internet (app.js, ensureLyrics)
   ear.lyrics = async id => { await listed; if (!ready.has(id)) return null; const r = await ask('readonly', s => s.get(id)); return r && r.ly || null; };
 
-  // the measuring itself: in a worker, or here in small steps when the phone has no worker for us
-  let job = null, worker = null; const todo = [], here = window.OrbitMeasure(r => got(r));
-  function got(r) { if (!job || r.id !== job.id) return; const end = r.f + r.n; if (end > job.cap) return; job.b.set(codes(r.b), r.f * 24); job.m.set(codes(r.m), r.f / 2 * 49); job.have += r.n; job.n = Math.max(job.n, end); }
-  try { const w = new Worker('ear-worker.js'); w.onmessage = e => { if (e.data.up) worker = w; else if (e.data.done) { if (job && e.data.done === job.key) job.left--; } else got(e.data); }; w.onerror = () => { worker = null; }; } catch { /* no worker */ }
-  let key = 0;
-  // the app hands over a song's sound in 2.5 second pieces (SongEar.swift)
-  window.orbitSound = m => {
+  // the app reads the song's file in one go, away from the page (SongEar.swift): about a second for a whole song
+  async function read(id) {
+    const r = await fetch(`ear?id=${encodeURIComponent(id)}`).catch(() => null); if (!r || !r.ok) return null;
+    const buf = await r.arrayBuffer(), v = new DataView(buf); if (buf.byteLength < 16 || v.getUint32(0) !== 0x4f524245) return null;   // "ORBE"
+    const n = v.getInt32(12, true), k = 16 + n * 24, z = k + (n >> 1) * 49; if (n < 250 || buf.byteLength < z) return null;
+    return { id, d: v.getFloat64(4, true), n, b: new Uint8Array(buf.slice(16, k)), m: new Uint8Array(buf.slice(k, z)) };
+  }
+  let going = false, quiet = performance.now(), last = 0; const tried = new Map();
+  async function work() {
+    const now = performance.now(), t = current(), busy = P.playing || P.loading; if (busy) quiet = now; if (going || document.hidden) return; going = true;
     try {
-      if (!job || m.id !== job.id) return; if (P.playing || P.loading || document.hidden) { tried.delete(job.id); job = null; todo.length = 0; return; }   // you pressed play: later
-      job.at = performance.now(); const raw = codes(atob(m.pcm)), x = new Float32Array(raw.length >> 1); for (let i = 0; i < x.length; i++) { const v = raw[2 * i] | raw[2 * i + 1] << 8; x[i] = (v > 32767 ? v - 65536 : v) / 32768; }
-      job.end = m.t + x.length / 22050; job.left++; const p = { id: m.id, d: m.d, t: m.t, x, k: job.key }; if (worker) worker.postMessage(p, [x.buffer]); else todo.push(p);
-    } catch (e) { console.error(e); }
-  };
-  setInterval(() => { const p = todo.shift(); if (!p || !job || p.k !== job.key) return; if (!job.hold || !p.t) job.hold = { id: p.id, dur: p.d, hold: null, t0: 0 }; here(job.hold, p.t, p.x); job.left--; }, 250);
-
-  let quiet = performance.now(), tried = new Map(), shown = '';
-  setInterval(async () => {
-    const now = performance.now(), t = current(), busy = P.playing || P.loading || document.hidden; if (busy) quiet = now;
-    if (t && t.id !== shown) { shown = t.id; await listed; if (!songs.has(t.id) && ready.has(t.id)) { const r = await ask('readonly', s => s.get(t.id)); if (r) use(r); } }
-    if (job) {
-      if (now - job.at < 2500 || (job.left > 0 && now - job.at < 90000)) return; const j = job; job = null; todo.length = 0;
-      if (j.end > 5 && j.have > j.end * 50 * .95) { const r = { id: j.id, n: j.n, b: j.b.slice(0, j.n * 24), m: j.m.slice(0, (j.n >> 1) * 49) }; await ask('readwrite', s => s.put(r)); ready.add(j.id); if (current() && current().id === j.id) use(r); const ly = await ensureLyrics(j.track).catch(() => null); if (ly) { r.ly = ly; await ask('readwrite', s => s.put(r)); } }
-      return;
-    }
-    if (busy || now - quiet < 2500) return; await listed; if (job) return;
-    const ids = kept(), open = x => x && ids.includes(x.id) && !ready.has(x.id) && (tried.get(x.id) || 0) < 3; if (!ids.some(id => !ready.has(id))) return;
-    const track = open(t) ? t : (await call('offlineTracks').catch(() => [])).find(open), next = track && track.id; if (!next || job || P.playing || P.loading) return;
-    tried.set(next, (tried.get(next) || 0) + 1); const cap = 50 * 60 * 15; job = { id: next, track, key: ++key, b: new Uint8Array(cap * 24), m: new Uint8Array(cap / 2 * 49), cap, have: 0, n: 0, end: 0, left: 0, at: now }; send('listen', { id: next });
-  }, 500);
+      await listed; const ids = new Set(kept()), can = x => x && x.id && ids.has(x.id) && !ready.has(x.id) && (tried.get(x.id) || 0) < 3;
+      // the song you are on comes first, and is shown the moment it is known
+      if (t && !songs.has(t.id) && ready.has(t.id)) { const r = await ask('readonly', s => s.get(t.id)); if (r) await use(r); else ready.delete(t.id); }
+      if (P.loading) return; let next = null;
+      if (can(t)) next = t; else if (now - last > 4000) { next = [P.queue[P.index + 1]].find(can) || null; if (!next && now - quiet > 2500 && [...ids].some(id => !ready.has(id))) next = (await call('offlineTracks').catch(() => [])).find(can) || null; }
+      if (!next) return; last = now; tried.set(next.id, (tried.get(next.id) || 0) + 1);
+      const r = await read(next.id); if (!r) return; ready.add(r.id); if (current() && [current().id, (P.queue[P.index + 1] || {}).id].includes(r.id)) await use(r);
+      await ask('readwrite', s => s.put(r)); ensureLyrics(next).then(ly => { if (ly) { r.ly = ly; return ask('readwrite', s => s.put(r)); } }).catch(() => {});
+    } finally { going = false; }
+  }
+  setInterval(() => { work().catch(e => console.error(e)); }, 500); window.addEventListener('orbit-offline', () => { work().catch(() => {}); });
 })();

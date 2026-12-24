@@ -61,7 +61,16 @@
   // 3. every song is a line (a short list is filled up with fainter lines of the cover), drawn over the cover's lights and darks. The one playing rises, and turns white as far as it has played
   const DRESS = window.OrbitDress?.({ B8, mix, lift, BONE, INK });   // the weather and light around the full player's land (dress-term.js)
   const push = (hs, X) => { let s = 0; for (const q of hs) { const a = Math.abs(X - q[0]) - q[1]; if (a < 14 && a > -14) s += q[2] * Math.exp(-a * a / 34); } return s; };   // the rings of a hit, only where they are
-  const ridges = { cell: 3, make(e) { const { w, h, A, ts } = e, n = e.n = Math.max(ts.length, 10); e.out = sheet(e, w, h); e.top = h * (e.topAt ? e.topAt : e.world ? .58 : e.big ? .5 : .36); e.gap = (h - 3 - e.top) / Math.max(1, n - 1); e.v = Array.from({ length: n }, (_, i) => { const r = Float32Array.from({ length: w }, (_, x) => A.lv(x / w, (i + .5) / n)); for (let k = 0; k < 3; k++) for (let x = 1; x < w - 1; x++) r[x] = (r[x - 1] + r[x] * 2 + r[x + 1]) / 4; return r; }); e.up = Array(n).fill(0); e.tones = e.v.map((r, i) => Array.from(r, v => (i < ts.length ? A.tone(v * .9) : mix(INK, A.tone(v * .9), .42)))); e.base = i => (n === 1 ? h * .8 : e.top + i * e.gap); e.D = e.look && DRESS?.of(e.look); if (e.D) { DRESS.tint(e); e.D.make?.(e); } },
+  // a cover with large plain areas (white paper, a black wall) gives dead straight lines: those stretches get small hills of their own
+  const rough = (r, i) => {
+    const o = Float32Array.from(r), W = 9;
+    for (let x = 0; x < r.length; x++) {
+      let lo = 1, hi = 0; for (let k = Math.max(0, x - W); k <= Math.min(r.length - 1, x + W); k++) { lo = Math.min(lo, r[k]); hi = Math.max(hi, r[k]); }
+      const flat = clamp(1 - (hi - lo) / .12), n = .5 + .25 * Math.sin(x * .21 + i * 2.3) + .175 * Math.sin(x * .083 - i * 1.7) + .075 * Math.sin(x * .47 + i * 4.1); if (flat) o[x] = clamp(r[x] + flat * (n * .55 - (r[x] > .5 ? .5 : .02)));
+    }
+    return o;
+  };
+  const ridges = { cell: 3, make(e) { const { w, h, A, ts } = e, n = e.n = Math.max(ts.length, 10); e.out = sheet(e, w, h); e.top = h * (e.topAt ? e.topAt : e.world ? .58 : e.big ? .5 : .36); e.gap = (h - 3 - e.top) / Math.max(1, n - 1); e.v = Array.from({ length: n }, (_, i) => { const r = Float32Array.from({ length: w }, (_, x) => A.lv(x / w, (i + .5) / n)); for (let k = 0; k < 3; k++) for (let x = 1; x < w - 1; x++) r[x] = (r[x - 1] + r[x] * 2 + r[x + 1]) / 4; return rough(r, i); }); e.up = Array(n).fill(0); e.tones = e.v.map((r, i) => Array.from(r, v => (i < ts.length ? A.tone(v * .9) : mix(INK, A.tone(v * .9), .42)))); e.base = i => (n === 1 ? h * .8 : e.top + i * e.gap); e.D = e.look && DRESS?.of(e.look); if (e.D) { DRESS.tint(e); e.D.make?.(e); } },
     draw(e, dt) {
       const { w, h, A, ts, t, amt } = e, o = e.out.data, n = e.n, mx = e.mx / e.c, ear = e.ear, up = ear ? e.lift : 0, row = ear && new Float32Array(w); for (let i = 0; i < o.length; i += 4) { o[i] = INK[0]; o[i + 1] = INK[1]; o[i + 2] = INK[2]; } const D = e.D, sing = D ? w * (.14 + .72 * e.pitch) : 0; D?.back?.(e, o, dt || 0); e.sky?.(o); const tall = e.world ? e.grow * e.vol() * (still.matches ? 1 : .4 + .6 * amt) * (1 + .12 * up) : 1;
       const under = mix(INK, A.ramp[2], .45), lit = mix(INK, A.ramp[1], .5);

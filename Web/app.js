@@ -2300,13 +2300,29 @@ async function lyricsButton(t) {
 // Orbit Lab: the song's synced lines go to the Lock Screen once per song (Player.swift shows the line being sung under the
 // title); off in Lab settings sends an empty list, which puts the artist back.
 let lockSentFor = '';
+const lockLinesOf = ly => (ly && Array.isArray(ly.synced) ? ly.synced.filter(l => Number.isFinite(Number(l.t))).slice(0, 500).map(l => ({ t: Number(l.t), text: String(l.text || '').replace(/<[^>]*>/g, '').trim().slice(0, 140) })) : []);
 function lockLyrics(t, ly) {
   if (!NATIVE || !t) return;
   const style = window.OrbitLab ? window.OrbitLab.get('lockStyle') : 'cover', on = style !== 'off';
-  const lines = on && ly && Array.isArray(ly.synced) ? ly.synced.filter(l => Number.isFinite(Number(l.t))).slice(0, 500).map(l => ({ t: Number(l.t), text: String(l.text || '').replace(/<[^>]*>/g, '').trim().slice(0, 140) })) : [];
+  const lines = on ? lockLinesOf(ly) : [];
   const key = `${t.id}|${style}|${lines.length}`;
   if (key === lockSentFor) return; lockSentFor = key;
-  send('lockLyrics', { id: t.id, lines, style });
+  send('lockLyrics', { id: t.id, lines, style }); lockAhead();
+}
+// The page is frozen while the phone is locked, so the words of the next songs are handed over while it is still awake:
+// one song at a time, up to 12 ahead, and not while a song is still loading.
+const lockGiven = new Set(); let lockGoing = false;
+async function lockAhead() {
+  if (!NATIVE || lockGoing || (window.OrbitLab && window.OrbitLab.get('lockStyle') === 'off')) return; lockGoing = true;
+  try {
+    for (let n = 0; n < 12; n++) {
+      const s = P.queue.slice(P.index + 1, P.index + 13).find(x => x && x.id && !lockGiven.has(x.id)); if (!s) break;
+      for (let i = 0; i < 20 && P.loading; i++) await new Promise(r => setTimeout(r, 500));
+      if (lockGiven.size > 50) lockGiven.clear(); lockGiven.add(s.id);
+      const ly = await ensureLyrics(s).catch(() => null), lines = lockLinesOf(ly); if (lines.length) send('lockLyrics', { id: s.id, lines, ahead: true });
+      await new Promise(r => setTimeout(r, 1200));
+    }
+  } finally { lockGoing = false; }
 }
 if (window.OrbitLab) window.OrbitLab.on(k => { if (k === 'lockStyle' && current()) lockLyrics(current(), lyricsCache.get(current().id)); });
 // Karaoke in the full player: synced lyrics follow the song; tap a line to jump there.

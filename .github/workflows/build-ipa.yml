@@ -10,15 +10,21 @@ on:
         type: choice
         options: [macos-15-intel, macos-15]
         default: macos-15-intel
+      job:
+        description: The app to install, or a run of it in the iPhone simulator (what happened is in the log)
+        type: choice
+        options: [app, simulator]
+        default: app
   push:
     branches: [main]
 
 concurrency:
-  group: orbit-fluid-${{ github.ref }}-${{ inputs.runner }}
+  group: orbit-fluid-${{ github.ref }}-${{ inputs.runner }}-${{ inputs.job }}
   cancel-in-progress: false
 
 jobs:
   build:
+    if: inputs.job != 'simulator'
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}   # (was macos-latest: its Apple-silicon Macs were at capacity, 2026-11-24)
     steps:
       - uses: actions/checkout@v4
@@ -70,3 +76,18 @@ jobs:
           name: Orbit-fluid-ipa
           path: Orbit-${{ env.LAB_V }}.ipa
 
+  simulator:
+    if: inputs.job == 'simulator'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for the simulator
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          brew install xcodegen >/dev/null && xcodegen generate
+          node tests/ear-native.js make /tmp/ear-test
+          xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ONLY_ACTIVE_ARCH=NO ARCHS=$(uname -m) CODE_SIGN_IDENTITY="-" > /tmp/build.log 2>&1 || { grep -E "error:" /tmp/build.log | sort -u | head -40; exit 1; }
+      - name: Run it
+        run: bash tests/simulator.sh
