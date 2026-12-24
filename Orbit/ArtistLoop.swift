@@ -147,11 +147,14 @@ final class ArtistLoop: @unchecked Sendable {
         let most = min(area.height, area.width * 0.75)
         guard let f = face else { return CGRect(x: area.midX - most * 2 / 3, y: area.minY, width: most * 4 / 3, height: most) }
         let h = min(most, max(f.height / 0.36, least)), w = h * 4 / 3
-        return CGRect(x: min(max(area.minX, f.midX - w / 2), area.maxX - w), y: min(max(area.minY, f.midY - h * 0.42), area.maxY - h), width: w, height: h)
+        let x: CGFloat = min(max(area.minX, f.midX - w / 2), area.maxX - w)
+        let y: CGFloat = min(max(area.minY, f.midY - h * 0.42), area.maxY - h)
+        return CGRect(x: x, y: y, width: w, height: h)
     }
     private func part(_ f: CGRect?, of c: CGRect) -> CGRect {
         guard let f, c.width > 0 else { return CGRect(x: 0.4, y: 0.24, width: 0.2, height: 0.36) }
-        return CGRect(x: (f.minX - c.minX) / c.width, y: (f.minY - c.minY) / c.height, width: f.width / c.width, height: f.height / c.height)
+        let x: CGFloat = (f.minX - c.minX) / c.width, y: CGFloat = (f.minY - c.minY) / c.height
+        return CGRect(x: x, y: y, width: f.width / c.width, height: f.height / c.height)
     }
     private func crop(_ i: CIImage, _ c: CGRect) -> CIImage {   // c from the top left, onto picW x picH
         let low = i.extent.height - c.maxY, k = CGFloat(Self.picW) / c.width
@@ -168,7 +171,8 @@ final class ArtistLoop: @unchecked Sendable {
             guard let cg = UIImage(data: d)?.cgImage, cg.width >= 200, cg.height >= 200 else { throw Stop.nothing }
             let size = CGSize(width: cg.width, height: cg.height), find = VNDetectFaceRectanglesRequest(); Self.plainCPU(find)
             try? VNImageRequestHandler(cgImage: cg).perform([find])
-            let face = (find.results ?? []).map(\.boundingBox).max { $0.height < $1.height }.map { CGRect(x: $0.minX * size.width, y: (1 - $0.maxY) * size.height, width: $0.width * size.width, height: $0.height * size.height) }
+            var face: CGRect?
+            if let b = self.biggest(find.results) { face = CGRect(x: b.minX * size.width, y: b.minY * size.height, width: b.width * size.width, height: b.height * size.height) }
             let c = self.frame(face, in: CGRect(origin: .zero, size: size), least: CGFloat(Self.picH) / 1.6)
             let pic = self.crop(CIImage(cgImage: cg, options: [.colorSpace: NSNull()]), c), r = self.outliner(.accurate)
             do { try VNImageRequestHandler(ciImage: pic).perform([r]) } catch { throw Stop.later }
@@ -177,6 +181,13 @@ final class ArtistLoop: @unchecked Sendable {
             guard let jpg = self.jpeg(self.sheet(pic, mask, CGSize(width: Self.picW, height: Self.picH)), 0.86) else { throw Stop.later }
             return self.pack([jpg], fps: 0, face: self.part(face, of: c), top: self.topEdge(mask))
         }
+    }
+    /// The largest face, 0 to 1 from the top left.
+    private func biggest(_ found: [VNFaceObservation]?) -> CGRect? {
+        var best: CGRect?
+        for f in found ?? [] where f.boundingBox.height > (best?.height ?? 0) { best = f.boundingBox }
+        guard let b = best else { return nil }
+        return CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
     }
     // the simulator has no neural engine
     private static func plainCPU(_ r: VNRequest) {

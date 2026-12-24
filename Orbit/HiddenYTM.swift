@@ -218,7 +218,6 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let ucc = config.userContentController
         ucc.add(self, name: "orbitYTM")
         ucc.addUserScript(WKUserScript(source: Self.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        if let ear = Self.ear { ucc.addUserScript(WKUserScript(source: ear, injectionTime: .atDocumentStart, forMainFrameOnly: true)) }
         if let rules { ucc.add(rules) }
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 1280, height: 800), configuration: config)
         web.customUserAgent = Self.desktopUA

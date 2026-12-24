@@ -154,7 +154,7 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
     (async () => {
       const kept = await ask('kept'); if (kept) return live.pack(kept);
       const cut = await ask('photo'); if (cut) await live.pack(cut); else live.plain(await OrbitTerm.load(d.art).catch(() => null));
-      if (window.OrbitStill.matches || !el.isConnected) return; const c = await ask('clip'); if (c && el.isConnected) live.pack(c);
+      if (window.OrbitStill.matches || !el.isConnected) return; ask('clip');   // ready the next time you open them: one picture never turns into another while you look
     })();
   }
   // Wi-Fi only, one at a time while the app is open: the artists you follow and play most are ready before you open them
