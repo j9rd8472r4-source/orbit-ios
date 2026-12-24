@@ -226,7 +226,11 @@ enum LockMotion {
     private static func steps(_ s: Scene, dur: Double) -> [(t: Double, letters: Int, cursor: Bool)] {
         guard s.types, s.letters > 1 else { return [(0, s.letters, true), (dur / 2, s.letters, true)] }
         let typing = min(2.4, dur * 0.6), n = max(2, min(s.letters, Int(typing * 12)))
-        var out: [(t: Double, letters: Int, cursor: Bool)] = (0..<n).map { k in (Double(k) / Double(n) * typing, max(1, Int((Double(k + 1) / Double(n) * Double(s.letters)).rounded())), true) }
+        var out: [(t: Double, letters: Int, cursor: Bool)] = []
+        for k in 0..<n {
+            let part = Double(k + 1) / Double(n), shown = Int((part * Double(s.letters)).rounded())
+            out.append((t: Double(k) / Double(n) * typing, letters: max(1, shown), cursor: true))
+        }
         var t = typing + 0.5, on = false
         while t < dur - 0.1 { out.append((t, s.letters, on)); on.toggle(); t += 0.6 }
         return out
