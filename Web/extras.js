@@ -115,6 +115,7 @@
   let lastY = new WeakMap(), dockMin = false;
   const dockEl = document.getElementById('dock');
   const setMin = v => { if (v === dockMin) return; dockMin = v; if (dockEl) dockEl.classList.toggle('dock-min', v); };
+  window.dockShow = () => setMin(false);
   document.addEventListener('scroll', e => {
     const el = e.target; if (!el || !el.classList || !el.classList.contains('screen')) return;
     if (!L() || L().get('dockHide') !== 'hide') { setMin(false); return; }

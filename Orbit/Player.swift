@@ -66,6 +66,7 @@ final class Player: ObservableObject {
     // Audio analysis is optional and asynchronous. It reads a completed locally
     // cached file independently of the player. No network or playback delay.
     var onVibeReading: (([String: Any]) -> Void)?
+    var onMusic: (([String: Any]) -> Void)?   // what is heard in a streamed song, for the page's moving pictures
     var onSongAudible: ((Track) -> Void)?
 
     // TARS talking: the music dips under his voice and comes back (a short ramp, never a jump). Both players follow:
@@ -207,6 +208,13 @@ final class Player: ObservableObject {
         ytm?.onState = { [weak self] s in self?.ytmState(s) }
         // Orbit 4.4: play and pause from the Lock Screen come here too (they went to the site's own handlers, which treated a
         // pause like a video closing, so iOS dropped the whole Now Playing card). Now they are Orbit's own pause and play.
+        // The site may play another recording's id than the queue's (ytmIds): the page only knows the queue's.
+        ytm?.onMusic = { [weak self] d in
+            guard let self else { return }
+            var m = d
+            if let id = d["id"] as? String, id == self.ytmId, let track = self.current { m["id"] = track.id }
+            self.onMusic?(m)
+        }
         ytm?.onRemote = { [weak self] r in
             guard let self else { return }
             switch r {

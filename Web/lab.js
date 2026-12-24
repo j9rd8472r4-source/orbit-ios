@@ -211,7 +211,7 @@
     },
     // Now playing's ⋯ › Appearance
     customise() {
-      const keys = ['scene', 'object', 'lyrics', 'lockStyle'];
+      const keys = ['lockStyle'];   // the background and the cover are the landscape now
       sheet('<div class="sheet-title">Appearance</div>',
         [...keys.map(k => [`${OPTIONS[k].label}\n${api.labelOf(k)}`, k]), ['', '', 'sep'], ['More in Settings', '*']], k => {
           if (k === '*') { closePlayer(); switchTab('library'); go('settings'); return; }

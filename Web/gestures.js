@@ -65,7 +65,7 @@
       g = null;
       const p = e.touches[0], ctx = r.begin(e, p.clientX, p.clientY);
       // 4.3: remember the scroller under the finger, so a soft recognizer can step aside once the page scrolls
-      const sc = r.soft && e.target.closest ? e.target.closest('.screen, .np-list, .sheet-card') : null;
+      const sc = r.soft && e.target.closest ? e.target.closest('.screen, .fp-list, .sheet-card') : null;
       if (ctx) g = { ctx, x: p.clientX, y: p.clientY, dx: 0, dy: 0, on: false, sc, st: sc ? sc.scrollTop : 0, s: [[e.timeStamp, p.clientX, p.clientY]] };
     }, { passive: true });
     // Orbit 4.4: on the document (back swipe, row swipes) the touchmove listener is passive. A non-passive one there
@@ -130,8 +130,8 @@
   document.addEventListener('touchstart', e => {
     cancelHold(); held = false;
     if (e.touches.length !== 1 || !e.target.closest) return;
-    const el = e.target.closest('[data-play], [data-go], .np-list .trow');
-    if (!el || e.target.closest('[data-grip], input, .btn, .actions, .np-top, .np-ctl')) return;
+    const el = e.target.closest('[data-play], [data-go], .fp-list .trow');
+    if (!el || e.target.closest('[data-grip], input, .btn, .actions, .fp-top, .fp-ctl')) return;
     const open = holdMenu(el);
     if (!open) return;
     const p = e.touches[0];
@@ -143,11 +143,11 @@
   document.addEventListener('touchend', lift, { passive: true });
   document.addEventListener('touchcancel', lift, { passive: true });
   window.addEventListener('click', e => { if (Date.now() - liftedAt < 400) { liftedAt = 0; e.stopPropagation(); e.preventDefault(); } }, true);
-  document.addEventListener('contextmenu', e => { if (e.target.closest && e.target.closest('#screens [data-play], #screens [data-go], .np-list')) e.preventDefault(); });
+  document.addEventListener('contextmenu', e => { if (e.target.closest && e.target.closest('#screens [data-play], #screens [data-go], .fp-list')) e.preventDefault(); });
 
   const songHead = t => `<div class="sheet-head">${img(t.art)}<span><b>${esc(t.title)}</b><small>${esc(artistLine(t))}</small></span></div>`;
   function holdMenu(el) {
-    const qrow = el.closest('.np-list .trow');
+    const qrow = el.closest('.fp-list .trow');
     if (qrow) return qrow.dataset.qi != null ? () => queueMenu(+qrow.dataset.qi) : null;
     if (el.closest('#player')) return null;
     const d = el.dataset;
@@ -274,11 +274,11 @@
     if (phase === 'begin') {
       nativePinch = null;
       if (!openNow() || npView !== 'art') return false;
-      const art = $('.np-art', player);
+      const art = $('.fp-art', player);
       if (!art) return false;
       const hidden = !!(window.coverIsHidden && window.coverIsHidden());
       const point = { clientX: Number(x), clientY: Number(y) };
-      if (!(hidden ? onCover(point, $('.np-stage', player), 80) : onCover(point, art, 90))) return false;
+      if (!(hidden ? onCover(point, $('.fp-stage', player), 80) : onCover(point, art, 90))) return false;
       nativePinch = { hidden, spread: 0, art, mode: null };
       dragEnded = Date.now();
       return true;
@@ -308,7 +308,7 @@
   player.addEventListener('touchstart', e => {
     if (window.orbitHasNativePinch) return;
     if (!openNow() || npView !== 'art') return;
-    const art = $('.np-art', player);
+    const art = $('.fp-art', player);
     if (!art) return;
     if (e.touches.length === 1) {
       const touch = e.touches[0];
@@ -321,10 +321,10 @@
     const ts = [...e.touches], hidden = !!(window.coverIsHidden && window.coverIsHidden());
     const startedOnArt = ts.some(t => t.identifier === coverTouchId)
       || ts.some(t => onCover(t, art))
-      || !!(e.target.closest && e.target.closest('.np-art'));
+      || !!(e.target.closest && e.target.closest('.fp-art'));
     // If the cover was hidden, a spread anywhere in the stage can restore it.
     if (!hidden && !startedOnArt) return;
-    if (hidden && !ts.some(t => onCover(t, $('.np-stage', player), 40))) return;
+    if (hidden && !ts.some(t => onCover(t, $('.fp-stage', player), 40))) return;
     pinch = {
       art, hidden, d0: gap(ts), d: gap(ts), spread: 0, mode: null,
       start: ts.map(t => ({ id:t.identifier, x:t.clientX, y:t.clientY })),
@@ -379,7 +379,7 @@
   // Double tap: the cover flips; with the cover hidden, a double tap anywhere on the stage brings it back.
   let lastTap = 0;
   player.addEventListener('click', e => {
-    if (!openNow() || npView !== 'art' || !e.target.closest('.np-stage') || e.target.closest('button')) return;
+    if (!openNow() || npView !== 'art' || !e.target.closest('.fp-stage') || e.target.closest('button')) return;
     const now = Date.now(), second = now - lastTap < 240;
     lastTap = second ? 0 : now;
     if (!second) return;
@@ -389,20 +389,21 @@
   recognizer(player, {
     begin(e, x, y) {
       if (!openNow() && !player.classList.contains('dragging')) return null;
-      if (e.target.closest('.np-seek, input')) return null;   // the seek bar is never a skip or a close
+      if (e.target.closest('.fp-seek, input') || window.OrbitPlayerHeld()) return null;   // the seek bar is never a skip or a close
       if (e.target.closest('.lyx .rd')) return null;          // 4.5: full-screen lyrics scroll by hand (lyrics.js)
       // the slab itself (not the whole stage the WebGL canvas fills): off it, a drag closes or opens the queue as in 2.x
-      const art = e.target.closest('.np-art'), box = art && window.OrbitMonolith && window.OrbitMonolith.box ? window.OrbitMonolith.box() : null;
+      const art = e.target.closest('.fp-art'), box = art && window.OrbitMonolith && window.OrbitMonolith.box ? window.OrbitMonolith.box() : null;
       const onSlab = art && (!box || onCover({ clientX: x, clientY: y }, { getBoundingClientRect: () => box }, 24));
-      return { base: at(player), list: e.target.closest('.np-list, .np-lyrics'), art: onSlab ? art : null, stage: $('.np-stage', player) };
+      return { base: at(player), list: e.target.closest('.fp-list, .fp-ly'), art: null, skip: npView === 'art' ? e.target.closest('.fp-art, .fp-info') && $('.fp-info', player) : null, stage: $('.fp-stage', player) };
     },
     accept(c, axis, dx, dy) {
       // Orbit 5.1 (Nozza: "a scroll down being back"): pulling down closes the player from anywhere, the cover too. On the
       // cover a sideways or upward drag still turns it.
       if (c.art && !(axis === 'y' && dy > 0) && !(window.coverIsHidden && window.coverIsHidden())) { c.mode = 'spin'; spin.grab(); return true; }
-      if (axis === 'x') return false;
+      if (window.OrbitPlayerHeld()) return false;
+      if (axis === 'x') { if (!c.skip) return false; c.mode = 'skip'; return true; }   // the cover and the title: a sideways swipe changes the song
       if (c.list && (dy < 0 || c.list.scrollTop > 0)) return false;   // the list scrolls
-      if (c.list && npView !== 'art') { c.mode = 'stage'; return true; }   // pull the queue / lyrics down: back to the cover
+      if (npView !== 'art') { if (dy < 0) return false; c.mode = 'stage'; return true; }   // pull the queue / lyrics down: back to the cover
       c.mode = dy < 0 && npView === 'art' ? 'queue' : 'close';
       return true;
     },
@@ -416,6 +417,7 @@
         c.stage.style.opacity = 1 - Math.min(0.5, Math.abs(d) / 320);
         return;
       }
+      if (c.mode === 'skip') { const ok = dx < 0 ? canNext() : canPrev(), d = ok ? dx : rubber(dx, 30); for (const x of [c.skip, $('.fp-pic', player)]) if (x) { x.style.transition = 'none'; x.style.transform = `translateX(${d}px)`; } return; }
       if (c.mode === 'spin') spin.drag(dx, dy);
     },
     end(c, dx, dy, vx, vy) {
@@ -430,6 +432,10 @@
         if (go) { npView = c.mode === 'queue' ? 'queue' : 'art'; player.dataset.track = ''; drawPlayer(); }
         glide(c.stage, '', go ? 0 : vy); c.stage.style.opacity = '';
         return;
+      }
+      if (c.mode === 'skip') {
+        const ok = (dx < 0 ? canNext() : canPrev()) && (Math.abs(dx) > 90 || (Math.abs(vx) > FLICK && Math.abs(dx) > 30)); for (const x of [c.skip, $('.fp-pic', player)]) if (x) glide(x, '', ok ? 0 : vx);
+        if (ok) { haptic(); if (dx < 0) send('next'); else previousTrack(); } return;
       }
       if (c.mode === 'spin') spin.release(vx, vy);
     },
@@ -524,7 +530,7 @@
     const ref = row.querySelector('[data-play]'), r = ref && fromRef(ref.dataset.play);
     if (!r || !r.track) return null;
     const t = r.track;
-    if (row.closest('.np-list')) {
+    if (row.closest('.fp-list')) {
       const i = +row.dataset.qi;
       return { left: { label: 'Remove', run: () => send('remove', { index: i }) },
         right: i > P.index + 1 ? { label: 'Play next', run: () => send('move', { from: i, to: P.index + 1 }) } : null };
@@ -536,8 +542,8 @@
     soft: true, min: 16, ratio: 2,
     begin(e, x) {
       const row = e.target.closest('.trow');
-      if (x < EDGE || !row || e.target.closest('[data-grip], .row-scroll, .more, input, .np-ctl')) return null;
-      if (row.closest('.np-list') && row.dataset.qi == null) return null;   // the song playing now stays put
+      if (x < EDGE || !row || e.target.closest('[data-grip], .row-scroll, .more, input, .fp-ctl')) return null;
+      if (row.closest('.fp-list') && row.dataset.qi == null) return null;   // the song playing now stays put
       return { row };
     },
     accept(c, axis) {
@@ -594,7 +600,7 @@
     const grip = e.touches.length === 1 && e.target.closest && e.target.closest('[data-grip]');
     if (!grip) return;
     const row = grip.closest('.trow'), rows = [...row.parentElement.children].filter(n => n.matches('.trow') && n.querySelector('[data-grip]'));
-    const scroller = row.closest('.np-list, .screen');
+    const scroller = row.closest('.fp-list, .screen');
     ro = { row, rows, grip, scroller, from: rows.indexOf(row), slot: rows.indexOf(row), h: row.offsetHeight, y0: e.touches[0].clientY, y: e.touches[0].clientY, st0: scroller.scrollTop };
     owner = ro; cancelHold();
     row.classList.add('lifted');
@@ -616,7 +622,7 @@
     if (cancelled === true || slot === from) return;   // Orbit 4.5: an interrupted drag (a call, Control Centre) changes nothing
     const fromIdx = +grip.dataset.grip, toIdx = +rows[slot].querySelector('[data-grip]').dataset.grip;
     if (slot > from) rows[slot].after(row); else rows[slot].before(row);   // where it was dropped, at once
-    if (row.closest('.np-list')) { send('move', { from: fromIdx, to: toIdx }); return; }
+    if (row.closest('.fp-list')) { send('move', { from: fromIdx, to: toIdx }); return; }
     const r = fromRef(row.querySelector('[data-play]').dataset.play);
     if (r && r.ctx.playlistId != null) call('movePlaylistTrack', r.ctx.playlistId, fromIdx, toIdx).then(() => r.ctx.redraw && r.ctx.redraw()).catch(err => toast(err.message));
   };

@@ -70,7 +70,8 @@
     mount(el, M, o) {
       // Orbit 4.4: extras under each line (translation, romanised), furigana over kanji, a Genius mark, right to left
       const x = o.x || {}, X = window.OrbitLyricExtras;
-      const en = (l, i) => { const r = X && x.fur ? X.rubyText(l.text, x.fur) : null; return r ? `<span class="w ru" style="--p:0">${r}</span>` : wordsHTML(l.words); };
+      const en = (l, i) => { const r = X && x.fur ? X.rubyText(l.text, x.fur) : null; return r ? `<span class="w ru" style="--p:0">${r}</span>` : this.skin === 'sung' ? syl(l.words) : wordsHTML(l.words); };
+      const syl = ws => ws.map(w => `<span class="w" style="--p:0">${window.OrbitVibe.syl(w).map(q => `<i style="--m:${q.m.toFixed(2)}">${esc(q.x)}</i>`).join('')} </span>`).join('');
       const extra = i => `${x.rom && x.rom[i] ? `<p class="rd-rom">${esc(x.rom[i])}</p>` : ''}${x.tr && x.tr[i] && x.tr[i] !== M.lines[i].text ? `<p class="rd-tr">${esc(x.tr[i])}</p>` : ''}`;
       const gn = i => x.gen && x.gen.notes && x.gen.notes[i] ? `<button class="rd-gn" data-gn="${i}" aria-label="Genius note">G</button>` : '';
       el.innerHTML = `<div class="rd"><div class="rd-in">${M.lines.map((l, i) => `<div class="rd-l" data-i="${i}" dir="auto"><p class="rd-en">${en(l, i)}${gn(i)}</p>${extra(i)}${l.bv ? `<p class="rd-bv">${wordsHTML(l.bv.words)}</p>` : ''}</div>`).join('')}<div class="rd-gap">${countdownHTML()}</div></div></div>`;
@@ -107,7 +108,7 @@
         n.style.filter = o.rm || i === cur || Math.abs(d) > 7 ? 'none' : `blur(${Math.min(3, Math.abs(d) * 0.7)}px)`;
         const ws = this.W[i];
         if (ws.length === 1 && ws[0].classList.contains('ru')) { const p = i === g.i ? clamp((t - l.t) / Math.max(0.3, l.sungEnd - l.t)) : i < g.i ? 1 : 0; ws[0].style.setProperty('--p', p.toFixed(3)); ws[0].classList.toggle('s', p > 0); }
-        else l.words.forEach((w, j) => { if (!ws[j]) return; const p = i === g.i ? wp(w, t) : i < g.i ? 1 : 0; ws[j].style.setProperty('--p', p.toFixed(3)); ws[j].classList.toggle('s', p > 0); });
+        else l.words.forEach((w, j) => { if (!ws[j]) return; const p = i === g.i ? wp(w, t) : i < g.i ? 1 : 0; ws[j].style.setProperty('--p', p.toFixed(3)); ws[j].classList.toggle('s', p > 0); if (on && this.skin === 'sung') window.OrbitVibe.syl(w).forEach((q, k) => { const c = t >= q.t ? (t < q.e ? 'in now' : 'in') : '', e = ws[j].children[k]; if (e && e.className !== c) e.className = c; }); });
         if (l.bv) { const bvEl = n.querySelector('.rd-bv'), show = (t >= l.bv.t - 0.3 && t < l.bv.end + 1.5) || i < g.i; bvEl.classList.toggle('show', show); l.bv.words.forEach((w, j) => this.B[i][j] && this.B[i][j].style.setProperty('--p', wp(w, t).toFixed(3))); }
       }
       const showGap = g.inGap || g.before; this.gap.style.display = showGap ? 'block' : 'none';
@@ -127,7 +128,7 @@
   // Lab round 2: word by word (Chroma-style layout: the cover blurred behind, left-aligned lines, the sung line sharp)
   // and eight type treatments on the same layout. Each skin is only CSS (lab.css .sk-*); Split-flap also clacks the
   // line in. All original code.
-  const SKINS = ['plain', 'big', 'neon', 'inferno', 'hologram', 'chrome', 'blueprint', 'flap', 'frost', 'gold'];
+  const SKINS = ['sung', 'plain', 'big', 'neon', 'inferno', 'hologram', 'chrome', 'blueprint', 'flap', 'frost', 'gold'];
   for (const k of SKINS) ST[k] = Object.assign(Object.create(ST.reading), { skin: k });
 
   ST.projection = {
@@ -248,7 +249,7 @@
     draw(); el.hidden = false; buzz('soft'); sheetSeq++; const mine = sheetSeq;
     requestAnimationFrame(() => el.classList.add('open'));
     const close = () => { el.classList.remove('open'); setTimeout(() => { if (sheetSeq === mine) el.hidden = true; }, 200); };
-    const refresh = () => { const p = $('#player'); if (p && npView === 'lyrics') { p.dataset.track = ''; drawPlayer(); } };
+    const refresh = () => { const p = $('#player'); if (p && npView === 'lyrics') window.OrbitPlayer.again(); };
     el.onclick = async e => {
       const s0 = e.target.closest('[data-s]'), x = e.target.closest('[data-x]');
       if (s0) { buzz('selection'); L.set('lyrics', s0.dataset.s); return close(); }
@@ -267,19 +268,19 @@
     };
   }
   const api = {
-    coverBg, styleSheet,
+    offOf, coverBg, styleSheet,
     // true when it took over the lyrics box (app.js then skips its own list)
     mount(box, track, ly) {
-      const L = window.OrbitLab, style = L ? L.get('lyrics') : 'classic';
+      const L = window.OrbitLab, style = 'sung';
       if (!L || style === 'classic' || !ST[style]) { cur = null; return false; }
-      const M = build(ly, track.duration || P.duration);
+      const M = window.OrbitVibe.guess(build(ly, track.duration || P.duration));
       if (!M.lines.length) { cur = null; return false; }
       box.classList.add('theatre');
       const o = { off: offOf(track.id), rm: L.motion() === 'still', x: null };
       const S = Object.create(ST[style]), list = style === 'reading' || !!S.skin;
       box.innerHTML = `<div class="lyx lyx-${list ? 'reading' : style}${S.skin ? ' sk-' + S.skin : ''}${o.rm ? ' rm' : ''}"></div>${toolbar(style, list)}`;
       const el = box.querySelector('.lyx');
-      coverBg(track);
+      window.OrbitCoverTones(safeImg(track.art)).then(c => { if (c) el.style.setProperty('--ly', `rgb(${c[0].map(Math.round)})`); });
       S.mount(el, M, o);
       cur = { el, box, S, M, o, trackId: track.id };
       if (NATIVE && list) send('lyricsLanguage', { id: track.id, text: M.lines.map(l => l.text).join('\n') });
@@ -311,6 +312,5 @@
     kick,
     model: build,   // exposed for tests
   };
-  if (window.OrbitLab) window.OrbitLab.on(k => { if (k === 'lyrics' && typeof npView !== 'undefined' && npView === 'lyrics') { const p = $('#player'); if (p) { p.dataset.track = ''; drawPlayer(); } } });
   window.OrbitLyrics = api;
 })();

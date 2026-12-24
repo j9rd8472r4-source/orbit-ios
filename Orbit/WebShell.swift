@@ -46,7 +46,7 @@ struct WebShell: UIViewRepresentable {
         // Make the actual WebKit backing surface opaque ink. A transparent
         // WKWebView can expose white native compositor tiles during animated
         // canvas/FLIP transitions despite the HTML background being black.
-        let ink = UIColor(red: 13.0 / 255.0, green: 12.0 / 255.0, blue: 17.0 / 255.0, alpha: 1)   // Riot --bg #0d0c11
+        let ink = UIColor(red: 13.0 / 255.0, green: 13.0 / 255.0, blue: 12.0 / 255.0, alpha: 1)   // --bg #0d0d0c (Web/term.css)
         web.isOpaque = true
         web.backgroundColor = ink
         web.scrollView.backgroundColor = ink
@@ -206,6 +206,11 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                   let json = String(data: data, encoding: .utf8) else { return }
             self.web?.evaluateJavaScript("window.orbitVibe && window.orbitVibe(\(json))", completionHandler: nil)
         }
+        player.onMusic = { [weak self] m in
+            guard let self, let data = try? JSONSerialization.data(withJSONObject: m),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            self.web?.evaluateJavaScript("window.orbitMusic && window.orbitMusic(\(json))", completionHandler: nil)
+        }
         // Player state to the page whenever it changes (position updates twice a second while playing).
         watch = player.objectWillChange
             .debounce(for: .milliseconds(60), scheduler: RunLoop.main)
@@ -255,6 +260,11 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 DispatchQueue.main.async {
                     self?.web?.evaluateJavaScript("window.orbitLyricsLanguage && window.orbitLyricsLanguage(\(json))", completionHandler: nil)
                 }
+            }
+        case "listen":   // a song started: if it is kept on the phone, its sound goes to the page (SongEar.swift)
+            guard let id = body["id"] as? String, let file = Downloads.shared.file(for: id) else { return }
+            SongEar.listen(id: id, file: file) { [weak self] json in
+                self?.web?.evaluateJavaScript("window.orbitSound && window.orbitSound(\(json))", completionHandler: nil)
             }
         case "shown":
             LaunchSplash.shared.pageShown()   // the first screen is drawn: the launch screen can go
