@@ -1,3 +1,5 @@
+// OLD, from before Orbit 6: Web/ is edited directly now. This would replace every screen with the old ones, so it stops itself.
+if (!process.argv.includes('--replace-everything')) { console.error('Not run: Web/ is edited directly since Orbit 6, and this would replace it with the old screens.'); process.exit(1); }
 // Copies the phone screens (../orbit-app/phone) into Web/, which the iPhone app bundles, so it works without a PC.
 // Also writes the files the PC would otherwise make on the fly (theme, Browse tiles, Home settings, shared core code).
 // Signal (and the legacy Videos app) have their own copy of the screens since Orbit 1.0: orbit-app/signal (Orbit's phone/ has no video).

@@ -1,4 +1,4 @@
-# MARS's voice: records clips with ElevenLabs when voice/request.json changes (tools/mars-voice.mjs) and commits them
+# MARS's voice: records clips with ElevenLabs from voice/request.json, only when started by hand (tools/mars-voice.mjs) and commits them
 # back to the same branch. Uses the repo secret ELEVENLABS_API_KEY.
 name: MARS voice
 
