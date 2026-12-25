@@ -35,12 +35,14 @@ def get(run, out):
     if not done: print('The log has no file in it.'); return False
     return all([check(d) for d in done])
 def repack(old, out):
-    os.makedirs(out, exist_ok=True); v, b = version(); to = os.path.join(out, f'Orbit-{v}.ipa'); z = zipfile.ZipFile(old); like = z.getinfo(APP + 'Web/index.html')
+    z = zipfile.ZipFile(old); name = 'Sputnik' if SPUTNIK + 'Info.plist' in z.namelist() else 'Orbit'; APP = f'Payload/{name}.app/'
+    helpers = {APP + 'probe.js': 'Probe/probe.js', APP + 'checkup.js': 'Sputnik/Dev/checkup.js'}
+    os.makedirs(out, exist_ok=True); v, b = version(name); to = os.path.join(out, f'{name}-{v}.ipa'); like = z.getinfo(APP + 'Web/index.html')
     if os.path.exists(to) and os.path.samefile(old, to): print('That would overwrite the old file: bump the version in project.yml, or use another folder.'); return False
     with zipfile.ZipFile(to, 'w', zipfile.ZIP_DEFLATED) as o:
         for i in z.infolist():
             if i.filename.startswith(APP + 'Web/') and not i.is_dir(): continue
-            d = z.read(i)
+            d = mine(helpers[i.filename]) if i.filename in helpers else z.read(i)
             if i.filename in (APP + 'Info.plist', APP + 'PlugIns/OrbitWidget.appex/Info.plist'):
                 p = plistlib.loads(d); was = plistlib.loads(z.read(APP + 'Info.plist'))
                 if p.get('CFBundleShortVersionString') == was['CFBundleShortVersionString']: p['CFBundleShortVersionString'] = v

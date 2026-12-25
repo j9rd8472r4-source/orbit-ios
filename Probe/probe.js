@@ -13,7 +13,7 @@
   // ---- errors: each different one once, then only counted
   const errors = new Map();
   const wrong = (what, where = '') => { const k = short(what, 300) + (where ? ` at ${short(where, 260)}` : ''), n = (errors.get(k) || 0) + 1; errors.set(k, n); if (errors.size > 60) errors.delete(errors.keys().next().value); if (n === 1 || n === 10 || n === 100) note('error', n > 1 ? `${n} times: ${k}` : k, true); };
-  const stack = e => String(e?.stack || '').split('\n').slice(0, 5).map(l => l.replace(/orbit:\/\/app\//g, '')).join(' < ');
+  const stack = e => String(e?.stack || '').split('\n').slice(0, 5).map(l => l.replace(/orbit:\/\/app\//g, '').replace('@', ' in ')).join(' < ');   // Safari writes name@file, which the log would take for an email address
   const lost = { img: new Map(), net: new Map() }, count = (m, k) => m.set(k, (m.get(k) || 0) + 1);
   const host = u => { try { const x = new URL(u, location.href); return x.protocol === 'orbit:' ? x.pathname.slice(1) : x.host + x.pathname.slice(0, 60); } catch { return short(u, 60); } };
   addEventListener('error', e => {

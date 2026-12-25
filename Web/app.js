@@ -1599,7 +1599,7 @@ function SettingsScreen(body, setTitle) {
     const X = window.OrbitLyricExtras, R = OrbitRest, used = (off.bytes || 0) / 4e9 * 100;
     // a sideloaded app stops opening after seven days (Backup.swift reads the exact end)
     const ends = window.orbitInstall && orbitInstall.ends, installRow = () => (ends ? sw('install', orbitInstall.remind, `Opens until ${new Date(ends).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`, 'Remind me a day before').replace('data-sw="install"', 'data-remind') : '');
-    body.innerHTML = `<div class="st-plate"><px-pic kind="gear" cell="4"></px-pic><small>Orbit for iPhone</small><h1>Settings</h1></div>
+    body.innerHTML = `<div class="st-plate"><px-pic kind="gear" cell="4"></px-pic><small>${window.SPUTNIK ? "Sputnik, the test app" : "Orbit for iPhone"}</small><h1>Settings</h1></div>
       <nav class="tchips st-tabs st-jump" aria-label="Parts of Settings">${[['look', 'Look'], ['lyrics', 'Lyrics'], ['library', 'Library'], ['pc', 'PC'], ['app', 'App']].map(([k, l]) => `<button class="chip" data-to="${k}">${l}</button>`).join('')}</nav>
       ${L.safeHtml()}
       ${sec('look', 'Look', lab('coverMotion', 'Moving pictures', 'Landscapes and tiles move with the music') + lab('dockHide', 'Bottom bar') + lab('nightstand'))}

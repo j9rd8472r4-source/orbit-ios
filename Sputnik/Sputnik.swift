@@ -95,10 +95,14 @@ final class Sputnik: ObservableObject {
         look()
     }
     /// The page is drawn and answers (probe.js).
-    func alive() { answering = true; store.opened(); changed() }
+    func alive() {
+        answering = true; store.opened(); if said.hasPrefix(Self.silent) { said = "" }   // it was only slow
+        changed()
+    }
+    private static let silent = "The built-in design isn't answering"
     private func leave(_ why: String) {
         let bad = store.name
-        guard store.stepBack(why) else { said = "The built-in design isn't answering: \(why). Close Sputnik and open it again."; Diary.note("design", said); changed(); return }
+        guard store.stepBack(why) else { said = "\(Self.silent): \(why). Close Sputnik and open it again."; Diary.note("design", said); changed(); return }
         said = "\(bad) was closed: \(why). \(store.name) is back."; Diary.note("design", said); show()
     }
     /// iOS stopped the page. True: it keeps happening to this design, and another one is opening now.
