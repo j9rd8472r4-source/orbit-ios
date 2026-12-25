@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="preconnect" href="https://i.ytimg.com"><link rel="preconnect" href="https://yt3.ggpht.com">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data: blob:; media-src 'self' https: http: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' orbit:">
+<title>Orbit</title>
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="riot.css">
+<link rel="stylesheet" href="lab.css">
+<link rel="stylesheet" href="v45.css">
+<link rel="stylesheet" href="fluid.css">
+<link rel="stylesheet" href="term.css">
+<link rel="stylesheet" href="find-term.css">
+<link rel="stylesheet" href="rest-term.css">
+<link rel="stylesheet" href="player-term.css">
+<link rel="stylesheet" href="words-term.css">
+<link rel="stylesheet" href="artist-term.css">
+<link rel="stylesheet" href="artist-letters.css">
+<link rel="stylesheet" href="amber.css">
+</head>
+<body>
+<div id="app">
+  <div id="screens"></div>
+  <div id="dock"><div id="pill"><div id="mini" hidden></div><nav id="tabs"></nav></div></div>
+</div>
+<section id="player" aria-label="Now playing"></section>
+<div id="sheet" hidden></div>
+<div id="toast" hidden></div>
+<script src="core-matcher.js"></script>
+<script src="core-stats.js"></script>
+<script src="core-news.js"></script>
+<script src="core-lyrics.js"></script>
+<script src="core-search.js"></script>
+<script src="core-discover.js"></script>
+<script src="yt.js"></script>
+<script src="local.js"></script>
+<script src="slabs.js"></script>
+<script src="lab.js"></script>
+<script src="word-sounds.js"></script>
+<script src="vibes-term.js"></script>
+<script src="dress-term.js"></script>
+<script src="term.js"></script>
+<script src="land-term.js"></script>
+<script src="album-term.js"></script>
+<script src="find-term.js"></script>
+<script src="rest-term.js"></script>
+<script src="artist-letters.js"></script>
+<script src="artist-term.js"></script>
+<script src="app.js"></script>
+<script src="song-ear.js"></script>
+<script src="beat-grid.js"></script>
+<script src="music-ear.js"></script>
+<script src="meta.js"></script>
+<script src="identity.js"></script>
+<script src="lyrics-extras.js"></script>
+<script src="lyrics.js"></script>
+<script src="extras.js"></script>
+<script src="gestures.js"></script>
+<script src="words-term.js"></script>
+<script src="retro-term.js"></script>
+<script src="player-term.js"></script>
+</body>
+</html>

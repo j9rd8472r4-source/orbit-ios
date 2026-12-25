@@ -1,0 +1,4 @@
+/* Amber: every light part of Orbit in the colour of an old amber monitor. Covers and photos keep their own colours. */
+html:root:root:root:root { --bg:#0e0a04; --sf:#1d150a; --sf2:#2b2010; --ink:#ffc65c; --sub:#b98636; --line:#3d2c12; --a1:#ffe9b8; --a2:#ffe9b8; --a3:#7d5c28; --on-a2:#0e0a04; --accent:#ffe9b8; }
+html:root:root:root:root body, html:root:root:root:root .screen { background:#0e0a04; }
+html:root:root:root:root #player.fp { background:#0e0a04; }

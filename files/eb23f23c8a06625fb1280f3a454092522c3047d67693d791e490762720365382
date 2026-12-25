@@ -1,0 +1,165 @@
+/* MARS (Orbit 5.0): his spot on Home, his card, his layer over the app (him, his props, particles, his line), the
+   Mini Mars bar, his phosphor CRT player, the vibes and the unplug. Colours: green = his screen, blue = the music. */
+:root { --mg: #7fe35a; --mb: #4fb4ff; --mmet: #b9b7b2; }
+
+/* ---------- Home: he lives top right; when he's on air the spot says so */
+.head-btns { display: flex; align-items: center; gap: 4px; }
+.tars-head { position: relative; display: block; width: 44px; height: 46px; padding: 0; overflow: visible; background: none; }
+.tars-head .mh-fig { position: absolute; left: 0; bottom: 0; width: 44px; height: 70px; pointer-events: none; }
+.tars-head .mh-fig svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.tars-head:active .mh-fig { transform: translateY(2px); }
+.tars-head .mh-air { position: absolute; right: 0; top: 50%; transform: translateY(-50%); white-space: nowrap; font: 700 10px var(--mono); letter-spacing: .1em; color: var(--a2); background: #c8ff2e1a; border: 1px solid #c8ff2e55; padding: 4px 7px; border-radius: 99px; }
+.tars-head.on-air { width: 74px; pointer-events: none; }
+
+.mcard { position: relative; display: block; margin: 4px 16px 16px; padding: 18px 16px 16px 128px; min-height: 150px; background: linear-gradient(135deg, #1d1b24, #121117); border: 1.5px solid #2e2b36; }
+.mcard .fig { position: absolute; left: 14px; bottom: 10px; width: 100px; height: 130px; pointer-events: none; }
+.mcard .fig svg { width: 100%; height: 100%; display: block; }
+.mcard .k { font: 600 10.5px var(--mono); letter-spacing: .16em; color: var(--gold, #cf9a45); display: flex; gap: 8px; align-items: center; }
+.mcard .k i { width: 7px; height: 7px; border-radius: 50%; background: var(--a2); box-shadow: 0 0 8px var(--a2); animation: mblink 1.6s steps(1) infinite; }
+@keyframes mblink { 50% { opacity: .2; } }
+.mcard h3 { margin: 6px 0 4px; font: 32px/0.95 var(--df); color: var(--ink); letter-spacing: -.01em; text-transform: uppercase; }
+.mcard p { margin: 0 0 12px; font: 13px/1.38 var(--tf); color: var(--sub); }
+.mcard .row { display: flex; gap: 8px; align-items: center; }
+.mcard .go { display: inline-flex; align-items: center; gap: 6px; background: var(--a2); color: var(--on-a2); font: 700 14px var(--tf); padding: 9px 16px; border-radius: 99px; }
+.mcard .go svg { width: 14px; height: 14px; }
+.mcard.on { padding-left: 18px; min-height: 0; border-color: #3c4a1c; box-shadow: inset 0 0 0 1px #c8ff2e33; }
+.mcard.on .k { color: var(--a2); }
+
+/* ---------- his layer: above the page and the bar, under Now Playing and sheets; only his glass takes touches */
+#mars-layer { position: fixed; inset: 0; z-index: 18; pointer-events: none; visibility: hidden; }
+#mars-layer.on, #mars-layer.zipping { visibility: visible; }
+#mars-layer .m-pfx { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+#mars-layer .m-grp { position: absolute; inset: 0; transition: translate .32s cubic-bezier(.2, .8, .2, 1), opacity .25s; }
+#mars-layer.away .m-grp, #mars-layer.away .m-bub { translate: 0 140px; opacity: 0; }
+#mars-layer .m-props { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; z-index: 2; }
+.m-actor { position: absolute; z-index: 1; }
+.m-actor .tf { position: absolute; inset: 0; }
+.m-actor .svgw { position: absolute; inset: 0; } .m-actor .svgw svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.m-actor .scrn { position: absolute; overflow: hidden; background: #07090a; }
+.m-actor.live .scrn { pointer-events: auto; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+.m-actor .scrn::before { content: ''; position: absolute; inset: -12px -10px; }   /* a bigger target than the glass */
+.m-actor .scrn.sg { display: flex; align-items: center; padding: 0 1px; }
+.m-actor .scrn.sg .wv { display: flex; gap: 1px; align-items: center; width: 100%; height: 80%; }
+.m-actor .scrn.sg .wv i { flex: 1; background: var(--mg); }
+.m-actor .scrn.sg .gly { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; font: 800 9px/1 var(--mono); color: var(--mg); text-shadow: 0 0 5px var(--mg); white-space: nowrap; }
+.m-actor .scrn.sg.face .wv { opacity: 0; } .m-actor .scrn.sg.face .gly { display: flex; }
+.m-actor .scrn.sbl { display: grid; place-items: center; background-size: cover; background-position: center; }
+.m-actor .scrn.sbl .ic { font: 700 9px var(--mono); color: #fff; text-shadow: 0 1px 3px #000; }
+.m-actor .tapd, .m-actor .held { filter: brightness(1.5); }
+/* his line: typed in his green, in a box of his metal, to his left above the bar */
+#mars-layer .m-bub { position: absolute; left: 14px; right: 96px; bottom: 90px; z-index: 3; background: #07090a; border: 2px solid #0b0b0c; box-shadow: 0 0 0 2px var(--mmet), 0 10px 24px -8px #000;
+  padding: 9px 11px; font: 500 12.5px/1.4 var(--mono); color: var(--mg); opacity: 0; transform: translateY(8px); transition: opacity .3s, transform .3s; }
+#mars-layer.talking .m-bub { opacity: 1; transform: none; }
+#mars-layer .m-bub .p { color: var(--gold, #cf9a45); }
+
+/* the mood stages on Home: under the bar, heavier toward the bottom so the page stays readable */
+.mars-moodfx { position: fixed; inset: 0; z-index: 5; pointer-events: none; opacity: 0; }
+.mars-moodfx[data-mood=hype] { background: linear-gradient(rgba(255, 255, 255, calc(var(--st, 0) * .16)), rgba(255, 255, 255, calc(var(--st, 0) * .16))), linear-gradient(180deg, #07030c00 0, #07030c55 35%, #07030cd9 100%), radial-gradient(130% 50% at 50% 100%, #5a0a4a66, #0000 70%); }
+.mars-moodfx[data-mood=upbeat] { background: linear-gradient(180deg, #c8ff2e00, #ff2e8814 60%, #c8ff2e22); }
+.mars-moodfx[data-mood=chill] { background: linear-gradient(180deg, #3a1e0a00 0, #3a1e0a40 45%, #3a1e0ab0 100%), radial-gradient(120% 60% at 50% 95%, #ffb35a30, #0000 70%); }
+.mars-moodfx[data-mood=sad] { background: linear-gradient(180deg, #02060f00 0, #02060f55 40%, #02060fd0 100%); }
+
+/* ---------- Mini Mars: while he's on air the bar is his */
+#pill.mars { box-shadow: 0 0 0 1.5px var(--a2), 0 0 calc(10px + var(--mfl, 0) * 26px) calc(var(--mfl, 0) * 4px) rgba(200, 255, 46, calc(.25 + var(--mfl, 0) * .4)); }
+#pill.mars::after { background: var(--a2) !important; box-shadow: 0 0 8px var(--a2) !important; }
+#pill.mars #mini .art { outline: 1.5px solid var(--a2); outline-offset: -1px; }
+#pill.mars #mini .mini-play { display: none; }   /* his blue screen is pause */
+#mini .m-sub { display: block; font: 600 9.5px var(--mono); letter-spacing: .12em; color: var(--a2); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- vibes: hold his green screen */
+#mars-vibes { position: fixed; left: 22px; right: 22px; bottom: 220px; z-index: 35; background: #07090a; box-shadow: 0 0 0 3px var(--mmet), 0 20px 40px #000; padding: 12px; color: var(--mg); font: 600 12px var(--mono); animation: mvin .22s cubic-bezier(.2, .8, .2, 1); }
+@keyframes mvin { from { opacity: 0; transform: translateY(10px) scale(.98); } }
+#mars-vibes .hd { display: flex; justify-content: space-between; letter-spacing: .12em; font-size: 10.5px; margin-bottom: 10px; }
+#mars-vibes .hd span:last-child { padding: 0 6px; }
+#mars-vibes .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+#mars-vibes .grid span, #mars-vibes .stop { border: 1.5px solid #2f5a1d; padding: 12px 6px; text-align: center; font: 700 11.5px var(--mono); letter-spacing: .04em; user-select: none; -webkit-user-select: none; }
+#mars-vibes .grid span:last-child { grid-column: 1 / -1; }
+#mars-vibes .grid span.on { border-color: var(--mg); box-shadow: inset 0 0 0 1px var(--mg); }
+#mars-vibes .grid span.tapd { background: var(--mg); color: #071204; }
+#mars-vibes .stop { display: block; margin-top: 8px; border-color: #5a2f2f; color: #ff7a7a; }
+
+/* ---------- his player: Now Playing is his screen (function row, D · phosphor CRT, the glass glows in the mood colour) */
+#mars-np { position: fixed; inset: 0; z-index: 30; background: #000; }
+#mars-np .np { position: absolute; inset: 0; overflow: hidden; background: #05070a; font-family: var(--mono); color: var(--mb); --ph: #4fb4ff; user-select: none; -webkit-user-select: none; }
+#mars-np .np[data-m2=hype] { --ph: #ff2e88; } #mars-np .np[data-m2=upbeat] { --ph: #c8ff2e; } #mars-np .np[data-m2=chill] { --ph: #ffb35a; } #mars-np .np[data-m2=sad] { --ph: #5a8cff; }
+#mars-np .np > * { position: absolute; }
+#mars-np .px { display: inline-block; vertical-align: middle; }
+#mars-np .p { color: var(--gold, #cf9a45); }
+#mars-np img.full { left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+#mars-np img.full.raw { image-rendering: auto; filter: grayscale(1) contrast(1.6) brightness(.9) sepia(1) hue-rotate(175deg) saturate(3); }
+#mars-np img.full:not([src]) { visibility: hidden; }
+#mars-np .shade { inset: 0; background: linear-gradient(180deg, #05070acc 0, transparent 16%, transparent 34%, #05070ae6 56%, #05070a 70%); }
+#mars-np .pzd { left: 0; right: 0; top: 26%; text-align: center; font: 700 13px var(--mono); letter-spacing: .4em; color: #f6f2ea; opacity: 0; transition: .25s; z-index: 2; }
+#mars-np .paused img.full { filter: brightness(.55) saturate(.6); } #mars-np .paused .pzd { opacity: 1; animation: mcur 1.2s steps(1) infinite; }
+#mars-np .ptop { top: calc(var(--sat, 0px) + 10px); left: 22px; right: 22px; height: 34px; display: flex; justify-content: space-between; align-items: center; z-index: 4; }
+#mars-np .ptop b { display: flex; align-items: center; padding: 8px; margin: -8px; color: var(--mb); }
+#mars-np .ptop span { font: 600 10.5px var(--mono); letter-spacing: .16em; color: #7aa6c8; } #mars-np .ptop em { font-style: normal; color: var(--mb); }
+#mars-np .stack { left: 20px; right: 20px; bottom: calc(var(--sab, 0px) + 18px); display: flex; flex-direction: column; gap: 9px; z-index: 3; }
+#mars-np .stack > * { position: relative; }
+#mars-np .m-big { font: 58px/.95 var(--mono); font-weight: 700; letter-spacing: -.02em; text-transform: uppercase; color: transparent; -webkit-text-stroke: 2px #f6f2ea; z-index: 2; overflow-wrap: anywhere; }
+#mars-np .m-big span { display: block; }
+#mars-np .by { margin-top: -2px; font: 600 10.5px var(--mono); letter-spacing: .1em; color: #cfe6ff; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mars-np .line { padding: 7px 9px; display: flex; flex-direction: column; gap: 5px; font: 500 11.5px/1.35 var(--mono); color: var(--mg); border: 1.5px solid #2f5a1d; background: #07100ae8; }
+#mars-np .line .l1 { min-height: 32px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+#mars-np .line .l2 { display: flex; justify-content: space-between; gap: 8px; font-size: 9.5px; letter-spacing: .08em; border-top: 1px dashed #2f5a1d; padding-top: 5px; color: #8fd36c; }
+#mars-np .line .l2 > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } #mars-np .line .l2 b { color: #d8ffc4; } #mars-np .line .l2 em { flex: none; font-style: normal; opacity: .6; }
+#mars-np .cur { display: inline-block; width: .55em; height: 1.05em; background: currentColor; vertical-align: -2px; animation: mcur 1s steps(1) infinite; }
+@keyframes mcur { 50% { opacity: 0; } }
+#mars-np .led { height: 12px; } #mars-np .led > span { display: flex; gap: 3px; height: 100%; }
+#mars-np .led i { flex: 1; background: #12314a; } #mars-np .led i.on { background: var(--mb); box-shadow: 0 0 6px #4fb4ff88; }
+#mars-np .led::before { content: ''; position: absolute; inset: -12px 0; }
+#mars-np .led .bubt { position: absolute; bottom: 18px; transform: translateX(-50%); font: 700 10px var(--mono); background: var(--mb); color: #04121d; padding: 3px 6px; opacity: 0; pointer-events: none; }
+#mars-np .led.drag .bubt { opacity: 1; } #mars-np .led.drag i.on { background: #9fd6ff; }
+#mars-np .tm { display: flex; justify-content: space-between; font-size: 10px; color: #7aa6c8; margin-top: -4px; }
+#mars-np .row { display: grid; grid-template-columns: 1fr 1.3fr 1fr 1fr 1fr; gap: 7px; height: 74px; }
+#mars-np .key { position: relative; background: #16212c; border: 1.5px solid #2a4b66; border-bottom-width: 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--mb); transition: transform .06s; }
+#mars-np .key.tapd, #mars-np .key.held { border-bottom-width: 1.5px; transform: translateY(2.5px); }
+#mars-np .key small { font: 700 8px var(--mono); letter-spacing: .14em; color: #7aa6c8; }
+#mars-np .key em { position: absolute; bottom: 3px; font: 600 6.5px var(--mono); letter-spacing: .08em; font-style: normal; color: #4d7290; }
+#mars-np .key .lamp { position: absolute; top: 5px; right: 5px; width: 5px; height: 5px; background: #12314a; }
+#mars-np .key.lit .lamp { background: var(--mb); box-shadow: 0 0 6px var(--mb); }
+#mars-np .key.main { background: var(--mb); color: #04121d; border-color: #9fd6ff; } #mars-np .key.main small { color: #04121d; }
+#mars-np .key.main .lamp { background: #0b3a5c; } #mars-np .key.main.lit .lamp { background: #f6f2ea; box-shadow: 0 0 6px #fff; }
+#mars-np .key.sv.lit { color: #ff7aa8; } #mars-np .key.sv.lit .lamp { background: #ff7aa8; box-shadow: 0 0 6px #ff7aa8; }
+#mars-np .key.mars { background: #0c1a0c; border-color: #2f5a1d; color: var(--mg); } #mars-np .key.mars small { color: #5e8f3d; } #mars-np .key.mars em { color: #3f6a2a; }
+#mars-np .key.mars .lamp { background: #1d2a12; } #mars-np .key.mars.lit .lamp { background: var(--mg); box-shadow: 0 0 6px var(--mg); }
+#mars-np .mk { font: 18px var(--df); }
+#mars-np .menu { right: 20px; top: calc(var(--sat, 0px) + 48px); width: 236px; background: #05070af2; border: 1.5px solid #2a4b66; padding: 8px; display: none; flex-direction: column; gap: 2px; z-index: 6; font: 600 11px var(--mono); }
+#mars-np .menu-on .menu { display: flex; }
+#mars-np .menu .h { display: flex; justify-content: space-between; font-size: 9px; letter-spacing: .1em; color: #7aa6c8; padding: 0 2px 6px; border-bottom: 1px dashed #2a4b66; margin-bottom: 4px; }
+#mars-np .menu > span { padding: 10px 6px; color: var(--mb); } #mars-np .menu > span.tapd { background: var(--mb); color: #04121d; } #mars-np .menu [data-stopm] { color: #ff7a7a; }
+#mars-np .menu [hidden] { display: none; }
+/* the tube: scanlines, the phosphor glow frame, a rolling band and a glare */
+#mars-np .scanl { inset: 0; pointer-events: none; z-index: 8; background: repeating-linear-gradient(0deg, #0000 0 2px, #0000002e 2px 3px), radial-gradient(120% 90% at 50% 45%, transparent 62%, #000a); }
+#mars-np .frm { inset: 6px; border-radius: 26px; pointer-events: none; z-index: 9; box-shadow: 0 0 0 30px #05070a, inset 0 0 60px 10px color-mix(in srgb, var(--ph) 35%, #0000), inset 0 0 2px 1px var(--ph); }
+#mars-np .stack, #mars-np .ptop { text-shadow: 0 0 10px color-mix(in srgb, var(--ph) 80%, #0000), 0 0 2px var(--ph); }
+#mars-np .key { box-shadow: 0 0 14px color-mix(in srgb, var(--ph) 40%, #0000); }
+#mars-np .crtx { inset: 0; pointer-events: none; z-index: 10; overflow: hidden; }
+#mars-np .crtx .roll { position: absolute; left: 0; right: 0; height: 120px; top: -120px; background: linear-gradient(#0000, color-mix(in srgb, var(--ph) 14%, #0000) 50%, #0000); animation: mroll 6.5s linear infinite; }
+@keyframes mroll { to { top: 100%; } }
+#mars-np .crtx .glare { position: absolute; inset: 0; background: linear-gradient(125deg, #ffffff16 0, #ffffff08 18%, #0000 32%); }
+/* power on and off, like a tube */
+#mars-np.on .np { animation: mcrtOn .55s cubic-bezier(.2, .8, .2, 1) both; }
+#mars-np.off { background: transparent; pointer-events: none; }
+#mars-np.off .np { animation: mcrtOff .4s ease-in both; }
+#mars-np.off::after { content: ''; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #fff; box-shadow: 0 0 20px 8px #9fd6ff; animation: mdot .55s ease-out both; }
+#mars-np.unplug::after { display: none; }
+@keyframes mcrtOn { 0% { transform: scale(0, .003); filter: brightness(4); } 35% { transform: scale(1, .003); filter: brightness(4); } 70% { transform: scale(1, 1.02); filter: brightness(1.6); } 100% { transform: none; filter: none; } }
+@keyframes mcrtOff { 0% { transform: none; filter: none; } 45% { transform: scale(1, .004); filter: brightness(3); } 80% { transform: scale(.02, .004); filter: brightness(5); } 100% { transform: scale(0, 0); filter: brightness(5); } }
+@keyframes mdot { 0%, 70% { opacity: 0; } 75% { opacity: 1; } 100% { opacity: 0; transform: scale(.2); } }
+/* UNPLUG: leaving his screen for a normal page, the signal zips back into him and his green screen blips */
+#mars-layer .m-zip { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #fff; box-shadow: 0 0 14px 6px #4fb4ff; opacity: 0; z-index: 4; }
+#mars-layer.zipping .m-zip { animation: mzip .42s .36s cubic-bezier(.5, 0, .8, .4) both; }
+@keyframes mzip { 0% { opacity: 1; transform: none; } 90% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--zx), var(--zy)) scale(.5); } }
+#mars-layer.zipping .m-actor .sg { animation: mblip .5s .76s both; }
+@keyframes mblip { 0%, 100% { box-shadow: none; } 30% { box-shadow: 0 0 0 2px #fff, 0 0 16px 6px #4fb4ff; } }
+
+/* Home on notched iPhones: the header's colour runs up behind the clock while the page is at the top
+   (v45.css paints a strip of page colour there so content never scrolls under the clock; app.js home-top) */
+.screen.home-top:not(.enter)::before { background: transparent; }
+
+@media (prefers-reduced-motion: reduce) { #mars-np.on .np, #mars-np.off .np { animation-duration: .01s; } #mars-np .crtx .roll { animation: none; } }
+/* 5.0.1: the app styles every svg as a 22 px stroked line icon; his pixel icons and his body must not inherit that */
+#mars-np svg.px { width: auto; height: auto; stroke: none; fill: currentColor; }
+.m-actor svg, .tars-head svg, .mcard .fig svg, #mars-layer svg { stroke: none; stroke-width: 0; fill: initial; }
+#mars-np .np { touch-action: none; }
