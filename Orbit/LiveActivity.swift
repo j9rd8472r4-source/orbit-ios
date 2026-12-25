@@ -1,9 +1,10 @@
 import UIKit
+import AVFoundation
 #if canImport(ActivityKit)
 import ActivityKit
 #endif
 
-// Orbit's Live Activity (Lock Screen and Dynamic Island) for the song that's playing. Player feeds it; it keeps no playback
+// Orbit's Live Activity (Lock Screen, Dynamic Island, CarPlay Dashboard, Apple Watch Smart Stack) for the song that's playing. Player feeds it; it keeps no playback
 // state of its own. It is updated only when something it shows changes (song, play/pause, a seek, the cover arriving):
 // the progress bar and clock draw themselves from `start`, so nothing is sent while a song simply plays.
 // - one activity per listening session: iOS only lets an app start one while it's in front, so it starts there and then
@@ -16,6 +17,18 @@ import ActivityKit
 // Only the Orbit target declares NSSupportsLiveActivities; in Signal and Videos (same code) everything here is a no-op.
 final class PlaybackActivity {
     static let supported = Bundle.main.object(forInfoDictionaryKey: "NSSupportsLiveActivities") as? Bool == true
+
+    // Orbit 5.0: iOS Settings › Orbit › Live Activity. "car" (default): only while the sound goes to a car (CarPlay or a
+    // car stereo), so it shows on the CarPlay Dashboard (iOS 26) and the Lock Screen stays clean otherwise. "always": also
+    // the Apple Watch Smart Stack (watchOS 11) and the Lock Screen. "off": never (4.2-4.9 behaviour).
+    static let modeKey = "orbit.live"
+    static var mode: String { UserDefaults.standard.string(forKey: modeKey) ?? "car" }
+    static var inCar: Bool {
+        AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .carAudio }
+    }
+    static var wanted: Bool {
+        switch mode { case "always": return true; case "off": return false; default: return inCar }
+    }
     private var activity: AnyObject?            // Activity<OrbitPlaybackAttributes> (iOS 16.2+)
     private var sent: OrbitPlaybackState?       // what the activity shows now
     private var wanted: OrbitPlaybackState?     // what it should show (kept for when the app comes to the front)
@@ -50,7 +63,9 @@ final class PlaybackActivity {
             activity = nil; sent = nil
             if live.activityState == .dismissed { dismissed = true }   // the user swiped it away
         }
-        guard !dismissed, UIApplication.shared.applicationState == .active, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        // iOS normally lets an app start one only while it's in front; in the car Orbit is usually behind CarPlay, so it
+        // tries anyway (a refusal costs nothing) and tries again the next time Orbit is opened.
+        guard !dismissed, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         do {
             activity = try Activity.request(attributes: OrbitPlaybackAttributes(), content: content, pushType: nil)
             sent = state

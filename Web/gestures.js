@@ -4,7 +4,7 @@
 //  - full player: drag down (off the cover) to minimise (it follows the finger, snaps back if you don't go far enough);
 //    the cover is yours to play with: drag it to turn it in 3D, flick it to spin, double tap to flip it (the song's details
 //    are on the back), pinch it closed to hide it and see Pulsar (pinch open, double tap or Show cover brings it back); the
-//    cover sideways for next/previous, swipe up for the queue, pull the queue or lyrics down to go back to the cover
+//    cover sideways for next/previous, the queue opens from its button only; pull the queue or lyrics down to go back to the cover
 //  - mini player: drag up to open the full player, swipe sideways for next/previous
 //  - back: drag from the left edge; the screen follows the finger with the previous one underneath
 //  - song rows: swipe right to add to the queue, left to like (in the queue: left removes); hold for the menu
@@ -14,14 +14,16 @@
 // the finger lifts, so scrolling, seeking, skipping and closing never fight. Every gesture also has a button (close, ⋯,
 // next, Queue, ×, Move up/down), so VoiceOver and tap-only use lose nothing. Reduce Motion: finishes jump, no glide.
 (() => {
-  const AXIS = 10;      // px a finger moves before a drag picks its direction
-  const FLICK = 0.5;    // px/ms: a release this fast finishes the gesture even if it was short
-  const EDGE = 24;      // px from the left edge reserved for the back swipe
+  // Orbit 5.1 (Nozza: gestures more responsive everywhere): a drag picks its direction after 6 px (was 10), a lighter
+  // flick finishes it (0.35 px/ms, was 0.5), and the back swipe starts from a wider edge (32 px, was 24).
+  const AXIS = 6;       // px a finger moves before a drag picks its direction
+  const FLICK = 0.35;   // px/ms: a release this fast finishes the gesture even if it was short
+  const EDGE = 32;      // px from the left edge reserved for the back swipe
   const ease = 'cubic-bezier(.2, .9, .25, 1)';
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const haptic = (style = 'light') => { if (NATIVE) send('haptic', { style }); };
   // A faster release gets a shorter finish (velocity-aware), 160-420 ms.
-  const dur = v => (motion.matches ? 0 : Math.round(Math.max(160, Math.min(420, 380 - Math.abs(v) * 160))));
+  const dur = v => (motion.matches ? 0 : Math.round(Math.max(140, Math.min(320, 300 - Math.abs(v) * 160))));   // 5.1: was 160-420 ms
   // Resistance past a limit: the further you pull, the less it moves (iOS rubber band).
   const rubber = (d, limit) => Math.sign(d) * limit * (1 - 1 / (Math.abs(d) / limit * 0.55 + 1));
   function glide(el, transform, v, extra = '') {
@@ -39,7 +41,7 @@
   document.addEventListener('touchstart', () => { owner = null; }, { capture: true, passive: true });
   // The click a finished drag or hold would make is swallowed (it would otherwise tap whatever is under the finger).
   window.addEventListener('click', e => {
-    if (Date.now() - dragEnded < 350) { dragEnded = 0; e.stopPropagation(); e.preventDefault(); }
+    if (Date.now() - dragEnded < 250) { dragEnded = 0; e.stopPropagation(); e.preventDefault(); }   // 5.1: was 350 ms
   }, true);
 
   // begin(e, x, y) -> ctx | null; accept(ctx, axis 'x'|'y', dx, dy) -> claim?; move(ctx, dx, dy); end(ctx, dx, dy, vx, vy)
@@ -62,8 +64,14 @@
       }
       g = null;
       const p = e.touches[0], ctx = r.begin(e, p.clientX, p.clientY);
-      if (ctx) g = { ctx, x: p.clientX, y: p.clientY, dx: 0, dy: 0, on: false, s: [[e.timeStamp, p.clientX, p.clientY]] };
+      // 4.3: remember the scroller under the finger, so a soft recognizer can step aside once the page scrolls
+      const sc = r.soft && e.target.closest ? e.target.closest('.screen, .fp-list, .sheet-card') : null;
+      if (ctx) g = { ctx, x: p.clientX, y: p.clientY, dx: 0, dy: 0, on: false, sc, st: sc ? sc.scrollTop : 0, s: [[e.timeStamp, p.clientX, p.clientY]] };
     }, { passive: true });
+    // Orbit 4.4: on the document (back swipe, row swipes) the touchmove listener is passive. A non-passive one there
+    // made iOS hold every scroll on every page until the page answered, which is the scroll that stops mid-finger.
+    // The player and mini player keep their own non-passive listeners (they don't scroll).
+    const passive = el === document;
     el.addEventListener('touchmove', e => {
       if (!g) return;
       if (owner && owner !== g) { g = null; return; }                       // another recognizer has this touch
@@ -84,16 +92,23 @@
       }
       const p = e.touches[0], dx = p.clientX - g.x, dy = p.clientY - g.y;
       if (!g.on) {
-        if (Math.hypot(dx, dy) < AXIS) return;
-        if (!r.accept(g.ctx, Math.abs(dx) > Math.abs(dy) ? 'x' : 'y', dx, dy)) { g = null; return; }
+        // 4.3 arbitration: a soft recognizer (song-row swipes) needs a clearly sideways start (further, and at least 2:1),
+        // and never claims once the page under it has begun to scroll. Vertical scrolling always wins a diagonal.
+        if (Math.hypot(dx, dy) < (r.min || AXIS)) return;
+        const scrolled = g.sc && Math.abs(g.sc.scrollTop - g.st) > 2;
+        const axis = Math.abs(dx) > Math.abs(dy) * (r.ratio || 1) ? 'x' : Math.abs(dy) > Math.abs(dx) ? 'y' : '';
+        if (scrolled || !axis || !r.accept(g.ctx, axis, dx, dy)) { g = null; return; }
         g.on = true; owner = g; cancelHold();
+      } else if (r.soft && (Math.abs(dy) > 26 && Math.abs(dy) > Math.abs(dx) * 0.8 || (g.sc && Math.abs(g.sc.scrollTop - g.st) > 14))) {
+        // the finger turned vertical (or the page scrolled): give the touch back to scrolling and undo the swipe
+        r.end(g.ctx, 0, 0, 0, 0); owner = null; g = null; return;
       }
-      if (e.cancelable) e.preventDefault();
+      if (e.cancelable && !r.soft && !passive) e.preventDefault();
       g.s.push([e.timeStamp, p.clientX, p.clientY]);
       while (g.s.length > 2 && e.timeStamp - g.s[0][0] > 100) g.s.shift();
       g.dx = dx; g.dy = dy;
       r.move(g.ctx, dx, dy);
-    }, { passive: false });
+    }, { passive });
     const up = e => {
       if (!g) return;
       if (g.on) {
@@ -105,7 +120,8 @@
       g = null;
     };
     el.addEventListener('touchend', up, { passive: true });
-    el.addEventListener('touchcancel', up, { passive: true });
+    // 4.3: a cancelled touch (a call, a system gesture, Control Centre) rolls back: it never completes an action
+    el.addEventListener('touchcancel', () => { if (g && g.on) { r.end(g.ctx, 0, 0, 0, 0); dragEnded = Date.now(); } if (owner === g) owner = null; g = null; }, { passive: true });
   }
 
   // ------------------------------------------------------------ hold for a menu
@@ -114,24 +130,26 @@
   document.addEventListener('touchstart', e => {
     cancelHold(); held = false;
     if (e.touches.length !== 1 || !e.target.closest) return;
-    const el = e.target.closest('[data-play], [data-go], .np-list .trow');
-    if (!el || e.target.closest('[data-grip], input, .btn, .actions, .np-top, .np-ctl')) return;
+    const el = e.target.closest('[data-play], [data-go], .fp-list .trow, .fp-info, #mini');
+    if (!el || e.target.closest('[data-grip], input, .btn, .actions, .fp-top, .fp-ctl, .fp-like, .mini-play, #tabs')) return;
     const open = holdMenu(el);
     if (!open) return;
     const p = e.touches[0];
     hold = { x: p.clientX, y: p.clientY, t: setTimeout(() => { hold = null; held = true; haptic('medium'); open(); }, 450) };
   }, { passive: true });
-  document.addEventListener('touchmove', e => { if (hold && Math.hypot(e.touches[0].clientX - hold.x, e.touches[0].clientY - hold.y) > AXIS) cancelHold(); }, { passive: true });
+  document.addEventListener('touchmove', e => { if (hold && (!e.touches.length || Math.hypot(e.touches[0].clientX - hold.x, e.touches[0].clientY - hold.y) > 10)) cancelHold(); }, { passive: true });
+  document.addEventListener('scroll', cancelHold, { capture: true, passive: true });
   const lift = () => { cancelHold(); if (held) { held = false; liftedAt = Date.now(); } };
   document.addEventListener('touchend', lift, { passive: true });
   document.addEventListener('touchcancel', lift, { passive: true });
   window.addEventListener('click', e => { if (Date.now() - liftedAt < 400) { liftedAt = 0; e.stopPropagation(); e.preventDefault(); } }, true);
-  document.addEventListener('contextmenu', e => { if (e.target.closest && e.target.closest('#screens [data-play], #screens [data-go], .np-list')) e.preventDefault(); });
+  document.addEventListener('contextmenu', e => { if (e.target.closest && e.target.closest('#screens [data-play], #screens [data-go], .fp-list')) e.preventDefault(); });
 
   const songHead = t => `<div class="sheet-head">${img(t.art)}<span><b>${esc(t.title)}</b><small>${esc(artistLine(t))}</small></span></div>`;
   function holdMenu(el) {
-    const qrow = el.closest('.np-list .trow');
+    const qrow = el.closest('.fp-list .trow');
     if (qrow) return qrow.dataset.qi != null ? () => queueMenu(+qrow.dataset.qi) : null;
+    if (el.matches('.fp-info, #mini')) return current() ? () => songMenu(`${reg([current()], { player: true })}:0`) : null;   // the song playing: the same menu as its three dots
     if (el.closest('#player')) return null;
     const d = el.dataset;
     if (d.play) {
@@ -154,11 +172,11 @@
   // Your own playlists (playlistId) also rename, download and delete here.
   function collectionMenu(title, fetchTracks, playlistId = null) {
     const mine = playlistId != null;
-    sheet(`<div class="sheet-title">${esc(title)}</div>`, [['Add to queue', 'queue'], ...(mine ? [['Rename', 'rename'], downloadItem(playlistId), ['Delete playlist', 'delete', 'danger']] : [])], async act => {
+    sheet(`<div class="sheet-title">${esc(title)}</div>`, [['Add to queue', 'queue'], ...(mine ? [['Rename', 'rename'], ...downloadItem(playlistId), ['Delete playlist', 'delete', 'danger']] : [])], async act => {
       if (!act) return;
       if (act === 'rename') return renamePlaylist(playlistId, title);
       if (act === 'delete') return deletePlaylist(playlistId);
-      if (act === 'download' || act === 'undownload') return setPlaylistDownload(playlistId, act === 'download');
+      if (act === 'download') return setPlaylistDownload(playlistId);
       try {
         const tracks = (await fetchTracks()) || [];
         if (!tracks.length) { toast('Nothing to play here yet.'); return; }
@@ -199,14 +217,13 @@
     settleTimer = setTimeout(() => { player.style.transition = ''; }, ms + 40);
   }
 
-  // The cover card (app.js .np-card): turned by the finger, spinning on after a flick (slowing down), then settling with
-  // the artwork facing front. The back is only a deliberate double tap. Reduce Motion: no flick spin.
+  // Orbit 3.0.1: the 2.x finger feel back on the Monolith (Nozza: "revert the manual card rotation"). Turned by the
+  // finger any way, spinning on after a flick (slowing down), then settling face front. The back is only a deliberate
+  // double tap (monolith.js flip). Reduce Motion: no flick spin.
   const spin = (() => {
     let rx = 0, ry = 0, wx = 0, wy = 0, base = { rx: 0, ry: 0 }, raf = 0;
-    const card = () => $('.np-card', player);
-    // Which face points at you is worked out here (the faces' blend effects make WebKit ignore backface-visibility).
-    const facingBack = () => Math.cos(ry * Math.PI / 180) * Math.cos(rx * Math.PI / 180) < 0;
-    const apply = (side = true) => { const c = card(); if (!c) return; c.style.transform = `rotateX(${rx}deg) rotateY(${ry}deg)`; if (window.OrbitSlabs) window.OrbitSlabs.light(c, rx, ry); if (side) c.classList.toggle('flipside', facingBack()); };
+    const apply = moving => { if (window.OrbitMonolith && window.OrbitMonolith.turn) window.OrbitMonolith.turn(rx, ry, moving); };
+    window.orbitSpinReset = () => { cancelAnimationFrame(raf); raf = 0; rx = ry = wx = wy = 0; };
     function run() {
       cancelAnimationFrame(raf);
       let last = performance.now();
@@ -218,28 +235,20 @@
           wy = wx = 0;
           const ty = Math.round(ry / 360) * 360, k = Math.min(1, dt / 70);
           ry += (ty - ry) * k; rx += (0 - rx) * k;
-          if (Math.abs(ty - ry) < 0.3 && Math.abs(rx) < 0.3) { ry = ty; rx = 0; apply(); raf = 0; return; }
+          if (Math.abs(ty - ry) < 0.3 && Math.abs(rx) < 0.3) { ry = 0; rx = 0; apply(false); raf = 0; return; }
         }
-        apply(); raf = requestAnimationFrame(step);
+        apply(true); raf = requestAnimationFrame(step);
       };
       raf = requestAnimationFrame(step);
     }
     return {
-      grab() {
-        cancelAnimationFrame(raf); raf = 0;
-        const c = card(); if (c) { c.style.transition = 'none'; if (!c.style.transform) rx = ry = 0; }   // a new song's card starts face front
-        base = { rx, ry };
-      },
-      drag(dx, dy) { ry = base.ry + dx * 0.55; rx = Math.max(-70, Math.min(70, base.rx - dy * 0.45)); apply(); },
+      grab() { cancelAnimationFrame(raf); raf = 0; base = { rx, ry }; },
+      drag(dx, dy) { ry = base.ry + dx * 0.55; rx = Math.max(-70, Math.min(70, base.rx - dy * 0.45)); apply(true); },
       release(vx, vy) { wy = motion.matches ? 0 : vx * 0.55; wx = motion.matches ? 0 : -vy * 0.3; run(); },
       flip() {
-        const c = card(); if (!c) return;
         cancelAnimationFrame(raf); raf = 0; wx = wy = 0;
-        if (!c.style.transform) rx = ry = 0;
-        ry = (Math.round(ry / 180) + 1) * 180; rx = 0;
-        c.style.transition = motion.matches ? 'none' : 'transform .6s cubic-bezier(.3, 1.35, .45, 1)';
-        apply(false);
-        setTimeout(() => c.classList.toggle('flipside', facingBack()), motion.matches ? 0 : 200);   // the faces swap as it passes edge-on
+        ry = 0; rx = 0; apply(false);
+        if (window.OrbitMonolith) window.OrbitMonolith.flip();
       },
     };
   })();
@@ -261,23 +270,17 @@
   // on iPhone UIKit owns the scale; DOM touch remains the desktop/PWA fallback.
   let nativePinch = null;
   // velocity: UIKit's pinch scale per second (WebShell.swift), so a quick flick counts even with little travel.
-  window.orbitNativePinch = (phase, scale, x, y, velocity) => {
-    const rip = window.OrbitSlabRip;
-    if (!rip) return false;
+  // Orbit 3.0: pinch in hides the slab (Pulsar alone), pinch out brings it back. The old pinch-out design change is gone.
+  window.orbitNativePinch = (phase, scale, x, y) => {
     if (phase === 'begin') {
       nativePinch = null;
       if (!openNow() || npView !== 'art') return false;
-      const art = $('.np-art', player);
+      const art = $('.fp-art', player);
       if (!art) return false;
       const hidden = !!(window.coverIsHidden && window.coverIsHidden());
-      const point = {clientX:Number(x),clientY:Number(y)};
-      const hit = hidden
-        ? onCover(point, $('.np-stage',player), 80)
-        : onCover(point,art,90);
-      if (!hit) return false;
-      nativePinch = {hidden, spread:0, art, mode:null};
-      haptic();   // recognised: felt at once, before the slab turns
-      if (!hidden) rip.begin(current());
+      const point = { clientX: Number(x), clientY: Number(y) };
+      if (!(hidden ? onCover(point, $('.fp-stage', player), 80) : onCover(point, art, 90))) return false;
+      nativePinch = { hidden, spread: 0, art, mode: null };
       dragEnded = Date.now();
       return true;
     }
@@ -285,35 +288,19 @@
     if (!p) return false;
     const value = Number(scale);
     if (Number.isFinite(value)) {
-      p.spread = Math.max(-170,Math.min(270,(value-1)*205));
-      if (phase==='move' && !p.hidden) {
-        if (p.mode!=='hide' && (p.spread>7 || p.mode==='rip')) { p.mode='rip'; rip.progress(p.spread); }
-        else if (p.mode!=='rip' && p.spread<-8) {
-          // Pinching in: the slab shrinks and fades under the fingers, then end() hides it (or springs back).
-          p.mode='hide'; p.art.style.transition='none';
-          p.art.style.transform='scale('+Math.max(.45,1+p.spread/190)+')';
-          p.art.style.opacity=String(Math.max(.35,1+p.spread/260));
-        }
+      p.spread = Math.max(-170, Math.min(270, (value - 1) * 205));
+      if (phase === 'move' && !p.hidden && p.spread < -8) {
+        p.mode = 'hide'; p.art.style.transition = 'none';
+        p.art.style.transform = 'scale(' + Math.max(.45, 1 + p.spread / 190) + ')';
+        p.art.style.opacity = String(Math.max(.35, 1 + p.spread / 260));
       }
     }
-    if (phase==='move') return true;
-    nativePinch=null;
-    p.art.style.transition=p.art.style.transform=p.art.style.opacity='';
-    if (phase==='cancel') {
-      if (!p.hidden) rip.cancel();
-    } else if (phase==='end') {
-      if (p.hidden && p.spread>25) {
-        window.coverShown(true);
-        haptic();
-      } else if (!p.hidden && p.mode!=='hide' && p.spread>0) {
-        // the spin decides: far enough or flicked, it changes design (and buzzes at edge-on); otherwise springs back
-        rip.progress(p.spread);
-        rip.finish(Number(velocity) || 0);
-      } else if (!p.hidden && p.spread<=-35) {
-        rip.cancel();
-        window.coverShown(false);
-        haptic('medium');
-      } else if (!p.hidden) rip.cancel();
+    if (phase === 'move') return true;
+    nativePinch = null;
+    p.art.style.transition = p.art.style.transform = p.art.style.opacity = '';
+    if (phase === 'end') {
+      if (p.hidden && p.spread > 25) { window.coverShown(true); haptic(); }
+      else if (!p.hidden && p.spread <= -35) { window.coverShown(false); haptic('medium'); }
     }
     dragEnded = Date.now();
     return true;
@@ -322,7 +309,7 @@
   player.addEventListener('touchstart', e => {
     if (window.orbitHasNativePinch) return;
     if (!openNow() || npView !== 'art') return;
-    const art = $('.np-art', player);
+    const art = $('.fp-art', player);
     if (!art) return;
     if (e.touches.length === 1) {
       const touch = e.touches[0];
@@ -335,16 +322,15 @@
     const ts = [...e.touches], hidden = !!(window.coverIsHidden && window.coverIsHidden());
     const startedOnArt = ts.some(t => t.identifier === coverTouchId)
       || ts.some(t => onCover(t, art))
-      || !!(e.target.closest && e.target.closest('.np-art'));
+      || !!(e.target.closest && e.target.closest('.fp-art'));
     // If the cover was hidden, a spread anywhere in the stage can restore it.
     if (!hidden && !startedOnArt) return;
-    if (hidden && !ts.some(t => onCover(t, $('.np-stage', player), 40))) return;
+    if (hidden && !ts.some(t => onCover(t, $('.fp-stage', player), 40))) return;
     pinch = {
       art, hidden, d0: gap(ts), d: gap(ts), spread: 0, mode: null,
       start: ts.map(t => ({ id:t.identifier, x:t.clientX, y:t.clientY })),
       began: Date.now()
     };
-    if (!hidden && window.OrbitSlabRip) window.OrbitSlabRip.begin(current());
     // One-finger spin recognizers must not own the second finger.
     dragEnded = Date.now();
   }, { passive:true });
@@ -361,11 +347,7 @@
     p.d = d; p.t = now;
     p.spread = p.d - p.d0; // physical px, not a ratio (works for wide initial pinches)
     if (p.hidden) return;
-    if (p.spread > 9 || p.mode === 'rip') {
-      p.mode = 'rip';
-      // A two-finger tear stays attached to both hands as they separate.
-      if (window.OrbitSlabRip) window.OrbitSlabRip.progress(p.spread);
-    } else if (p.mode !== 'rip' && p.spread < -8) {
+    if (p.spread < -8) {
       p.mode = 'hide';
       p.art.style.transition = 'none';
       p.art.style.transform = 'scale(' + Math.max(.74, Math.min(1, 1 + p.spread / 240)) + ')';
@@ -383,13 +365,7 @@
     p.art.style.transition = '';
     p.art.style.transform = '';
     p.art.style.opacity = '';
-    if (cancelled) {
-      if (window.OrbitSlabRip) window.OrbitSlabRip.cancel();
-    } else if (p.mode === 'rip') {
-      // the spin decides (distance or a flick), as on iPhone
-      if (window.OrbitSlabRip) window.OrbitSlabRip.finish(p.v || 0);
-    } else {
-      if (window.OrbitSlabRip) window.OrbitSlabRip.cancel();
+    if (!cancelled) {
       if (p.hidden && p.spread > 25) { window.coverShown(true); haptic(); }
       else if (!p.hidden && p.spread < -35) { window.coverShown(false); haptic('medium'); }
     }
@@ -404,52 +380,63 @@
   // Double tap: the cover flips; with the cover hidden, a double tap anywhere on the stage brings it back.
   let lastTap = 0;
   player.addEventListener('click', e => {
-    if (!openNow() || npView !== 'art' || !e.target.closest('.np-stage') || e.target.closest('button')) return;
-    const now = Date.now(), second = now - lastTap < 320;
+    if (!openNow() || npView !== 'art' || !e.target.closest('.fp-stage') || e.target.closest('button')) return;
+    const now = Date.now(), second = now - lastTap < 240;
     lastTap = second ? 0 : now;
     if (!second) return;
-    if (window.coverIsHidden && window.coverIsHidden()) { window.coverShown(true); haptic(); }
-    else if (e.target.closest('.np-art')) { spin.flip(); haptic(); }
+    if (window.coverIsHidden && window.coverIsHidden()) { window.coverShown(true); haptic(); }   // 4.4: no double-tap flip (a single tap toggles compact view at once)
   });
 
   recognizer(player, {
-    begin(e) {
+    begin(e, x, y) {
       if (!openNow() && !player.classList.contains('dragging')) return null;
-      if (e.target.closest('.np-seek, input')) return null;   // the seek bar is never a skip or a close
-      return { base: at(player), list: e.target.closest('.np-list, .np-lyrics'), art: e.target.closest('.np-art'), stage: $('.np-stage', player) };
+      if (e.target.closest('.fp-seek, input') || window.OrbitPlayerHeld()) return null;   // the seek bar is never a skip or a close
+      if (e.target.closest('.lyx .rd')) return null;          // 4.5: full-screen lyrics scroll by hand (lyrics.js)
+      // the slab itself (not the whole stage the WebGL canvas fills): off it, a drag closes or opens the queue as in 2.x
+      const art = e.target.closest('.fp-art'), box = art && window.OrbitMonolith && window.OrbitMonolith.box ? window.OrbitMonolith.box() : null;
+      const onSlab = art && (!box || onCover({ clientX: x, clientY: y }, { getBoundingClientRect: () => box }, 24));
+      return { base: at(player), list: e.target.closest('.fp-list, .fp-ly'), art: null, skip: npView === 'art' ? e.target.closest('.fp-art, .fp-info') && $('.fp-info', player) : null, stage: $('.fp-stage', player) };
     },
     accept(c, axis, dx, dy) {
-      if (c.art && !(window.coverIsHidden && window.coverIsHidden())) { c.mode = 'spin'; spin.grab(); return true; }   // the cover: turn it, any direction
-      if (axis === 'x') return false;
+      // Orbit 5.1 (Nozza: "a scroll down being back"): pulling down closes the player from anywhere, the cover too. On the
+      // cover a sideways or upward drag still turns it.
+      if (c.art && !(axis === 'y' && dy > 0) && !(window.coverIsHidden && window.coverIsHidden())) { c.mode = 'spin'; spin.grab(); return true; }
+      if (window.OrbitPlayerHeld()) return false;
+      if (axis === 'x') { if (!c.skip) return false; c.mode = 'skip'; return true; }   // the cover and the title: a sideways swipe changes the song
       if (c.list && (dy < 0 || c.list.scrollTop > 0)) return false;   // the list scrolls
-      if (c.list && npView !== 'art') { c.mode = 'stage'; return true; }   // pull the queue / lyrics down: back to the cover
-      c.mode = dy < 0 && npView === 'art' ? 'queue' : 'close';
-      return true;
+      if (npView !== 'art') { if (dy < 0) return false; c.mode = 'stage'; return true; }   // pull the queue / lyrics down: back to the cover
+      if (dy < 0) return false;   // the queue opens from its button only
+      c.mode = 'close'; return true;
     },
     move(c, dx, dy) {
       if (c.mode === 'close') { const y = c.base + dy; dragPlayer(y < 0 ? rubber(y, 50) : y); return; }
-      if (c.mode === 'queue' || c.mode === 'stage') {
-        const d = c.mode === 'queue' ? Math.min(0, dy) : Math.max(0, dy), shown = c.mode === 'queue' ? rubber(d, 140) : d;
+      if (c.mode === 'stage') {
+        const d = Math.max(0, dy), shown = d;
         if (!c.armed !== !(Math.abs(d) > 80)) { c.armed = Math.abs(d) > 80; if (c.armed) haptic(); }
         c.stage.style.transition = 'none';
         c.stage.style.transform = `translateY(${shown}px)`;
         c.stage.style.opacity = 1 - Math.min(0.5, Math.abs(d) / 320);
         return;
       }
+      if (c.mode === 'skip') { const ok = dx < 0 ? canNext() : canPrev(), d = ok ? dx : rubber(dx, 30); for (const x of [c.skip, $('.fp-pic', player)]) if (x) { x.style.transition = 'none'; x.style.transform = `translateX(${d}px)`; } return; }
       if (c.mode === 'spin') spin.drag(dx, dy);
     },
     end(c, dx, dy, vx, vy) {
       if (c.mode === 'close') {
-        const y = c.base + dy, close = (y > innerHeight * 0.25 && vy > -0.3) || vy > FLICK;
+        const y = c.base + dy, close = (y > innerHeight * 0.16 && vy > -0.2) || (vy > FLICK && dy > 24);   // 5.1: was a quarter of the screen
         if (close) haptic();
         settlePlayer(!close, vy);
         return;
       }
-      if (c.mode === 'queue' || c.mode === 'stage') {
-        const go = c.mode === 'queue' ? dy < -80 || vy < -FLICK : dy > 80 || vy > FLICK;
-        if (go) { npView = c.mode === 'queue' ? 'queue' : 'art'; player.dataset.track = ''; drawPlayer(); }
+      if (c.mode === 'stage') {
+        const go = dy > 80 || vy > FLICK;
+        if (go) { npView = 'art'; player.dataset.track = ''; drawPlayer(); }
         glide(c.stage, '', go ? 0 : vy); c.stage.style.opacity = '';
         return;
+      }
+      if (c.mode === 'skip') {
+        const ok = (dx < 0 ? canNext() : canPrev()) && (Math.abs(dx) > 90 || (Math.abs(vx) > FLICK && Math.abs(dx) > 30)); for (const x of [c.skip, $('.fp-pic', player)]) if (x) glide(x, '', ok ? 0 : vx);
+        if (ok) { haptic(); if (dx < 0) send('next'); else previousTrack(); } return;
       }
       if (c.mode === 'spin') spin.release(vx, vy);
     },
@@ -471,7 +458,7 @@
     },
     end(c, dx, dy, vx, vy) {
       if (c.mode === 'open') {
-        const open = (-dy > 80 && vy < 0.3) || vy < -FLICK;
+        const open = (-dy > 56 && vy < 0.3) || (vy < -FLICK && dy < -16);   // 5.1: was 80 px
         if (open) haptic();
         settlePlayer(open, vy);
         return;
@@ -492,11 +479,16 @@
 
   // ------------------------------------------------------------ back: the screen follows the finger from the left edge
   let backTimer = 0, backFinish = null;   // the last swipe's settle, finished at once if a new swipe starts first
+  // Orbit 4.4: swipe right from anywhere on a page goes back (not only from the edge), except where a sideways swipe
+  // means something else: song rows (queue/like), shelves that scroll sideways, chips, sliders, inputs. From the very
+  // edge it always goes back. While it is held, the page can't scroll under the finger.
   recognizer(document, {
+    soft: true, min: 10, ratio: 1.8,   // soft: never claims a touch once the page under it has begun to scroll (5.1: was 18 px, 2.4:1)
     begin(e, x) {
       if (backFinish) { clearTimeout(backTimer); const f = backFinish; backFinish = null; f(); }
       const s = stacks[tab];
-      if (x > EDGE || s.length < 2 || openNow() || !$('#sheet').hidden) return null;
+      if (s.length < 2 || openNow() || !$('#sheet').hidden || !e.target.closest || !e.target.closest('#screens')) return null;
+      if (x > EDGE) return null;   // page content belongs to native scrolling; navigation starts at the edge
       const top = s[s.length - 1];
       return { top, under: s[s.length - 2] };
     },
@@ -504,6 +496,8 @@
     move(c, dx) {
       const w = innerWidth, d = Math.max(0, dx), u = c.under.el;
       if (!c.shown) {
+        // Orbit 4.5: the page's overflow is never switched off here (4.4 did, and a swipe that turned vertical left the
+        // page unable to scroll until the swipe had settled: the scroll that "stops" mid-finger)
         c.shown = true;
         u.hidden = false;
         if (c.under.y != null) u.scrollTop = c.under.y;
@@ -516,10 +510,14 @@
     },
     end(c, dx, dy, vx) {
       if (!c.shown) return;
-      const w = innerWidth, done = dx > w * 0.33 || vx > FLICK, u = c.under.el;
+      const w = innerWidth, done = dx > w * 0.28 || (vx > FLICK && dx > 30), u = c.under.el;
       const ms = glide(c.top.el, done ? `translateX(${w}px)` : '', vx);
       glide(u, done ? 'translateX(0)' : 'translateX(-28%)', vx, `, filter ${dur(vx)}ms`);
       u.style.filter = done ? 'brightness(1)' : 'brightness(.6)';
+      if (!done) {   // a cancelled swipe puts everything back at once: nothing waits for a timer
+        for (const el of [c.top.el, u]) { el.style.transition = el.style.transform = el.style.filter = ''; el.classList.remove('swiping', 'swipe-under'); }
+        u.hidden = true; return;
+      }
       backFinish = () => {
         for (const el of [c.top.el, u]) { el.style.transition = el.style.transform = el.style.filter = ''; el.classList.remove('swiping', 'swipe-under'); }
         if (done) { haptic(); back(); } else u.hidden = true;
@@ -528,12 +526,38 @@
     },
   });
 
+  // ------------------------------------------------------------ pop-ups: pull down to close, from anywhere on them. A long one that is
+  // scrolled goes back to its top first.
+  recognizer($('#sheet'), {
+    begin(e) { const c = e.target.closest('.sheet-card'); return c && !e.target.closest('input, textarea, .crop-frame, [data-grip]') ? { c, top: c.scrollTop <= 0 && !under(e.target, c) } : null; },
+    accept: (g, axis, dx, dy) => g.top && axis === 'y' && dy > 0,
+    move(g, dx, dy) { g.c.style.transition = 'none'; g.c.style.transform = `translateY(${Math.max(0, dy)}px)`; },
+    end(g, dx, dy, vx, vy) {
+      const x = $('.sh-x', g.c), shut = x && (dy > Math.min(110, g.c.offsetHeight * .3) || (vy > FLICK && dy > 24));
+      if (!shut) { glide(g.c, '', vy); return; }
+      haptic(); glide(g.c, 'translateY(100%)', vy); x.click();
+    },
+  });
+  // a list inside the pop-up that has been scrolled keeps the finger
+  function under(n, top) { for (; n && n !== top; n = n.parentElement) if (n.scrollTop > 0) return true; return false; }
+
+  // ------------------------------------------------------------ to the top: a tap on a page's header (or beside the clock)
+  document.addEventListener('click', e => {
+    if (openNow() || !$('#sheet').hidden || !e.target.closest || e.target.closest('button, a, input')) return;
+    const s = stacks[tab][stacks[tab].length - 1], sat = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sat')) || 0;
+    if (s && s.el.scrollTop > 0 && (e.clientY < sat || e.target.closest('.topbar'))) { haptic(); s.el.scrollTo({ top: 0, behavior: motion.matches ? 'auto' : 'smooth' }); }
+  });
+  // ------------------------------------------------------------ the keyboard goes away when you scroll what it covers
+  let typeY = 0;
+  document.addEventListener('touchstart', e => { typeY = e.touches[0].clientY; }, { passive: true });
+  document.addEventListener('touchmove', e => { const a = document.activeElement; if (a && a.matches('#screens input') && !e.target.closest('input') && Math.abs(e.touches[0].clientY - typeY) > 12) a.blur(); }, { passive: true });
+
   // ------------------------------------------------------------ song rows: swipe for a quick action
   function rowActions(row) {
     const ref = row.querySelector('[data-play]'), r = ref && fromRef(ref.dataset.play);
     if (!r || !r.track) return null;
     const t = r.track;
-    if (row.closest('.np-list')) {
+    if (row.closest('.fp-list')) {
       const i = +row.dataset.qi;
       return { left: { label: 'Remove', run: () => send('remove', { index: i }) },
         right: i > P.index + 1 ? { label: 'Play next', run: () => send('move', { from: i, to: P.index + 1 }) } : null };
@@ -542,10 +566,11 @@
       left: { label: liked.has(t.id) ? 'Unlike' : 'Like', run: () => toggleLike(t) } };
   }
   recognizer(document, {
+    soft: true, min: 16, ratio: 2,
     begin(e, x) {
       const row = e.target.closest('.trow');
-      if (x < EDGE || !row || e.target.closest('[data-grip]')) return null;
-      if (row.closest('.np-list') && row.dataset.qi == null) return null;   // the song playing now stays put
+      if (x < EDGE || !row || e.target.closest('[data-grip], .row-scroll, .more, input, .fp-ctl')) return null;
+      if (row.closest('.fp-list') && row.dataset.qi == null) return null;   // the song playing now stays put
       return { row };
     },
     accept(c, axis) {
@@ -602,7 +627,7 @@
     const grip = e.touches.length === 1 && e.target.closest && e.target.closest('[data-grip]');
     if (!grip) return;
     const row = grip.closest('.trow'), rows = [...row.parentElement.children].filter(n => n.matches('.trow') && n.querySelector('[data-grip]'));
-    const scroller = row.closest('.np-list, .screen');
+    const scroller = row.closest('.fp-list, .screen');
     ro = { row, rows, grip, scroller, from: rows.indexOf(row), slot: rows.indexOf(row), h: row.offsetHeight, y0: e.touches[0].clientY, y: e.touches[0].clientY, st0: scroller.scrollTop };
     owner = ro; cancelHold();
     row.classList.add('lifted');
@@ -610,25 +635,37 @@
     haptic('medium');
     requestAnimationFrame(autoScroll);
   }, { passive: true });
-  document.addEventListener('touchmove', e => {
+  document.addEventListener('touchmove', e => {   // passive: the handle has touch-action: none, so nothing scrolls under it
     if (!ro) return;
-    if (e.cancelable) e.preventDefault();
     ro.y = e.touches[0].clientY;
     layoutReorder();
-  }, { passive: false });
-  const drop = () => {
+  }, { passive: true });
+  const drop = cancelled => {
     if (!ro) return;
     const { row, rows, grip, from, slot } = ro;
     ro = null; dragEnded = Date.now();
     rows.forEach(r => { r.classList.remove('shifting'); r.style.transform = ''; });
     row.classList.remove('lifted');
-    if (slot === from) return;
+    if (cancelled === true || slot === from) return;   // Orbit 4.5: an interrupted drag (a call, Control Centre) changes nothing
     const fromIdx = +grip.dataset.grip, toIdx = +rows[slot].querySelector('[data-grip]').dataset.grip;
     if (slot > from) rows[slot].after(row); else rows[slot].before(row);   // where it was dropped, at once
-    if (row.closest('.np-list')) { send('move', { from: fromIdx, to: toIdx }); return; }
+    if (row.closest('.fp-list')) { send('move', { from: fromIdx, to: toIdx }); return; }
     const r = fromRef(row.querySelector('[data-play]').dataset.play);
     if (r && r.ctx.playlistId != null) call('movePlaylistTrack', r.ctx.playlistId, fromIdx, toIdx).then(() => r.ctx.redraw && r.ctx.redraw()).catch(err => toast(err.message));
   };
-  document.addEventListener('touchend', drop, { passive: true });
-  document.addEventListener('touchcancel', drop, { passive: true });
+  document.addEventListener('touchend', () => drop(false), { passive: true });
+  document.addEventListener('touchcancel', () => drop(true), { passive: true });
+
+  // Orbit 4.5: the native two-finger pinch (for the Monolith) is only switched on while the full player is open with
+  // the Monolith cover. Everywhere else no recognizer outside the page watches your fingers.
+  if (NATIVE) {
+    let pinch = null;
+    const syncPinch = () => {
+      const on = $('#player').classList.contains('open') && !!window.OrbitLab && window.OrbitLab.get('object') === 'monolith';
+      if (on !== pinch) { pinch = on; send('pinchOn', { on }); }
+    };
+    new MutationObserver(syncPinch).observe($('#player'), { attributes: true, attributeFilter: ['class'] });
+    if (window.OrbitLab && window.OrbitLab.on) window.OrbitLab.on(k => { if (k === 'object') syncPinch(); });
+    syncPinch();
+  }
 })();

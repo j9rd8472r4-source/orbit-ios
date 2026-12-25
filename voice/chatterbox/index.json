@@ -1,0 +1,87 @@
+{
+  "text": "Morning. I've already done the hard part. About an hour, three legs, zero filler. You'll probably skip one. I'd like to know which, for science.",
+  "samples": [
+    {
+      "n": 1,
+      "file": "1-michael-x65.mp3",
+      "ref": "michael",
+      "exaggeration": 0.65,
+      "cfg": 0.35
+    },
+    {
+      "n": 2,
+      "file": "2-adam-x65.mp3",
+      "ref": "adam",
+      "exaggeration": 0.65,
+      "cfg": 0.35
+    },
+    {
+      "n": 3,
+      "file": "3-eric-x65.mp3",
+      "ref": "eric",
+      "exaggeration": 0.65,
+      "cfg": 0.35
+    },
+    {
+      "n": 4,
+      "file": "4-liam-x65.mp3",
+      "ref": "liam",
+      "exaggeration": 0.65,
+      "cfg": 0.35
+    },
+    {
+      "n": 5,
+      "file": "5-onyx-x65.mp3",
+      "ref": "onyx",
+      "exaggeration": 0.65,
+      "cfg": 0.35
+    },
+    {
+      "n": 6,
+      "file": "6-fenrir-x65.mp3",
+      "ref": "fenrir",
+      "exaggeration": 0.65,
+      "cfg": 0.35
+    },
+    {
+      "n": 7,
+      "file": "7-puck-x65.mp3",
+      "ref": "puck",
+      "exaggeration": 0.65,
+      "cfg": 0.35
+    },
+    {
+      "n": 8,
+      "file": "8-echo-x65.mp3",
+      "ref": "echo",
+      "exaggeration": 0.65,
+      "cfg": 0.35
+    },
+    {
+      "n": 9,
+      "file": "9-michael-x90.mp3",
+      "ref": "michael",
+      "exaggeration": 0.9,
+      "cfg": 0.3
+    },
+    {
+      "n": 10,
+      "file": "10-adam-x90.mp3",
+      "ref": "adam",
+      "exaggeration": 0.9,
+      "cfg": 0.3
+    },
+    {
+      "n": 11,
+      "file": "11-default-x65.mp3",
+      "exaggeration": 0.65,
+      "cfg": 0.35
+    },
+    {
+      "n": 12,
+      "file": "12-default-x90.mp3",
+      "exaggeration": 0.9,
+      "cfg": 0.3
+    }
+  ]
+}

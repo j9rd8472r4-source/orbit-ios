@@ -1,7 +1,10 @@
 import SwiftUI
 import WebKit
+import AVKit
 import Combine
 import Network
+import Darwin
+import NaturalLanguage
 
 // The app's screens are web pages bundled inside the app (Web/, copied from orbit-app/phone by ios/sync-web.js) and shown
 // full screen here, so Orbit works anywhere, with no PC. The same pages run in the desktop's iPhone preview.
@@ -31,6 +34,9 @@ struct WebShell: UIViewRepresentable {
         // The installed version and build (You > Settings shows them, so you can tell whether the phone is up to date)
         let info = Bundle.main.infoDictionary ?? [:]
         let digits = { (key: String) in String((info[key] as? String ?? "").filter { $0.isNumber || $0 == "." }) }
+        // Orbit 3.0 (audit): the page learns the engine before anything runs, so it skips stream-address speculation
+        // the hidden YouTube Music player never uses (local.js prefetch / launch warm-up, app.js warm).
+        config.userContentController.addUserScript(WKUserScript(source: "window.orbitEngine = '\(HiddenYTM.enabled ? "ytm" : "native")';", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.userContentController.addUserScript(WKUserScript(source: "window.APP_INFO = { version: '\(digits("CFBundleShortVersionString"))', build: '\(digits("CFBundleVersion"))' };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.setURLSchemeHandler(context.coordinator.scheme, forURLScheme: "orbit")
         config.allowsInlineMediaPlayback = true
@@ -40,7 +46,7 @@ struct WebShell: UIViewRepresentable {
         // Make the actual WebKit backing surface opaque ink. A transparent
         // WKWebView can expose white native compositor tiles during animated
         // canvas/FLIP transitions despite the HTML background being black.
-        let ink = UIColor(red: 7.0 / 255.0, green: 7.0 / 255.0, blue: 7.0 / 255.0, alpha: 1)
+        let ink = UIColor(red: 13.0 / 255.0, green: 13.0 / 255.0, blue: 12.0 / 255.0, alpha: 1)   // --bg #0d0d0c (Web/term.css)
         web.isOpaque = true
         web.backgroundColor = ink
         web.scrollView.backgroundColor = ink
@@ -55,7 +61,15 @@ struct WebShell: UIViewRepresentable {
         web.scrollView.bounces = false
         // The page never moves as a whole (each screen scrolls inside itself), so the web view's own scrolling is off from
         // the start: no sideways wobble while the first screen is still loading.
+        #if !SIGNAL && !VIDEOS
+        // Keep WebKit's native pan recognizer available to nested page scrollers.
+        // The document viewport is fixed by CSS; it has no scrollable overflow.
+        web.scrollView.isScrollEnabled = true
+        web.scrollView.alwaysBounceVertical = false
+        web.scrollView.alwaysBounceHorizontal = false
+        #else
         web.scrollView.isScrollEnabled = false
+        #endif
         // No pinch-zoom anywhere (the page, the mini player, picture in picture, the feed previews): the web view ignores
         // the page's own "no zoom" setting, so its pinch recognizer is switched off.
         web.scrollView.pinchGestureRecognizer?.isEnabled = false
@@ -66,6 +80,9 @@ struct WebShell: UIViewRepresentable {
         slabPinch.delaysTouchesBegan = false
         slabPinch.delaysTouchesEnded = false   // on the window it sees every touch: never hold back a tap's end
         slabPinch.delegate = context.coordinator
+        // Orbit 4.5: off until the page asks for it (the full player is open with the Monolith). A recognizer on the
+        // whole window watched every finger on every page, scrolling included.
+        slabPinch.isEnabled = false
         // On the window, not the web view: WebKit defers (and then fails) gesture recognizers on the web view and its
         // subviews whenever the page handles the touch itself, which the slab's own touch code always does. That is
         // why the pinch was recognised in tests but never on the phone. PageView moves it to its window.
@@ -76,6 +93,7 @@ struct WebShell: UIViewRepresentable {
         web.scrollView.showsHorizontalScrollIndicator = false
         web.scrollView.showsVerticalScrollIndicator = false
         web.hideKeyboardBar()
+        web.uiDelegate = context.coordinator   // Orbit Lab: lets the page ask for tilt (device motion) for the slab's light, opt-in
         web.navigationDelegate = context.coordinator   // (only to recover if iOS stops the page: see webViewWebContentProcessDidTerminate)
         context.coordinator.web = web
         backend.web = web
@@ -170,17 +188,36 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     private func sendNet() { if !netKind.isEmpty { web?.evaluateJavaScript("window.orbitNet && window.orbitNet({ kind: '\(netKind)' })", completionHandler: nil) } }
     static let embedBase = URL(string: "https://\(Bundle.main.bundleIdentifier ?? "app.signal.videos")/")!
 
+    // TARS (Tars.swift): carries out the broadcast the page planned, and tells the page when he talks.
+    private let tars = Tars()
+
     init(player: Player) {
         self.player = player
         super.init()
+        tars.player = player
+        #if !SIGNAL && !VIDEOS
+        scheme.songLoading = { [weak player] in player.map { $0.isLoading || ($0.isPlaying && $0.position < 5) } ?? false }   // the sound first
+        #endif
+        player.onSongAudible = { [weak self] track in self?.tars.songStarted(track) }
+        tars.onState = { [weak self] state in
+            guard let self, let data = try? JSONSerialization.data(withJSONObject: state),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            self.web?.evaluateJavaScript("window.orbitTars && window.orbitTars(\(json))", completionHandler: nil)
+        }
         player.onVibeReading = { [weak self] reading in
             guard let self, let data = try? JSONSerialization.data(withJSONObject: reading),
                   let json = String(data: data, encoding: .utf8) else { return }
             self.web?.evaluateJavaScript("window.orbitVibe && window.orbitVibe(\(json))", completionHandler: nil)
         }
+        #if targetEnvironment(simulator) && !SIGNAL && !VIDEOS
+        PhoneTest.start(player)
+        #endif
         // Player state to the page whenever it changes (position updates twice a second while playing).
         watch = player.objectWillChange
-            .debounce(for: .milliseconds(60), scheduler: RunLoop.main)
+            // the first change goes out at once and the rest at most every 60 ms. Before 6.5 every change started the wait again, and
+            // RunLoop.main stands still while a finger scrolls, so a tap could be answered late
+            .receive(on: DispatchQueue.main)
+            .throttle(for: .milliseconds(60), scheduler: DispatchQueue.main, latest: true)
             .sink { [weak self] _ in self?.pushState() }
         path.pathUpdateHandler = { [weak self] p in
             guard p.status == .satisfied else { return }   // a moment offline isn't a new network
@@ -191,10 +228,20 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         // The PC link in the background (BackgroundSync.swift): leaving the app writes the library and syncs in iOS's
         // grace period; coming back shows the page what happened while it was away.
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
-            Task { @MainActor in BackgroundSync.enteringBackground() }
+            // Orbit 6.2: 7 s later, after the sound has settled and the next songs are ready (6 s of quiet costs nothing)
+            var id = UIBackgroundTaskIdentifier.invalid
+            let end = { if id != .invalid { UIApplication.shared.endBackgroundTask(id); id = .invalid } }
+            id = UIApplication.shared.beginBackgroundTask(withName: "Orbit sync soon") { end() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 7) {
+                Task { @MainActor in if UIApplication.shared.applicationState == .background { BackgroundSync.enteringBackground() }; end() }
+            }
         }
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             self?.sendSyncLog()
+        }
+        // Orbit 5.1: leaving the app, the page gets one last chance to line up what plays next (MARS picks more songs)
+        player.onBackground = { [weak self] in
+            self?.web?.evaluateJavaScript("window.orbitWillBackground && window.orbitWillBackground()", completionHandler: nil)
         }
     }
     // The background sync attempts (BackgroundSync.log) for Library › Your PC: window.orbitSyncLog([...]).
@@ -207,16 +254,62 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         guard let body = message.body as? [String: Any], let cmd = body["cmd"] as? String else { return }
         let int = { (key: String) -> Int? in (body[key] as? NSNumber)?.intValue }
         switch cmd {
-        case "ready": sentQueue = "\u{0}"; pushState(); sendNet(); sendOffline(); sendSyncLog()
+        case "ready": sentQueue = "\u{0}"; pushState(); sendNet(); sendOffline(); sendSyncLog(); tars.push()
         #if !SIGNAL && !VIDEOS
-        case "shown": LaunchSplash.shared.pageShown()   // the first screen is drawn: the launch screen can go
+        case "lyricsLandscape":
+            if !video.active { OrbitAppDelegate.allowLandscape(body["on"] as? Bool ?? false) }
+        case "lyricsLanguage":
+            guard let id = body["id"] as? String, let text = body["text"] as? String else { return }
+            let sample = String(text.prefix(6000))
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let recognizer = NLLanguageRecognizer()
+                recognizer.processString(sample)
+                let lang = recognizer.dominantLanguage?.rawValue ?? ""
+                guard let data = try? JSONSerialization.data(withJSONObject: ["id": id, "language": lang]),
+                      let json = String(data: data, encoding: .utf8) else { return }
+                DispatchQueue.main.async {
+                    self?.web?.evaluateJavaScript("window.orbitLyricsLanguage && window.orbitLyricsLanguage(\(json))", completionHandler: nil)
+                }
+            }
+        case "shown":
+            LaunchSplash.shared.pageShown()   // the first screen is drawn: the launch screen can go
+            // then the hidden player's shell gets ready, silently, once the launch hand-off is over (a Play tap before
+            // that does the same work itself; prepare is idempotent)
+            // Orbit 5.1: 2.5 s, not 1.2 s: making the hidden page right as Home appeared froze the first taps and scrolls
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.player.prepareEngine() }
         #endif
         // Songs to keep on the phone (Downloads.swift; the page's local.js decides which).
         case "offline":
-            Downloads.shared.update(want: decode([Track].self, body["want"]) ?? [], kept: body["kept"] as? [String],
+            Downloads.shared.update(want: decode([Track].self, body["want"]) ?? [], front: body["front"] as? Bool ?? false, kept: body["kept"] as? [String],
                                     autoMB: (body["autoMB"] as? NSNumber)?.doubleValue, parallel: int("parallel"))
+        // Settings › Downloads: files off the phone; the songs stay in the library.
+        case "offlineRemove": Downloads.shared.remove(body["ids"] as? [String] ?? [], all: body["all"] as? Bool ?? false)
+        case "soundLog":
+            #if !SIGNAL && !VIDEOS
+            let artistLog = ["Artist pictures:"] + ArtistLoop.shared.log
+            #else
+            let artistLog = [String]()
+            #endif
+            UIPasteboard.general.string = ([player.soundLog.isEmpty ? "Nothing interrupted the sound." : player.soundLog.joined(separator: "\n"), player.lockState] + player.lockLog + artistLog).joined(separator: "\n")
         case "save": if let data = body["data"] as? String { Library.save(data) }
-        case "play": if let tracks = decode([Track].self, body["tracks"]) { video.close(); player.play(tracks, at: int("index") ?? 0) }
+        case "play": if let tracks = decode([Track].self, body["tracks"]) { tars.queueReplaced(); video.close(); player.play(tracks, at: int("index") ?? 0) }
+        // TARS: a broadcast starts (its songs play from the first), its lines are reworded, it ends, a one-off line, quiet.
+        case "tarsStart":
+            if let tracks = decode([Track].self, body["tracks"]), !tracks.isEmpty {
+                tars.start(ids: tracks.map(\.id), lines: body["lines"] as? [String: String] ?? [:], signoff: body["signoff"] as? String)
+                video.close(); player.play(tracks, at: 0)
+            }
+        case "tarsState": tars.push()
+        case "tarsAppend":
+            if let tracks = decode([Track].self, body["tracks"]), !tracks.isEmpty, tars.onAir {
+                tars.append(ids: tracks.map(\.id), lines: body["lines"] as? [String: String] ?? [:])
+                tracks.forEach { player.addToQueue($0) }
+            }
+        case "tarsUpdate": tars.update(lines: body["lines"] as? [String: String] ?? [:], signoff: body["signoff"] as? String)
+        case "tarsEnd": tars.end(say: body["say"] as? String)
+        case "tarsSay": if let text = body["text"] as? String { tars.say(text) }
+        case "tarsHush": tars.stopSpeaking()
+        case "tarsEar": tars.setListening(body["on"] as? Bool ?? false)
         case "toggle": if !player.isPlaying { video.close() }; player.toggle()   // music starting ends a video
         case "next": player.next()
         case "previous": player.previous()
@@ -226,7 +319,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "move": if let from = int("from"), let to = int("to") { player.move(from: from, to: to) }   // dragging in the queue
         case "playNext": if let t = decode(Track.self, body["track"]) { player.playNext(t) }
         case "addToQueue": if let t = decode(Track.self, body["track"]) { player.addToQueue(t) }
-        case "radio": if let t = decode(Track.self, body["track"]) { video.close(); player.startRadio(t) }
+        case "radio": if let t = decode(Track.self, body["track"]) { tars.queueReplaced(); video.close(); player.startRadio(t) }
         // A video (Web/video.js): its HLS address from YouTube, and where to start (resume point).
         case "playVideo":
             guard let v = body["video"] as? [String: Any], let id = v["id"] as? String, id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil,
@@ -320,12 +413,23 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             video.setStoryboard(id, VideoPlayer.Storyboard(urls: Array(urls), w: n("w"), h: n("h"), count: n("count"), cols: n("cols"), rows: n("rows"),
                                                            interval: (body["interval"] as? NSNumber)?.doubleValue ?? 0))
         case "videoHold": video.hold(body["on"] as? Bool ?? false)
+        case "pinchOn": (web as? PageView)?.slabPinch?.isEnabled = body["on"] as? Bool ?? false
         case "playbackTimings":
             web?.evaluateJavaScript("window.orbitPlaybackTimings && window.orbitPlaybackTimings(\(player.timingsJSON()))", completionHandler: nil)
         case "copyText": if let text = body["text"] as? String { UIPasteboard.general.string = String(text.prefix(200_000)) }
         // A playlist cover from the photo library, framed in iOS's own square crop (move and scale), like the system apps.
         case "pickCover": if let id = int("id") { pickCover(id) }
-        case "haptic": UIImpactFeedbackGenerator(style: body["style"] as? String == "medium" ? .medium : .light).impactOccurred()
+        // Orbit 2.1: the page's haptics (app.js buzz): taps, selection ticks and success/warning.
+        case "haptic":
+            switch body["style"] as? String {
+            case "medium": UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            case "soft": UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.7)
+            case "rigid": UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+            case "selection": UISelectionFeedbackGenerator().selectionChanged()
+            case "success": UINotificationFeedbackGenerator().notificationOccurred(.success)
+            case "warning": UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            default: UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
         // "More videos" in full screen (Web/video.js sendMoreVideos): checked here, then shown over the video.
         case "videoMore":
             let sections = (body["sections"] as? [[String: Any]] ?? []).prefix(6).map { s -> MoreVideosView.Section in
@@ -340,6 +444,22 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             video.showMore(Array(sections))
         case "videoToggle": video.toggle()
         case "videoSeek": if let s = (body["seconds"] as? NSNumber)?.doubleValue { video.remote(.seek(s)) }
+        // Orbit Lab: the sleep timer (minutes, or the end of this song; neither cancels) and Lock Screen lyrics
+        case "sleep": player.setSleep(minutes: (body["minutes"] as? NSNumber)?.doubleValue, endOfSong: body["endOfSong"] as? Bool ?? false)
+        case "lockLyrics":
+            let raw = body["lines"] as? [[String: Any]] ?? []
+            let lines: [(t: Double, text: String)] = raw.prefix(500).compactMap { d in
+                guard let t = (d["t"] as? NSNumber)?.doubleValue, t.isFinite, t >= 0 else { return nil }
+                return (t: t, text: String((d["text"] as? String ?? "").prefix(140)))
+            }
+            if body["ahead"] as? Bool == true { player.knowLockLyrics(lines, for: body["id"] as? String ?? "") }   // a song still to come
+            else { player.setLockLyrics(lines, for: body["id"] as? String ?? "", style: String((body["style"] as? String ?? "print").prefix(20))) }
+        // Orbit Lab: Stats › Make a poster: the page draws a PNG; the share sheet saves or sends it
+        case "sharePoster":
+            if let s = body["png"] as? String, s.count < 12_000_000, let comma = s.firstIndex(of: ","),
+               let data = Data(base64Encoded: String(s[s.index(after: comma)...])), let image = UIImage(data: data) {
+                presentOnTop(UIActivityViewController(activityItems: [image], applicationActivities: nil))
+            }
         case "shuffle": player.toggleShuffle()
         case "repeat": player.cycleRepeat()
         #if SIGNAL
@@ -353,6 +473,12 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 DispatchQueue.main.async { self?.web?.evaluateJavaScript("window.signalIconSet && window.signalIconSet('\(name)', \(ok))", completionHandler: nil) }
             }
         #endif
+        // Orbit 3.0: Now playing's AirPlay button: the system's own route picker (speakers, AirPlay, Bluetooth)
+        case "airplay":
+            let picker = AVRoutePickerView(frame: CGRect(x: -40, y: -40, width: 1, height: 1))
+            web?.addSubview(picker)
+            (picker.subviews.first { $0 is UIButton } as? UIButton)?.sendActions(for: .touchUpInside)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { picker.removeFromSuperview() }
         case "open":
             if let s = body["url"] as? String, let u = URL(string: s), u.scheme == "https" { UIApplication.shared.open(u) }
         case "share":
@@ -389,12 +515,13 @@ final class Bridge: NSObject, WKScriptMessageHandler {
 
     private func pushState() {
         guard let web else { return }
-        let ids = player.queue.map { $0.id }.joined(separator: ",")
+        // A song's length can be corrected while it plays (Player.learnLength): that sends the queue again too.
+        let ids = player.queue.map { "\($0.id):\(Int((($0.duration ?? 0).isFinite ? $0.duration ?? 0 : 0).rounded()))" }.joined(separator: ",")
         let state = State(queue: ids == sentQueue ? nil : player.queue,
                           index: player.index ?? -1,
                           playing: player.isPlaying,
                           loading: player.isLoading,
-                          position: player.position.isFinite ? player.position : 0,
+                          position: player.livePosition.isFinite ? player.livePosition : 0,   // read now, not the last sample
                           duration: player.duration.isFinite ? player.duration : 0,
                           shuffle: player.shuffle,
                           repeat: player.repeatMode == .one ? "one" : player.repeatMode == .all ? "all" : "off",
@@ -433,12 +560,34 @@ extension Bridge: WKNavigationDelegate {
     // old data and then save over the newer file).
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         if webView === embed { closeEmbed(); return }
+        // Orbit 4.3: no longer silent. Each termination is logged (time, the app's memory footprint) to
+        // Caches/webkit-terminations.log, and the reloaded page is told (window.orbitRecovered), so it puts you back
+        // on the pages you had open and says why it reloaded.
+        Bridge.terminations += 1
+        let mb = Bridge.footprintMB()
+        let line = "\(ISO8601DateFormatter().string(from: Date())) web content process terminated (#\(Bridge.terminations) this run), app footprint \(mb) MB\n"
+        if let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            let f = dir.appendingPathComponent("webkit-terminations.log")
+            if let h = try? FileHandle(forWritingTo: f) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+            else { try? Data(line.utf8).write(to: f) }
+        }
         let scripts = webView.configuration.userContentController
-        let others = scripts.userScripts.filter { !$0.source.hasPrefix("window.orbitSaved") }
+        let others = scripts.userScripts.filter { !$0.source.hasPrefix("window.orbitSaved") && !$0.source.hasPrefix("window.orbitRecovered") }
         scripts.removeAllUserScripts()
         scripts.addUserScript(WKUserScript(source: "window.orbitSaved = \(Library.load());", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        scripts.addUserScript(WKUserScript(source: "window.orbitRecovered = { count: \(Bridge.terminations), footprintMB: \(mb) };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         others.forEach { scripts.addUserScript($0) }
         webView.reload()
+    }
+}
+
+extension Bridge {
+    static var terminations = 0
+    static func footprintMB() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) } }
+        return kr == KERN_SUCCESS ? Int(info.phys_footprint / 1_048_576) : -1
     }
 }
 
@@ -506,7 +655,7 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
     private var live = Set<ObjectIdentifier>()   // tasks still waiting: answering one WebKit cancelled would crash
     private var inFlight = [ObjectIdentifier: URLSessionDataTask]()   // their network requests, cancelled when WebKit gives up
     private let session = URLSession(configuration: .default)
-    private static let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "json": "application/json", "svg": "image/svg+xml", "png": "image/png"]
+    private static let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "json": "application/json", "svg": "image/svg+xml", "png": "image/png", "woff2": "font/woff2"]
     // https anywhere; plain http only to the home network or Tailscale (a linked PC).
     private static let privateHttp = try! NSRegularExpression(pattern: #"^http://(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.|[\w-]+\.ts\.net)"#, options: [.caseInsensitive])
 
@@ -519,9 +668,12 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         #endif
         #if !SIGNAL && !VIDEOS
         if url.path == "/spotify" { return spotify(task, url) }
+        if url.path == "/artist" { return artist(task, url) }
+        if url.path == "/ear" { return ear(task, url) }
+        if url.path == "/band" { return band(task, url) }
         #endif
         let name = url.path == "/" || url.path.isEmpty ? "index.html" : String(url.path.dropFirst())
-        guard name.range(of: #"^[A-Za-z0-9_-]+\.[a-z]+$"#, options: .regularExpression) != nil,
+        guard name.range(of: #"^[A-Za-z0-9_-]+\.[a-z0-9]+$"#, options: .regularExpression) != nil,
               let file = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "Web"),
               let data = try? Data(contentsOf: file) else { return reply(task, 404, "text/plain", Data("Not found".utf8)) }
         reply(task, 200, Self.types[file.pathExtension] ?? "application/octet-stream", data)
@@ -580,6 +732,39 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         }
     }
     #endif
+
+    #if !SIGNAL && !VIDEOS
+    // The readings of a song that is on the phone (SongEar.swift), for the pictures that move with the music.
+    private func ear(_ task: WKURLSchemeTask, _ url: URL) {
+        let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "id" }?.value ?? ""
+        guard let file = Downloads.shared.file(for: id) else { return reply(task, 404, "text/plain", Data("none".utf8)) }
+        Task { @MainActor in
+            if let d = await SongEar.answer(file: file) { self.reply(task, 200, "application/octet-stream", d) }
+            else { self.reply(task, 404, "text/plain", Data("none".utf8)) }
+        }
+    }
+    // Which instruments play and whether somebody sings or raps, every second and a half (SongEar.swift)
+    private func band(_ task: WKURLSchemeTask, _ url: URL) {
+        let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "id" }?.value ?? ""
+        guard let file = Downloads.shared.file(for: id), ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+        else { return reply(task, 404, "text/plain", Data("none".utf8)) }
+        Task { @MainActor in
+            if let d = await SongEar.band(file: file) { self.reply(task, 200, "application/json", d) }
+            else { self.reply(task, 404, "text/plain", Data("none".utf8)) }
+        }
+    }
+    // The looping picture on top of an artist page (ArtistLoop.swift); 404 when there is none (yet)
+    private func artist(_ task: WKURLSchemeTask, _ url: URL) {
+        var q = [String: String]()
+        for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] { q[item.name] = String((item.value ?? "").prefix(4000)) }
+        Task { @MainActor in
+            let got = await ArtistLoop.shared.answer(kind: q["kind"] ?? "", id: q["id"] ?? "", name: q["name"] ?? "", art: q["art"] ?? "",
+                                                      more: (q["more"] ?? "").split(separator: "\n").map(String.init), pose: Int(q["pose"] ?? "") ?? 0) { [weak self] in self?.songLoading?() ?? false }
+            if let got { self.reply(task, 200, "application/octet-stream", got) } else { self.reply(task, 404, "text/plain", Data("none".utf8)) }
+        }
+    }
+    #endif
+    var songLoading: (@MainActor () -> Bool)?
 
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
         live.remove(ObjectIdentifier(task))
@@ -677,3 +862,12 @@ extension Bridge: UIGestureRecognizerDelegate {
     }
 }
 #endif
+
+// Orbit Lab: "Tilt light" (opt-in, Lab settings) reads the phone's tilt in the page; WebKit asks the app first. Only the
+// app's own page is granted (never YouTube's embedded player).
+extension Bridge: WKUIDelegate {
+    func webView(_ webView: WKWebView, requestDeviceOrientationAndMotionPermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(webView === web && origin.protocol == "orbit" ? .grant : .deny)
+    }
+}
