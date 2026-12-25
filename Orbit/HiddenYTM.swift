@@ -110,6 +110,16 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         open(id, in: ensureWeb())
     }
 
+    // The page has been silent in the background, so iOS has put it to sleep: words sent to it get no answer (a song after a
+    // downloaded one started 12 s late, 25 Dec). Opening the song's own page wakes it, and it started in under 2 s that way.
+    func wake(_ id: String, at start: Double = 0) {
+        pendingId = id
+        pendingStart = start
+        wantPlaying = true
+        fallbackFor = id
+        open(id, in: ensureWeb())
+    }
+
     func play() { wantPlaying = true; run("window.__orbit && window.__orbit.play()") }
     func pause() { wantPlaying = false; run("window.__orbit && window.__orbit.pause()") }
     func seek(_ seconds: Double) { run("window.__orbit && window.__orbit.seek(\(seconds))") }
