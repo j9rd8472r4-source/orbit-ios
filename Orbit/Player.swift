@@ -1,5 +1,8 @@
 import AVFoundation
 import MediaPlayer
+#if SIDES
+import SideKit
+#endif
 import UIKit
 import WidgetKit
 
@@ -165,9 +168,52 @@ final class Player: ObservableObject {
         return Array(queue[(i + 1)...])
     }
 
+    // A video has the sound (Signal's, or one of Orbit's own): the Lock Screen and headphones are its, and songs don't come back by
+    // themselves.
+    private var videoHasSound: Bool {
+        #if SIDES
+        if SideHub.shared.sound == .signal { return true }
+        #endif
+        return video?.active == true
+    }
+    // A song is about to sound: whatever another side was playing stops (SideKit/SideHub.swift).
+    private func claimSound() {
+        #if SIDES
+        SideHub.shared.claim(.orbit)
+        #endif
+    }
+    // The Lock Screen's and headphones' buttons while another side has the sound. False: they are for the song.
+    private func sentToSide(_ command: VideoPlayer.Command) -> Bool {
+        #if SIDES
+        let hub = SideHub.shared
+        switch hub.sound {
+        case .orbit: return false
+        case .splashdown:
+            // Reddit videos have no controls of their own there: pausing stops them, anything else is for the song
+            switch command {
+            case .pause, .toggle: hub.silence[.splashdown]?(); return true
+            default: return false
+            }
+        case .signal:
+            switch command {
+            case .play: hub.videoRemote?(.play)
+            case .pause: hub.videoRemote?(.pause)
+            case .toggle: hub.videoRemote?(.toggle)
+            case .next: hub.videoRemote?(.next)
+            case .previous: hub.videoRemote?(.previous)
+            case .seek(let s): hub.videoRemote?(.seek(s))
+            }
+            return true
+        }
+        #else
+        return false
+        #endif
+    }
+
     // Every start of Orbit's sound goes through here: the audio session becomes active (taking over from other apps) only now.
     // (Each time: after a call or another app took the sound, the session has to be taken back.)
     private func startAudio() {
+        claimSound()
         try? AVAudioSession.sharedInstance().setActive(true)
         if let ytm = liveYTM { return ytm.play() }
         av.play()
@@ -213,7 +259,7 @@ final class Player: ObservableObject {
                   AVAudioSession.InterruptionType(rawValue: raw) == .ended,
                   let opts = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt,
                   AVAudioSession.InterruptionOptions(rawValue: opts).contains(.shouldResume),
-                  self.wantPlay || self.cutOff, self.video?.active != true, self.ytmActive || self.av.currentItem != nil else { return }
+                  self.wantPlay || self.cutOff, !self.videoHasSound, self.ytmActive || self.av.currentItem != nil else { return }
             self.cutOff = false
             self.wantPlay = true
             self.startAudio()
@@ -253,6 +299,8 @@ final class Player: ObservableObject {
         // The site may play another recording's id than the queue's (ytmIds): the page only knows the queue's.
         ytm?.onRemote = { [weak self] r in
             guard let self else { return }
+            let commands: [String: VideoPlayer.Command] = ["next": .next, "previous": .previous, "pause": .pause, "stop": .pause, "play": .play, "toggle": .toggle]
+            if let c = commands[r], self.sentToSide(c) { return }
             self.tell("Lock Screen or headphones: \(r)")
             switch r {
             case "next": self.next()
@@ -288,7 +336,7 @@ final class Player: ObservableObject {
             // that itself) but not the hidden YouTube Music page, which carried on out of the phone's speaker. Now both stop.
             if let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable,
-               self.ytmActive, self.isPlaying || self.wantPlay, self.video?.active != true {
+               self.ytmActive, self.isPlaying || self.wantPlay, !self.videoHasSound {
                 self.pause()
             }
             self.syncActivity()
@@ -525,7 +573,7 @@ final class Player: ObservableObject {
         try? AVAudioSession.sharedInstance().setActive(true)
         for delay in [0.35, 1.5, 4.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                guard let self, !self.isPlaying, !self.wantPlay, self.current != nil, self.video?.active != true else { return }
+                guard let self, !self.isPlaying, !self.wantPlay, self.current != nil, !self.videoHasSound else { return }
                 self.ytm?.forceMeta()
                 self.updateNowPlaying()
             }
@@ -1062,6 +1110,7 @@ final class Player: ObservableObject {
         ytmAttemptStart = Date()
         ytmProgressAt = Date()
         ytmQuietUntil = Date().addingTimeInterval(1.5)
+        claimSound()
         try? AVAudioSession.sharedInstance().setActive(true)
         ytmWatchdog(my, track)
         let silent = Date().timeIntervalSince(pageHeard), asleep = inBackground && silent > 5
@@ -1540,7 +1589,7 @@ final class Player: ObservableObject {
     private var lockArtLine = Int.min          // the line in the picture that is showing
     private func updateLockArt() {
         updateMotion()
-        guard let t = current, video?.active != true else { return }
+        guard let t = current, !videoHasSound else { return }
         guard LockArt.styles.contains(lockStyle), Engine.on(.lockPictures) else {
             if lockArtKey != "" { lockArtKey = ""; lockArtLine = .min; if let c = coverImage { showLockArt(c) } }
             return
@@ -1634,7 +1683,7 @@ final class Player: ObservableObject {
     }
 
     private func updateMotion() {
-        guard let t = current, video?.active != true, lockStyle != "off", lockStyle != "cover", motionOK() else { setAnim(nil, key: ""); return }
+        guard let t = current, !videoHasSound, lockStyle != "off", lockStyle != "cover", motionOK() else { setAnim(nil, key: ""); return }
         guard away else { return }
         guard coverImage != nil else { return }   // wait for the cover: no clips of a blank backdrop
         if motionFor != t.id {
@@ -1788,7 +1837,7 @@ final class Player: ObservableObject {
         if i != lockLine { lockLine = i; refreshNowPlayingText(); updateLockArt() }
     }
     private func refreshNowPlayingText() {
-        guard video?.active != true, let track = current, var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
+        guard !videoHasSound, let track = current, var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
         info[MPMediaItemPropertyArtist] = lockCredit(track)
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
@@ -1803,7 +1852,7 @@ final class Player: ObservableObject {
         reassertWork.forEach { $0.cancel() }
         reassertWork = [0.45, 1.6].map { delay in
             let w = DispatchWorkItem { [weak self] in
-                guard let self, self.video?.active != true, var info = self.lastInfo, self.current != nil else { return }
+                guard let self, !self.videoHasSound, var info = self.lastInfo, self.current != nil else { return }
                 info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = self.position
                 info[MPNowPlayingInfoPropertyPlaybackRate] = self.isPlaying && !self.isLoading ? 1.0 : 0.0
                 MPNowPlayingInfoCenter.default().nowPlayingInfo = info
@@ -1816,7 +1865,7 @@ final class Player: ObservableObject {
     static func artURL(_ t: Track) -> String? { t.art.flatMap { $0.components(separatedBy: "#orig=").first }.flatMap { $0.hasPrefix("https://") ? $0 : nil } }
 
     func updateNowPlaying() {
-        if video?.active == true { return }   // the video's info is showing
+        if videoHasSound { return }   // the video's info is showing
         guard let track = current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             live.show(nil)
@@ -1852,6 +1901,7 @@ final class Player: ObservableObject {
             command.addTarget { [weak self] _ in
                 DispatchQueue.main.async {
                     guard let self else { return }
+                    if self.sentToSide(forVideo) { return }
                     if let v = self.video, v.active { v.remote(forVideo) } else { self.tell("Lock Screen or headphones: \(forVideo)"); action(self) }
                 }
                 return .success
@@ -1874,6 +1924,7 @@ final class Player: ObservableObject {
             guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             DispatchQueue.main.async {
                 guard let self else { return }
+                if self.sentToSide(.seek(e.positionTime)) { return }
                 if let v = self.video, v.active { v.remote(.seek(e.positionTime)) } else { self.seek(e.positionTime) }
             }
             return .success

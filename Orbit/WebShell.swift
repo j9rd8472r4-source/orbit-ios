@@ -5,6 +5,9 @@ import Combine
 import Network
 import Darwin
 import NaturalLanguage
+#if SIDES
+import SideKit
+#endif
 
 // The app's screens are web pages bundled inside the app (Web/, copied from orbit-app/phone by ios/sync-web.js) and shown
 // full screen here, so Orbit works anywhere, with no PC. The same pages run in the desktop's iPhone preview.
@@ -48,6 +51,9 @@ struct WebShell: UIViewRepresentable {
         // the hidden YouTube Music player never uses (local.js prefetch / launch warm-up, app.js warm).
         config.userContentController.addUserScript(WKUserScript(source: "window.orbitEngine = '\(HiddenYTM.enabled ? "ytm" : "native")';", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.userContentController.addUserScript(WKUserScript(source: "window.APP_INFO = { version: '\(digits("CFBundleShortVersionString"))', build: '\(digits("CFBundleVersion"))' };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        #if SIDES
+        config.userContentController.addUserScript(WKUserScript(source: "window.appSides = 'orbit';", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        #endif
         config.setURLSchemeHandler(context.coordinator.scheme, forURLScheme: "orbit")
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []   // Home's muted previews start by themselves, like YouTube's
@@ -278,6 +284,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         switch cmd {
         case "ready": Library.frozen = false; sentQueue = "\u{0}"; pushState(); sendNet(); sendOffline(); sendSyncLog(); tars.push()
         #if !SIGNAL && !VIDEOS
+        #if SIDES
+        case "side": SideHub.shared.open(from: body)   // the icons row on Home (Web/sides.js)
+        #endif
         case "lyricsLandscape":
             if !video.active { OrbitAppDelegate.allowLandscape(body["on"] as? Bool ?? false) }
         case "lyricsLanguage":
@@ -566,6 +575,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                           error: player.error ?? "")
         guard let data = try? JSONEncoder().encode(state), let json = String(data: data, encoding: .utf8) else { return }
         sentQueue = ids
+        #if SIDES
+        SideHub.shared.song = player.current.map { SideHub.Song(title: $0.title, artist: $0.artistLine, art: Player.artURL($0) ?? "", playing: player.isPlaying) }
+        #endif
         web.evaluateJavaScript("window.orbitState && window.orbitState(\(json))", completionHandler: nil)
     }
 }

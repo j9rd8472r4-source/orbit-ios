@@ -22,14 +22,21 @@ targets:
       - path: Web                             # the screens (made by sync-web.js), bundled as a folder
         type: folder
         buildPhase: resources
+      - path: Signal/SignalWeb                # Signal's screens
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.orbit.test
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) SIDES   # Signal and Splashdown inside (Orbit/Sides.swift); Sputnik has only Orbit
         TARGETED_DEVICE_FAMILY: "1"          # iPhone only
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_ENTITLEMENTS: Entitlements/Orbit.entitlements   # the app group the widgets read (applied by the build's ad-hoc signing)
     dependencies:
       - target: OrbitWidget                   # embedded in the app
+      - target: SideKit
+      - target: Signal
+      - target: Splashdown
     info:
       path: Config/Info.plist                 # generated; kept outside Orbit/ so it isn't bundled twice
       properties:
@@ -132,42 +139,27 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
 
-  # "Signal": the user's own standalone video app, in the styled look (dark, signal red). Same Swift code as Orbit, its
-  # screens are Signal/Web (sync-web.js: Orbit's screens with only the Video tab). Its own bundle id: never an Orbit update.
+  # The sides of the app next to Orbit, each a module of its own, so their names never clash. SideKit is where they meet.
+  SideKit:
+    type: library.static
+    platform: iOS
+    sources: [SideKit]
+  # Signal, the video side: Swift here, screens in Signal/SignalWeb (bundled by the Orbit target)
   Signal:
-    type: application
+    type: library.static
     platform: iOS
     sources:
-      - path: Orbit
-        excludes: [Assets.xcassets]
-      - Shared
-      - Signal/Assets.xcassets
-      - path: Signal/Web                      # bundled as "Web", where WebShell looks
-        type: folder
-        buildPhase: resources
-    settings:
-      base:
-        MARKETING_VERSION: "2.16"
-        CURRENT_PROJECT_VERSION: "78"
-        PRODUCT_BUNDLE_IDENTIFIER: app.signal.videos
-        TARGETED_DEVICE_FAMILY: "1,2"          # iPhone and iPad
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) SIGNAL
-        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES   # the other icon sets in Signal/Assets.xcassets become choices (You › App icon)
-    info:
-      path: Config/Signal-Info.plist
-      properties:
-        CFBundleDisplayName: Signal
-        UIRequiresFullScreen: true             # iPad: no split screen, so it may turn any way
-        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        CFBundleShortVersionString: "2.16"
-        CFBundleVersion: "78"
-        UIBackgroundModes: [audio]
-        UILaunchScreen: {}
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        UIUserInterfaceStyle: Dark
-        NSAppTransportSecurity:
-          NSAllowsArbitraryLoads: true
+      - path: Signal
+        excludes: [SignalWeb]
+    dependencies:
+      - target: SideKit
+  # Splashdown, the Reddit side: the same, with Splashdown/SplashdownWeb
+  Splashdown:
+    type: library.static
+    platform: iOS
+    sources:
+      - path: Splashdown
+        excludes: [SplashdownWeb]
 
   # Home-screen widgets (small, medium, large) and the Live Activity (Lock Screen, Dynamic Island): what's playing, in Orbit's style. Reads what the app shares (Shared/).
   OrbitWidget:
