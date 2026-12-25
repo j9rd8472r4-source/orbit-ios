@@ -39,6 +39,7 @@ final class ArtistLoop: @unchecked Sendable {
     // what was tried for each artist and why it stopped (Settings, Problem log)
     private var lines = [String]()
     private func note(_ s: String) {
+        Diary.note("artist", s)
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; lock.lock(); lines.append(f.string(from: Date()) + " " + s); if lines.count > 80 { lines.removeFirst(lines.count - 80) }; lock.unlock()
     }
     var log: [String] { lock.lock(); defer { lock.unlock() }; return lines }

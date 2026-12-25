@@ -100,7 +100,7 @@ final class Downloads {
         }
     }
     private func pump() {
-        while active.count < parallel, !waiting.isEmpty {
+        while active.count < min(parallel, Int(Engine.value(.downloads))), !waiting.isEmpty {
             let t = waiting.removeFirst()
             active.insert(t.id)
             Task { [weak self] in

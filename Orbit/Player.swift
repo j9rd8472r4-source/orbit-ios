@@ -84,6 +84,19 @@ final class Player: ObservableObject {
             if n >= steps { timer.invalidate() }
         }
     }
+    #if SPUTNIK
+    /// Ports.swift: the music to any level over any time (a design's own mixing).
+    func fade(to level: Float, over seconds: Double) {
+        duckTimer?.invalidate()
+        let from = duckLevel, to = min(1, max(0, level)), steps = max(1, Int(seconds / 0.03)); var n = 0
+        duckTimer = Timer.scheduledTimer(withTimeInterval: max(0.01, seconds / Double(steps)), repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }
+            n += 1; self.duckLevel = from + (to - from) * Float(n) / Float(steps)
+            self.av.volume = self.duckLevel; self.ytm?.setVolume(Double(self.duckLevel))
+            if n >= steps { timer.invalidate() }
+        }
+    }
+    #endif
     private var vibeCompleted = Set<String>()
     private var vibeInProgress = Set<String>()
     func analyzeCurrentIfCached() {
@@ -209,7 +222,7 @@ final class Player: ObservableObject {
             self.leftAt = Date()
             if self.ytmActive, self.wantPlay { self.ytm?.leaving() }
             let left = self.leftAt
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + Engine.value(.leaveDelay)) { [weak self] in
                 guard let self, self.leftAt == left, UIApplication.shared.applicationState != .active else { return }
                 self.setAway(true)
             }
@@ -297,6 +310,9 @@ final class Player: ObservableObject {
         let place = leftAt.map { String(format: "%.1f s after leaving", Date().timeIntervalSince($0)) } ?? "app open"
         soundLog.append("\(f.string(from: Date())) \(what), \(place), \(ytmActive ? "streamed" : "downloaded"), at \(Int(position)) s")
         if soundLog.count > 40 { soundLog.removeFirst(soundLog.count - 40) }
+        #if !SIGNAL && !VIDEOS
+        Diary.note("sound", "\(what), \(place), \(ytmActive ? "streamed" : "downloaded"), at \(Int(position)) s")
+        #endif
     }
 
     // MARK: - The last song (Orbit 6.2): it waits in the bottom bar the next time Orbit opens, at the place it stopped.
@@ -812,6 +828,7 @@ final class Player: ObservableObject {
     private func warmNext() {
         guard current != nil, !isLoading else { return dropWarm() }
         if inBackground, upNext.count < 2 { topUp() }   // 5.1: in the background the queue never runs dry
+        guard Engine.on(.nextSong) else { return dropWarm() }
         if upNext.isEmpty, repeatMode == .off { prepareRadio() }
         if ytm != nil {
             // Orbit 3.0 (audit): the site has no second player, so no media is buffered ahead. The next song's verified
@@ -1463,7 +1480,7 @@ final class Player: ObservableObject {
     private func updateLockArt() {
         updateMotion()
         guard let t = current, video?.active != true else { return }
-        guard LockArt.styles.contains(lockStyle) else {
+        guard LockArt.styles.contains(lockStyle), Engine.on(.lockPictures) else {
             if lockArtKey != "" { lockArtKey = ""; lockArtLine = .min; if let c = coverImage { showLockArt(c) } }
             return
         }
@@ -1521,6 +1538,7 @@ final class Player: ObservableObject {
     private var motionAssets: (key: String, a: LockMotion.Assets)?
 
     private func motionOK() -> Bool {
+        guard Engine.on(.lockMotion) else { return false }
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) { return MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) }
         #endif
@@ -1531,6 +1549,9 @@ final class Player: ObservableObject {
     private func lockNote(_ what: String) {
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
         lockLog.append("\(f.string(from: Date())) \(what)"); if lockLog.count > 12 { lockLog.removeFirst() }
+        #if !SIGNAL && !VIDEOS
+        Diary.note("lock", what)
+        #endif
     }
     var lockState: String {
         "Lock Screen: \(lockStyle), moving pictures \(motionOK() ? "allowed" : "not supported"), shared folder \(NowPlaying.artFile == nil ? "missing" : "there"), cover \(coverImage == nil ? "missing" : "there"), \(lockLinesFor == current?.id ? lockLines.count : 0) lines"
@@ -1635,7 +1656,7 @@ final class Player: ObservableObject {
             let took = Date().timeIntervalSince(began), dropped = stale()
             DispatchQueue.main.async {
                 self.motionPending.remove(key)
-                if style == "print", !dropped, clip == nil || took > 3 {
+                if style == "print", !dropped, clip == nil || took > Engine.value(.slowClip) {
                     self.motionSlow += 1
                     self.note(clip == nil ? "a Lock Screen clip failed" : String(format: "a Lock Screen clip took %.1f s", took))
                 }
@@ -1678,6 +1699,21 @@ final class Player: ObservableObject {
     }
     // Under the title: the line being sung, unless the picture above already types it.
     private func lockCredit(_ t: Track) -> String {
+        #if SPUTNIK
+        return "SPUTNIK  " + (lockSay ?? lockWho(t))   // the Lock Screen also says which app this is
+        #else
+        return lockWho(t)
+        #endif
+    }
+    #if SPUTNIK
+    // Ports.swift: a design's own line there (a DJ announcing a set), until the time is up or the song changes
+    private var lockSay: String?, lockSayId = 0
+    func sayOnLock(_ text: String?, for seconds: Double) {
+        lockSay = text; lockSayId += 1; let id = lockSayId; refreshNowPlayingText()
+        if text != nil { DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in if self?.lockSayId == id { self?.sayOnLock(nil, for: 0) } } }
+    }
+    #endif
+    private func lockWho(_ t: Track) -> String {
         if lockStyle == "off" || (lockStyle != "cover" && lockArtLine == lockLine) { return t.artistLine }
         return lockLyricText().map { "♪ \($0)" } ?? t.artistLine
     }

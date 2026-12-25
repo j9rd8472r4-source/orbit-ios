@@ -3,8 +3,6 @@
 name: MARS voice
 
 on:
-  push:
-    paths: [voice/request.json]
   workflow_dispatch:
 
 permissions:

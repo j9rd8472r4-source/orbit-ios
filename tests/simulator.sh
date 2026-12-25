@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs Orbit in an iPhone simulator on a cloud Mac (Orbit/PhoneTest.swift does the steps) and prints what it wrote and the pictures,
 # as text between BEGIN and END lines, because the log is all that can be read from outside.
-ID=app.orbit.test; APP=build/Build/Products/Debug-iphonesimulator/Orbit.app
+N=${1:-Orbit}; [ "$N" = Sputnik ] && ID=app.orbit.sputnik || ID=app.orbit.test; APP=build/Build/Products/Debug-iphonesimulator/$N.app
 xcrun simctl list runtimes | grep iOS
 DEV=$(xcrun simctl list devices available | grep -E "iPhone (17|16) Pro \(" | tail -1 | grep -oE "[0-9A-F-]{36}")
 xcrun simctl boot "$DEV"; xcrun simctl bootstatus "$DEV" -b >/dev/null
@@ -15,10 +15,10 @@ for i in $(seq 1 1800); do
     unlink "$f"
   done
   grep -q " DONE" "$D/test/log.txt" 2>/dev/null && break
-  if [ $((i % 40)) = 0 ] && ! xcrun simctl spawn "$DEV" launchctl list | grep -q "$ID"; then echo "THE APP IS GONE"; ls ~/Library/Logs/DiagnosticReports | tail; head -c 6000 ~/Library/Logs/DiagnosticReports/Orbit*.ips; break; fi
+  if [ $((i % 40)) = 0 ] && ! xcrun simctl spawn "$DEV" launchctl list | grep -q "$ID"; then echo "THE APP IS GONE"; ls ~/Library/Logs/DiagnosticReports | tail; head -c 6000 ~/Library/Logs/DiagnosticReports/$N*.ips; break; fi
   sleep 0.5
 done
 echo "=== LOG"; cat "$D/test/log.txt"
-node tests/ear-native.js check /tmp/ear-test "$D/test/ear.bin"
+[ "$N" = Orbit ] && node tests/ear-native.js check /tmp/ear-test "$D/test/ear.bin"
 for f in /tmp/shots/*.png; do sips -Z 900 -s format jpeg -s formatOptions 60 "$f" --out "${f%.png}.jpg" >/dev/null; done
 for f in /tmp/shots/*.jpg "$D"/test/*.jpg; do [ -e "$f" ] || continue; echo "BEGIN $(basename "$f")"; base64 -i "$f" -b 3000; echo "END"; done

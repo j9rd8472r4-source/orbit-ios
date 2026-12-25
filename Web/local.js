@@ -850,6 +850,7 @@
     pcStatus: () => ({ linked: !!D.pc, host: D.pc ? D.pc.host : '', lastSync: D.lastSync || 0, pending: D.pc ? pending() : 0, version: D.pc ? D.pc.version || 0 : 0,
       error: lastError && (lastError.auth || Date.now() - (D.lastSync || 0) > 86400e3) ? lastError.message : '' }),
     async linkPc(host, code) {
+      if (window.SPUTNIK) throw new Error('Sputnik is for tests: link the laptop in Orbit, so your real library stays as it is.');
       host = String(host).trim().replace(/^https?:\/\//, '').replace(/\/+$/, ''); if (!/:\d+$/.test(host)) host += ':47800';
       code = String(code).toUpperCase().replace(/[^A-Z0-9]/g, '');
       if (!code) throw new Error('Type the pairing code shown in Orbit on the PC.');

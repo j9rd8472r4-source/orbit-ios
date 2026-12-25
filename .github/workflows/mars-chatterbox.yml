@@ -3,8 +3,6 @@
 name: MARS chatterbox
 
 on:
-  push:
-    paths: [voice/chatterbox.json]
   workflow_dispatch:
 
 permissions:
