@@ -54,16 +54,28 @@ private final class SkinWindow: UIWindow {
     override var canBecomeKey: Bool { rootViewController?.presentedViewController != nil }
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if rootViewController?.presentedViewController != nil { return super.hitTest(point, with: event) }
-        guard let c = rootViewController as? SkinController, c.tagArea.contains(point) else { return nil }
+        guard let c = rootViewController as? SkinController, c.takes(point) else { return nil }
         return c.tagView
     }
 }
 
+/// A button also counts the finger as "inside" when it lifts, so it has to know the larger area as well.
+private final class TagButton: UIButton {
+    var takes: ((CGPoint) -> Bool)?
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { takes?(convert(point, to: superview)) ?? super.point(inside: point, with: event) }
+}
+
 private final class SkinController: UIViewController, UIAdaptivePresentationControllerDelegate {
     func presentationControllerDidDismiss(_ p: UIPresentationController) { Skin.shared.giveBack() }
-    let tagView = UIButton(type: .custom)
+    let tagView = TagButton(type: .custom)
     private let line = CAShapeLayer(), glow = UIView()
-    var tagArea: CGRect { tagView.frame.insetBy(dx: -10, dy: -9) }
+    /// Where a finger counts as on the tag. The tag is small and close to the island (1.0.0: "hard to click on"), so the whole strip beside
+    /// the island counts too: no page has a button there. Below the tag only a little, because the pages' own buttons start there.
+    func takes(_ p: CGPoint) -> Bool {
+        let t = tagView.frame
+        if view.bounds.width > view.bounds.height { return t.insetBy(dx: -24, dy: 0).union(CGRect(x: t.minX, y: 0, width: t.width, height: 40)).contains(p) }
+        return p.y < max(t.minY, view.safeAreaInsets.top - 6) || CGRect(x: t.minX - 30, y: 0, width: t.width + 60, height: t.maxY + 8).contains(p)
+    }
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .all }
 
@@ -72,11 +84,11 @@ private final class SkinController: UIViewController, UIAdaptivePresentationCont
         view.backgroundColor = .clear
         glow.backgroundColor = Skin.lime; glow.alpha = 0; glow.isUserInteractionEnabled = false; view.addSubview(glow)
         line.fillColor = nil; line.strokeColor = Skin.lime.cgColor; line.lineWidth = 4; view.layer.addSublayer(line)
-        tagView.backgroundColor = Skin.lime; tagView.setTitleColor(Skin.ink, for: .normal); tagView.titleLabel?.font = Skin.font(16)
+        tagView.backgroundColor = Skin.lime; tagView.setTitleColor(Skin.ink, for: .normal); tagView.titleLabel?.font = Skin.font(18)
         tagView.titleLabel?.lineBreakMode = .byTruncatingTail
         tagView.addTarget(self, action: #selector(tapped), for: .touchUpInside)
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:))); hold.minimumPressDuration = 0.45; tagView.addGestureRecognizer(hold)
-        view.addSubview(tagView)
+        tagView.takes = { [weak self] in self?.takes($0) ?? false }; view.addSubview(tagView)
     }
     @objc private func tapped() { if Skin.shared.working != nil { Task { @MainActor in CheckUp.shared.cancel() } } else { Skin.shared.openPanel() } }
     @objc private func held(_ g: UILongPressGestureRecognizer) { if g.state == .began { Sputnik.shared.mark() } }
@@ -97,7 +109,7 @@ private final class SkinController: UIViewController, UIAdaptivePresentationCont
         line.frame = b; line.path = UIBezierPath(roundedRect: b.insetBy(dx: 1, dy: 1), cornerRadius: round).cgPath
         let w = min(b.width * 0.62, ceil(tagView.titleLabel?.sizeThatFits(CGSize(width: 1000, height: 20)).width ?? 60) + 14)
         // right under the island, the notch or the clock, where no page has anything
-        tagView.frame = CGRect(x: ((b.width - w) / 2).rounded(), y: wide ? 0 : top > 50 ? top - 10 : top > 24 ? top - 12 : top, width: w, height: 16)
+        tagView.frame = CGRect(x: ((b.width - w) / 2).rounded(), y: wide ? 0 : top > 50 ? top - 11 : top > 24 ? top - 14 : top, width: w, height: 19)
     }
     func flash() { glow.alpha = 0.55; UIView.animate(withDuration: 0.45) { self.glow.alpha = 0 } }
 }
