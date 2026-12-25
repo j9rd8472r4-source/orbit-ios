@@ -69,12 +69,13 @@ private final class SkinController: UIViewController, UIAdaptivePresentationCont
     func presentationControllerDidDismiss(_ p: UIPresentationController) { Skin.shared.giveBack() }
     let tagView = TagButton(type: .custom)
     private let line = CAShapeLayer(), glow = UIView()
-    /// Where a finger counts as on the tag. The tag is small and close to the island (1.0.0: "hard to click on"), so the whole strip beside
-    /// the island counts too: no page has a button there. Below the tag only a little, because the pages' own buttons start there.
+    /// Where a finger counts as on the tag. The tag is small and close to the island (1.0.0: "hard to click on"), so the space round it up to
+    /// the edge of the screen counts too. Beside the clock stays Orbit's (to the top), and below the tag the pages' own buttons start.
     func takes(_ p: CGPoint) -> Bool {
         let t = tagView.frame
         if view.bounds.width > view.bounds.height { return t.insetBy(dx: -24, dy: 0).union(CGRect(x: t.minX, y: 0, width: t.width, height: 40)).contains(p) }
-        return p.y < max(t.minY, view.safeAreaInsets.top - 6) || CGRect(x: t.minX - 30, y: 0, width: t.width + 60, height: t.maxY + 8).contains(p)
+        let w = max(t.width + 40, 130)
+        return CGRect(x: t.midX - w / 2, y: 0, width: w, height: t.maxY + 8).contains(p)
     }
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .all }

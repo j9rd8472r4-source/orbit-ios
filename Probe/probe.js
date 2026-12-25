@@ -40,20 +40,20 @@
   // ---- where you are, and the page standing still
   const visible = e => !!e && !e.hidden && e.getClientRects().length > 0;
   const place = () => { const p = document.getElementById('player'); if (p && p.classList.contains('open')) return 'player'; const s = [...document.querySelectorAll('.screen')].filter(visible).pop(), h = s && s.querySelector('h1'); return short(h && (h.textContent || h.getAttribute('aria-label')) || (s ? 'a page' : 'nowhere'), 40); };
-  let was = '', beat = now(); const stills = [];
+  let was = '', beat = now(), awake = 0; const stills = [];
   setInterval(() => {
-    const t = now(), gap = t - beat - 1000; beat = t; if (document.hidden) return;
+    const t = now(), gap = t - beat - 1000; beat = t; if (document.hidden || t < awake) return;
     if (gap > 400 && gap < 60000) { stills.push(gap); note('slow', `the page stood still for ${ms(gap)} in ${was}`); }
     const at = place(); if (at !== was) { was = at; note('place', at); }
   }, 1000);
-  document.addEventListener('visibilitychange', () => { beat = now(); });
+  document.addEventListener('visibilitychange', () => { beat = now(); awake = document.hidden ? Infinity : beat + 1500; });   // iOS wakes the page slowly: that isn't the page standing still
 
   // ---- taps: what was touched, and when the screen first changed after it
   const taps = [], name = e => { const b = e?.closest?.('button,a,[role=button],[role=link],[data-play],[data-go],[data-tab],input') || e; if (!b) return 'nothing'; const d = b.dataset ? Object.keys(b.dataset)[0] : ''; return short(b.getAttribute?.('aria-label') || (b.tagName === 'INPUT' ? 'text field' : b.innerText) || d || b.className?.baseVal || b.className || b.tagName, 40) || b.tagName.toLowerCase(); };
   let watching = 0, late = 0, frames = 0, worst = 0;
   // pictures per second only while something moves: a finger is down, a page scrolls, or the two seconds after
   const watch = () => { const until = now() + 2000; if (watching) { watching = until; return; } watching = until; let last = 0; late = frames = worst = 0;
-    const f = t => { if (last) { const d = t - last; frames++; if (d > 34) late++; worst = Math.max(worst, d); } last = t; if (now() < watching && !document.hidden) requestAnimationFrame(f); else { watching = 0; if (worst > 120 || late > 8) note('stutter', `${late} of ${frames} pictures late, the longest ${ms(worst)}, in ${was || place()}`); } }; requestAnimationFrame(f); };
+    const f = t => { if (last && now() > awake) { const d = t - last; frames++; if (d > 50) late++; worst = Math.max(worst, d); } last = t; if (now() < watching && !document.hidden) requestAnimationFrame(f); else { watching = 0; if (worst > 120 || late > 8) note('stutter', `${late} of ${frames} pictures late, the longest ${ms(worst)}, in ${was || place()}`); } }; requestAnimationFrame(f); };
   document.addEventListener('pointerdown', watch, { capture: true, passive: true }); document.addEventListener('scroll', watch, { capture: true, passive: true });
   document.addEventListener('click', e => {
     const at = e.timeStamp || now(), what = name(e.target); requestAnimationFrame(() => setTimeout(() => { const d = now() - at; taps.push(d); if (taps.length > 400) taps.shift(); note(d > 120 ? 'slow tap' : 'tap', `${what}, answered in ${ms(d)}`); }, 0));

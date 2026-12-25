@@ -272,6 +272,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         if message.name == "signalEmbed" { return embedSaid(message.body) }
         guard let body = message.body as? [String: Any], let cmd = body["cmd"] as? String else { return }
         let int = { (key: String) -> Int? in (body[key] as? NSNumber)?.intValue }
+        #if !SIGNAL && !VIDEOS
+        if ["play", "next", "previous", "jump", "toggle"].contains(cmd) { ArtistLoop.shared.giveWay() }
+        #endif
         switch cmd {
         case "ready": Library.frozen = false; sentQueue = "\u{0}"; pushState(); sendNet(); sendOffline(); sendSyncLog(); tars.push()
         #if !SIGNAL && !VIDEOS

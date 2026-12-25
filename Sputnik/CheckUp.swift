@@ -58,7 +58,10 @@ final class CheckUp: ObservableObject {
         if let id = d.ids.first, let f = d.file(for: id) {
             let t = Date(), got = await SongEar.answer(file: f)
             add("Reading a downloaded song", got != nil, got.map { String(format: "%.1f s, %d KB", Date().timeIntervalSince(t), $0.count / 1000) } ?? "the file can't be read: \((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) bytes")
-            if let l = try? await AVURLAsset(url: f).load(.duration).seconds { add("Its length", l > 20, String(format: "%.0f s, as iOS reports it", l)) }
+            if let g = got, g.count > 16, let l = try? await AVURLAsset(url: f).load(.duration).seconds {
+                let real = Double(g.subdata(in: 12..<16).reversed().reduce(0) { $0 << 8 | Int($1) }) / 50   // SongEar's own count: 50 readings a second
+                add("Its length", real > 20, String(format: "%.0f s of music", real) + (l > real * 1.5 ? String(format: ". iOS says %.0f s, which is wrong for these files; Orbit stops at the real end", l) : ""))
+            }
         } else { add("Reading a downloaded song", nil, "no songs on the phone") }
         if let p = s.player { add("Lock Screen", p.lockState.contains("allowed"), p.lockState); let trouble = p.soundLog.filter { $0.contains("ran dry") || $0.contains("clip") }; add("Sound without gaps", trouble.isEmpty, trouble.isEmpty ? "nothing interrupted it since Sputnik opened" : trouble.suffix(5).joined(separator: "; ")) }
         for (name, url) in [("YouTube Music", "https://music.youtube.com/"), ("Apple's search", "https://itunes.apple.com/search?term=orbit&limit=1&media=music"), ("Lyrics service", "https://lrclib.net/api/search?q=hello"), ("Where designs come from", "https://raw.githubusercontent.com/")] {

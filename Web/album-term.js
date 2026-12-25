@@ -12,7 +12,8 @@
   const S = 96;
 
   // what a cover gives: its pixels, five main colours, and the wide slice with the most going on in it
-  function read(im) {
+  const known = new WeakMap(), read = im => { let a = known.get(im); if (!a) known.set(im, (a = measure(im))); return a; };   // the player asks twice for the same cover, just as a song starts
+  function measure(im) {
     const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }); c.width = c.height = S; g.drawImage(im, 0, 0, S, S); const d = g.getImageData(0, 0, S, S).data;
     const px = []; for (let i = 0; i < d.length; i += 4) px.push([d[i], d[i + 1], d[i + 2]]);
     const far = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2, few = px.filter((_, i) => i % 7 === 0), mean = few.reduce((a, p) => [a[0] + p[0], a[1] + p[1], a[2] + p[2]], [0, 0, 0]).map(v => v / few.length);

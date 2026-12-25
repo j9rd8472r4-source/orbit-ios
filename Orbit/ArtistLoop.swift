@@ -59,6 +59,13 @@ final class ArtistLoop: @unchecked Sendable {
         c.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: nil) { [weak self] _ in self?.setAway(true) }
         c.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in self?.setAway(false) }
     }
+    /// You just started or skipped a song: a clip that is being made rests until that is done (a tap on Next took a second beside one).
+    func giveWay(_ seconds: Double = 2.5) { lock.lock(); until = Date().addingTimeInterval(seconds); lock.unlock() }
+    private var until = Date.distantPast
+    private func rest(_ usual: Double) {
+        Thread.sleep(forTimeInterval: usual)
+        while !stopped { lock.lock(); let left = until.timeIntervalSinceNow; lock.unlock(); if left <= 0 { return }; Thread.sleep(forTimeInterval: min(left, 0.25)) }
+    }
     private func setAway(_ v: Bool) { lock.lock(); away = v; lock.unlock() }
     private var stopped: Bool { lock.lock(); defer { lock.unlock() }; return away }
     private var tired: Bool { ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue }
@@ -375,7 +382,7 @@ final class ArtistLoop: @unchecked Sendable {
                 let crowd = faces.filter { $0.height > (big?.height ?? 1) * 0.6 }.count > 1
                 looks.append(Look(t: t, small: px, face: crowd ? nil : big.map { CGRect(x: $0.minX, y: 1 - $0.maxY, width: $0.width, height: $0.height) }))
             }
-            t += step; Thread.sleep(forTimeInterval: 0.004)
+            t += step; rest(0.004)
         }
         guard looks.count > 10 else { throw Stop.nothing }
         // black bars: rows and columns that are dark in every picture
@@ -445,7 +452,7 @@ final class ArtistLoop: @unchecked Sendable {
                 guard let j = self.jpeg(self.sheet(pic, mask, size), 0.8) else { throw Stop.later }
                 pages.append(j)
             }
-            Thread.sleep(forTimeInterval: 0.012)   // a rest between pictures, so nothing else on the phone waits
+            rest(0.012)   // a rest between pictures, so nothing else on the phone waits
         }
         let n = Double(max(1, pages.count)); guard pages.count >= 16, whole / n > 0.06, whole / n < 0.93 else { throw Stop.nothing }
         return pack(pages, fps: rate / Double(skip), face: part(shot.face, of: shot.crop), top: top / n)

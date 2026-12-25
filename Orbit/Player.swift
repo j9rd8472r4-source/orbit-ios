@@ -1554,7 +1554,7 @@ final class Player: ObservableObject {
         #endif
     }
     var lockState: String {
-        "Lock Screen: \(lockStyle), moving pictures \(motionOK() ? "allowed" : "not supported"), shared folder \(NowPlaying.artFile == nil ? "missing" : "there"), cover \(coverImage == nil ? "missing" : "there"), \(lockLinesFor == current?.id ? lockLines.count : 0) lines"
+        "Lock Screen: \(lockStyle), moving pictures \(motionOK() ? "allowed" : "not supported"), \(NowPlaying.artFile == nil ? "no folder for widgets" : "folder for widgets there"), cover \(coverImage == nil ? "missing" : "there"), \(lockLinesFor == current?.id ? lockLines.count : 0) lines"
     }
     private func motionStyle() -> String {
         let tired = motionSlow >= 2 || ProcessInfo.processInfo.isLowPowerModeEnabled || ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
