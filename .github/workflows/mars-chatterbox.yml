@@ -1,10 +1,8 @@
-# Free MARS voice samples with Chatterbox (no key, no account). Runs when voice/chatterbox.json changes and commits
+# Free MARS voice samples with Chatterbox (no key, no account). Started by hand (MARS has no voice since 4.9): reads voice/chatterbox.json and commits
 # voice/chatterbox/*.mp3 back to the branch.
 name: MARS chatterbox
 
 on:
-  push:
-    paths: [voice/chatterbox.json]
   workflow_dispatch:
 
 permissions:
