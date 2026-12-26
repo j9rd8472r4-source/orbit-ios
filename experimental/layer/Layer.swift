@@ -253,7 +253,8 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
     private func findPicture(seen: Bool, _ now: Double) {
         if holding {
             guard let v = engine.playerView, v.superview === holder else { holding = false; holder.isHidden = true; unseenFor = nil; return }   // YouTube took it back
-            if covered, engine.pageShows() { letGo(); return }   // the page that was over YouTube's app is gone
+            // held because a page was over YouTube's app (also one that opened later): it goes back once that page is gone
+            if !engine.pageShows() { covered = true } else if covered { letGo(); return }
             if holder.frame != shown { holder.frame = shown }
             holder.layer.cornerRadius = mode == .mini ? 10 : 0
             if v.frame != holder.bounds { v.frame = holder.bounds }
