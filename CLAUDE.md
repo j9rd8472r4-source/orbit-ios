@@ -21,6 +21,7 @@ Music app for one person, sideloaded. The screens are web pages in `Web/`; the s
 | syntax, search, downloads, covers | scripts parse; search ranking; what is kept offline; playlist covers against the desktop app's own server |
 | screens | every page opens, fits 390 and 375 wide, no script errors |
 | touch | gestures, taps, the player folding away |
+| fresh | pages catch up with the library without jumping, Undo, long lists, search without internet |
 | words, artist, reading | lyrics never cover the readouts; the ring of covers; readings of downloaded songs |
 | webkit | the main pages in Safari's engine; run it before a build (needs a few apt packages, it says which) |
 
@@ -58,6 +59,7 @@ Load order is `index.html`; later CSS wins. Plain scripts with globals, no bundl
 | File | Does |
 |---|---|
 | `app.js` | every page and the bottom bar: `HomeScreen`, `SearchScreen`, `LibraryScreen`, `ArtistScreen`, `AlbumScreen`, `PlaylistScreen`, `SettingsScreen`, `StatsScreen`; `go()`, `push()`, `back()`, `play()`, player state `P` |
+| | in it: `el._fresh` = how a page catches up when it comes back into view (`freshen`); `longList` + `restRows` = lists over 80 songs |
 | `local.js` | the phone's backend (`orbitLocal.call(name, args)`): library, history, Home feed, downloads, PC sync |
 | `yt.js` | YouTube Music: search, artists, albums, radio, stream address |
 | `core-search.js`, `core-discover.js`, `core-stats.js`, `core-lyrics.js`, `core-news.js`, `core-matcher.js` | pure logic: search ranking, recommendations, stats, LRCLIB lyrics, news, same-recording check |
