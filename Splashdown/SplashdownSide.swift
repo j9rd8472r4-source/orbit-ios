@@ -11,7 +11,9 @@ public final class SplashdownSide {
     public static let shared = SplashdownSide()
     /// A video starts with sound: the shell silences the other sides.
     public var soundStarted: (() -> Void)?
-    /// The Splashdown icon in the search bar was tapped; where it is, in `view`.
+    /// One of the side icons at the top left of Home was tapped: "orbit" or "signal", and the icon's middle in `view`.
+    public var openSide: ((String, CGPoint) -> Void)?
+    /// Not used by the pages any more (the tray under the old icon); goes when the shell drops it.
     public var openSwitch: ((CGRect) -> Void)?
     /// A video goes full screen sideways (true) or comes back (false).
     public var landscape: ((Bool) -> Void)?
@@ -28,8 +30,11 @@ public final class SplashdownSide {
 
     public func shown(_ on: Bool) { made = made || on; if made { page.shown(on) } }
     public func stopSound() { if made { page.run("window.splash && splash.stopSound()") } }
-    /// Orbit's song for that strip; nil takes it away. `art` is a web address or a data: picture.
-    public func song(title: String, artist: String, art: String, playing: Bool) { current = ["title": title, "artist": artist, "art": art, "playing": playing]; if made { page.sendSong() } }
+    /// Orbit's song for that strip; nil takes it away. `art` is a web address or a data: picture; `at` and `length` are seconds, 0 when unknown.
+    public func song(title: String, artist: String, art: String, playing: Bool, at: Double = 0, length: Double = 0) {
+        current = ["title": title, "artist": artist, "art": art, "playing": playing, "at": at.isFinite ? at : 0, "length": length.isFinite ? length : 0]
+        if made { page.sendSong() }
+    }
     public func noSong() { current = nil; if made { page.sendSong() } }
     public func setBottomInset(_ points: Double) { page.run("window.splash && splash.inset(\(points))") }
 }
@@ -164,7 +169,7 @@ final class SplashPage: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
             try? AVAudioSession.sharedInstance().setActive(true)
         case "songToggle": side?.toggleSong?()
         case "songOpen": side?.showSong?()
-        case "switch": side?.openSwitch?(CGRect(x: number("x"), y: number("y"), width: number("w"), height: number("h")))
+        case "side": if ["orbit", "signal"].contains(text("to")) { side?.openSide?(text("to"), CGPoint(x: number("x"), y: number("y"))) }
         case "landscape":
             side?.landscape?(flag("on"))
             if flag("on") { web.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) }
@@ -231,7 +236,7 @@ enum SplashStore {
 
 // splash://app/<file>: the bundled pages, nothing else
 final class SplashFiles: NSObject, WKURLSchemeHandler {
-    private static let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "png": "image/png", "ttf": "font/ttf"]
+    private static let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "png": "image/png", "ttf": "font/ttf", "woff2": "font/woff2"]
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url else { return }
         let name = url.lastPathComponent
