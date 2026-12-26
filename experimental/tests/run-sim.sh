@@ -5,7 +5,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"; W="$(mktemp -d)"; ID=app.signal.experimen
 bash "$HERE/../layer/build.sh" iphonesimulator "$W/out"
 APP="$W/Fake.app"; mkdir -p "$APP/Frameworks"
 xcrun -sdk iphonesimulator clang -target "$(uname -m)-apple-ios17.0-simulator" -fobjc-arc -ObjC "$HERE/FakeYouTube.m" "$W/out/SignalLayer.dylib" \
-  -framework UIKit -framework WebKit -framework Foundation -framework CoreGraphics -rpath @executable_path/Frameworks -o "$APP/YouTube"
+  -framework UIKit -framework WebKit -framework Foundation -framework CoreGraphics -framework QuartzCore -rpath @executable_path/Frameworks -o "$APP/YouTube"
 cp "$W/out/SignalLayer.dylib" "$APP/Frameworks/"; cp -R "$W/out/SignalLayer.bundle" "$APP/"
 cat > "$APP/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict>
@@ -43,7 +43,7 @@ for _ in $(seq 1 1200); do
   if grep -q '^DONE' "$R"; then break; fi
 done
 echo "---- checks"; cat "$R" || true
-echo "---- what the stand-in saw"; xcrun simctl spawn "$DEV" log show --last 6m --style compact --predicate 'process == "YouTube" AND (eventMessage CONTAINS "FAKE" OR eventMessage CONTAINS "xception")' | tail -40 || true
+echo "---- what the stand-in saw"; xcrun simctl spawn "$DEV" log show --last 15m --style compact --predicate 'process == "YouTube" AND (eventMessage CONTAINS "FAKE" OR eventMessage CONTAINS "xception" OR eventMessage CONTAINS "Signal:")' | tail -40 || true
 for p in "$W"/*.png; do
   [ -f "$p" ] || continue
   n="$(basename "${p%.png}").jpg"

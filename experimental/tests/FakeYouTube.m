@@ -2,6 +2,7 @@
 // a coloured box with a clock, a watch page and a small player. No YouTube code. Driven by tests/run-sim.sh.
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 
 @interface YTIWatchEndpoint : NSObject
@@ -128,7 +129,13 @@
 static YTAppViewController *App;
 @implementation YTCommandResponderEvent
 + (id)eventWithCommand:(YTICommand *)c fromView:(UIView *)v displayTitle:(NSString *)t firstResponder:(id)r { YTCommandResponderEvent *e = [self new]; e.command = c; return e; }
-- (void)send { YTIWatchEndpoint *w = self.command.watchEndpoint; NSLog(@"FAKE open %@ at %d", w.videoId, w.startTimeSeconds); [App.watch open:w.videoId at:w.startTimeSeconds]; }
+- (void)send {
+    YTIWatchEndpoint *w = self.command.watchEndpoint;
+    NSLog(@"FAKE open %@ at %d, watch page %@, main thread %d", w.videoId, w.startTimeSeconds, App.watch, NSThread.isMainThread);
+    @try { [App.watch open:w.videoId at:w.startTimeSeconds]; }
+    @catch (NSException *e) { NSLog(@"FAKE xception %@ %@\n%@", e.name, e.reason, [e.callStackSymbols subarrayWithRange:NSMakeRange(0, MIN(14, e.callStackSymbols.count))]); @throw; }
+    NSLog(@"FAKE opened: %@ state %ld", App.watch.pvc.videoID, (long)App.watch.pvc.st);
+}
 @end
 
 @interface YTMainAppVideoPlayerOverlayViewController : UIViewController
@@ -165,10 +172,11 @@ static id Below(UIView *v, Class c) {
     return nil;
 }
 static int Failed;
+static double Began;
 static void Note(NSString *s) {
     NSString *f = [NSTemporaryDirectory() stringByAppendingPathComponent:@"result.txt"];
     NSString *old = [NSString stringWithContentsOfFile:f encoding:4 error:nil] ?: @"";
-    [[old stringByAppendingFormat:@"%@\n", s] writeToFile:f atomically:YES encoding:4 error:nil];
+    [[old stringByAppendingFormat:@"%@\n", [s hasPrefix:@"SHOT"] || [s hasPrefix:@"DONE"] ? s : [NSString stringWithFormat:@"%@   (%.1f s)", s, CACurrentMediaTime() - Began]] writeToFile:f atomically:YES encoding:4 error:nil];
 }
 static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString stringWithFormat:@"%@ %@", ok ? @"ok  " : @"FAIL", what]); }
 
@@ -185,6 +193,7 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)([one[0] doubleValue] * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self steps:all]; });
 }
 - (void)script {
+    Began = CACurrentMediaTime();
     NSMutableArray *all = [NSMutableArray array];
     __block UIWindow *layer, *under;
     void (^step)(double, void (^)(void)) = ^(double wait, void (^what)(void)) { [all addObject:@[@(wait), [what copy]]]; };
