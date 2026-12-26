@@ -14,7 +14,7 @@ Signal 3.22's pages on top of YouTube's real app, which runs underneath and does
 | `layer/Playback.swift`, `Bridge.swift` | tells the page what the player does, measures each start; the page's messages and files |
 | `assemble.py` | on your own computer: YTKACE's YouTube IPA + the layer = the IPA to install |
 | `icon/make.py` | every size of the icon, and the header and start screen, from `Signal-yellow-1024.png` |
-| `tests/` | `test_assemble.py`; `pages.js` (icon, Home refresh, small player messages, in a browser); `run-sim.sh` tries the layer over a stand-in app (Mac only) |
+| `tests/` | `test_assemble.py`; `pages.js` (icon, Home refresh, small player messages, in a browser); `smooth.js` (0.6: opening, sorts, Shows, members-only, live chat, connected pages); `run-sim.sh` tries the layer over a stand-in app (Mac only) |
 
 **Never put YouTube's app in this repository, in a build or in a log.** The repository is public.
 
