@@ -16,7 +16,11 @@ import AVFoundation
         guard !started, ProcessInfo.processInfo.environment["ORBIT_TEST"] == "1" else { return }
         started = true
         for d in [out, want] { try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+        #if SPUTNIK
+        Task { await rest(10); await sputnik(player); say("DONE") }
+        #else
         Task { await rest(12); await pages(player); await parts(); say("DONE") }
+        #endif
     }
     static func say(_ s: String) {
         let line = String(format: "%.1f ", ProcessInfo.processInfo.systemUptime) + s + "\n", f = out.appendingPathComponent("log.txt")
@@ -70,6 +74,47 @@ import AVFoundation
         say("\(name): state \(UIApplication.shared.applicationState.rawValue), \(i[MPMediaItemPropertyTitle] ?? "-") / \(i[MPMediaItemPropertyArtist] ?? "-"), keys \(i.keys.filter { $0.lowercased().contains("art") }.sorted()), \(player.lockState)")
         if let a = i[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork, let im = a.image(at: CGSize(width: 600, height: 600)) { save(im, name) }
     }
+
+    #if SPUTNIK
+    // What only Sputnik has: the tag, the panel, a design from the internet, one that is broken, the ports, a mark, a backup, the check-up.
+    private static func sputnik(_ player: Player) async {
+        let s = Sputnik.shared; func ok(_ b: Bool, _ what: String) { say((b ? "ok   " : "FAIL ") + what) }
+        ok(s.answering, "the built-in design answers"); await shot("panel-first")
+        ok(!Skin.shared.panelClosed, "the panel opens by itself the first time")
+        Skin.shared.closePanel(); await rest(1.5); await shot("home")
+        ok(Skin.shared.panelClosed, "the panel closes")
+        say("tells the page: " + (await js("return JSON.stringify(window.SPUTNIK).slice(0, 200) + ' ' + document.documentElement.className")))
+        // ports
+        let ports = [("info", "{}"), ("file.put", "{name:'a.json',text:'hello'}"), ("file.get", "{name:'a.json',as:'text'}"), ("file.list", "{}"), ("music.level", "{to:1}"), ("voice.list", "{}"), ("haptic.play", "{events:[{t:0}]}"), ("deck.where", "{}"), ("sound.play", "{data:'AAAA'}"), ("nothing", "{}")]
+        for (n, v) in ports { say("port \(n): " + (await js("return await sputnik.call('\(n)', \(v)).then(x => 'answered ' + JSON.stringify(x).slice(0, 110), e => 'refused: ' + (e.message || e))"))) }
+        // a song, so the check-up has something to play
+        say("play " + (await js("const a = await call('artist', 'UClYV6hHlupm_S_ObS1W-DYw'); play(a.songs, 0); return a.songs[0].title"))); await rest(12)
+        say(await js("return JSON.stringify({ playing: P.playing, at: Math.round(P.position), err: P.error })"))
+        // online
+        s.check(byHand: true); await rest(6)
+        say("list \(s.store.state.serial), \((s.store.feed?.designs ?? []).map(\.key)), \(s.said)")
+        if let d = s.store.feed?.designs.first {
+            ok(await s.bring(d), "\(d.key) downloaded \(s.said)")
+            s.open(d.key); await rest(1); say("while playing: \(s.said), open \(s.store.state.current)")
+            s.open(d.key, now: true); await rest(8); ok(s.store.state.current == d.key && s.answering, "\(d.key) open and answering; \(await js("return getComputedStyle(document.documentElement).getPropertyValue('--ink')"))")
+            ok(player.current != nil, "the song is still there, playing \(player.isPlaying)"); await shot("design")
+            Skin.shared.openPanel(); await rest(2); await shot("panel"); Skin.shared.closePanel(); await rest(1)
+        } else { ok(false, "no design online") }
+        // a page that never answers: the watchdog brings the last good one back
+        _ = await js("document.documentElement.innerHTML = ''; return ''")
+        s.mark(); await rest(2); ok(!s.marks.isEmpty, "a moment is marked"); if let m = s.marks.first, let i = UIImage(contentsOfFile: m.path) { save(i, "mark") }
+        s.open(DesignStore.builtIn, now: true); await rest(8); ok(s.store.state.current == DesignStore.builtIn && s.answering, "back to the built-in one")
+        // a backup and back
+        let lib = Library.load(), pack = LibraryFile.pack(library: lib, page: ["a": "b"], app: Diary.version, at: Date())
+        ok(pack.flatMap { LibraryFile.open($0, forTests: true) } != nil, "a backup opens again, library \(lib.count) characters")
+        // the check-up
+        CheckUp.shared.start(); await rest(4); await shot("checking")
+        for _ in 0..<150 where CheckUp.shared.running { await rest(2) }
+        ok(!CheckUp.shared.running, "the check-up ended"); await rest(2); await shot("checked")
+        say("CHECK-UP\n" + CheckUp.shared.last); if let i = UIImage(contentsOfFile: CheckUp.sheet.path) { save(i, "check-up") }
+        let t = Date(), r = await Diary.shared.report(player, s.web); say(String(format: "report in %.1f s, %d characters\n", Date().timeIntervalSince(t), r.count) + r)
+    }
+    #endif
 
     // the pieces on their own
     private static func parts() async {

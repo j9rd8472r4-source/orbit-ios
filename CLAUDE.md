@@ -6,7 +6,7 @@ Music app for one person, sideloaded. The screens are web pages in `Web/`; the s
 ## Rules
 - **Usage matters.** Decide first, build once. No cloud build without a clear yes. Test only what you changed while working, everything once at the end.
 - **This repository is public.** Nothing secret or personal in code, logs, tests or pull requests.
-- **Always an update, never a new app:** bundle id `app.orbit.test`. Bump both version lines of the Orbit target in `project.yml` for each IPA.
+- **Always an update, never a new app:** bundle id `app.orbit.test`. Bump both version lines of the Orbit target in `project.yml` for each IPA. The one exception is Sputnik, below.
 - **Never lose data:** likes, playlists, covers, history and downloads survive every change (`Library.json`, key `orbitLibrary`).
 - **Sound first.** Nothing may make songs stutter: no Lock Screen clips while the app is open, moving pictures 20 fps (15 when late), no transitions on `text-shadow`.
 - Artist names in lists, playlists and the queue are not links; in the player and page headers they are. Touch targets at least 44 points.
@@ -34,8 +34,23 @@ gh api -X POST repos/j9rd8472r4-source/orbit-ios/actions/workflows/build-ipa.yml
 python3 tools/ipa.py get <run id> <folder>       # fetches and checks it
 python3 tools/ipa.py repack <old.ipa> <folder>   # only Web/ changed since that IPA: no cloud Mac
 ```
-3 to 12 minutes; if `macos-15` queues, use `macos-15-intel`. `-f 'inputs[job]=simulator'` runs the app in an iPhone simulator instead (up to 45 minutes).
+Each run builds both apps, Orbit and Sputnik. 3 to 12 minutes; if `macos-15` queues, use `macos-15-intel`. `-f 'inputs[job]=simulator'` (or `both`) with `-f 'inputs[which]=Sputnik'` runs an app in an iPhone simulator instead (up to 45 minutes).
 Finished files go in `/mnt/project-files/orbit/Orbit-<version>.ipa`.
+
+## Sputnik, the test app
+`app.orbit.sputnik` installs beside Orbit: the same app inside a lime frame, with designs that arrive online. A new look or gesture goes there first, without an IPA; new Swift still needs one.
+A design is a flat folder: `design.json` (`id, rev, name, note, needs, css, js`) and files; one with an Orbit file's name replaces it. `node tools/sputnik/publish.mjs <folder> --out <checkout of branch sputnik>` adds it to the signed list, then commit and push that branch. Ask before publishing. The key is outside this repository (project sessions: memory note `orbit-dev.md`).
+
+| File | Does |
+|---|---|
+| `Sputnik/DesignStore.swift`, `Sputnik.swift` | which design may run and going back when it fails; downloads, watchdog, Mark this moment |
+| `Sputnik/Skin.swift`, `Panel.swift`, `CheckUp.swift`, `Dev/checkup.js` | the frame and tag; the panel; the self-test |
+| `Sputnik/Ports.swift` | what a design can ask of the phone: `sputnik.call(name, values)` |
+| `Orbit/EngineSwitches.swift` | engine parts Sputnik can switch off; Orbit always uses the normal values |
+| `Orbit/Diary.swift`, `Redact.swift`, `Probe/probe.js` | Copy everything for Claude (both apps) |
+| `Orbit/Backup.swift`, `LibraryFile.swift` | backup file, copies before changes, the 7-day reminder (both apps) |
+
+`tests/sputnik/run.sh` tests the store, the log cleaner and the backup file with Swift on Linux.
 
 ## Where things are: Web/
 Load order is `index.html`; later CSS wins. Plain scripts with globals, no bundler. `*-term` files are the current pixel look.

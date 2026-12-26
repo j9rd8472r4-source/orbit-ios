@@ -17,6 +17,8 @@ targets:
       - Orbit
       - Shared
       - OrbitSettings                         # Settings.bundle: iOS Settings › Orbit (the experimental engine switch, HiddenYTM.swift)
+      - path: Probe/probe.js                  # the page's side of the log (Diary.swift)
+        buildPhase: resources
       - path: Web                             # the screens (made by sync-web.js), bundled as a folder
         type: folder
         buildPhase: resources
@@ -32,8 +34,8 @@ targets:
       path: Config/Info.plist                 # generated; kept outside Orbit/ so it isn't bundled twice
       properties:
         CFBundleDisplayName: Orbit
-        CFBundleShortVersionString: "6.5.0"   # shown in crash reports and Settings (was always 1.0: the generated plist ignored MARKETING_VERSION)
-        CFBundleVersion: "122"
+        CFBundleShortVersionString: "6.5.1"   # shown in crash reports and Settings (was always 1.0: the generated plist ignored MARKETING_VERSION)
+        CFBundleVersion: "123"
         UIBackgroundModes: [audio, fetch]     # keep playing with the screen locked; fetch: iOS background refresh for the PC link (Orbit/BackgroundSync.swift)
         BGTaskSchedulerPermittedIdentifiers: [app.orbit.sync]   # the one background task Orbit may register
         NSSupportsLiveActivities: true        # the Lock Screen / Dynamic Island activity (Orbit/LiveActivity.swift); Orbit only
@@ -48,6 +50,56 @@ targets:
         # a playlist cover from your photos (the picker can also offer the camera, which needs this line or iOS closes the app)
         NSCameraUsageDescription: Take a photo to use as a playlist cover.
         NSPhotoLibraryUsageDescription: Choose a photo to use as a playlist cover.
+
+  # "Sputnik": the test copy of Orbit, installed next to it (its own id, never an Orbit update). The same code and screens, built with
+  # the SPUTNIK switch, plus Sputnik/: designs from the internet, the lime frame, the panel, the check-up. No widgets and no
+  # Live Activity: a free Apple ID counts every extension.
+  Sputnik:
+    type: application
+    platform: iOS
+    sources:
+      - path: Orbit
+        excludes: [Assets.xcassets]
+      - Shared
+      - path: Sputnik
+        excludes: [Dev]
+      - OrbitSettings
+      - path: Probe/probe.js
+        buildPhase: resources
+      - path: Sputnik/Dev/checkup.js
+        buildPhase: resources
+      - path: Web
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.orbit.sputnik
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) SPUTNIK
+    info:
+      path: Config/Sputnik-Info.plist
+      properties:
+        CFBundleDisplayName: Sputnik
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        UIBackgroundModes: [audio]
+        UILaunchScreen: { UIColorName: LaunchBackground }
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIUserInterfaceStyle: Dark
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSCameraUsageDescription: Take a photo to use as a playlist cover.
+        NSPhotoLibraryUsageDescription: Choose a photo to use as a playlist cover.
+        # Orbit's backup file opens here ("Open in Sputnik" in the share list)
+        CFBundleDocumentTypes:
+          - { CFBundleTypeName: Orbit backup, LSHandlerRank: Owner, CFBundleTypeRole: Editor, LSItemContentTypes: [app.orbit.backup] }
+        LSSupportsOpeningDocumentsInPlace: false
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: app.orbit.backup
+            UTTypeDescription: Orbit backup
+            UTTypeConformsTo: [public.data, public.content]
+            UTTypeTagSpecification: { public.filename-extension: [orbitbackup] }
 
   # "Videos": the simple YouTube-style app (videos only, light, iPhone and iPad). Same Swift code as Orbit, built with the
   # VIDEOS switch; its screens are Videos/Web (made by sync-web.js from orbit-app/phone-videos). Installs next to Orbit.

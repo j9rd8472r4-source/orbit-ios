@@ -30,7 +30,17 @@ struct WebShell: UIViewRepresentable {
             source: "window.orbitHasNativePinch = true;",
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
         #endif
+        #if !SIGNAL && !VIDEOS
+        Diary.shared.start(); Backup.newVersion(); Install.plan()
+        #endif
         config.userContentController.addUserScript(WKUserScript(source: "window.orbitSaved = \(Library.load());", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        #if !SIGNAL && !VIDEOS
+        config.userContentController.addUserScript(WKUserScript(source: "window.orbitInstall = \(Install.json);", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        #if SPUTNIK
+        Sputnik.shared.prepare(config, player)
+        #endif
+        config.userContentController.addUserScript(WKUserScript(source: Bridge.probe(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        #endif
         // The installed version and build (You > Settings shows them, so you can tell whether the phone is up to date)
         let info = Bundle.main.infoDictionary ?? [:]
         let digits = { (key: String) in String((info[key] as? String ?? "").filter { $0.isNumber || $0 == "." }) }
@@ -97,6 +107,12 @@ struct WebShell: UIViewRepresentable {
         web.navigationDelegate = context.coordinator   // (only to recover if iOS stops the page: see webViewWebContentProcessDidTerminate)
         context.coordinator.web = web
         backend.web = web
+        #if !SIGNAL && !VIDEOS
+        Backup.shared.web = web; Backup.shared.reload = { [weak c = context.coordinator] in c?.reloadPage() }
+        #endif
+        #if SPUTNIK
+        Sputnik.shared.page(web) { [weak c = context.coordinator] in c?.reloadPage() }
+        #endif
         Downloads.shared.backend = backend
         Downloads.shared.onChange = { [weak coordinator = context.coordinator] in coordinator?.sendOffline(); coordinator?.analyzeCachedVibe() }
         web.load(URLRequest(url: URL(string: "orbit://app/index.html")!))
@@ -120,6 +136,7 @@ enum Library {
 
     // The saved library as a JS literal ("null" if there is none). A damaged file is set aside, never thrown away.
     static func load() -> String {
+        queue.sync {}   // what is being written is written first
         guard let data = try? Data(contentsOf: file) else { return "null" }
         if (try? JSONSerialization.jsonObject(with: data)) != nil, let s = String(data: data, encoding: .utf8) { return s }
         try? FileManager.default.moveItem(at: file, to: file.deletingLastPathComponent().appendingPathComponent("Library-damaged-\(Int(Date().timeIntervalSince1970)).json"))
@@ -127,7 +144,9 @@ enum Library {
     }
 
     private static let queue = DispatchQueue(label: "orbit.library")
+    static var frozen = false   // main thread: while a backup or another design takes over, the page that is leaving can't write
     static func save(_ json: String) {
+        guard !frozen else { return }
         queue.async { try? Data(json.utf8).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
     }
 }
@@ -217,7 +236,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             // the first change goes out at once and the rest at most every 60 ms. Before 6.5 every change started the wait again, and
             // RunLoop.main stands still while a finger scrolls, so a tap could be answered late
             .receive(on: DispatchQueue.main)
-            .throttle(for: .milliseconds(60), scheduler: DispatchQueue.main, latest: true)
+            .throttle(for: .milliseconds(Int(Engine.value(.pushEvery))), scheduler: DispatchQueue.main, latest: true)
             .sink { [weak self] _ in self?.pushState() }
         path.pathUpdateHandler = { [weak self] p in
             guard p.status == .satisfied else { return }   // a moment offline isn't a new network
@@ -253,8 +272,11 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         if message.name == "signalEmbed" { return embedSaid(message.body) }
         guard let body = message.body as? [String: Any], let cmd = body["cmd"] as? String else { return }
         let int = { (key: String) -> Int? in (body[key] as? NSNumber)?.intValue }
+        #if !SIGNAL && !VIDEOS
+        if ["play", "next", "previous", "jump", "toggle"].contains(cmd) { ArtistLoop.shared.giveWay() }
+        #endif
         switch cmd {
-        case "ready": sentQueue = "\u{0}"; pushState(); sendNet(); sendOffline(); sendSyncLog(); tars.push()
+        case "ready": Library.frozen = false; sentQueue = "\u{0}"; pushState(); sendNet(); sendOffline(); sendSyncLog(); tars.push()
         #if !SIGNAL && !VIDEOS
         case "lyricsLandscape":
             if !video.active { OrbitAppDelegate.allowLandscape(body["on"] as? Bool ?? false) }
@@ -271,12 +293,28 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                     self?.web?.evaluateJavaScript("window.orbitLyricsLanguage && window.orbitLyricsLanguage(\(json))", completionHandler: nil)
                 }
             }
+        // probe.js: what the page saw, for the log
+        case "diary":
+            for l in (body["lines"] as? [[String]] ?? []).prefix(60) where l.count == 2 { Diary.note(String(l[0].prefix(12)), l[1]) }
+        case "alive":
+            Diary.note("page", "open and answering, \(body["text"] as? String ?? "")")
+            #if SPUTNIK
+            Sputnik.shared.alive()
+            #endif
+        case "copyAll":
+            Task { @MainActor [weak self] in guard let self else { return }; let said = await Diary.shared.share(self.player, self.web); self.say(said) }
+        case "backup": Task { @MainActor [weak self] in self?.say(await Backup.shared.save()) }
+        case "bringBackup": Task { @MainActor in Backup.shared.pick() }
+        case "remind":
+            Install.remind(body["on"] as? Bool ?? false) { [weak self] on in
+                self?.web?.evaluateJavaScript("window.orbitInstall = \(Install.json); window.orbitReminding && window.orbitReminding(\(on))", completionHandler: nil)
+            }
         case "shown":
             LaunchSplash.shared.pageShown()   // the first screen is drawn: the launch screen can go
             // then the hidden player's shell gets ready, silently, once the launch hand-off is over (a Play tap before
             // that does the same work itself; prepare is idempotent)
             // Orbit 5.1: 2.5 s, not 1.2 s: making the hidden page right as Home appeared froze the first taps and scrolls
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.player.prepareEngine() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Engine.value(.prepareDelay)) { [weak self] in self?.player.prepareEngine() }
         #endif
         // Songs to keep on the phone (Downloads.swift; the page's local.js decides which).
         case "offline":
@@ -420,7 +458,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         // A playlist cover from the photo library, framed in iOS's own square crop (move and scale), like the system apps.
         case "pickCover": if let id = int("id") { pickCover(id) }
         // Orbit 2.1: the page's haptics (app.js buzz): taps, selection ticks and success/warning.
-        case "haptic":
+        case "haptic" where Engine.on(.haptics):
             switch body["style"] as? String {
             case "medium": UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             case "soft": UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.7)
@@ -565,25 +603,54 @@ extension Bridge: WKNavigationDelegate {
         // on the pages you had open and says why it reloaded.
         Bridge.terminations += 1
         let mb = Bridge.footprintMB()
+        #if !SIGNAL && !VIDEOS
+        Diary.note("page", "stopped by iOS, number \(Bridge.terminations), \(mb) MB in use")
+        #endif
+        #if SPUTNIK
+        if Sputnik.shared.pageDied() { return }   // another design is opening instead
+        #endif
         let line = "\(ISO8601DateFormatter().string(from: Date())) web content process terminated (#\(Bridge.terminations) this run), app footprint \(mb) MB\n"
         if let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
             let f = dir.appendingPathComponent("webkit-terminations.log")
             if let h = try? FileHandle(forWritingTo: f) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
             else { try? Data(line.utf8).write(to: f) }
         }
-        let scripts = webView.configuration.userContentController
-        let others = scripts.userScripts.filter { !$0.source.hasPrefix("window.orbitSaved") && !$0.source.hasPrefix("window.orbitRecovered") }
-        scripts.removeAllUserScripts()
-        scripts.addUserScript(WKUserScript(source: "window.orbitSaved = \(Library.load());", injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        scripts.addUserScript(WKUserScript(source: "window.orbitRecovered = { count: \(Bridge.terminations), footprintMB: \(mb) };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        others.forEach { scripts.addUserScript($0) }
-        webView.reload()
+        reloadPage(recovered: "{ count: \(Bridge.terminations), footprintMB: \(mb) }")
     }
 }
 
 extension Bridge {
+    // Loads the page again with the library as it is on disk now: after iOS stopped it, a backup, or another design.
+    func reloadPage(recovered: String? = nil) {
+        guard let web else { return }
+        let scripts = web.configuration.userContentController
+        var fresh = ["window.orbitSaved = \(Library.load());"]
+        if let recovered { fresh.append("window.orbitRecovered = \(recovered);") }
+        #if SPUTNIK
+        fresh.append(Sputnik.shared.hello)
+        #endif
+        let own = ["window.orbitSaved", "window.orbitRecovered", "window.SPUTNIK"]
+        let others = scripts.userScripts.filter { s in !own.contains { s.source.hasPrefix($0) } }
+        scripts.removeAllUserScripts()
+        for s in fresh { scripts.addUserScript(WKUserScript(source: s, injectionTime: .atDocumentStart, forMainFrameOnly: true)) }
+        others.forEach { scripts.addUserScript($0) }
+        web.load(URLRequest(url: URL(string: "orbit://app/index.html")!))
+    }
+    #if !SIGNAL && !VIDEOS
+    // The page's side of the log (Probe/probe.js). Sputnik may have got a newer one online.
+    static func probe() -> String {
+        #if SPUTNIK
+        if let s = Sputnik.shared.tool("probe.js") { return s }
+        #endif
+        return Bundle.main.url(forResource: "probe", withExtension: "js").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+    }
+    func say(_ text: String) {
+        guard let d = try? JSONSerialization.data(withJSONObject: [text]), let j = String(data: d, encoding: .utf8) else { return }
+        web?.evaluateJavaScript("typeof toast === 'function' && toast(\(j)[0])", completionHandler: nil)
+    }
+    #endif
     static var terminations = 0
-    static func footprintMB() -> Int {
+    nonisolated static func footprintMB() -> Int {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
         let kr = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) } }
@@ -655,7 +722,7 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
     private var live = Set<ObjectIdentifier>()   // tasks still waiting: answering one WebKit cancelled would crash
     private var inFlight = [ObjectIdentifier: URLSessionDataTask]()   // their network requests, cancelled when WebKit gives up
     private let session = URLSession(configuration: .default)
-    private static let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "json": "application/json", "svg": "image/svg+xml", "png": "image/png", "woff2": "font/woff2"]
+    private static let types = ["html": "text/html", "js": "text/javascript", "css": "text/css", "json": "application/json", "svg": "image/svg+xml", "png": "image/png", "woff2": "font/woff2", "ttf": "font/ttf", "jpg": "image/jpeg", "webp": "image/webp", "gif": "image/gif", "mp4": "video/mp4", "m4a": "audio/mp4", "mp3": "audio/mpeg", "wav": "audio/wav"]
     // https anywhere; plain http only to the home network or Tailscale (a linked PC).
     private static let privateHttp = try! NSRegularExpression(pattern: #"^http://(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.|[\w-]+\.ts\.net)"#, options: [.caseInsensitive])
 
@@ -673,10 +740,16 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         if url.path == "/band" { return band(task, url) }
         #endif
         let name = url.path == "/" || url.path.isEmpty ? "index.html" : String(url.path.dropFirst())
+        #if SPUTNIK
+        guard name.range(of: #"^[A-Za-z0-9_-]+\.[a-z0-9]+$"#, options: .regularExpression) != nil, let data = Sputnik.shared.serve(name)
+        else { return reply(task, 404, "text/plain", Data("Not found".utf8)) }
+        return reply(task, 200, Self.types[(name as NSString).pathExtension] ?? "application/octet-stream", data)
+        #else
         guard name.range(of: #"^[A-Za-z0-9_-]+\.[a-z0-9]+$"#, options: .regularExpression) != nil,
               let file = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "Web"),
               let data = try? Data(contentsOf: file) else { return reply(task, 404, "text/plain", Data("Not found".utf8)) }
         reply(task, 200, Self.types[file.pathExtension] ?? "application/octet-stream", data)
+        #endif
     }
 
     #if SIGNAL
@@ -737,7 +810,7 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
     // The readings of a song that is on the phone (SongEar.swift), for the pictures that move with the music.
     private func ear(_ task: WKURLSchemeTask, _ url: URL) {
         let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "id" }?.value ?? ""
-        guard let file = Downloads.shared.file(for: id) else { return reply(task, 404, "text/plain", Data("none".utf8)) }
+        guard Engine.on(.songReading), let file = Downloads.shared.file(for: id) else { return reply(task, 404, "text/plain", Data("none".utf8)) }
         Task { @MainActor in
             if let d = await SongEar.answer(file: file) { self.reply(task, 200, "application/octet-stream", d) }
             else { self.reply(task, 404, "text/plain", Data("none".utf8)) }
@@ -746,7 +819,7 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
     // Which instruments play and whether somebody sings or raps, every second and a half (SongEar.swift)
     private func band(_ task: WKURLSchemeTask, _ url: URL) {
         let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "id" }?.value ?? ""
-        guard let file = Downloads.shared.file(for: id), ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+        guard Engine.on(.songReading), Engine.on(.bandReading), let file = Downloads.shared.file(for: id), ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
         else { return reply(task, 404, "text/plain", Data("none".utf8)) }
         Task { @MainActor in
             if let d = await SongEar.band(file: file) { self.reply(task, 200, "application/json", d) }
@@ -755,6 +828,7 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
     }
     // The looping picture on top of an artist page (ArtistLoop.swift); 404 when there is none (yet)
     private func artist(_ task: WKURLSchemeTask, _ url: URL) {
+        guard Engine.on(.artistPictures) else { return reply(task, 404, "text/plain", Data("none".utf8)) }
         var q = [String: String]()
         for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] { q[item.name] = String((item.value ?? "").prefix(4000)) }
         Task { @MainActor in

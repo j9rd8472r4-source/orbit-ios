@@ -1582,7 +1582,7 @@ async function importSpotifyPlaylist(p, step = '') {
 // Settings (the gear in Library): Spotify, Now playing, your PC, about.
 // Orbit 3.0 Settings (Riot A, grouped): PLAYER, LIBRARY, DOWNLOADS, YOUR PC, ABOUT. Lime group labels over rounded
 // cards; lime switches. (No app icon picker: alternate icons don't ship in this release.)
-const APP_VERSION = (window.APP_INFO && window.APP_INFO.version) || '6.5.0';
+const APP_VERSION = (window.APP_INFO && window.APP_INFO.version) || '6.5.1';
 // Orbit 4.4: Settings, rebuilt. One card per subject, each row a coloured icon, a short name and its value on the right
 // (no paragraphs); switches where it is on/off. Everything that was experimental is gone or folded in.
 function SettingsScreen(body, setTitle) {
@@ -1597,7 +1597,9 @@ function SettingsScreen(body, setTitle) {
   const draw = async () => {
     const [sp, off, pc] = await Promise.all([NATIVE ? call('spotifyStatus').catch(() => ({ signedIn: false })) : null, call('offlineState').catch(() => ({ ids: [], bytes: 0 })), call('pcStatus')]);
     const X = window.OrbitLyricExtras, R = OrbitRest, used = (off.bytes || 0) / 4e9 * 100;
-    body.innerHTML = `<div class="st-plate"><px-pic kind="gear" cell="4"></px-pic><small>Orbit for iPhone</small><h1>Settings</h1></div>
+    // a sideloaded app stops opening after seven days (Backup.swift reads the exact end)
+    const ends = window.orbitInstall && orbitInstall.ends, installRow = () => (ends ? sw('install', orbitInstall.remind, `Opens until ${new Date(ends).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`, 'Remind me a day before').replace('data-sw="install"', 'data-remind') : '');
+    body.innerHTML = `<div class="st-plate"><px-pic kind="gear" cell="4"></px-pic><small>${window.SPUTNIK ? "Sputnik, the test app" : "Orbit for iPhone"}</small><h1>Settings</h1></div>
       <nav class="tchips st-tabs st-jump" aria-label="Parts of Settings">${[['look', 'Look'], ['lyrics', 'Lyrics'], ['library', 'Library'], ['pc', 'PC'], ['app', 'App']].map(([k, l]) => `<button class="chip" data-to="${k}">${l}</button>`).join('')}</nav>
       ${L.safeHtml()}
       ${sec('look', 'Look', lab('coverMotion', 'Moving pictures', 'Landscapes and tiles move with the music') + lab('dockHide', 'Bottom bar') + lab('nightstand'))}
@@ -1609,9 +1611,10 @@ function SettingsScreen(body, setTitle) {
           + (sp ? row('data-sp="link"', 'Import a Spotify link', 'Any public playlist or album', 'Paste') : '')
           + row('data-manage', 'Downloads', `${plural(off.ids.length, 'song')} on this phone, ${mb(off.bytes || 0)}`, 'Manage') + `<div class="st-store" role="img" aria-label="${mb(off.bytes || 0)} of 4 GB"><i style="--n:${off.bytes ? Math.max(1, Math.round(used / 100 * 30)) : 0}"></i></div>`)}
       ${sec('pc', 'Your PC', `<div class="st-link"></div>${pcPanel(pc)}`)}
-      ${sec('app', 'App', `<div class="st-row static"><span><b>Version</b></span><i>${esc(APP_VERSION)}</i></div><div class="st-row static"><span><b>Hears the music</b><small>${(window.OrbitEar && OrbitEar.progress()) || 'So the pictures can move with it'}</small></span><i>${window.OrbitEar ? OrbitEar.says() : 'No'}</i></div>${NATIVE ? row('data-sound-log', 'Problem log', 'Sound, Lock Screen and artist pictures: copy this and send it', 'Copy') : ''}${row('data-lab-reset', 'Reset appearance', 'Your library is not touched', 'Reset', 'danger')}`)}
+      ${sec('app', 'App', `<div class="st-row static"><span><b>Version</b></span><i>${esc(APP_VERSION)}</i></div><div class="st-row static"><span><b>Hears the music</b><small>${(window.OrbitEar && OrbitEar.progress()) || 'So the pictures can move with it'}</small></span><i>${window.OrbitEar ? OrbitEar.says() : 'No'}</i></div>${NATIVE ? installRow() + row('data-copy-all', 'Copy everything for Claude', 'What happened on this phone. No logins, and nothing is sent', 'Copy') + (window.SPUTNIK ? '' : row('data-backup', 'Back up', 'Playlists, covers, likes and plays, as one file', 'Save')) + row('data-bring', 'Use a backup', window.SPUTNIK ? 'Bring your library over from Orbit' : 'Replaces what is here; a copy is kept', 'Choose') : ''}${row('data-lab-reset', 'Reset appearance', 'Your library is not touched', 'Reset', 'danger')}`)}
 `;
-    { const b = $('[data-sound-log]', body); if (b) b.onclick = () => { send('soundLog'); buzz('success'); toast('Copied'); }; }
+    for (const [a, c] of [['copy-all', 'copyAll'], ['backup', 'backup'], ['bring', 'bringBackup']]) { const b = $(`[data-${a}]`, body); if (b) b.onclick = () => { buzz('light'); send(c); }; }
+    { const b = $('[data-remind]', body); if (b) b.onclick = () => { buzz('selection'); send('remind', { on: b.getAttribute('aria-checked') !== 'true' }); }; window.orbitReminding = on => { if (b && b.isConnected) { b.setAttribute('aria-checked', on); $('em', b).textContent = on ? 'On' : 'Off'; $('em', b).classList.toggle('on', on); } if (on) toast('Orbit reminds you a day before'); }; }
     $('[data-manage]', body).onclick = () => push(ManageDownloadsScreen);
     R.link($('.st-link', body), pc); R.jump(body, $('.st-jump', body));
     body.querySelectorAll('[data-sw]').forEach(b => { b.onclick = () => {
@@ -2528,6 +2531,7 @@ function start() {
   $('#tabs').innerHTML = [['home', 'Home'], ['search', 'Search'], ['library', 'Library']].map(([k, l]) => `<button data-tab="${k}" aria-label="${l}"><i>${OrbitTerm.px(k)}</i><span>${l}</span></button>`).join('');
   refreshLibrary().then(() => switchTab('home'), () => switchTab('home'));
   if (NATIVE) send('ready');
+  { const left = window.orbitInstall && orbitInstall.ends ? (orbitInstall.ends - Date.now()) / 3600e3 : 99; if (left > 0 && left < 30) setTimeout(() => toast(`${window.SPUTNIK ? 'Sputnik' : 'Orbit'} stops opening in ${Math.max(1, Math.round(left))} hours. Install it again with Sideloadly.`), 3000); }
   // Orbit 4.3: iOS stopped the page (usually for memory) and Orbit reloaded it: back to where you were, and say so
   if (window.orbitRecovered) setTimeout(() => { restoreRoute(); toast('Orbit reloaded after iOS freed memory. Your place is kept.'); }, 400);
 }

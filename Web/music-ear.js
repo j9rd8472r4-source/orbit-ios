@@ -93,6 +93,8 @@
   // the one you are on first, then the next one, and the other downloads:
   // one after the other while nothing plays, one every 12 s while a downloaded song plays (its sound doesn't need the network). A streamed song is read from the copy Orbit
   // saves of every song you play, so it starts reacting a few seconds in; the next song in the queue is saved ahead (local.js, earFetch).
+  const whys = new Map();   // why a download has no reading, for the log
+  ear.why = () => kept().filter(id => !ready.has(id)).map(id => `${id}: ${tried.get(id) ? `tried ${tried.get(id)} times, ${whys.get(id) || 'no reason known'}` : 'not tried yet'}`);
   const ready = new Set(), kept = () => { try { return [...offlineIds]; } catch { return []; } };
   const store = new Promise(yes => { try { const q = indexedDB.open('orbit-ear', 1); q.onupgradeneeded = () => q.result.createObjectStore('songs', { keyPath: 'id' }); q.onsuccess = () => yes(q.result); q.onerror = () => yes(null); } catch { yes(null); } });
   const ask = async (mode, f) => { const db = await store; if (!db) return null; return new Promise(yes => { try { const q = f(db.transaction('songs', mode).objectStore('songs')); q.onsuccess = () => yes(q.result); q.onerror = () => yes(null); } catch { yes(null); } }); };
@@ -113,9 +115,9 @@
 
   // the app reads the song's file in one go, away from the page (SongEar.swift): about a second for a whole song
   async function read(id) {
-    const r = await fetch(`ear?id=${encodeURIComponent(id)}`).catch(() => null); if (!r || !r.ok) return null;
-    const buf = await r.arrayBuffer(), v = new DataView(buf); if (buf.byteLength < 16 || v.getUint32(0) !== 0x4f524245) return null;   // "ORBE"
-    const n = v.getInt32(12, true), k = 16 + n * 24, z = k + (n >> 1) * 49; if (n < 250 || buf.byteLength < z) return null;
+    const r = await fetch(`ear?id=${encodeURIComponent(id)}`).catch(() => null); if (!r || !r.ok) { whys.set(id, r ? "the phone couldn't read its file" : 'no answer from the app'); return null; }
+    const buf = await r.arrayBuffer(), v = new DataView(buf); if (buf.byteLength < 16 || v.getUint32(0) !== 0x4f524245) { whys.set(id, `an answer of ${buf.byteLength} bytes`); return null; }   // "ORBE"
+    const n = v.getInt32(12, true), k = 16 + n * 24, z = k + (n >> 1) * 49; if (n < 250 || buf.byteLength < z) { whys.set(id, `only ${(n / 50).toFixed(1)} s of sound in the file`); return null; }
     return { id, d: v.getFloat64(4, true), n, b: new Uint8Array(buf.slice(16, k)), m: new Uint8Array(buf.slice(k, z)) };
   }
   // who plays, as the phone's own recogniser hears it: [[seconds, [[name, how sure], ...]], ...] (SongEar.swift), once a song
