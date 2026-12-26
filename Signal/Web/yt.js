@@ -23,13 +23,18 @@
   // chipViewModel (text a string or { content }) or the older chipCloudChipRenderer ({ simpleText } / runs); the chip
   // that's already selected may have no token. Signal 2.21: only chipViewModel was read, so on some answers (the older
   // shape) a channel's Videos tab showed Latest alone.
+  // Experimental 0.6: a channel with members-only videos sends Latest / Popular / Oldest folded into one drop-down chip
+  // (listItemViewModel rows, each with its own token) beside two filters, "Members only" and "Public". Only the drop-down's
+  // own name was read, so those channels showed Latest alone. The filters are kept too, under their names.
   const sortsIn = j => {
     const out = {};
-    for (const c of [...all(j, 'chipViewModel'), ...all(j, 'chipCloudChipRenderer')]) {
-      const t = (typeof c.text === 'string' ? c.text : text(c.text) || (c.text && c.text.content) || '').trim();
-      const tok = (all(c, 'continuationCommand')[0] || {}).token;
-      if (/^(Latest|Popular|Oldest)$/.test(t) && tok && !out[t]) out[t] = tok;
-    }
+    const keep = (t, node) => {
+      const tok = (all(node, 'continuationCommand')[0] || {}).token;
+      if (/^(Latest|Popular|Oldest|Members only|Public)$/.test(t) && tok && !out[t]) out[t] = tok;
+    };
+    const chips = [...all(j, 'chipViewModel'), ...all(j, 'chipCloudChipRenderer')];
+    for (const c of chips) for (const row of all(c, 'listItemViewModel')) keep(text(row && row.title).trim(), row);
+    for (const c of chips) if (!all(c, 'listItemViewModel').length) keep(text(c.text).trim(), c);
     return out;
   };
   const text = x => {
@@ -175,6 +180,32 @@
     visit(contents);
     return shelves;
   };
+
+  // Experimental 0.6: YouTube's shows. A show is a playlist opened with its own `params`; the answer then has its seasons
+  // (a menu), its episodes in order (some may be Shorts) and where to start ("S1:E1").
+  const SHOW_PARAMS = /^[\w%=-]{4,200}$/;
+  const wide = o => { const l = all(o || {}, 'thumbnails').find(x => Array.isArray(x) && x.length) || []; const u = (l[l.length - 1] || {}).url || ''; return /^https:\/\//.test(u) ? u : null; };
+  const showOf = s => {
+    const b = ((s || {}).navigationEndpoint || {}).browseEndpoint || {}, id = String(b.browseId || '').replace(/^VL/, '');
+    if (!/^[A-Za-z0-9_-]{10,80}$/.test(id) || !text(s.title)) return null;
+    return { id, params: SHOW_PARAMS.test(b.params || '') ? b.params : '', title: text(s.title), art: wide(s.thumbnailRenderer), by: text(s.shortBylineText),
+      count: all(s.thumbnailOverlays || [], 'thumbnailOverlayBottomPanelRenderer').map(o => text(o.text)).find(Boolean) || '' };
+  };
+  const episodesIn = j => uniq(all(j, 'playlistVideoRenderer').map(r => {
+    const v = fromRenderer(isShort(r) ? { ...r, navigationEndpoint: undefined } : r);
+    if (!v) return null;
+    const info = ((r.videoInfo || {}).runs || []).map(x => x.text || '');
+    return { ...v, short: isShort(r) || undefined, views: v.views || info.find(t => /views?$/.test(t)) || '', ago: v.ago || info.find(t => /ago$/.test(t)) || '', n: +text(r.index) || 0 };
+  }));
+  function showPage(id, j) {
+    const side = all(j, 'playlistSidebarPrimaryInfoRenderer')[0] || {}, hero = all(side, 'tvfilmShowWatchForwardOverlayRenderer')[0] || {};
+    const seasons = all(all(j, 'sortFilterSubMenuRenderer')[0] || {}, 'subMenuItems').flat().map(s => ({ title: text(s.title), on: !!s.selected, params: (all(s, 'browseEndpoint')[0] || {}).params || '' }))
+      .filter(s => s.title && SHOW_PARAMS.test(s.params));
+    const start = (all(hero.primaryActionButton || {}, 'watchEndpoint')[0] || {}).videoId;
+    return { id, title: text(side.title) || text((all(j, 'playlistMetadataRenderer')[0] || {}).title), about: text(side.description).slice(0, 2000), stats: (side.stats || []).map(text).filter(Boolean).join(' · '),
+      art: wide(side.thumbnailRenderer), start: VIDEO_ID.test(start || '') ? { id: start, tag: text(hero.header), title: text(hero.title), length: text(hero.subtitle) } : null,
+      seasons, episodes: episodesIn(j), more: moreToken(j) };
+  }
 
   const videosIn = j => all(j, 'videoRenderer').concat(all(j, 'playlistVideoRenderer'), all(j, 'gridVideoRenderer'), all(j, 'compactVideoRenderer')).map(fromRenderer).concat(all(j, 'lockupViewModel').map(fromLockup)).filter(Boolean);
   // The "load more" token at the end of a list (Up next, comments): YouTube's continuation.
@@ -352,6 +383,17 @@
     return t && /^[\w%=-]{10,2000}$/.test(t) ? t : null;
   };
   const chatRuns = m => (m && m.runs ? m.runs.map(r => r.text != null ? r.text : r.emoji ? ((r.emoji.shortcuts || [])[0] && !r.emoji.isCustomEmoji ? (r.emoji.emojiId || r.emoji.shortcuts[0]) : (r.emoji.shortcuts || [''])[0]) : '').join('') : text(m)).slice(0, 500);
+  // Experimental 0.6: a channel's own emoji only exist as pictures, so a message that has any also comes in parts:
+  // text, or { e: name, src: picture }.
+  const chatParts = m => {
+    const runs = (m && m.runs) || [];
+    if (!runs.some(r => r.emoji && r.emoji.isCustomEmoji)) return null;
+    return runs.slice(0, 60).map(r => {
+      if (!r.emoji) return String(r.text || '').slice(0, 500);
+      const pic = ((r.emoji.image || {}).thumbnails || []).slice(-1)[0], name = (r.emoji.shortcuts || [''])[0];
+      return r.emoji.isCustomEmoji && pic && /^https:/.test(pic.url || '') ? { e: name, src: pic.url } : r.emoji.isCustomEmoji ? name : r.emoji.emojiId || name;
+    });
+  };
   // 3.19: like YouTube's chat: Super Chats and Super Stickers in their tier colour, new members, the author's role
   // (owner, moderator, member); with your account, the chat box's params (or why you can't chat here)
   const chatItem = i => {
@@ -363,7 +405,7 @@
     const paid = i.liveChatPaidMessageRenderer || i.liveChatPaidStickerRenderer ? text(m.purchaseAmountText) : '';
     const member = i.liveChatMembershipItemRenderer ? (text(m.headerSubtext) || text(m.headerPrimaryText) || 'New member') : '';
     const sticker = i.liveChatPaidStickerRenderer ? (((m.sticker || {}).accessibility || {}).accessibilityData || {}).label || 'Super Sticker' : '';
-    return { id: String(m.id || ''), author: text(m.authorName), text: chatRuns(m.message) || (sticker ? `(${sticker})` : ''), art: pic && /^https:/.test(pic.url) ? pic.url : null,
+    return { id: String(m.id || ''), author: text(m.authorName), authorId: String(m.authorExternalChannelId || ''), text: chatRuns(m.message) || (sticker ? `(${sticker})` : ''), parts: chatParts(m.message), art: pic && /^https:/.test(pic.url) ? pic.url : null,
       paid, color: paid ? argb(m.bodyBackgroundColor || m.backgroundColor) : null, member, role, at: Math.round(+m.timestampUsec / 1000) || 0 };
   };
   const liveChatOf = j => {
@@ -371,10 +413,15 @@
     const actions = (c.actions || []).concat((j && j.actions) || []);
     const messages = actions.map(a => a && a.addChatItemAction && a.addChatItemAction.item).filter(Boolean).map(chatItem)
       .filter(m => m && m.author && (m.text || m.paid || m.member));
+    // what the moderators took out, one message or everything by someone, and the message pinned at the top
+    const removed = actions.map(a => (a && (a.removeChatItemAction || a.markChatItemAsDeletedAction)) || null).filter(Boolean).map(x => String(x.targetItemId || '')).filter(Boolean);
+    const removedBy = actions.map(a => (a && (a.removeChatItemByAuthorAction || a.markChatItemsByAuthorAsDeletedAction)) || null).filter(Boolean).map(x => String(x.externalChannelId || '')).filter(Boolean);
+    const banners = actions.map(a => a && a.addBannerToLiveChatCommand).filter(Boolean).map(b => ((b.bannerRenderer || {}).liveChatBannerRenderer || {}).contents).filter(x => x && x.liveChatTextMessageRenderer).map(chatItem);
+    const pinned = banners.length ? banners[banners.length - 1] : actions.some(a => a && a.removeBannerForLiveChatCommand) ? null : undefined;
     const next = (c.continuations || []).map(x => x.timedContinuationData || x.invalidationContinuationData || x.reloadContinuationData).find(x => x && x.continuation);
     const send = all(j || {}, 'sendLiveChatMessageEndpoint')[0];
     const restricted = all(j || {}, 'liveChatRestrictedParticipationRenderer')[0];
-    return { messages: messages.slice(-100), more: next && /^[\w%=-]{10,2000}$/.test(next.continuation) ? next.continuation : null, waitMs: next && +next.timeoutMs > 0 ? +next.timeoutMs : 0, ended: !next && !(j && j.actions),
+    return { messages: messages.filter(m => !removed.includes(m.id) && !(m.authorId && removedBy.includes(m.authorId))).slice(-100), removed, removedBy, pinned, more: next && /^[\w%=-]{10,2000}$/.test(next.continuation) ? next.continuation : null, waitMs: next && +next.timeoutMs > 0 ? +next.timeoutMs : 0, ended: !next && !(j && j.actions),
       sendParams: send && /^[\w%=+/-]{8,2000}$/.test(send.params || '') ? send.params : null, restricted: restricted ? text(restricted.message) : '' };
   };
   // A channel's playlist tile and community post.
@@ -699,6 +746,34 @@
         if (!CHANNEL_ID.test(id)) throw new Error('bad id');
         return uniq(all(await vapi('browse', { browseId: id, params: 'EglwbGF5bGlzdHPyBgQKAkIA' }), 'lockupViewModel').map(playlistOf));
       },
+      // Experimental 0.6: a channel's Shows tab, then one show: its seasons and episodes, in order.
+      async vshows(id, params) {
+        if (!CHANNEL_ID.test(id) || !SHOW_PARAMS.test(String(params || ''))) throw new Error('bad channel tab');
+        const j = await vapi('browse', { browseId: id, params: String(params) });
+        return uniq(all(j, 'gridShowRenderer').map(showOf));
+      },
+      async vshow(id, params) {
+        id = String(id).replace(/^VL/, '');
+        if (!/^[A-Za-z0-9_-]{10,80}$/.test(id)) throw new Error('bad id');
+        return showPage(id, await vapi('browse', { browseId: `VL${id}`, params: SHOW_PARAMS.test(String(params || '')) ? String(params) : 'kgYCQAE%3D' }));
+      },
+      async vshowMore(token) {
+        if (!/^[\w%=-]{10,3000}$/.test(String(token || ''))) throw new Error('bad token');
+        const j = await vapi('browse', { continuation: String(token) });
+        return { episodes: episodesIn(j), more: moreToken(j) };
+      },
+      // The ids of a channel's members-only videos: YouTube keeps them as a list of its own (UUMO + the channel's id).
+      // A channel without memberships has no such list (YouTube answers 400 or 404): that is "none", not a failure.
+      async vmembers(id) {
+        if (!CHANNEL_ID.test(id)) throw new Error('bad id');
+        try {
+          const j = await vapi('browse', { browseId: `VLUUMO${id.slice(2)}` });
+          return { ids: videosIn(j).map(v => v.id), all: !moreToken(j) };
+        } catch (e) {
+          if (/answered 40[04]/.test(e.message)) return { ids: [], all: true };
+          throw e;
+        }
+      },
       async vchannelPosts(id) {
         if (!CHANNEL_ID.test(id)) throw new Error('bad id');
         return all(await vapi('browse', { browseId: id, params: 'Egljb21tdW5pdHnyBgQKAkoA' }), 'backstagePostRenderer').map(postOf).filter(p => p.body || p.image || p.video || p.poll).slice(0, 30);
@@ -763,6 +838,6 @@
     return { url: sd.hlsManifestUrl, expire, duration: +d.lengthSeconds || null, live: !!d.isLive, storyboard: storyboardOf(j), captions: captionsOf(j), routeEstimated: j.signalRouteEstimated, route: (j && j.signalRoute) || '', tracking: trackingOf(j) };
   }
   const liveChat = liveChatOf;
-  const out = { createYT, liveChat, newUploads, diversify, moreToken, streamOf, upgradeVideoThumbnail, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { channelShelves, trackingOf, captionsOf, liveChatOf, liveChatToken, sortsIn, descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, playlistsIn, postOf, shortsIn, superThanksOf, upcomingOf } };
+  const out = { createYT, liveChat, newUploads, diversify, moreToken, streamOf, upgradeVideoThumbnail, watchPage, commentsPage, commentsToken, signedVideos, signedChannels, signedPlaylists, signedShorts, _test: { showOf, showPage, episodesIn, channelShelves, trackingOf, captionsOf, liveChatOf, liveChatToken, sortsIn, descChapters, heatmapOf, storyboardOf, byline, secs, thumb, fromRenderer, fromLockup, parseFeed, commentsIn, playlistOf, playlistsIn, postOf, shortsIn, superThanksOf, upcomingOf } };
   if (typeof module === 'object' && module.exports) module.exports = out; else root.OrbitYT = out;
 })(typeof window !== 'undefined' ? window : globalThis);

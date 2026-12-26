@@ -222,14 +222,23 @@
       window.webkit.messageHandlers.orbit.postMessage({ cmd: 'saveVolatile', data });
     }, 2500);
   }
-  function save() {
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
+  // Where you are in the video comes in every few seconds. Writing everything down each time costs a long moment on a big
+  // library, so that alone waits up to 15 s; any other change, or leaving the app, writes it straight away.
+  let progressTimer = 0;
+  function saveSoon() { if (!progressTimer) progressTimer = setTimeout(save, 15e3); }
+  function saveWaiting() { if (progressTimer || saveTimer) writeAll(); }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveWaiting(); });
+  window.addEventListener('pagehide', saveWaiting);
+  function writeAll() {
+      clearTimeout(saveTimer); clearTimeout(progressTimer); saveTimer = progressTimer = 0;
       const s = JSON.stringify(D, NATIVE && window.VIDEO_ONLY
         ? (key, value) => volatileKeys.has(key) ? undefined : value : null);
       if (NATIVE) window.webkit.messageHandlers.orbit.postMessage({ cmd: 'save', data: s });
       else try { localStorage.setItem(KEY, s); } catch { /* full or private: the session still works */ }
-    }, 300);
+  }
+  function save() {
+    clearTimeout(saveTimer); clearTimeout(progressTimer); progressTimer = 0;
+    saveTimer = setTimeout(writeAll, 300);
     if (NATIVE && window.VIDEO_ONLY) saveVolatile();
     syncSoon();
   }
@@ -673,7 +682,22 @@
   // (signed out, YouTube's own Home is empty). Shapes: yt.js "A video".
   // 2.25: members-only videos YouTube told us about when one was opened (its reason says "members"/"Join this channel"):
   // marked on every card from then on, even where YouTube's list had no badge.
-  const knownMembers = id => !!(D.vMembers && D.vMembers[id]);
+  // Experimental 0.6 (Nozza: the mark must always be there): every list that carries YouTube's badge teaches them too
+  // (vMembersLearn), and a channel's own members-only list fills in the cards YouTube sent without one (vMembersCheck).
+  // A video can be opened to everyone later, so what isn't seen again for two weeks is forgotten.
+  const MEMBERS_TTL = 14 * 864e5, MEMBERS_MAX = 3000;
+  const knownMembers = id => { const at = D.vMembers && D.vMembers[id]; return !!at && Date.now() - at < MEMBERS_TTL; };
+  // A members-only video never comes with a view count (a normal one always does): with none, it isn't trusted until checked
+  const maybeMembers = v => !!v && !v.members && !v.views && !!v.ago && !v.live && !v.soon && !v.short && !(D.vMembersNot && Date.now() - D.vMembersNot[v.id] < MEMBERS_TTL);
+  function learnMembers(ids, at = Date.now()) {
+    const M = D.vMembers && typeof D.vMembers === 'object' ? D.vMembers : (D.vMembers = {});
+    let changed = false;
+    for (const id of ids || []) if (/^[\w-]{11}$/.test(String(id)) && !(at - M[id] < 864e5)) { delete M[id]; M[id] = at; changed = true; }
+    if (!changed) return;
+    const keys = Object.keys(M);
+    if (keys.length > MEMBERS_MAX) keys.sort((a, b) => M[a] - M[b]).slice(0, keys.length - MEMBERS_MAX).forEach(id => delete M[id]);
+    save();
+  }
   const vslim = v => ({ id: String(v.id), title: String(v.title || '').slice(0, 300), channel: String(v.channel || ''), channelId: v.channelId || null, channelArt: v.channelArt || null, art: v.art || null, duration: v.duration ?? null, views: v.views || '', ago: v.ago || '', live: !!v.live, members: !!v.members || knownMembers(v.id), soon: v.soon ? String(v.soon).slice(0, 80) : '' });
   // 3.22: your playlists (D.vLists) and the videos the app has downloaded for them (the app says which: vOfflineState)
   let offlineIds = new Set();
@@ -1152,10 +1176,14 @@
     async vCommentAction(token) { if (!token) throw new Error('Sign in to YouTube to rate comments.'); await signed('commentAction', '', { token }); return true; },
     vRelated: token => remember(`vrel:${token}`, 30 * 60e3, () => yt.vrelated(String(token))).then(r => window.VIDEO_ONLY ? { ...r, videos: keepOut(r.videos) } : r),
     vAllowedRecommendations: videos => keepOut(videos),
-    vMayAutoplay: (v, inARow) => (T ? T.mayAutoplay(v, tasteCtx(), +inARow || 0) : !(v && v.live)),
+    // HARD RULE (Nozza, 2026-12-26): autoplay never goes to a members-only video, nor to one that might be.
+    vMayAutoplay: (v, inARow) => (!v || v.members || knownMembers(v.id) || maybeMembers(v) ? false : T ? T.mayAutoplay(v, tasteCtx(), +inARow || 0) : !v.live),
     vChannel: id => remember(`vchan:${id}`, 30 * 60e3, () => yt.vchannel(String(id))),
     vChannelSorted: (id, token) => remember(`vchansort:${token}`, 30 * 60e3, () => yt.vchannelSorted(String(id), String(token))),
     vChannelPlaylists: id => remember(`vchanpl:${id}`, 30 * 60e3, () => yt.vchannelPlaylists(String(id))),
+    vChannelShows: (id, params) => remember(`vshows:${id}`, 30 * 60e3, () => yt.vshows(String(id), String(params || ''))),
+    vShow: (id, params) => remember(`vshow:${id}:${params || ''}`, 30 * 60e3, () => yt.vshow(String(id), String(params || ''))),
+    vShowMore: token => remember(`vshowmore:${token}`, 30 * 60e3, () => yt.vshowMore(String(token || ''))),
     vChannelPosts: id => remember(`vchanpo:${id}`, 30 * 60e3, () => yt.vchannelPosts(String(id))),
     vPostComments: (detail, token) => remember(`vpostc:${detail}:${token || ''}`, 60e3, () => yt.vpostComments(String(detail || ''), token || null)),
     // Home's muted preview of the card you stop on: just the stream (not added to your history, unlike vPlay)
@@ -1303,7 +1331,7 @@
       syncHold();
       if (!why && holding() && !fresh('v:' + v.id)) { if (!how.continued) bump('heldOpens'); throw fail(problem('held', 'held')); }
       if (!why) try { s = await videoStream(v.id, how.auto ? 'Autoplay' : 'Play', how.attempt); } catch (e) {
-        if (/members|join this channel/i.test(e.raw || e.message || '')) { D.vMembers = Object.fromEntries([...Object.entries(D.vMembers || {}), [v.id, Date.now()]].slice(-300)); save(); e.members = true; e.kind = 'members'; e.message = 'Members only. Join the channel on YouTube to watch it.'; }
+        if (/members|join this channel/i.test(e.raw || e.message || '')) { learnMembers([v.id]); e.members = true; e.kind = 'members'; e.message = 'Members only. Join the channel on YouTube to watch it.'; }
         if (!['refused', 'missingFormat', 'rateLimited'].includes(e.kind)) bump(e.kind);   // (those were counted at the lookup)
         throw fail(e);   // the page says what happened and what to do
       }
@@ -1343,7 +1371,7 @@
         if (ch) { W.by[ch] = (W.by[ch] || 0) + watchedStep; if (Object.keys(W.by).length > 400) { const keep = Object.entries(W.by).sort((a, b) => b[1] - a[1]).slice(0, 300); W.by = Object.fromEntries(keep); } }
         const h = new Date().getHours(); W.hours[h] = (W.hours[h] || 0) + watchedStep;
       }
-      if (w) save();
+      if (w) saveSoon();
       const p = learning() && playing.get(String(id));
       if (!p || p.done) return;
       const at = +pos || 0, step = p.last == null ? 0 : at - p.last, d = +dur || 0;
@@ -1482,7 +1510,27 @@
     vSettings: () => ({ learn: D.vLearn !== false, autoplay: D.vAutoplay !== false, icon: D.vIcon || 'AppIcon', hideShorts: !!D.vHideShorts, player: playerMode() }),
     setVPlayer(mode) { if (PLAYERS.includes(mode)) { D.vPlayer = mode; save(); } return playerMode(); },
     vCount(name) { if (name === 'youtube' && D.vEmbedFail) D.vEmbedFail = null; bump(String(name)); return null; },   // it played: it works again
-    vMembersKnown: () => Object.keys(D.vMembers || {}),
+    vMembersKnown: () => Object.keys(D.vMembers || {}).filter(knownMembers),
+    vMembersLearn: ids => { learnMembers(ids); return true; },
+    // Cards without a badge and without a view count: their channels' members-only lists say which they are. At most three
+    // channels at a time, one request each, and not again for 12 hours. -> the ids that are members-only
+    async vMembersCheck(videos) {
+      const list = (videos || []).filter(v => v && /^[\w-]{11}$/.test(String(v.id)) && /^UC[\w-]{22}$/.test(String(v.channelId)));
+      const asked = D.vMembersCh && typeof D.vMembersCh === 'object' ? D.vMembersCh : (D.vMembersCh = {}), now = Date.now();
+      const due = [...new Set(list.map(v => v.channelId))].filter(c => !(now - (asked[c] || {}).at < 12 * 3600e3)).slice(0, 3);
+      for (const c of due) {
+        const r = await yt.vmembers(c).catch(() => null);
+        if (!r) continue;
+        learnMembers(r.ids);
+        asked[c] = { at: now, all: r.all };
+      }
+      // not in the channel's whole list: an ordinary video after all
+      const not = D.vMembersNot && typeof D.vMembersNot === 'object' ? D.vMembersNot : (D.vMembersNot = {});
+      for (const v of list) if (!knownMembers(v.id) && (asked[v.channelId] || {}).all) not[v.id] = now;
+      for (const [o, max] of [[asked, 200], [not, 600]]) { const k = Object.keys(o), at = x => o[x].at || o[x]; if (k.length > max) k.sort((a, b) => at(a) - at(b)).slice(0, k.length - max).forEach(x => delete o[x]); }
+      if (list.length) save();
+      return { members: list.filter(v => knownMembers(v.id)).map(v => v.id), clear: list.filter(v => not[v.id]).map(v => v.id) };
+    },
 
     vEmbedFailed() { D.vEmbedFail = Date.now(); save(); return null; },   // the start check: Signal's player once more
     // a deliberate video's time from the tap to its first picture (video.js): kept as a sum, so the panel shows an average

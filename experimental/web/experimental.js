@@ -5,6 +5,13 @@
 window.signalAdopt = v => {
   if (!v || !/^[\w-]{11}$/.test(v.id || '')) return 0;
   const known = VS && [...VS.queue, ...VS.related].find(x => x.id === v.id);
+  // the hard rule (video.js neverAutoplay): YouTube's app went to a members-only video by itself. Signal plays what it
+  // would have played instead; with nothing to play, the video closes.
+  if (VS && !VS.short && (membersKnown.has(v.id) || (known && neverAutoplay(known)))) {
+    const from = VS, close = () => { if (VS !== from) return; send('videoClose'); window.orbitVideo({ event: 'closed', id: from.v.id, generation: from.generation }); leaveWatch(); };
+    playNextVideo(true).then(close, close);
+    return 0;
+  }
   const generation = ++nextVideoGeneration;
   playVideo(known || { id: v.id, title: v.title || 'YouTube video', channel: v.channel || '', channelId: v.channelId || null, duration: v.duration || null, live: !!v.live, art: `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg` },
     { replace: true, auto: true, adopted: { generation } });

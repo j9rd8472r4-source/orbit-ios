@@ -1,0 +1,184 @@
+// How Experimental's pages behave under a finger, with made-up answers (made-up.js): node experimental/tests/smooth.js [folder for pictures]
+// What only the app itself does (the video, haptics you feel) is checked by the messages it is sent.
+const { chromium } = require('playwright'), { execFileSync } = require('child_process');
+const http = require('http'), fs = require('fs'), os = require('os'), path = require('path');
+const web = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'exp-')), 'web'), shots = process.argv[2];
+execFileSync('node', [path.join(__dirname, '../web/build.js'), web]);
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ttf': 'font/ttf' };
+const server = http.createServer((q, r) => {
+  const f = path.join(web, path.basename(q.url.split('?')[0]) || 'index.html');
+  if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); }
+  r.writeHead(200, { 'content-type': types[path.extname(f)] || 'text/plain' }); r.end(fs.readFileSync(f));
+});
+let failed = 0;
+const check = (what, ok, more = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}${ok ? '' : ` ${JSON.stringify(more)}`}`); if (!ok) failed++; };
+
+// ---- reading YouTube's answers, on made-up ones of the shapes it really sends
+const yt = require('../../Signal/Web/yt.js')._test;
+const go = token => ({ innertubeCommand: { commandExecutorCommand: { commands: [{ continuationCommand: { token } }] } } });
+const row = (t, on) => ({ listItemViewModel: { title: { content: t }, isSelected: on, rendererContext: { commandContext: { onTap: go(`token-${t}`) } } } });
+const chip = (text, token) => ({ chipViewModel: { text, tapCommand: { innertubeCommand: { continuationCommand: { token } } } } });
+const folded = yt.sortsIn({ chips: [{ chipViewModel: { text: 'Latest', displayType: 'CHIP_VIEW_MODEL_DISPLAY_TYPE_DROP_DOWN', tapCommand: { innertubeCommand: { showSheetCommand: { panelLoadingStrategy: { inlineContent: { sheetViewModel: { content: { listViewModel: { listItems: [row('Latest', true), row('Popular'), row('Oldest')] } } } } } } } } } },
+  chip('Members only', 'token-members'), chip('Public', 'token-public')] });
+check('sorts folded into one chip are all found, each with its own token', folded.Latest === 'token-Latest' && folded.Popular === 'token-Popular' && folded.Oldest === 'token-Oldest' && folded['Members only'] === 'token-members' && folded.Public === 'token-public', folded);
+const plain = yt.sortsIn({ chips: ['Latest', 'Popular', 'Oldest'].map(t => chip(t, `token-${t}`)) });
+check('sorts as three chips are still found', Object.keys(plain).join() === 'Latest,Popular,Oldest', plain);
+const show = yt.showPage('PLaaaaaaaaaaaa', { menu: { sortFilterSubMenuRenderer: { subMenuItems: [{ title: 'Season 1', selected: true, navigationEndpoint: { browseEndpoint: { params: 'aaaa' } } }, { title: 'Season 2', navigationEndpoint: { browseEndpoint: { params: 'bbbb' } } }] } },
+  side: { playlistSidebarPrimaryInfoRenderer: { title: { simpleText: 'A show' }, stats: [{ simpleText: '2 seasons' }], description: { simpleText: 'About it' } } },
+  list: [{ playlistVideoRenderer: { videoId: 'aaaaaaaaaa1', title: { runs: [{ text: 'One' }] }, index: { simpleText: '1' }, lengthText: { simpleText: '46:15' }, navigationEndpoint: { watchEndpoint: { videoId: 'aaaaaaaaaa1' } } } },
+    { playlistVideoRenderer: { videoId: 'aaaaaaaaaa2', title: { runs: [{ text: 'Two' }] }, index: { simpleText: '2' }, lengthText: { simpleText: '0:30' }, navigationEndpoint: { reelWatchEndpoint: { videoId: 'aaaaaaaaaa2' } } } }] });
+check('a show has its seasons and every episode, upright ones too', show.title === 'A show' && show.seasons.length === 2 && show.seasons[0].on && show.episodes.map(e => e.n).join() === '1,2' && show.episodes[0].duration === 2775, show);
+const chat = yt.liveChatOf({ continuationContents: { liveChatContinuation: { continuations: [{ invalidationContinuationData: { continuation: 'next-token-1', timeoutMs: 10000 } }], actions: [
+  { addChatItemAction: { item: { liveChatTextMessageRenderer: { id: 'one', authorName: { simpleText: 'A' }, message: { runs: [{ text: 'Hi ' }, { emoji: { isCustomEmoji: true, shortcuts: [':wave:'], image: { thumbnails: [{ url: 'https://yt3.ggpht.com/x' }] } } }] } } } } },
+  { addChatItemAction: { item: { liveChatTextMessageRenderer: { id: 'two', authorName: { simpleText: 'B' }, message: { runs: [{ text: 'Bad' }] } } } } }, { removeChatItemAction: { targetItemId: 'two' } }] } } });
+check("chat: a channel's own emoji are pictures, removed messages are gone", chat.messages.length === 1 && chat.messages[0].parts[1].src === 'https://yt3.ggpht.com/x' && chat.removed[0] === 'two', chat);
+
+(async () => {
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const browser = await chromium.launch(), page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: shots ? 2 : 1, hasTouch: true, isMobile: true });
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  const grey = fs.existsSync(process.env.PICTURE || '') ? fs.readFileSync(process.env.PICTURE) : null;
+  await page.route(/ytimg\.com/, r => (grey ? r.fulfill({ body: grey, contentType: 'image/jpeg' }) : r.abort()));
+  await page.addInitScript({ path: path.join(__dirname, 'made-up.js') });
+  await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
+  const wait = ms => page.waitForTimeout(ms), run = (f, a) => page.evaluate(f, a);
+  const shot = async n => { if (shots) { fs.mkdirSync(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, `${n}.png`) }); } };
+  await page.waitForSelector('#vsplash', { state: 'detached', timeout: 9000 }); await page.waitForSelector('.vcard'); await wait(500);
+  await run(() => { window.NET = 40; });
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+  const swipe = async (to, lift = true, hold = 0) => { await touch('touchStart', 6, 400); for (let x = 20; x <= to; x += 14) { await touch('touchMove', x, 402); await wait(8); } await wait(hold); if (lift) await touch('touchEnd'); };
+  const depth = () => run(() => stacks[tab].length), topY = () => run(() => stacks[tab][stacks[tab].length - 1].el.scrollTop);
+  const felt = () => run(() => { const l = window.sent.filter(m => m.cmd === 'haptic').map(m => m.style); window.sent = window.sent.filter(m => m.cmd !== 'haptic'); return l; });
+  const tap = async sel => { await page.locator(`.screen:not([hidden]) ${sel}`).first().click(); };
+
+  // back, under the finger
+  await run(() => go('vsettings')); await wait(400);
+  await swipe(160, false, 100);
+  const mid = await run(() => { const s = stacks[tab], t = s[s.length - 1].el; return { x: new DOMMatrix(getComputedStyle(t).transform).m41, under: !s[s.length - 2].el.hidden }; });
+  check('back: the page follows the finger with the one before under it', mid.x > 100 && mid.under, mid); await shot('back-halfway');
+  await touch('touchMove', 40, 402); await wait(120); await touch('touchEnd'); await wait(500);
+  check('back, let go early: the page stays', await depth() === 2 && await run(() => stacks[tab][0].el.hidden && !stacks[tab][1].el.style.transform));
+  await felt(); await swipe(300); await wait(600);
+  check('back, all the way: one page back, felt once', await depth() === 1 && (await felt()).join() === 'light');
+  await run(() => openSearch('')); await wait(300); await swipe(200); await wait(400);
+  check('back on the search page closes only that', await run(() => document.querySelector('#vsearchpage').hidden) && await depth() === 1);
+
+  // topics keep their place
+  await run(() => { document.querySelector('.vhome-screen').scrollTop = 1200; }); await wait(300);
+  await run(() => { window.card = document.querySelectorAll('.vhome-screen .vcard')[3]; document.querySelector('[data-vfilter="Subs"]').click(); }); await wait(300);
+  check('another topic starts at its top', await topY() === 0);
+  await run(() => document.querySelector('[data-vfilter="Home"]').click()); await wait(100);
+  check('back to Home: same cards, same place, at once', await topY() === 1200 && await run(() => document.querySelectorAll('.vhome-screen .vcard')[3] === window.card), await topY());
+  await run(() => document.querySelector('[data-vfilter="Home"]').click()); await wait(900);
+  check('tapping the topic you are on goes to its top', await topY() === 0);
+
+  // a refresh keeps the cards that didn't change
+  await run(() => { window.round--; window.card = document.querySelectorAll('.vhome-screen .vcard')[1]; document.querySelector('.vhome-screen').scrollTop = 0; }); await wait(100);
+  await touch('touchStart', 200, 250); for (let y = 270; y <= 480; y += 15) { await touch('touchMove', 200, y); await wait(12); } await touch('touchEnd'); await wait(2000);
+  check('a refresh with the same videos keeps the same cards', await run(() => window.card.isConnected));
+  await run(() => { document.querySelector('.vhome-screen').scrollTop = 0; }); await wait(300);
+
+  // opening a video
+  await felt(); await run(() => { window.sent = []; });
+  await page.locator('.vhome-screen .vcard .vthumb').first().click();
+  const opened = await run(() => ({ prep: window.sent.find(m => m.cmd === 'videoPreparing'), play: document.querySelectorAll('.vplay').length, poster: document.querySelector('.wposter').querySelectorAll('img').length, under: getComputedStyle(stacks.video[0].el).display }));
+  check('opening: the app gets the place of the picture you tapped', opened.prep && opened.prep.from && opened.prep.from.w > 300 && opened.prep.from.h > 150, opened.prep);
+  check('opening: no yellow play circle and no second picture, ever', !opened.play && !opened.poster, opened);
+  check('opening: Home stays in sight under it while it arrives', opened.under === 'block', opened.under);
+  await wait(60); await shot('video-opening'); await wait(600); await shot('video');
+  check('opened: Home is out of the way', await run(() => getComputedStyle(stacks.video[0].el).display) === 'none');
+
+  // like and comments answer the tap, whatever the network does
+  await run(() => { window.NET = 1500; }); await felt();
+  await tap('.wicons [data-vaction="like"]');
+  check('like: filled with the tap', await run(() => document.querySelector('.wicons [data-vaction="like"]').classList.contains('on')));
+  await tap('.wcomments-card'); await wait(20);
+  check('comments: the panel opens with the tap', await run(() => document.querySelector('#vpanel').classList.contains('open')));
+  await run(() => { window.NET = 40; }); await wait(1700);
+  check('like: felt', (await felt()).includes('medium'));
+  await swipe(200); await wait(400);
+  check('back with the comments open closes only them', await run(() => document.querySelector('#vpanel').hidden && !!document.querySelector('.screen:not([hidden]) .watch')));
+
+  // signed out: the like goes back and says why
+  await run(() => { window.SIGNED = false; }); await tap('.wicons [data-vaction="dislike"]'); await wait(300);
+  check('signed out: the dislike goes back and asks to sign in', await run(() => !document.querySelector('.wicons [data-vaction="dislike"]').classList.contains('on') && !document.querySelector('#sheet').hidden));
+  await run(() => { window.SIGNED = true; document.querySelector('#sheet').click(); }); await wait(500);
+
+  // the next video changes in place
+  await run(() => playNextVideo()); await wait(30);
+  check('the next video changes in place, nothing slides', await run(() => { const e = document.querySelector('.screen:not([hidden])'); return e.classList.contains('entered') && getComputedStyle(e).transform === 'none' && document.querySelectorAll('.watch').length === 1; }));
+  await wait(400);
+
+  // members only: never by itself
+  const next = await run(async () => {
+    const v = (id, more) => ({ id, title: id, channel: 'C', channelId: 'UC0000000000000000000000', art: null, duration: 100, views: '1K views', ago: '1 day ago', ...more });
+    window.MEMBERS = []; markMembers(['knownmember']);
+    VS.queue = []; VS.autoNext = null;
+    VS.related = [v('membersonly', { members: true }), v('knownmember'), v('nocountseen', { views: '' }), v('ordinaryone')];
+    await playNextVideo(true); const first = VS.v.id;
+    VS.queue = [v('membersonly', { members: true }), v('nocountseen', { views: '' }), v('ordinarytwo'), v('ordinary003')];
+    await playNextVideo(true); const second = VS.v.id, left = VS.queue.map(x => x.id);
+    await playVideo(v('membersonly', { members: true }), { auto: true, replace: true });
+    return { first, second, left, third: VS.v.id };
+  });
+  check('autoplay steps over every members-only video, in Up next and in a queue', next.first === 'ordinaryone' && next.second === 'ordinarytwo' && next.left.join() === 'ordinary003' && next.third === 'ordinarytwo', next);
+  const adopted = await run(async () => { VS.related = [{ id: 'ordinary004', title: 'x', views: '1 view', duration: 9 }]; VS.queue = []; const g = signalAdopt({ id: 'knownmember', title: 'x' }); await new Promise(r => setTimeout(r, 300)); return { g, now: VS.v.id }; });
+  check("YouTube's app going to one by itself is not followed", adopted.g === 0 && adopted.now === 'ordinary004', adopted);
+  await run(() => { window.orbitVideo({ event: 'minimise' }); }); await wait(300);
+  const marked = await run(async () => {
+    window.DOUBT = ['nocountseen'];
+    document.querySelector('.vhome-screen .vfeed').insertAdjacentHTML('afterbegin', vlist([{ id: 'nocountseen', title: 'No count', channel: 'C', channelId: 'UC0000000000000000000000', duration: 60, views: '', ago: '2 days ago' }, { id: 'badgehere01', title: 'Badge', channel: 'C', duration: 60, members: true }]));
+    await new Promise(r => setTimeout(r, 700));
+    return { mark: !!document.querySelector('[data-vid="nocountseen"] .vmembers'), learned: window.learned };
+  });
+  check("a card YouTube sent without the mark gets it from the channel's own list", marked.mark && (marked.learned || []).includes('badgehere01'), marked);
+
+  // a channel: every sort, and its shows
+  await run(() => { window.orbitVideo({ event: 'closed', id: VS.v.id }); go('vchannel', 'UC0000000000000000000003'); }); await wait(400);
+  await tap('[data-chtab="Videos"]'); await wait(400);
+  check('Videos: every sort is there', await run(() => [...document.querySelectorAll('.screen:not([hidden]) [data-chsort]')].map(b => b.textContent).join()) === 'Latest,Popular,Oldest,Members only,Public');
+  await shot('channel-videos');
+  await run(() => { window.NET = 300; }); await felt(); await tap('[data-chsort="Popular"]'); await wait(80);
+  check('another sort: the list stays until the new one is in', await run(() => { const l = document.querySelector('.screen:not([hidden]) .ch-list'); return l.classList.contains('waiting') && l.querySelectorAll('.vrow').length > 5; }));
+  await wait(700);
+  check('then the new one is in, whole', await run(() => { const l = document.querySelector('.screen:not([hidden]) .ch-list'); return !l.classList.contains('waiting') && l.querySelectorAll('.vrow').length === 30 && l.textContent.includes('So'); }));
+  check('a sort feels like a choice', (await felt()).join() === 'select');
+  await run(() => { window.NET = 40; }); await tap('[data-chtab="Shows"]'); await wait(400); await shot('channel-shows');
+  await tap('.show-tile'); await wait(700); await shot('show');
+  check('a show opens with its first season', await run(() => document.querySelectorAll('.show-list .vrow').length === 40 && document.querySelector('[data-seasons]').textContent.includes('Season 1')));
+  await tap('[data-seasons]'); await wait(400); await shot('show-seasons');
+  await page.locator('#sheet .sheet-item').nth(1).click(); await wait(600);
+  check('another season', await run(() => document.querySelector('[data-seasons]').textContent.includes('Season 2') && document.querySelector('.show-list .vrow').dataset.vid.startsWith('Ep2')));
+  await page.locator('.show-list .vrow').nth(2).click(); await wait(300);
+  check('an episode plays, and the ones after it follow', await run(() => VS.v.id.startsWith('Ep2') && VS.queue.length === 37 && VS.queue[0].id.endsWith('3')));
+  await run(() => { window.orbitVideo({ event: 'closed', id: VS.v.id }); }); await wait(200);
+
+  // long lists come in whole
+  await run(() => go('vhistory')); await wait(1500);
+  check('History has all 200', await run(() => document.querySelectorAll('.vh-list .vrow').length) === 200);
+  await run(() => { switchTab('video'); switchTab('video'); }); await wait(400);
+
+  // the live chat
+  await run(() => playVideo({ id: 'Livxxxx0001', title: 'Live now', channel: 'Channel 3', live: true, art: null })); await wait(500);
+  check('live: the card already shows the chat', /Message 11/.test(await run(() => document.querySelector('.wlive-chat').textContent)));
+  await tap('.wlive-chat'); await wait(30);
+  const full = await run(() => { const b = document.querySelector('.vpanel-body'); return { n: b.querySelectorAll('.vlc-msg').length, left: b.scrollHeight - b.scrollTop - b.clientHeight, waiting: !!document.querySelector('.vlc-loading'), pin: (document.querySelector('.vlc-pin') || {}).textContent }; });
+  check('live chat opens full, at its end', full.n === 12 && full.left < 3 && !full.waiting && /Welcome/.test(full.pin), full);
+  await wait(400); await shot('live-chat');
+  await wait(7500);
+  const flow = await run(() => { const b = document.querySelector('.vpanel-body'); return { n: b.querySelectorAll('.vlc-msg').length, end: b.scrollHeight - b.scrollTop - b.clientHeight, emoji: b.querySelectorAll('.vlc-emoji').length }; });
+  check('new messages come in and are followed', flow.n > 14 && flow.end < 30 && flow.emoji > 0, flow);
+  await touch('touchStart', 200, 500); for (let y = 510; y <= 760; y += 25) { await touch('touchMove', 200, y); await wait(12); } await touch('touchEnd'); await wait(2500);
+  const away = await run(() => ({ at: document.querySelector('.vpanel-body').scrollTop, down: !document.querySelector('.vlc-down').hidden })); await shot('live-chat-scrolled'); await wait(1300);
+  check('scrolled up, the chat stays put and offers the way down', away.down && await run(() => document.querySelector('.vpanel-body').scrollTop) === away.at, away);
+  await page.locator('.vlc-down').click(); await wait(900);
+  check('and it goes back down', await run(() => { const b = document.querySelector('.vpanel-body'); return b.scrollHeight - b.scrollTop - b.clientHeight < 40 && document.querySelector('.vlc-down').hidden; }));
+
+  // a sheet asked for a name goes away the way it came
+  await run(() => { closePanel(); window.said = undefined; ask('Name', 'x').then(v => { window.said = v; }); }); await wait(400);
+  await page.locator('#sheet [data-no]').click(); await wait(700);
+  check('a name box closes and answers', await run(() => window.said === null && document.querySelector('#sheet').hidden));
+  check('no script errors', !errors.length, errors);
+  await browser.close(); server.close(); process.exit(failed ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(1); });

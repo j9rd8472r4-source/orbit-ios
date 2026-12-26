@@ -393,8 +393,6 @@ h1.vq { margin: 4px 16px 14px; }
 .vhero { position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; padding-top: 0; background: var(--panel-2); }
 .vhero img, .vhero .noimg { width: 100%; height: 100%; object-fit: cover; }
 .vhero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(color-mix(in srgb, var(--bg) 55%, transparent), transparent 35%, transparent 70%, color-mix(in srgb, var(--bg) 60%, transparent)); }
-.vplay { position: absolute; z-index: 1; left: 50%; top: 50%; display: grid; place-items: center; width: 64px; height: 64px; transform: translate(-50%, -50%); background: var(--accent); color: var(--on-accent); clip-path: var(--slant); }
-.vplay svg { width: 26px; height: 26px; margin-left: 3px; }
 .vtitle { margin: 14px 16px 4px; font: 800 22px/1.15 var(--disp); letter-spacing: .01em; }
 .vsub { margin: 0 16px 12px; color: var(--sub); font-size: 13.5px; }
 .vowner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 16px 12px; }
@@ -537,8 +535,6 @@ h1.vq { margin: 4px 16px 14px; }
 .screen.watch-screen { padding-bottom: calc(var(--sab) + 24px); }
 .wtopbar { position: fixed; top: 0; left: 0; right: 0; z-index: 3; height: var(--sat); background: #000; }
 .wposter { position: fixed; top: var(--sat); left: 0; z-index: 3; width: 100%; aspect-ratio: 16 / 9; background: #000; }
-.wposter img, .wposter .noimg { width: 100%; height: 100%; object-fit: cover; opacity: .85; }
-.wposter .vplay { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
 .wtitle { margin: 12px 14px 4px; font: 800 20px/1.2 var(--disp); letter-spacing: .01em; }
 .wmeta { display: block; margin: 0 14px 12px; color: var(--sub); font-size: 13px; text-align: left; }
 .wmeta b { color: var(--text); }
@@ -926,7 +922,6 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .vpv-left:empty { display: none; }
 
 .previewing .vthumb > .vbadge, .previewing .vthumb > .vbar { opacity: 0; }
-.vnative-on .wposter img, .vnative-on .wposter .noimg, .vnative-on .wposter .vplay { visibility: hidden; }
 
 /* ---- Loading placeholders (quick stand-ins until the design revamp) */
 /* Startup: 04 Redline Scan (supplied design; keyframes as supplied, 1.8 s). Colours are the design's own. */
@@ -960,6 +955,7 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 @keyframes vpulse { from { background-color: var(--panel); } to { background-color: var(--panel-2); } }
 /* lists fade in instead of popping */
 .vfeed > *, .ch-body > *, .vh-list > *, .wnext > * { animation: vfadein .28s ease-out; }
+.vfeed > .fi, .ch-body > .fi, .vh-list > .fi, .wnext > .fi { animation: none; }   /* once: not again each time the page is shown */
 @keyframes vfadein { from { opacity: 0; } }
 .vthumb:has(> .noimg), .vshort-tile:has(> .noimg) { animation: none; }
 
@@ -1215,7 +1211,6 @@ img.pl-art { object-fit: cover; }
 .video-only .vbadge.live { background: var(--grad); color: var(--on-accent); }
 .video-only .vbar { height: 4px; }
 .video-only .vbar::after { background: var(--grad); }
-.video-only .vplay { border-radius: 50%; background: var(--grad); box-shadow: var(--lift); }
 .video-only .vav { background: var(--grad); font-family: var(--sys); }
 
 /* ---- surfaces */
@@ -1557,7 +1552,6 @@ html.video-only body::after { content: ''; position: fixed; top: 0; left: 0; rig
 .video-only #toast { background: var(--ink); color: #f6f1e4; }
 .video-only #toast .toast-act { color: var(--y); }
 .video-only .vav { background: var(--y); color: var(--ink); }
-.video-only .vplay { background: var(--y); color: var(--ink); box-shadow: none; }
 .video-only .vsr-bar .vsr-field, .video-only .vsr-bar .vsr-field :is(span, svg) { color: var(--sel-pill-text); }
 /* the start screen keeps its look, in the icon's yellow */
 #vsplash { --accent: #ffff00; }   /* 2.34: the Dark Aerospace brand yellow */
@@ -2231,7 +2225,6 @@ html.video-only .vsignal-card.vsignal-card { border-bottom-left-radius: 10px; bo
 .vsession .vbtn { margin-top: 12px; width: 100%; }
 
 .watch-screen.lookup-pending .wposter { pointer-events: none; }
-.watch-screen.lookup-pending .vplay { visibility: hidden; }
 .video-only :is(button, [role="button"]):active { opacity: .77; }
 
 /* Signal broadcast surfaces and independent appearance choices. */
@@ -2563,3 +2556,61 @@ html.video-only .vsignal-card.vsignal-card { border-bottom-left-radius: 10px; bo
 .video-only .vrow.vpl-edit-row { grid-template-columns: 34px 120px minmax(0, 1fr) 44px; gap: 10px; align-items: center; padding: 6px 6px 6px 10px; content-visibility: visible; }
 .video-only .vpl-edit-row .vtext b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .video-only .vpl-edit-row .vtext small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+/* =====================================================================================================================
+   Experimental 0.6 (Nozza: "smooth, quick, snappy, polished"). YouTube's own player starts a video almost at once, so
+   nothing here is built around waiting any more: placeholders only show when there really is a wait. */
+/* the page underneath stays in sight while a new one arrives over it */
+.video-only .screen.under-enter { display: block !important; pointer-events: none; }
+.video-only .under-enter.watch-screen { visibility: hidden; }
+/* the watch page fades up in place (the video itself moves, the page doesn't slide), and what's under the video rises */
+.video-only .watch-screen.enter:not(.entered):not(.leaving) { animation: watch-in .17s ease-out; }
+@keyframes watch-in { from { opacity: 0; } }
+.video-only .watch-screen.enter:not(.entered):not(.leaving) .watch > :not(.wposter):not(.wtopbar):not(.wdown) { animation: watch-rise .3s var(--signal-motion-ease) backwards; }
+@keyframes watch-rise { from { transform: translateY(20px); opacity: 0; } }
+.video-only .watch-swap .whead, .video-only .wfresh { animation: watch-fresh .18s ease-out; }
+@keyframes watch-fresh { from { opacity: 0; } }
+/* placeholders wait a moment before they show: a quick answer goes straight to the page */
+.video-only :is(.sk-video, .sk-comment, .sk-hero, .sk-shelf, .sk-row) { animation: sk-in .2s ease-out .2s backwards; }
+@keyframes sk-in { from { opacity: 0; } }
+/* a list that's being swapped for another */
+.ch-list, .show-list { transition: opacity .16s ease-out; }
+.ch-list.waiting, .show-list.waiting { opacity: .38; pointer-events: none; }
+.video-only .vthumb img, .video-only .vshort-tile img { transition-duration: .18s; }
+/* five choices don't fit a narrow phone: the row slides */
+.ch-sorts { overflow-x: auto; scrollbar-width: none; }
+.ch-sorts button { flex: none; white-space: nowrap; }
+.video-only .ch-sorts button { min-height: 36px; position: relative; }
+.video-only .ch-sorts button::after { content: ''; position: absolute; inset: -4px 0; }
+
+/* Shows */
+.show-grid { display: grid; gap: 18px; padding: 12px 14px 8px; }
+.show-tile { display: grid; gap: 8px; width: 100%; text-align: left; }
+.show-tile .vthumb { position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--r-l, 16px); background: var(--panel-2); }
+.show-tile b { font: 700 16px/1.25 var(--sys); color: var(--text); }
+.show-tile:active { opacity: .75; }
+.show-about { margin: 8px 0 0; color: var(--sub); font: 500 14px/1.4 var(--sys); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.show-about.open { -webkit-line-clamp: none; }
+.show-bar { min-height: 8px; margin: 10px 0 4px; }
+.show-bar .vsort { min-height: 44px; padding: 0 14px 0 18px; border-radius: 999px; clip-path: none; }
+
+/* Live chat */
+.vlc-msg.fresh { animation: vlc-in .2s ease-out; }
+@keyframes vlc-in { from { opacity: 0; transform: translateY(8px); } }
+.vlc-msg p img.vlc-emoji { display: inline-block; width: 22px; height: 22px; margin: 0 1px; border-radius: 0; vertical-align: -5px; object-fit: contain; }
+.wtop-comment img.vlc-emoji { display: inline-block; width: 16px; height: 16px; border-radius: 0; vertical-align: -3px; }
+.wtop-comment b { color: var(--sub); font-weight: 600; }
+.vlc-pin { display: flex; gap: 10px; align-items: flex-start; padding: 10px 16px; border-bottom: 1px solid var(--line); font-size: 13.5px; line-height: 1.35; }
+.vlc-pin > svg { flex: none; width: 16px; height: 16px; margin-top: 1px; color: var(--accent); }
+.vlc-pin p { margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.vlc-pin.open p { -webkit-line-clamp: none; }
+.vpanel-foot { position: relative; }
+.vlc-down { position: absolute; left: 50%; bottom: calc(100% + 10px); display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 16px 0 12px; border-radius: 999px; background: var(--accent); color: var(--on-accent, #000); font: 700 13.5px var(--sys); white-space: nowrap; transform: translateX(-50%); animation: vlc-down .2s var(--signal-motion-ease); }
+.vlc-down[hidden] { display: none; }
+.vlc-down::before { content: ''; position: absolute; inset: -4px 0; }
+.vlc-down svg { width: 18px; height: 18px; }
+@keyframes vlc-down { from { opacity: 0; transform: translate(-50%, 10px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .video-only :is(.watch-screen.enter, .watch-screen.enter .watch > *, .wfresh, .watch-swap .whead, .vlc-msg.fresh, .vlc-down) { animation: none !important; }
+}

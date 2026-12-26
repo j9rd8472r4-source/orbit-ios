@@ -398,17 +398,31 @@ function show() {
   });
   selectSignalTab($('#tabs [data-tab="' + tab + '"]'), 'button');
 }
+// Moving a page to a place yourself (back to the top, a topic's own place): the header doesn't slide away or in with it.
+function jumpTo(el, y) {
+  if (Math.abs(el.scrollTop - y) > 1) el.signalJump = true;
+  el.scrollTop = y;
+}
+// To the top, smoothly: from far down the last bit only, so it never races through hundreds of cards.
+function glideToTop(el) {
+  if (stillMotion()) return jumpTo(el, 0);
+  if (el.scrollTop > innerHeight * 2.5) jumpTo(el, innerHeight * 1.2);
+  el.scrollTo({ top: 0, behavior: 'smooth' });
+}
 function hideHeaderOnScroll(screen, header) {
   // Signal 2.37: like YouTube's, the header follows your finger: it slides up by exactly as much as you scroll down and
   // back by as much as you scroll up (however hard or slowly), never further than its own height, and at the top of the
   // page it simply scrolls with the page. When the scrolling stops halfway, it settles to fully shown or fully hidden.
   // (Before: a hard switch, hidden the moment you moved down and shown the moment you moved up, so it jumped.)
   if (window.VIDEO_ONLY) {
-    let lastY = 0, offset = 0, settle = 0;
+    let lastY = 0, offset = 0, settle = 0, tall = 0, measuredAt = -1e9, was = '';
     const el = () => (typeof header === 'string' ? $(header, screen) : header);
     const heightOf = h => (h === screen ? ($('.vhead', screen)?.offsetHeight || 0) : h.offsetHeight);
     const put = (h, value, live) => {
       offset = value;
+      const next = `${value}|${live}`;
+      if (next === was) return;   // most scroll steps change nothing: no style work for them
+      was = next;
       h.classList.toggle('hdr-live', live);
       if (value < 0) h.style.setProperty('--header-shift', `${value}px`); else h.style.removeProperty('--header-shift');
       screen.classList.toggle('hdr-away', value < 0);
@@ -417,10 +431,14 @@ function hideHeaderOnScroll(screen, header) {
       const h = el();
       if (!h) return;
       const bottom = Math.max(0, screen.scrollHeight - screen.clientHeight);
-      const y = Math.max(0, Math.min(screen.scrollTop, bottom)), H = heightOf(h);
+      const now = performance.now();
+      if (now - measuredAt > 400) tall = heightOf(h);   // measured at the start of a scroll, not on every step of it
+      measuredAt = now;
+      const y = Math.max(0, Math.min(screen.scrollTop, bottom)), H = tall;
       const dy = y - lastY;
       lastY = y;
       if (!H) return;
+      if (screen.signalJump) { screen.signalJump = false; clearTimeout(settle); put(h, 0, false); return; }
       put(h, Math.max(-H, -y, Math.min(0, offset - dy)), true);
       clearTimeout(settle);
       settle = setTimeout(() => {
@@ -450,6 +468,9 @@ function push(screen, destination = tab) {
   if (!root) {
     el.classList.add('enter');
     if (window.VIDEO_ONLY && (stillMotion() || destination !== tab)) el.classList.add('entered');
+    // the page it opens over stays in sight until it has arrived (it used to vanish at once, so black flashed through)
+    const under = window.VIDEO_ONLY && !el.classList.contains('entered') && stacks[destination][stacks[destination].length - 1].el;
+    if (under) { under.classList.add('under-enter'); setTimeout(() => under.classList.remove('under-enter'), 260); }
   }
   if (!root) hideHeaderOnScroll(el, $('.topbar', el));
   // the slide-in plays once: not again when the screen is shown after going back (or peeks during a back swipe)
@@ -479,7 +500,7 @@ function back(animated = false) {
 }
 function switchTab(t) {
   if (t === 'create') { window.signalCreate && window.signalCreate(); return; }
-  if (t === tab) { while (stacks[t].length > 1) stacks[t].pop().el.remove(); const top = stacks[t][0]; if (top) top.el.scrollTo({ top: 0, behavior: 'smooth' }); }
+  if (t === tab) { while (stacks[t].length > 1) stacks[t].pop().el.remove(); const top = stacks[t][0]; if (top) glideToTop(top.el); }
   document.querySelectorAll('[data-departing]').forEach(el => el.remove());
   tab = t;
   if (!stacks[t].length) push(ROOTS[t]);
@@ -492,7 +513,7 @@ function go(kind, arg, title) {
     liked: () => ListScreen('Liked songs', () => call('likes')), recent: () => ListScreen('Recently played', () => call('recent', 60)), stats: () => StatsScreen,
     // the Video tab (video.js)
     watch: v => WatchScreen(v), vchannel: id => VChannelScreen(id), vresults: q => VResultsScreen(q), vhistory: () => VHistoryScreen,
-    vplaylist: id => VSignedListScreen(id), vplist: id => VPlaylistScreen(id), vsaved: () => VSavedScreen, vsettings: () => VSettingsScreen, vdiag: () => VDiagScreen, vstats: () => VStatsScreen, vcustom: () => window.VCustomScreen, vcpick: k => window.VCustomPickScreen(k), vnotifications: () => VSignedListScreen('FEnotifications'), vsuball: () => VSubAllScreen, vtopic: name => VTopicScreen(name), vplaylists: () => window.VPlaylistsScreen, vmylist: id => window.VMyListScreen(id) }[kind];
+    vplaylist: id => VSignedListScreen(id), vplist: id => VPlaylistScreen(id), vshow: ref => VShowScreen(ref), vsaved: () => VSavedScreen, vsettings: () => VSettingsScreen, vdiag: () => VDiagScreen, vstats: () => VStatsScreen, vcustom: () => window.VCustomScreen, vcpick: k => window.VCustomPickScreen(k), vnotifications: () => VSignedListScreen('FEnotifications'), vsuball: () => VSubAllScreen, vtopic: name => VTopicScreen(name), vplaylists: () => window.VPlaylistsScreen, vmylist: id => window.VMyListScreen(id) }[kind];
   if (screen) push(screen(arg));
 }
 
@@ -908,6 +929,19 @@ function songMenu(ref) {
 
 // An iOS-style action sheet: a list of [label, key, style] and Cancel.
 // onPick gets the chosen key, or '' for Cancel / a tap outside.
+// The sheet goes down the way it came up, and only then is it hidden (unless another one opened meanwhile).
+function closeSheet(mine) {
+  const el = $('#sheet');
+  el.classList.remove('open');
+  const hide = () => { if (sheetSeq === mine) el.hidden = true; };
+  if (stillMotion()) return hide();
+  requestAnimationFrame(() => {
+    if (sheetSeq !== mine) return;
+    const card = $('.sheet-card, .dialog', el);
+    const animations = [...(el.getAnimations?.() || []), ...(card?.getAnimations?.() || [])];
+    Promise.allSettled(animations.map(animation => animation.finished)).then(hide);
+  });
+}
 let sheetSeq = 0;
 function sheet(headHtml, items, onPick, cls = '') {
   const el = $('#sheet'), mine = ++sheetSeq;
@@ -920,26 +954,20 @@ function sheet(headHtml, items, onPick, cls = '') {
     if (sheetSeq !== mine || !el.classList.contains('open')) return;
     const b = e.target.closest('[data-key]');
     if (!b && e.target !== el) return;
-    el.classList.remove('open');
-    const hide = () => { if (sheetSeq === mine) el.hidden = true; };
-    if (stillMotion()) hide();
-    else requestAnimationFrame(() => {
-      if (sheetSeq !== mine) return;
-      const card = $('.sheet-card', el);
-      const animations = [...(el.getAnimations?.() || []), ...(card?.getAnimations?.() || [])];
-      Promise.allSettled(animations.map(animation => animation.finished)).then(hide);
-    });
+    closeSheet(mine);
     onPick(b ? b.dataset.key : '');
   };
 }
 // Text and confirm boxes drawn in the page (a web view inside an app shows no browser prompt() or confirm()).
 function ask(title, value) {
   return new Promise(resolve => {
-    const el = $('#sheet');
-    sheetSeq++;
+    const el = $('#sheet'), mine = ++sheetSeq;
     el.innerHTML = `<form class="dialog"><b>${esc(title)}</b><input value="${esc(value)}" maxlength="100" autocapitalize="sentences"><div><button type="button" class="btn" data-no>Cancel</button><button class="btn primary">Save</button></div></form>`;
-    el.hidden = false; el.classList.add('open');
-    const input = $('input', el), done = v => { el.classList.remove('open'); el.hidden = true; resolve(v); };
+    el.hidden = false;
+    if (!stillMotion()) void el.offsetHeight;
+    el.classList.add('open');
+    let answered = false;
+    const input = $('input', el), done = v => { if (answered) return; answered = true; input.blur(); closeSheet(mine); resolve(v); };
     setTimeout(() => input.focus(), 50);
     el.onclick = e => { if (e.target.closest('[data-no]') || e.target === el) done(null); };
     $('form', el).onsubmit = e => { e.preventDefault(); done(input.value.trim() || null); };

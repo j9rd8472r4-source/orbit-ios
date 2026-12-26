@@ -60,6 +60,7 @@ class T(unittest.TestCase):
         self.assertFalse([x for x in n if 'PlugIns' in x or '_CodeSignature' in x or 'iTunes' in x])
         self.assertIn('Payload/YouTube.app/SignalLayer.bundle/Web/index.html', n)
         self.assertEqual((p['CFBundleIdentifier'], p['CFBundleDisplayName'], p['CFBundleShortVersionString']), ('app.signal.experimental', 'Experimental', '21.51.1'))
+        self.assertTrue(p['CADisableMinimumFrameDurationOnPhone'])
         self.assertEqual(p['CFBundleURLTypes'], [{'CFBundleURLSchemes': ['com.google.sso.1']}])
 
     def test_refusals(self):

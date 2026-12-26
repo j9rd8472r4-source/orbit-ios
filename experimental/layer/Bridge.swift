@@ -152,7 +152,16 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         case "ready": sendNet()
         case "save": if let data = body["data"] as? String { Library.save(data) }
         case "saveVolatile": if let data = body["data"] as? String { Library.saveVolatile(data) }
-        case "videoPreparing": if let v = video() { playback.preparing(v.id); player.begin(v) }
+        case "videoPreparing": 
+            guard let v = video() else { break }
+            playback.preparing(v.id)
+            var origin: VideoPlayer.Origin?
+            if let f = body["from"] as? [String: Any] {
+                let n = { (k: String) in CGFloat((f[k] as? NSNumber)?.doubleValue ?? 0) }
+                let r = CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h"))
+                if r.width >= 40, r.height >= 24, r.width < 3000, r.height < 3000 { origin = VideoPlayer.Origin(rect: r, radius: min(40, max(0, n("r")))) }
+            }
+            player.begin(v, live: (body["video"] as? [String: Any])?["live"] as? Bool ?? false, from: origin)
         case "playVideo":
             guard let v = video() else { break }
             if let on = body["autoplay"] as? Bool { player.autoplay = on }
@@ -222,7 +231,7 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         case "layerClear": Log.shared.clear(); run("window.signalLayerReport && window.signalLayerReport(\(json(Log.shared.report())))")
         case "googleSignIn": Task { @MainActor in GoogleSignIn.start() }
         case "copyText": if let text = body["text"] as? String { UIPasteboard.general.string = String(text.prefix(400_000)) }
-        case "haptic": UIImpactFeedbackGenerator(style: body["style"] as? String == "medium" ? .medium : .light).impactOccurred()
+        case "haptic": PlayerFeel.play(body["style"] as? String ?? "light")
         case "open": if let s = body["url"] as? String, let u = URL(string: s), u.scheme == "https" { UIApplication.shared.open(u) }
         case "share":
             var link: String?

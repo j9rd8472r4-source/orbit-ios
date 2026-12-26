@@ -5,6 +5,6 @@
 .vexp-play b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vexp-play strong { font-variant-numeric: tabular-nums; }
 .vexp-play small { grid-column: 1 / -1; }
-.vexp-bad { color: #ff8a7a; }
+.vexp-bad { color: #ff8a7a; overflow-wrap: anywhere; }
 .vexp-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 20px; }
 .vexp-buttons, .big ~ .vrate-tiles:has(+ .vexp-buttons) { margin-left: 16px; margin-right: 16px; }

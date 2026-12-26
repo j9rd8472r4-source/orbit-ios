@@ -76,6 +76,7 @@ def info(p):
     p['CFBundleIcons~ipad'] = {'CFBundlePrimaryIcon': {'CFBundleIconFiles': ['SignalIcon60x60', 'SignalIcon76x76', 'SignalIcon83.5x83.5'], 'UIPrerenderedIcon': False}}
     p.pop('CFBundleIconName', None)
     p.pop('CFBundleIconFiles', None)
+    p['CADisableMinimumFrameDurationOnPhone'] = True   # 120 frames a second on phones that have them
     # a plain dark start screen in place of YouTube's
     p.pop('UILaunchStoryboardName', None)
     p.pop('UILaunchStoryboardName~ipad', None)

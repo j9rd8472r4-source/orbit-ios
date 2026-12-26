@@ -450,9 +450,10 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     step(0, ^{ App.watch.small = YES; [App.watch.view setNeedsLayout]; });
     until(20, @"YouTube's own shrinking to be undone", ^BOOL { return !App.watch.small; });
     step(1, ^{ Check(@"YouTube shrinking its page changes nothing here", isMini() && player().frame.origin.y < 120); });
-    run(0, @"orbitVideo({ event: 'expand' })");
+    // a tap on the small player: it opens at once, the page follows and agrees
+    step(0.9, ^{ [player() performSelector:NSSelectorFromString(@"singleTap:") withObject:[UITapGestureRecognizer new]]; Check(@"a tap opens the small player without waiting for the page", Near(player().frame, slot())); });
     until(40, @"full size", inBox);
-    step(1, ^{ whole(@"opened again", slot()); });
+    step(1.5, ^{ whole(@"opened again", slot()); });
 
     // an ad that gets through has YouTube's own buttons, which can be pressed; after it everything is Signal's again
     step(1, ^{ App.watch.pvc.ad = YES; });
@@ -527,6 +528,17 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
         [self js:@"JSON.stringify(layerReport)" then:^(NSString *r) { Note([@"     report " stringByAppendingString:r]); Check(@"all six videos in the checks, each with a start time", [r componentsSeparatedByString:@"\"startMs\""].count == 7); }];
     });
     shot(@"6-checks");
+    // a tapped thumbnail grows into the player (no such video: only the opening itself)
+    run(0, @"send('videoPreparing', { video: { id: 'growgrow001', title: 'Grows', channel: 'Channel', art: null }, generation: 9999, from: { x: 16, y: 420, w: 160, h: 90, r: 12 } })");
+    __block BOOL between = NO;
+    until(10, @"the player to grow", ^BOOL { CGRect f = player().layer.presentationLayer.frame; if (!player().hidden && f.size.width > 162 && f.size.width < slot().size.width - 2) between = YES; return !player().hidden && Near(player().frame, slot()); });
+    step(0.8, ^{
+        for (int i = 0; i < 40 && !between; i++) { [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.008]]; CGRect f = player().layer.presentationLayer.frame; if (f.size.width > 162 && f.size.width < slot().size.width - 2) between = YES; }
+        Check(@"it was seen on its way from the thumbnail", between);
+    });
+    step(1, ^{ Check(@"and arrives in its box", Near(player().layer.presentationLayer.frame, slot())); });
+    shot(@"7-grown");
+    run(1, @"send('videoClose')");
     [self whenReady:^{ [self steps:all]; } tries:120];
 }
 // a cold simulator can take a minute to show its first page

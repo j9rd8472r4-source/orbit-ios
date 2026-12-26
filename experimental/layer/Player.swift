@@ -21,11 +21,11 @@ final class VideoPlayer: NSObject {
     private(set) var mode = Mode.hidden
     private(set) var info: Info?
     private var active: Bool { info != nil }
-    private var rect = CGRect.zero
+    private var rect = CGRect.zero, watchRect = CGRect.zero   // the page's word on where; the last one for its watch page
+    private var expandTry = 0
     private let isPad = UIDevice.current.userInterfaceIdiom == .pad
     private var padFull = false
     private(set) var fullController: FullVideoController?
-    private let tick = UIImpactFeedbackGenerator(style: .light)
     private var settleAt = 0.0
     private(set) var unavailable: String?
     private var pipOn = false, showing = false, ad = false
@@ -67,9 +67,15 @@ final class VideoPlayer: NSObject {
 
     // MARK: a video
 
-    // You tapped it: the player is there at once, with its picture and the loader, before YouTube has answered.
-    func begin(_ new: Info, live: Bool = false) {
+    // Where the picture you tapped is on the page: the player grows out of it.
+    struct Origin { let rect: CGRect; let radius: CGFloat }
+
+    // You tapped it: the player is there at once, with its picture, before YouTube has answered.
+    func begin(_ new: Info, live: Bool = false, from origin: Origin? = nil) {
         if let info, info.id == new.id, info.generation == new.generation, new.generation != nil, unavailable == nil { view.setLive(live); return }
+        // the picture as it is on the glass right now, before anything moves
+        let grows = origin != nil && fullController == nil && !padFull && !UIAccessibility.isReduceMotionEnabled
+        let picture = grows ? origin.flatMap { web.resizableSnapshotView(from: $0.rect, afterScreenUpdates: false, withCapInsets: .zero) } : nil
         cancelStoryboard()
         info = new
         showing = false; ad = false; scrubbing = false; wished = nil
@@ -87,13 +93,14 @@ final class VideoPlayer: NSObject {
         if captions.id != new.id { captions = ("", [], []) }
         captionsOff(remember: false)
         if captions.id == new.id, captionsWanted, let t = defaultTrack() { useTrack(t, translate: nil, announce: false) }
-        if mode == .hidden { mode = .watch }
+        if mode == .hidden || grows { mode = .watch; rect = watchRect }
         view.surface.aspect = mode == .short ? 9 / 16 : 16 / 9
         engine.place = view.surface.stage
         view.update(position: 0, duration: 0, playing: true, buffering: true)
-        view.showControls(true)
+        view.openQuietly()
         loadArtwork(new.art, for: new.id)
         layout(animated: false)
+        if grows, let origin { view.grow(from: origin.rect, radius: origin.radius, cover: picture) { layout(animated: true) } }
     }
 
     // the number the page knows this start by, when YouTube began it
@@ -124,6 +131,7 @@ final class VideoPlayer: NSObject {
         view.showStartupPoster(false)
         view.setBuffering(false)
         view.setUnavailable(message)
+        view.endQuiet(showing: true)
         view.update(position: 0, duration: 0, playing: false, buffering: false)
         view.showControls(true)
     }
@@ -181,8 +189,9 @@ final class VideoPlayer: NSObject {
         if new == .mini, mode == .watch { startMiniBottomRight() }
         if new == .short, mode != .short, !showing { view.surface.aspect = 9 / 16 }
         mode = new
+        expandTry += 1   // the page has answered
         if new != .watch { padFull = false; if fullController != nil { finishFull() } }
-        if rect.width > 10, rect.height > 10 { self.rect = rect }
+        if rect.width > 10, rect.height > 10 { self.rect = rect; if new == .watch { watchRect = rect } }
         layout(animated: true)
     }
 
@@ -224,7 +233,7 @@ final class VideoPlayer: NSObject {
         let sideways = abs(v.x) > abs(v.y) * 1.5 && abs(v.x) > 1300
         let outRight = r.maxX > b.width + r.width * 0.33 || (sideways && v.x > 0 && r.maxX > b.width - 12)
         let outLeft = r.minX < -r.width * 0.33 || (sideways && v.x < 0 && r.minX < 12)
-        tick.impactOccurred()
+        PlayerFeel.play(outRight || outLeft ? "rigid" : "soft")
         if outRight || outLeft { stashedRight = outRight }
         else { miniPlace = (c.x > b.midX, c.y > b.midY, min(max(r.width, b.width * 0.36), b.width - 16)) }
         layout(animated: true)
@@ -250,7 +259,7 @@ final class VideoPlayer: NSObject {
     private func unstash() {
         guard stashedRight != nil else { return }
         stashedRight = nil
-        tick.impactOccurred()
+        PlayerFeel.play("medium")
         layout(animated: true)
     }
     private func placeStashTab(_ card: CGRect?) {
@@ -418,7 +427,10 @@ final class VideoPlayer: NSObject {
 
     private func handle(_ action: VideoView.Action) {
         switch action {
-        case .toggle, .next, .previous, .fullScreen, .minimise, .expand, .seekBy, .autoplay: tick.impactOccurred()
+        case .toggle, .minimise, .expand, .seekBy, .close, .goLive, .segmentUndo: PlayerFeel.play("light")
+        case .next, .previous, .fullScreen: PlayerFeel.play("medium")
+        case .autoplay, .captions, .settings, .segmentSkip, .segmentKeep, .chapters: PlayerFeel.play("select")
+        case .hold(let on): if on, showing, playback.playing { PlayerFeel.play("medium") } else if holding { PlayerFeel.play("soft") }
         default: break
         }
         if unavailable != nil {
@@ -461,7 +473,20 @@ final class VideoPlayer: NSObject {
             rect = miniRect()
             layout(animated: true)
             report("minimise")
-        case .expand: report("expand")
+        case .expand:
+            guard mode == .mini else { report("expand"); return }
+            // at once, like minimising: it opens from where it is, the page follows. If the page doesn't, it goes back.
+            mode = .watch; rect = watchRect
+            layout(animated: true)
+            report("expand")
+            expandTry += 1
+            let mine = expandTry
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self, self.expandTry == mine, self.active, self.mode == .watch else { return }
+                self.mode = .mini
+                self.rect = self.miniRect()
+                self.layout(animated: true)
+            }
         case .close:
             if playback.current != nil { playback.close(tellPage: true) } else { report("closed"); end() }
         case .settings: settings()
@@ -541,6 +566,7 @@ final class VideoPlayer: NSObject {
             lastSkip = (i, max(t, s.from))
             view.sponsorCountdown(nil, kind: "")
             seek(min(s.to, max(0, total - 0.5)))
+            PlayerFeel.play("soft")
             view.showSkipped(seconds: Int((s.to - max(t, s.from)).rounded()), from: s.from, to: s.to, duration: total)
             report("skipped", ["from": s.from, "to": s.to, "category": s.category])
         } else if let i = open.first(where: { t >= list[$0].from - 3.2 && t < list[$0].from }) {
@@ -581,10 +607,11 @@ final class VideoPlayer: NSObject {
         guard let url = url ?? usual, url.scheme == "https" else { return }
         URLSession.shared.dataTask(with: url) { [weak self] data, response, _ in
             // a size a video doesn't have comes back as YouTube's grey 120 x 90 "no picture" image
-            guard (response as? HTTPURLResponse)?.statusCode == 200, let data, let image = UIImage(data: data), image.size.width > 120 else {
+            guard (response as? HTTPURLResponse)?.statusCode == 200, let data, let raw = UIImage(data: data), raw.size.width > 120 else {
                 if fallback { DispatchQueue.main.async { self?.loadArtwork(usual, for: id, fallback: false) } }
                 return
             }
+            let image = raw.preparingForDisplay() ?? raw
             DispatchQueue.main.async { if let self, self.info?.id == id { self.view.setPoster(image) } }
         }.resume()
     }
@@ -609,7 +636,7 @@ final class VideoPlayer: NSObject {
                 let id = board.id
                 let task = URLSession.shared.dataTask(with: sb.urls[index]) { [weak self] data, _, error in
                     guard (error as? URLError)?.code != .cancelled else { return }
-                    let image = data.flatMap { UIImage(data: $0)?.cgImage }
+                    let image = data.flatMap { UIImage(data: $0) }.flatMap { ($0.preparingForDisplay() ?? $0).cgImage }
                     DispatchQueue.main.async {
                         guard let self, self.board.id == id, self.requestedSheet == index else { return }
                         self.storyboardTask = nil

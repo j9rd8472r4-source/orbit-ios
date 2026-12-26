@@ -259,6 +259,8 @@ final class Playback {
         Log.shared.begin(id: id, title: n.title, net: network, away: UIApplication.shared.applicationState == .background)
         Log.shared.mark("byYouTube", 0)
         host.bridge.adopt(d.merging(["id": id]) { _, new in new }) { [weak self] generation in
+            // 0: the page doesn't want this one (members only): it picks another or closes the player itself
+            guard let generation, generation > 0 else { return }
             if self?.current?.id == id { self?.current?.generation = generation; self?.host.player.number(id, generation) }
         }
     }
@@ -276,7 +278,11 @@ final class Log {
         if let d = try? Data(contentsOf: file), let l = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] { plays = l }
     }
     private func edit(_ change: (inout [String: Any]) -> Void) { guard !plays.isEmpty else { return }; change(&plays[plays.count - 1]) }
-    private func save() { if let d = try? JSONSerialization.data(withJSONObject: plays) { try? d.write(to: file, options: .atomic) } }
+    private let queue = DispatchQueue(label: "signal.log", qos: .utility)
+    private func save() {
+        let now = plays, file = file   // written away from the screen's own thread
+        queue.async { if let d = try? JSONSerialization.data(withJSONObject: now) { try? d.write(to: file, options: .atomic) } }
+    }
 
     func begin(id: String, title: String, net: String, away: Bool) {
         plays.append(["id": id, "title": String(title.prefix(120)), "net": net, "at": Int(Date().timeIntervalSince1970), "states": [String]()])
