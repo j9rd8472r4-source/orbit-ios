@@ -170,16 +170,20 @@ final class SplashPage: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
             if flag("on") { web.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) }
         case "haptic":
             switch text("style") {
-            case "rigid": UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-            case "selection": UISelectionFeedbackGenerator().selectionChanged()
-            case "success": UINotificationFeedbackGenerator().notificationOccurred(.success)
-            case "warning": UINotificationFeedbackGenerator().notificationOccurred(.warning)
-            default: UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            case "rigid": Self.rigid.impactOccurred(); Self.rigid.prepare()
+            case "selection": Self.tick.selectionChanged(); Self.tick.prepare()
+            case "success": Self.notice.notificationOccurred(.success)
+            case "warning": Self.notice.notificationOccurred(.warning)
+            default: Self.light.impactOccurred(); Self.light.prepare()
             }
         default: break
         }
         replyHandler(nil, nil)
     }
+
+    // Kept, so the phone's motor is awake when the finger lands
+    private static let light = UIImpactFeedbackGenerator(style: .light), rigid = UIImpactFeedbackGenerator(style: .rigid)
+    private static let tick = UISelectionFeedbackGenerator(), notice = UINotificationFeedbackGenerator()
 
     private func share(_ items: [Any]) {
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
@@ -197,6 +201,8 @@ final class SplashPage: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
 // A tap on the clock goes to the top of the list
 extension SplashPage: UIScrollViewDelegate {
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool { run("window.splash && splash.top()"); return false }
+    // The page itself never scrolls, only the lists in it. iOS pushes it up for the keyboard; the page makes its own room.
+    func scrollViewDidScroll(_ scrollView: UIScrollView) { if scrollView.contentOffset != .zero { scrollView.contentOffset = .zero } }
 }
 
 // What the page keeps on the phone (settings, history, drafts): one JSON file. A damaged one is set aside, not thrown away.
