@@ -18,6 +18,13 @@ STEPS = [('home', 300, '', 'typeof go==="function"&&document.querySelector(".scr
          ('sung', 1200, 'webPlayer("seek",{seconds:14.6})', '!!OrbitEar.now()'), ('chorus', 1200, 'webPlayer("seek",{seconds:42})', 'P.playing'),
          ('artist', 3500, 'closePlayer();go("artist",demo.T[2].artists[0].id)', '!!document.querySelector(".screen:not([hidden]) .at")'),
          ('settings', 1200, 'push(SettingsScreen)', 'document.querySelector(".screen:not([hidden])").innerText.includes("Moving pictures")')]
+if '/signal/' in sys.argv[1]:   # Signal's pages
+    um.add_script(W.UserScript.new("window.appSides='signal'", W.UserContentInjectedFrames.TOP_FRAME, W.UserScriptInjectionTime.START, None, None))
+    STEPS = [('signal home', 2500, '', '!!document.querySelector(".vsignal-card")&&document.querySelectorAll(".side-marks button").length===3'),
+             ('signal song', 900, 'signalSong({title:"A made-up song",artist:"Nobody",art:"",playing:true})', 'document.querySelector("#songstrip").offsetWidth>150&&!!document.querySelector("#songbar canvas")'),
+             ('signal video', 1500, 'playVideo(demoSignal.V[0])', 'document.documentElement.classList.contains("watching")'),
+             ('signal settings', 1200, 'switchTab("video");go("vsettings")', 'document.querySelector(".screen:not([hidden])").innerText.includes("Bring in the old Signal")'),
+             ('signal library', 1500, 'Bring.pack({savedVideos:[{id:"AAAAAAAAAAA"}]}).then(p=>Bring.unpack(p.out)).then(d=>{window.back=d.savedVideos.length})', 'window.back===1')]
 bad = []; n = 0
 def js(code, cb):
     def done(o, r):

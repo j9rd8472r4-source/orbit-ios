@@ -25,7 +25,7 @@ const signalFile = name => {
   const body = fs.readFileSync(f); return { body: name === 'local.js' ? Buffer.concat([body, fs.readFileSync(path.join(__dirname, 'demo-signal.js'))]) : body, contentType: TYPE[path.extname(f)] || 'application/octet-stream' };
 };
 // The same pages over http on this computer only, for another browser engine (tests/webkit.py).
-exports.serve = () => new Promise(done => { const s = require('http').createServer((q, r) => { const x = file(decodeURIComponent(new URL(q.url, 'http://x').pathname).slice(1)); r.writeHead(x.status || 200, { 'content-type': x.contentType || 'text/plain', ...x.headers }); r.end(x.body); }); s.listen(0, '127.0.0.1', () => done(s)); });
+exports.serve = () => new Promise(done => { const s = require('http').createServer((q, r) => { const n = decodeURIComponent(new URL(q.url, 'http://x').pathname).slice(1), x = n.startsWith('signal/') ? signalFile(n.slice(7)) : file(n); r.writeHead(x.status || 200, { 'content-type': x.contentType || 'text/plain', ...x.headers }); r.end(x.body); }); s.listen(0, '127.0.0.1', () => done(s)); });
 
 let browser;
 exports.close = async () => { if (browser) await browser.close(); browser = null; };
