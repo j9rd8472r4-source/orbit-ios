@@ -123,6 +123,36 @@
 - (void)minibarViewControllerDidRequestWatchExpansion { self.small = NO; [self.view setNeedsLayout]; NSLog(@"FAKE expanded"); }
 @end
 
+// "Welcome to YouTube": opens over the whole app at every start until it was answered, and takes everything under it off the screen
+@interface YTSettingsImpl : NSObject
+@end
+@implementation YTSettingsImpl
+- (BOOL)isWelcomeDismissed { return NO; }
+@end
+@interface YTFirstTimeSignInViewController : UIViewController
+@property (nonatomic, weak) id delegate;
+@end
+@implementation YTFirstTimeSignInViewController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.darkGrayColor;
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(20, 300, 350, 100)]; l.text = @"WELCOME TO YOUTUBE (must never show)"; l.numberOfLines = 0; l.textColor = UIColor.whiteColor; [self.view addSubview:l];
+}
+@end
+@interface YTFirstTimeSignInController : NSObject
+@property (nonatomic) UIViewController *root, *page; @property (nonatomic) int guest, opened; @property (nonatomic) BOOL deaf;
+@end
+@implementation YTFirstTimeSignInController
+- (void)open {
+    YTFirstTimeSignInViewController *p = [YTFirstTimeSignInViewController new];
+    p.delegate = self; p.modalPresentationStyle = UIModalPresentationFullScreen; self.page = p; self.opened++;
+    [self.root presentViewController:p animated:YES completion:nil];
+}
+- (void)presentFirstTimeSignInViewController { [self open]; }
+- (void)didSelectContinueAsGuest { if (self.deaf) return; self.guest++; NSLog(@"FAKE signed out chosen"); [self.page.presentingViewController dismissViewControllerAnimated:YES completion:nil]; self.page = nil; }
+@end
+static YTFirstTimeSignInController *SignIn;
+
 @interface YTAppViewController : UIViewController
 @property (nonatomic) YTWatchLayerViewController *watch;
 @end
@@ -133,6 +163,8 @@
     UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(20, 200, 350, 100)]; l.text = @"YOUTUBE'S HOME"; l.textColor = UIColor.whiteColor; l.font = [UIFont boldSystemFontOfSize:30]; [self.view addSubview:l];
     self.watch = [YTWatchLayerViewController new]; [self addChildViewController:self.watch]; self.watch.view.frame = self.view.bounds;
     self.watch.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight; [self.view addSubview:self.watch.view];
+    SignIn = [YTFirstTimeSignInController new]; SignIn.root = self;
+    if (![YTSettingsImpl new].isWelcomeDismissed) dispatch_async(dispatch_get_main_queue(), ^{ [SignIn open]; });
 }
 @end
 
@@ -268,6 +300,7 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
 
     step(1, ^{ layer = Find(@"LayerWindow"); under = Find(@"YTMainWindow"); Check(@"Signal's window is there and has the keyboard focus", layer && !layer.hidden && layer.isKeyWindow); });
     step(1, ^{ [self js:@"[typeof playVideo, window.SIGNAL_LAYER, NATIVE, APP_INFO.version].join()" then:^(NSString *r) { Check([@"Signal's page runs: " stringByAppendingString:r], [r hasPrefix:@"function,true,true"]); }]; });
+    step(1, ^{ Check(@"YouTube's welcome page doesn't open at the start", SignIn && !SignIn.opened); });
     shot(@"1-home");
     run(8, @"playVideo({ id: 'aaaaaaaaaaa', title: 'First video', channel: 'Channel', art: null, duration: 600 }, { queue: [{ id: 'bbbbbbbbbbb', title: 'Second video', channel: 'Channel', art: null, duration: 600 }] })");
     void (^plays)(NSString *) = ^(NSString *v) { until(40, [v stringByAppendingString:@" to play"], ^BOOL { return [App.watch.pvc.videoID isEqual:v] && App.watch.pvc.t > 3; }); };
@@ -339,6 +372,16 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     step(1, ^{ UIView *v = App.watch.pvc.view; CGRect r = [v convertRect:v.bounds toView:nil]; Check([NSString stringWithFormat:@"small too (%@)", NSStringFromCGRect(r)], v.window == layer && r.size.width < 230 && r.size.width > 100); });
     shot(@"5-held-small");
     run(3, @"orbitVideo({ event: 'expand' })");
+    // the welcome page opens anyway, over a playing video
+    run(3, @"playVideo({ id: 'welcome0001', title: 'Welcome', channel: 'Channel', art: null, duration: 600 }, { queue: [] })");
+    plays(@"welcome0001");
+    step(2, ^{ [SignIn presentFirstTimeSignInViewController]; });
+    step(1, ^{ Check(@"when YouTube wants to open its welcome page, signed out is chosen instead", !SignIn.opened && SignIn.guest == 1); SignIn.deaf = YES; [SignIn open]; });
+    until(20, @"Signal to hold the picture", ^BOOL { [layer hitTest:slot() withEvent:nil]; return App.watch.pvc.view.window == layer; });
+    step(1, ^{ Check(@"under a welcome page that is open Signal shows the picture itself", App.watch.pvc.view.window == layer && App.watch.pvc.view.bounds.size.width > 300); [layer hitTest:slot() withEvent:nil]; });
+    step(1, ^{ Check(@"and touching the video doesn't bring that page up", !layer.hidden); SignIn.deaf = NO; });
+    until(20, @"the welcome page to go", ^BOOL { return !App.presentedViewController && App.watch.pvc.view.window == under; });
+    step(1, ^{ Check(@"the welcome page is closed and YouTube has its picture back", !App.presentedViewController && App.watch.pvc.view.window == under && !layer.hidden && [layer hitTest:slot() withEvent:nil] == nil); });
     step(6, ^{ [App.watch open:@"ccccccccccc" at:0]; });
     run(3, @"send('showYouTube')");
     shot(@"5-youtube-by-hand");
@@ -356,7 +399,7 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     step(1, ^{
         Check(@"closing puts YouTube's watch page away", App.watch.gone && CGAffineTransformIsIdentity(under.transform));
         Check(@"nothing shows through any more", [layer hitTest:slot() withEvent:nil] != nil);
-        [self js:@"JSON.stringify(layerReport)" then:^(NSString *r) { Note([@"     report " stringByAppendingString:r]); Check(@"all six videos in the checks, each with a start time", [r componentsSeparatedByString:@"\"startMs\""].count == 7); }];
+        [self js:@"JSON.stringify(layerReport)" then:^(NSString *r) { Note([@"     report " stringByAppendingString:r]); Check(@"all seven videos in the checks, each with a start time", [r componentsSeparatedByString:@"\"startMs\""].count == 8); }];
     });
     shot(@"6-checks");
     [self whenReady:^{ [self steps:all]; } tries:120];

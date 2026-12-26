@@ -39,6 +39,7 @@ static IMP Hook(NSString *className, NSString *name, IMP with) {
 
 static void (*OldKeyWindow)(id, SEL, id);
 static void (*OldFail)(id, SEL, id, id);
+static void (*OldWelcome)(id, SEL);
 static UIInterfaceOrientationMask (*OldOrientations)(id, SEL, UIApplication *, UIWindow *);
 
 // YouTube pauses when another window takes the keyboard focus. Signal's window does that all the time.
@@ -58,10 +59,21 @@ static UIInterfaceOrientationMask Orientations(id self, SEL sel, UIApplication *
     return OldOrientations ? OldOrientations(self, sel, app, window) : UIInterfaceOrientationMaskAllButUpsideDown;
 }
 
+// Nobody has to be signed in to YouTube's own app here. Without an account it opens a full-screen page ("Welcome to
+// YouTube") at every start, and iOS takes everything under a full-screen page off the screen: the video too. So YouTube is
+// told that page was already answered, and where it still wants to open it, its own "Use YouTube signed out" is chosen.
+static BOOL WelcomeAnswered(__unused id self, __unused SEL sel) { return YES; }
+static void Welcome(id self, SEL sel) {
+    UIWindow *layer = SLEngine.shared.layerWindow;
+    if (layer && layer.hidden) { if (OldWelcome) OldWelcome(self, sel); return; }   // you are in YouTube's app yourself: you may sign in
+    dispatch_async(dispatch_get_main_queue(), ^{ Do(self, @"didSelectContinueAsGuest"); });
+}
+
 @implementation SLEngine {
     __weak UIViewController *_watch;   // YTWatchLayerViewController: the watch page and its small player
     __weak UIWindow *_window;
     __weak UIViewController *_heldParent;
+    double _welcomeSince;
 }
 
 + (SLEngine *)shared {
@@ -93,6 +105,9 @@ __attribute__((constructor)) static void Start(void) {
         OldKeyWindow = (void (*)(id, SEL, id))Hook(overlay, @"handleKeyWindowChangeNotification:", (IMP)KeyWindowChanged);
         OldFail = (void (*)(id, SEL, id, id))Hook(@"YTPlayerViewController", @"playbackController:didFailWithError:", (IMP)DidFail);
         OldOrientations = (UIInterfaceOrientationMask (*)(id, SEL, UIApplication *, UIWindow *))Hook(@"YTAppDelegate", @"application:supportedInterfaceOrientationsForWindow:", (IMP)Orientations);
+        Hook(@"YTSettingsImpl", @"isWelcomeDismissed", (IMP)WelcomeAnswered);
+        Hook(@"YTUserDefaults", @"isWelcomeDismissed", (IMP)WelcomeAnswered);
+        OldWelcome = (void (*)(id, SEL))Hook(@"YTFirstTimeSignInController", @"presentFirstTimeSignInViewController", (IMP)Welcome);
         for (NSNotificationName name in @[UISceneWillEnterForegroundNotification, UISceneDidActivateNotification]) {
             [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n) {
                 Do(NSClassFromString(@"SignalLayer"), @"boot");
@@ -195,6 +210,8 @@ __attribute__((constructor)) static void Start(void) {
         v.hidden = NO;
         [place addSubview:v];
         v.frame = place.bounds;
+        // opened while it was in no window, its drawing view can still be 0x0
+        [v setNeedsLayout]; [v layoutIfNeeded];
         return YES;
     } @catch (NSException *problem) {
         NSLog(@"Signal: holding the picture failed: %@", problem.reason);
@@ -211,6 +228,7 @@ __attribute__((constructor)) static void Start(void) {
         [self returnPicture];
     } @catch (NSException *problem) { NSLog(@"Signal: giving the picture back failed: %@", problem.reason); }
 }
+- (BOOL)pageShows { UIView *place = self.picturePlace; return place && place.window && place.window == self.window; }
 // Where the picture is right now, in words, for Player checks: every view above it, and what is on top of it.
 - (NSString *)pictureStory {
     UIView *v = self.playerView;
@@ -310,16 +328,35 @@ static id Part(id o, const char *name) {
 - (void)expandWatch { Do(self.watch, @"minibarViewControllerDidRequestWatchExpansion"); }
 - (void)leaveFullscreen { Do(Obj(self.watch, @"currentWatchController"), @"showSmallScreen"); }
 
-- (BOOL)showsSheet {
+- (UIViewController *)welcome {
+    Class page = NSClassFromString(@"YTFirstTimeSignInViewController");
+    if (page) for (UIViewController *vc = self.window.rootViewController.presentedViewController; vc; vc = vc.presentedViewController) {
+        if ([vc isKindOfClass:page]) return vc;
+        for (UIViewController *child in vc.childViewControllers) if ([child isKindOfClass:page]) return child;
+    }
+    return nil;
+}
+- (void)closeWelcome {
+    UIViewController *page = self.welcome;
+    double now = CACurrentMediaTime();
+    if (!page) { _welcomeSince = 0; return; }
+    if (page.isBeingPresented || page.isBeingDismissed) return;
+    if (!_welcomeSince) _welcomeSince = now;
+    if (now - _welcomeSince > 3) { [page.presentingViewController dismissViewControllerAnimated:NO completion:nil]; _welcomeSince = now; return; }
+    @try { Do(Obj(page, @"delegate"), @"didSelectContinueAsGuest"); }   // answers once, whatever the number of calls
+    @catch (NSException *problem) { NSLog(@"Signal: closing the welcome page failed: %@", problem.reason); }
+}
+
+- (id)sheet {
     for (NSString *name in @[@"YTDefaultSheetController", @"YTActionSheetController"]) {
         id sheet = Obj(NSClassFromString(name), [name isEqualToString:@"YTDefaultSheetController"] ? @"displayedSheetController" : @"displayedActionSheetController");
-        if (sheet && Yes(sheet, @"isPresented")) return YES;
+        if (sheet && Yes(sheet, @"isPresented")) return sheet;
     }
     for (UIViewController *vc = self.window.rootViewController; vc; vc = vc.presentedViewController) {
         // YouTube's full screen is a presented controller too; that isn't a menu
-        if (vc.presentedViewController && !vc.presentedViewController.isBeingDismissed && !Yes(self.watch, @"isPresentedViewControllerFullscreenController")) return YES;
+        if (vc.presentedViewController && !vc.presentedViewController.isBeingDismissed && !Yes(self.watch, @"isPresentedViewControllerFullscreenController")) return vc.presentedViewController;
     }
-    return NO;
+    return nil;
 }
 
 - (NSDictionary<NSString *, id> *)videoDetails {
@@ -342,7 +379,8 @@ static id Part(id o, const char *name) {
         @"YTPlayerViewController": @[@"contentVideoID", @"currentVideoMediaTime", @"currentVideoTotalMediaTime", @"contentVideoMediaTime", @"playerState", @"isPlayingAd", @"isPlaybackFinished", @"isPictureInPictureActive", @"playerView", @"play", @"pause", @"seekToTime:", @"contentPlayerResponse", @"playbackController:didFailWithError:"],
         @"YTMainAppVideoPlayerOverlayViewController": @[@"shouldPauseOnKeyWindowChange", @"handleKeyWindowChangeNotification:"],
         @"YTWatchController": @[@"showSmallScreen"],
-        @"YTMainWindow": @[], @"YTAppViewController": @[], @"YTICommand": @[], @"YTIWatchEndpoint": @[],
+        @"YTMainWindow": @[],
+        @"YTSettingsImpl": @[@"isWelcomeDismissed"], @"YTFirstTimeSignInController": @[@"presentFirstTimeSignInViewController", @"didSelectContinueAsGuest"], @"YTICommand": @[], @"YTIWatchEndpoint": @[],
         @"YTAppDelegate": @[@"application:supportedInterfaceOrientationsForWindow:"],
         @"YTCommandResponderEvent": @[@"send"],
     };

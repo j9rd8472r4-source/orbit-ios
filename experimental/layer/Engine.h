@@ -36,7 +36,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)closeWatch;        // stop, and put YouTube's watch page away
 - (void)expandWatch;
 - (void)leaveFullscreen;
-- (BOOL)showsSheet;        // one of YouTube's menus or dialogs is open
+- (nullable id)sheet;      // the YouTube menu, dialog or page that is open over its app
+- (void)closeWelcome;      // answers YouTube's "Welcome to YouTube" page with "signed out", if it is open
+- (BOOL)pageShows;         // YouTube's watch page is really in its window, not taken away by a full-screen page
 - (nullable NSDictionary<NSString *, id> *)videoDetails;       // title, channel, channelId, duration of the current video
 - (NSArray<NSDictionary<NSString *, id> *> *)checks;           // [{ name, ok }]
 @end

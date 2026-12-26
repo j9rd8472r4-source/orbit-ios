@@ -55,12 +55,13 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
     // YouTube's player, when YouTube's own window doesn't show it: Signal holds it itself, right behind the page
     private let holder = UIView()
     private(set) var holding = false
-    private var unseenFor: Double?, unseenAt = 0.0, tried = false, noted = false, everHeld = false, nextTry = 0.0
+    private var unseenFor: Double?, unseenAt = 0.0, tried = false, noted = false, everHeld = false, covered = false, nextTry = 0.0
     private var miniHome = CGRect.zero, miniRight = true, miniBottom = true      // the page's place for it, and the corner you put it in
     private var dragged: CGRect?, dragStart = CGRect.zero, glide: CGPoint?, glideAt = 0.0
     private let tick = UIImpactFeedbackGenerator(style: .light)
     private var hole = CGRect.zero, drawnHole = CGRect.null
-    private var touchedAt = 0.0, sheetSeenAt = 0.0
+    private var touchedAt = 0.0, welcomeAt = 0.0
+    private weak var yourSheet: AnyObject?, otherSheet: AnyObject?    // a menu you opened from the player; one that was there by itself
     private var byHand = false          // "Show YouTube's app" was tapped
     private var turningUntil = 0.0      // the phone was turned: YouTube is about to go full screen
     private weak var pannedView: UIView?
@@ -182,6 +183,7 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
     @objc private func frame() {
         guard let window = view.window as? LayerWindow, let under = engine.window else { return }
         let now = CACurrentMediaTime()
+        if !byHand, now - welcomeAt > 0.5 { welcomeAt = now; engine.closeWelcome() }
         if stepAside(window, under, now) { return }
         var moving = false
         var newHole = CGRect.zero, scale: CGFloat = 1, shift = CGPoint.zero
@@ -250,6 +252,7 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
     private func findPicture(seen: Bool, _ now: Double) {
         if holding {
             guard let v = engine.playerView, v.superview === holder else { holding = false; holder.isHidden = true; unseenFor = nil; return }   // YouTube took it back
+            if covered, engine.pageShows() { letGo(); return }   // the page that was over YouTube's app is gone
             if holder.frame != shown { holder.frame = shown }
             holder.layer.cornerRadius = mode == .mini ? 10 : 0
             if v.frame != holder.bounds { v.frame = holder.bounds }
@@ -268,18 +271,19 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
             tried = true; noted = true
             Log.shared.picture("missing", engine.pictureStory())
             engine.returnPicture()
-        } else if tried, lost > (everHeld ? 0.2 : 0.8), now > nextTry {
+        } else if tried, lost > (everHeld || !engine.pageShows() ? 0.2 : 0.8), now > nextTry {
             nextTry = now + 1
             holder.frame = shown
             guard engine.holdPicture(holder) else { Log.shared.picture("couldn't be held", nil); return }
             holder.isHidden = false
-            holding = true; everHeld = true
+            holding = true; covered = !engine.pageShows()
+            if !covered { everHeld = true }
             Log.shared.picture("held by Signal", nil)
         }
     }
     private func letGo() {
         guard holding else { return }
-        holding = false; unseenFor = nil; tried = false
+        holding = false; covered = false; unseenFor = nil; tried = false
         holder.isHidden = true
         engine.releasePicture(holder)
     }
@@ -292,9 +296,11 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
         let state = engine.state()
         var aside = byHand || (playback.current != nil && state.fullscreen)
         if !aside, now < turningUntil { aside = true }
-        // a menu counts only if you opened it from the player (YouTube's own prompts at start stay underneath)
-        if !aside, playback.current != nil, mode == .watch, engine.showsSheet(), sheetSeenAt > 0 || now - touchedAt < 2.5 { sheetSeenAt = now; aside = true }
-        if !aside { sheetSeenAt = 0 }
+        // a menu counts only if you opened it from the player; one that was there already, or comes by itself, stays underneath
+        if !aside, playback.current != nil, mode == .watch, let sheet = engine.sheet() as AnyObject? {
+            if sheet !== yourSheet, sheet !== otherSheet { if now - touchedAt < 2.5 { yourSheet = sheet } else { otherSheet = sheet } }
+            aside = sheet === yourSheet
+        }
         if aside {
             letGo()
             if !under.transform.isIdentity { under.transform = .identity }
