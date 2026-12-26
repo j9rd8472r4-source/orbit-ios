@@ -60,6 +60,7 @@ static UIInterfaceOrientationMask Orientations(id self, SEL sel, UIApplication *
 @implementation SLEngine {
     __weak UIViewController *_watch;   // YTWatchLayerViewController: the watch page and its small player
     __weak UIWindow *_window;
+    __weak UIViewController *_heldParent;
 }
 
 + (SLEngine *)shared {
@@ -166,9 +167,72 @@ __attribute__((constructor)) static void Start(void) {
 - (CGRect)playerRect {
     UIView *v = self.playerView;
     UIWindow *w = self.window;
-    if (!v || !w || v.window != w) return CGRectZero;
+    if (!v || !w || w.hidden || v.window != w) return CGRectZero;
+    for (UIView *up = v; up && up != w; up = up.superview) if (up.hidden || up.alpha < 0.01) return CGRectZero;
     CGRect r = [v convertRect:v.bounds toView:w];
     return isfinite(r.origin.x) && isfinite(r.origin.y) && r.size.width > 40 && r.size.height > 20 ? r : CGRectZero;
+}
+
+// YouTube's own place for the picture, on its watch page.
+- (UIView *)picturePlace {
+    id v = Obj(Obj(self.watch, @"currentWatchViewController"), @"watchView");
+    return [v isKindOfClass:UIView.class] && Has(v, @"setPlayerView:") ? v : nil;
+}
+- (void)returnPicture {
+    UIView *v = self.playerView, *place = self.picturePlace;
+    if (!v || !place || v.superview == place) return;
+    @try { ((void (*)(id, SEL, id))objc_msgSend)(place, NSSelectorFromString(@"setPlayerView:"), v); }
+    @catch (NSException *problem) { NSLog(@"Signal: returning the picture failed: %@", problem.reason); }
+}
+// A view that belongs to a view controller can only move together with it, so the controller leaves its parent first.
+- (BOOL)holdPicture:(UIView *)place {
+    UIView *v = self.playerView;
+    UIViewController *owner = [self.player isKindOfClass:UIViewController.class] ? self.player : nil, *parent = owner.parentViewController;
+    if (!v) return NO;
+    @try {
+        if (parent) { [owner willMoveToParentViewController:nil]; [owner removeFromParentViewController]; _heldParent = parent; }
+        v.hidden = NO;
+        [place addSubview:v];
+        v.frame = place.bounds;
+        return YES;
+    } @catch (NSException *problem) {
+        NSLog(@"Signal: holding the picture failed: %@", problem.reason);
+        [self releasePicture:place];
+        return NO;
+    }
+}
+- (void)releasePicture:(UIView *)place {
+    UIViewController *owner = [self.player isKindOfClass:UIViewController.class] ? self.player : nil, *parent = _heldParent;
+    _heldParent = nil;
+    @try {
+        for (UIView *v in place.subviews.copy) [v removeFromSuperview];
+        if (parent && owner && !owner.parentViewController) { [parent addChildViewController:owner]; [owner didMoveToParentViewController:parent]; }
+        [self returnPicture];
+    } @catch (NSException *problem) { NSLog(@"Signal: giving the picture back failed: %@", problem.reason); }
+}
+// Where the picture is right now, in words, for Player checks: every view above it, and what is on top of it.
+- (NSString *)pictureStory {
+    UIView *v = self.playerView;
+    UIWindow *w = self.window;
+    if (!v) return @"no player view";
+    NSMutableArray *parts = [NSMutableArray array];
+    for (UIView *up = v; up && parts.count < 14; up = up.superview) {
+        CGRect f = up.frame;
+        [parts addObject:[NSString stringWithFormat:@"%@ %.0f,%.0f %.0fx%.0f%@%@", NSStringFromClass(up.class), f.origin.x, f.origin.y, f.size.width, f.size.height,
+                          up.hidden ? @" hidden" : @"", up.alpha < 0.99 ? [NSString stringWithFormat:@" alpha %.2f", up.alpha] : @""]];
+    }
+    NSString *story = [parts componentsJoinedByString:@" < "];
+    if (!v.window) story = [story stringByAppendingString:@"; in no window"];
+    else if (v.window != w) story = [story stringByAppendingFormat:@"; in another window (level %.0f)", v.window.windowLevel];
+    else {
+        CGRect r = [v convertRect:v.bounds toView:w];
+        UIView *top = [w hitTest:CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r)) withEvent:nil];
+        story = [story stringByAppendingFormat:@"; on top %@%@", top ? NSStringFromClass(top.class) : @"nothing", top && ![top isDescendantOfView:v] ? @" (not the player)" : @""];
+    }
+    UIView *drawing = Obj(v, @"renderingView"), *place = self.picturePlace;
+    if ([drawing isKindOfClass:UIView.class]) story = [story stringByAppendingFormat:@"; draws in %@ %.0fx%.0f%@", NSStringFromClass(drawing.class), drawing.bounds.size.width, drawing.bounds.size.height, drawing.superview ? @"" : @" (loose)"];
+    else story = [story stringByAppendingString:@"; no drawing view"];
+    return [story stringByAppendingFormat:@"; ready %d; page %@%@", Yes(v, @"readyForDisplay"), place ? NSStringFromClass(place.class) : @"none", place && !place.window ? @" (in no window)" : @""];
 }
 
 // ---- telling it what to do

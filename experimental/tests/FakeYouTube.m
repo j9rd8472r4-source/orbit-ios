@@ -75,13 +75,21 @@
 @interface YTWatchController : NSObject
 @property (nonatomic, weak) id watch;
 @end
+@interface YTWatchView : UIView
+@property (nonatomic) BOOL refuses;
+@end
+@implementation YTWatchView
+- (YTWatchView *)watchView { return self; }
+- (void)setPlayerView:(UIView *)v { NSLog(@"FAKE picture handed back%@", self.refuses ? @", ignored" : @""); if (!self.refuses) [self addSubview:v]; }
+@end
 @interface YTWatchLayerViewController : UIViewController
-@property (nonatomic) YTPlayerViewController *pvc; @property (nonatomic) BOOL small, gone, full; @property (nonatomic) YTWatchController *wc;
+@property (nonatomic) YTPlayerViewController *pvc; @property (nonatomic) BOOL small, gone, full, lost; @property (nonatomic) YTWatchController *wc; @property (nonatomic) YTWatchView *page;
 @end
 @implementation YTWatchController
 - (void)showSmallScreen { [self.watch setFull:NO]; [[self.watch view] setNeedsLayout]; }
 @end
 @implementation YTWatchLayerViewController
+- (void)loadView { self.view = self.page = [YTWatchView new]; }
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.gone = YES; self.wc = [YTWatchController new]; self.wc.watch = self;
@@ -91,15 +99,20 @@
 }
 - (YTPlayerViewController *)playerViewController { return self.pvc; }
 - (YTWatchController *)currentWatchController { return self.wc; }
+- (YTWatchView *)currentWatchViewController { return self.page; }   // answers watchView, all that is asked of it
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGFloat w = self.view.bounds.size.width, top = self.view.safeAreaInsets.top;
-    self.pvc.view.frame = self.full ? self.view.bounds : self.small ? CGRectMake(w - 190, self.view.bounds.size.height - 200, 180, 101) : CGRectMake(0, top, w, w * 9 / 16);
+    if (self.pvc.view.superview == self.view) self.pvc.view.frame = self.full ? self.view.bounds : self.small ? CGRectMake(w - 190, self.view.bounds.size.height - 200, 180, 101) : CGRectMake(0, top, w, w * 9 / 16);
     self.view.hidden = self.gone;
 }
 - (void)open:(NSString *)v at:(double)s {
     if (!self.pvc) { self.pvc = [YTPlayerViewController new]; [self addChildViewController:self.pvc]; [self.view addSubview:self.pvc.view]; }
     self.gone = NO; self.small = NO; self.view.hidden = NO; [self.pvc load:v at:s]; [self.view setNeedsLayout];
+    // YouTube sometimes plays without its picture on the watch page
+    self.lost = [v hasPrefix:@"lost"]; self.page.refuses = [v hasPrefix:@"lostfor"];
+    if (self.lost) [self.pvc.view removeFromSuperview];
+    else if (!self.pvc.view.superview) [self.view addSubview:self.pvc.view];
 }
 - (BOOL)isWatchExpanded { return !self.gone && !self.small; }
 - (BOOL)isCollapsed { return !self.gone && self.small; }
@@ -240,11 +253,26 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     step(8, ^{ [App.watch.pvc seekToTime:58]; });
     step(8, ^{ Check([@"the next in the list started by itself: " stringByAppendingString:App.watch.pvc.videoID ?: @"none"], [App.watch.pvc.videoID isEqual:@"bbbbbbbbbbb"] && App.watch.pvc.st == 3); [App.watch open:@"ccccccccccc" at:0]; });
     step(1, ^{ Check(@"a video YouTube chose isn't started again", App.watch.pvc.t > 4); [self js:@"[VS.v.id, VS.started].join()" then:^(NSString *r) { Check([@"and the page follows it: " stringByAppendingString:r], [r isEqual:@"ccccccccccc,true"]); }]; });
+    run(6, @"playVideo({ id: 'lostonce123', title: 'Put back', channel: 'Channel', art: null, duration: 60 }, { queue: [] })");
+    step(1, ^{ UIView *v = App.watch.pvc.view; Check(@"a picture that was nowhere is put back on YouTube's page", v.superview == App.watch.page && [layer hitTest:slot() withEvent:nil] == nil); });
+    run(8, @"playVideo({ id: 'lostforgood', title: 'Held', channel: 'Channel', art: null, duration: 60 }, { queue: [] })");
+    step(1, ^{
+        UIView *v = App.watch.pvc.view; CGRect r = [v convertRect:v.bounds toView:nil];
+        Check([NSString stringWithFormat:@"or Signal shows it itself, in the box (%@)", NSStringFromCGRect(r)], v.window == layer && fabs(r.size.width - layer.bounds.size.width) < 1 && CGRectContainsPoint(r, slot()));
+        Check(@"and touches there still reach the player", [layer hitTest:slot() withEvent:nil] == v);
+    });
+    shot(@"5-held");
+    run(3, @"orbitVideo({ event: 'minimise' })");
+    step(1, ^{ UIView *v = App.watch.pvc.view; CGRect r = [v convertRect:v.bounds toView:nil]; Check([NSString stringWithFormat:@"small too (%@)", NSStringFromCGRect(r)], v.window == layer && r.size.width < 230 && r.size.width > 100); });
+    shot(@"5-held-small");
+    run(3, @"orbitVideo({ event: 'expand' })");
+    step(6, ^{ [App.watch open:@"ccccccccccc" at:0]; });
     run(3, @"send('showYouTube')");
     shot(@"5-youtube-by-hand");
     step(1, ^{
         UIButton *b = Below(Find(@"BackWindow"), UIButton.class);
         Check(@"Back to Signal is there, Signal is not", b && layer.hidden);
+        Check(@"YouTube has its picture back", App.watch.pvc.view.window == under && App.watch.pvc.parentViewController == App.watch);
         [b sendActionsForControlEvents:UIControlEventTouchUpInside];
     });
     step(1, ^{ Check(@"Back to Signal works", !layer.hidden); });
@@ -252,7 +280,7 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     step(1, ^{
         Check(@"closing puts YouTube's watch page away", App.watch.gone && CGAffineTransformIsIdentity(under.transform));
         Check(@"nothing shows through any more", [layer hitTest:slot() withEvent:nil] != nil);
-        [self js:@"JSON.stringify(layerReport)" then:^(NSString *r) { Note([@"     report " stringByAppendingString:r]); Check(@"three videos in the checks, each with a start time", [r componentsSeparatedByString:@"\"startMs\""].count == 4); }];
+        [self js:@"JSON.stringify(layerReport)" then:^(NSString *r) { Note([@"     report " stringByAppendingString:r]); Check(@"all six videos in the checks, each with a start time", [r componentsSeparatedByString:@"\"startMs\""].count == 7); }];
     });
     shot(@"6-checks");
     [self whenReady:^{ [self steps:all]; } tries:120];

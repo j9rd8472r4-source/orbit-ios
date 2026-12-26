@@ -32,7 +32,7 @@ final class LayerWindow: UIWindow {
     required init?(coder: NSCoder) { fatalError() }
     // Touches in the hole go to YouTube's player underneath.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if controller.letsThrough(point) { controller.touchedPlayer(); return nil }
+        if controller.letsThrough(point) { controller.touchedPlayer(); return controller.held(point, event) }
         return super.hitTest(point, with: event)
     }
 }
@@ -52,6 +52,10 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
     // where the page wants the video, and where it is on its way there
     private(set) var mode = Mode.hidden
     private var box = CGRect.zero, shown = CGRect.zero, from = CGRect.zero, movedAt = 0.0
+    // YouTube's player, when YouTube's own window doesn't show it: Signal holds it itself, right behind the page
+    private let holder = UIView()
+    private(set) var holding = false
+    private var unseenSince: Double?, tried = false, noted = false, everHeld = false, nextTry = 0.0
     private var hole = CGRect.zero, drawnHole = CGRect.null
     private var touchedAt = 0.0, sheetSeenAt = 0.0
     private var byHand = false          // "Show YouTube's app" was tapped
@@ -64,7 +68,10 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
         view.backgroundColor = .clear
         backdrop.backgroundColor = .black
         web = bridge.makeWeb()
-        for v in [backdrop, webHolder] {
+        holder.backgroundColor = .black
+        holder.clipsToBounds = true
+        holder.isHidden = true
+        for v in [backdrop, holder, webHolder] {
             v.frame = view.bounds
             v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             view.addSubview(v)
@@ -132,8 +139,10 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
             moving = t < 1
             shown = CGRect(x: from.minX + (box.minX - from.minX) * e, y: from.minY + (box.minY - from.minY) * e,
                            width: from.width + (box.width - from.width) * e, height: from.height + (box.height - from.height) * e)
-            let r = engine.playerRect()
-            if !r.isEmpty, !shown.isEmpty {
+            let r = holding ? CGRect.zero : engine.playerRect()
+            findPicture(seen: !r.isEmpty, now)
+            if holding { newHole = shown }
+            else if !r.isEmpty, !shown.isEmpty {
                 scale = min(shown.width / r.width, shown.height / r.height)
                 if abs(scale - 1) < 0.01 { scale = 1 }
                 let c = CGPoint(x: under.bounds.midX, y: under.bounds.midY)
@@ -143,6 +152,7 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
                 if newHole.isNull { newHole = .zero }
             }
         }
+        if !live { letGo(); unseenSince = nil; tried = false; noted = false }
         let t = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: abs(shift.x) < 0.5 ? 0 : shift.x, ty: abs(shift.y) < 0.5 ? 0 : shift.y)
         if under.transform != t { under.transform = t; moving = true }
         cut(newHole)
@@ -164,16 +174,56 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
         guard r != drawnHole || backdropMask.frame != bounds else { return }
         drawnHole = r
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        for (layer, holder, rect) in [(backdropMask, backdrop, r), (webMask, webHolder, webHole)] {
-            if rect.isEmpty { holder.layer.mask = nil; continue }
+        for (layer, part, rect) in [(backdropMask, backdrop, r), (webMask, webHolder, webHole)] {
+            if rect.isEmpty { part.layer.mask = nil; continue }
             let path = UIBezierPath(rect: bounds)
             path.append(UIBezierPath(roundedRect: rect, cornerRadius: mode == .mini ? 10 : 0))
             layer.frame = bounds
             layer.path = path.cgPath
-            if holder.layer.mask !== layer { holder.layer.mask = layer }
+            if part.layer.mask !== layer { part.layer.mask = layer }
         }
         CATransaction.commit()
     }
+
+    // MARK: a player YouTube's window doesn't show
+
+    // YouTube can play a video without having its picture on its watch page. First it is put back there, YouTube's own way;
+    // if it still can't be seen, Signal takes the player's view and shows it in the box itself.
+    private func findPicture(seen: Bool, _ now: Double) {
+        if holding {
+            guard let v = engine.playerView, v.superview === holder else { holding = false; holder.isHidden = true; unseenSince = nil; return }   // YouTube took it back
+            if holder.frame != shown { holder.frame = shown }
+            holder.layer.cornerRadius = mode == .mini ? 10 : 0
+            if v.frame != holder.bounds { v.frame = holder.bounds }
+            return
+        }
+        if seen {
+            if tried || !noted { noted = true; Log.shared.picture(tried ? "put back" : "YouTube's window", nil) }
+            unseenSince = nil; tried = false
+            return
+        }
+        guard let since = unseenSince else { unseenSince = now; return }
+        let lost = now - since
+        if !tried, lost > (everHeld ? 0.05 : 0.3) {
+            tried = true; noted = true
+            Log.shared.picture("missing", engine.pictureStory())
+            engine.returnPicture()
+        } else if tried, lost > (everHeld ? 0.2 : 0.8), now > nextTry {
+            nextTry = now + 1
+            holder.frame = shown
+            guard engine.holdPicture(holder) else { Log.shared.picture("couldn't be held", nil); return }
+            holder.isHidden = false
+            holding = true; everHeld = true
+            Log.shared.picture("held by Signal", nil)
+        }
+    }
+    private func letGo() {
+        guard holding else { return }
+        holding = false; unseenSince = nil; tried = false
+        holder.isHidden = true
+        engine.releasePicture(holder)
+    }
+    func held(_ p: CGPoint, _ event: UIEvent?) -> UIView? { holding ? holder.hitTest(holder.convert(p, from: nil), with: event) : nil }
 
     // MARK: stepping aside for YouTube
 
@@ -186,6 +236,7 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
         if !aside, playback.current != nil, mode == .watch, engine.showsSheet(), sheetSeenAt > 0 || now - touchedAt < 2.5 { sheetSeenAt = now; aside = true }
         if !aside { sheetSeenAt = 0 }
         if aside {
+            letGo()
             if !under.transform.isIdentity { under.transform = .identity }
             if !window.isHidden {
                 window.isHidden = true

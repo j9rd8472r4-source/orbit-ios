@@ -266,6 +266,8 @@ final class Log {
         edit { var l = $0["states"] as? [String] ?? []; if l.count < 40 { l.append("\(n)@\(String(format: "%.1f", seconds))") }; $0["states"] = l }
     }
     func started(_ seconds: Double) { edit { $0["startMs"] = Int(seconds * 1000) }; save() }
+    // how the picture got on the screen, and where it was if it wasn't there by itself
+    func picture(_ how: String, _ story: String?) { edit { $0["picture"] = how; if let story { $0["pictureStory"] = String(story.prefix(1200)) } }; save() }
     func ad() { edit { $0["ad"] = true } }
     func watched(_ seconds: Double) { edit { $0["watched"] = ($0["watched"] as? Double ?? 0) + seconds } }
     func stopBegan(_ already: Double) { stopAt = CACurrentMediaTime() - already; edit { $0["stops"] = ($0["stops"] as? Int ?? 0) + 1 } }

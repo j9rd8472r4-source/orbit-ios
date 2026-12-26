@@ -22,7 +22,11 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, copy) NSString *youtubeVersion;
 
 - (SLState *)state;
-- (CGRect)playerRect;      // the player in YouTube's window, before any scaling; empty when there is none
+- (CGRect)playerRect;      // the player in YouTube's window, before any scaling; empty when it can't be seen there
+- (void)returnPicture;    // puts the player back on YouTube's own watch page
+- (BOOL)holdPicture:(UIView *)place;      // shows the player inside `place`, a view of Signal's
+- (void)releasePicture:(UIView *)place;   // and gives it back
+- (NSString *)pictureStory;
 - (BOOL)open:(NSString *)videoID start:(double)seconds;        // as if you tapped it in YouTube
 - (BOOL)openByLink:(NSString *)videoID start:(double)seconds;  // the second way, if the first did nothing
 - (void)play;
