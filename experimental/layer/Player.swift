@@ -45,6 +45,16 @@ final class VideoPlayer: NSObject {
                   !self.pipOn, self.host.view.window?.isHidden == false else { return }
             self.enterFull(side)
         }
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in self?.cameBack() }
+    }
+
+    // Back from another app: the floating window flies into the player's place, so the place shows the video from the start.
+    private func cameBack() {
+        backAt = CACurrentMediaTime()
+        guard pipOn else { return }
+        pipOn = false
+        report("pip", ["on": false])
+        layout(animated: false)
     }
 
     private func report(_ event: String, _ extra: [String: Any] = [:]) {
@@ -129,7 +139,7 @@ final class VideoPlayer: NSObject {
     }
 
     // Ten times a second.
-    private var asked = 0.0
+    private var toldAt = 0.0, toldPlaying = false, backAt = 0.0
     func look(_ now: Double) {
         guard active, unavailable == nil else { return }
         let s = playback
@@ -143,14 +153,14 @@ final class VideoPlayer: NSObject {
             view.surface.isUserInteractionEnabled = ad
             if ad { view.showStartupPoster(false); view.showControls(false) }
         }
-        let pip = s.pip
+        let pip = s.pip && now > backAt + 1
         if pip != pipOn {
             pipOn = pip
             report("pip", ["on": pip])
             layout(animated: !pip)
         }
         if let w = wished, now > w.until || w.playing == s.playing { wished = nil }
-        if !scrubbing { showTime() }
+        if !scrubbing, !ad, now - toldAt > 0.24 || toldPlaying != playing { toldAt = now; toldPlaying = playing; showTime() }
         tickCaptions(s.position)
         skipSegment()
         if now > settleAt, settleAt > 0, !view.dragging { settleAt = 0; view.surface.settle(small: mode == .mini) }
