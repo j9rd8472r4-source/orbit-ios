@@ -1258,6 +1258,7 @@ function leaveWatch() {
   top.el.classList.add('entered', 'watch-return-exit');
   top.el.dataset.departing = '';
   show();
+  if (window.signalMoves) signalMoves.settle(stack[stack.length - 1].el);
   top.el.animate([{ opacity: 1 }, { opacity: 0 }], {
     duration: 180, easing: 'ease-out', fill: 'forwards',
   }).finished.catch(() => {}).finally(() => top.el.remove());
@@ -1491,8 +1492,10 @@ function VideoScreen(body) {
       if (filter.dataset.vfilter === homeFilter) { if (screen) glideToTop(screen); return; }   // the one you're on: back to its top
       stopPreview();
       keepTopic(screen);
+      const side = window.signalMoves ? signalMoves.side(filter, '[data-vfilter]') : 0;
       homeFilter = filter.dataset.vfilter; selectSignalTab(filter, '[data-vfilter]');
       if (!putTopic(screen)) { draw(lastHome, lastSearches); if (screen) jumpTo(screen, 0); }
+      if (window.signalMoves) signalMoves.content(out, side);
       observeCards();
       schedulePreview();
       // 3.8: right after launch Home leaves your subscriptions for later; opening Subs fetches them now
@@ -2569,10 +2572,12 @@ function VResultsScreen(q) {
       }
       const chipButtons = () => (chipRow || body).querySelectorAll('[data-vsr]');
       chipButtons().forEach(b => { b.onclick = () => {
+        const side = window.signalMoves ? signalMoves.side(b, '[data-vsr]') : 0;
         selectSignalTab(b, '[data-vsr]');
         chipNow = b.dataset.vsr;
         $('.vfeed', body).innerHTML = feed(b.dataset.vsr);
         if (screen) screen.scrollTop = 0;
+        if (window.signalMoves) signalMoves.content($('.vfeed', body), side);
       }; });
       const vq = $('.vq', body);
       if (window.VIDEO_ONLY && vq) { vq.setAttribute('role', 'button'); vq.onclick = () => openSearch(q); }
@@ -2927,9 +2932,12 @@ function VChannelScreen(id) {
       if (t) {
         const selected = $('.ch-tabs [data-chtab="' + t.dataset.chtab + '"]', body);
         if (selected?.classList.contains('on')) return;
+        const side = window.signalMoves ? signalMoves.side(selected, '[data-chtab]') : 0;
         selectSignalTab(selected, '.ch-tabs button');
         selected?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: stillMotion() ? 'auto' : 'smooth' });
-        return showTab(t.dataset.chtab);
+        const drawn = showTab(t.dataset.chtab);
+        if (window.signalMoves) signalMoves.content(out, side);
+        return drawn;
       }
       const s = e.target.closest('[data-chsort]'); if (s && s.classList.contains('on')) return null; if (s && sortCtx) return listTab(sortCtx.latest, sortCtx.sorts, s.dataset.chsort, sortCtx.what, sortCtx.latestMore, sortCtx.target);
       // 2.44 (Nozza): the bio opens in place, all of it, pushing the page down by as many lines as it needs; its links

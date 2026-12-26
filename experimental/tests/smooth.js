@@ -38,7 +38,7 @@ check("chat: a channel's own emoji are pictures, removed messages are gone", cha
   const browser = await chromium.launch(), page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: shots ? 2 : 1, hasTouch: true, isMobile: true });
   const errors = []; page.on('pageerror', e => errors.push(e.message));
   const grey = fs.existsSync(process.env.PICTURE || '') ? fs.readFileSync(process.env.PICTURE) : null;
-  await page.route(/ytimg\.com/, r => (grey ? r.fulfill({ body: grey, contentType: 'image/jpeg' }) : r.abort()));
+  await page.route(/ytimg\.com|ggpht/, r => (grey ? r.fulfill({ body: grey, contentType: 'image/jpeg' }) : r.abort()));
   await page.addInitScript({ path: path.join(__dirname, 'made-up.js') });
   await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
   const wait = ms => page.waitForTimeout(ms), run = (f, a) => page.evaluate(f, a);
@@ -51,6 +51,17 @@ check("chat: a channel's own emoji are pictures, removed messages are gone", cha
   const depth = () => run(() => stacks[tab].length), topY = () => run(() => stacks[tab][stacks[tab].length - 1].el.scrollTop);
   const felt = () => run(() => { const l = window.sent.filter(m => m.cmd === 'haptic').map(m => m.style); window.sent = window.sent.filter(m => m.cmd !== 'haptic'); return l; });
   const tap = async sel => { await page.locator(`.screen:not([hidden]) ${sel}`).first().click(); };
+
+  // pages connect: the picture you tapped travels along and back, and nothing is left behind, however fast you are
+  const left = () => run(() => document.querySelectorAll('.flight, .under-enter, .over-enter, [data-departing], .vav[style*="opacity: 0"], .screen:not([hidden]) ~ .leaving').length);
+  await tap('.vcard [data-go="vchannel"]'); await wait(90);
+  check('the picture you tapped is on its way to the new page', await run(() => document.querySelectorAll('.flight').length === 1)); await wait(600);
+  check('it has landed', await left() === 0 && await depth() === 2);
+  await run(() => back(true)); await wait(60);
+  check('and it goes back into its row', await run(() => document.querySelectorAll('.flight').length === 1)); await wait(500);
+  check('home again', await left() === 0 && await depth() === 1);
+  await run(() => { document.querySelector('.vcard [data-go="vchannel"]').click(); back(true); document.querySelectorAll('.vcard [data-go="vchannel"]')[1].click(); switchTab('vyou'); switchTab('video'); back(true); }); await wait(900);
+  check('all of that at once leaves nothing behind', await left() === 0 && await depth() === 1 && await run(() => { const s = stacks.video[0].el; return !s.hidden && getComputedStyle(s).opacity === '1' && getComputedStyle(s).transform === 'none'; }), await left());
 
   // back, under the finger
   await run(() => go('vsettings')); await wait(400);

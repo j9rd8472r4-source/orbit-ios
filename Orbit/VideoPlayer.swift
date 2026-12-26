@@ -2238,7 +2238,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
     func setPoster(_ image: UIImage) {
         if cover == nil, surface.alpha < 1 { UIView.transition(with: poster, duration: 0.16, options: [.transitionCrossDissolve, .allowUserInteraction]) { self.poster.image = image } }
-        else { poster.image = image }
+        else { poster.image = image; dropCover() }   // the sharp one is there: the lifted copy (with its length badge) fades off it
     }
 
     // Autoplay on: a red pill, like YouTube's switch.

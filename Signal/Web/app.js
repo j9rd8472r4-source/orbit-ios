@@ -459,7 +459,7 @@ function hideHeaderOnScroll(screen, header) {
     lastY = y;
   }, { passive: true });
 }
-function push(screen, destination = tab) {
+function push(screen, destination = tab, kind = '') {
   const el = document.createElement('section');
   el.className = 'screen';
   const root = stacks[destination].length === 0;
@@ -472,6 +472,7 @@ function push(screen, destination = tab) {
     const under = window.VIDEO_ONLY && !el.classList.contains('entered') && stacks[destination][stacks[destination].length - 1].el;
     if (under) { under.classList.add('under-enter'); setTimeout(() => under.classList.remove('under-enter'), 260); }
   }
+  const below = !root && window.VIDEO_ONLY && destination === tab && stacks[destination][stacks[destination].length - 1].el;
   if (!root) hideHeaderOnScroll(el, $('.topbar', el));
   // the slide-in plays once: not again when the screen is shown after going back (or peeks during a back swipe)
   if (!root) el.addEventListener('animationend', e => { if (e.target === el) el.classList.add('entered'); });
@@ -481,6 +482,7 @@ function push(screen, destination = tab) {
   stacks[destination].push({ el, screen });
   screen(el.querySelector('.body'), title => { const t = $('.topbar-title', el); if (t) t.textContent = title; });
   if (destination === tab) show();
+  if (below && window.signalMoves) signalMoves.open(below, el, kind);
 }
 function back(animated = false) {
   const stack = stacks[tab];
@@ -492,20 +494,26 @@ function back(animated = false) {
     el.setAttribute('aria-hidden', 'true');
     el.classList.add('entered');
     el.dataset.departing = '';
-    el.animate([{ transform, opacity }, { transform: 'translateX(7%)', opacity: 0 }], {
-      duration: 200, easing: 'cubic-bezier(.2,.75,.2,1)', fill: 'forwards',
+    el.animate([{ transform, opacity }, { transform: 'translateX(28%)', opacity: 0 }], {
+      duration: 220, easing: 'cubic-bezier(.2,.75,.2,1)', fill: 'forwards',
     }).finished.catch(() => {}).finally(() => el.remove());
-  } else { el.remove(); }
+    show();
+    if (window.signalMoves) signalMoves.close(el, stack[stack.length - 1].el);
+    return;
+  }
+  el.remove();
   show();
 }
 function switchTab(t) {
   if (t === 'create') { window.signalCreate && window.signalCreate(); return; }
   if (t === tab) { while (stacks[t].length > 1) stacks[t].pop().el.remove(); const top = stacks[t][0]; if (top) glideToTop(top.el); }
   document.querySelectorAll('[data-departing]').forEach(el => el.remove());
+  const from = tab, was = stacks[tab][stacks[tab].length - 1];
   tab = t;
   if (!stacks[t].length) push(ROOTS[t]);
   else if (t === 'vyou' && stacks[t].length === 1) refreshVideoProfile();
   show();
+  if (window.signalMoves && from !== t) signalMoves.tab(was && was.el, stacks[t][stacks[t].length - 1].el, from, t);
 }
 function go(kind, arg, title) {
   closePlayer();
@@ -514,7 +522,7 @@ function go(kind, arg, title) {
     // the Video tab (video.js)
     watch: v => WatchScreen(v), vchannel: id => VChannelScreen(id), vresults: q => VResultsScreen(q), vhistory: () => VHistoryScreen,
     vplaylist: id => VSignedListScreen(id), vplist: id => VPlaylistScreen(id), vshow: ref => VShowScreen(ref), vsaved: () => VSavedScreen, vsettings: () => VSettingsScreen, vdiag: () => VDiagScreen, vstats: () => VStatsScreen, vcustom: () => window.VCustomScreen, vcpick: k => window.VCustomPickScreen(k), vnotifications: () => VSignedListScreen('FEnotifications'), vsuball: () => VSubAllScreen, vtopic: name => VTopicScreen(name), vplaylists: () => window.VPlaylistsScreen, vmylist: id => window.VMyListScreen(id) }[kind];
-  if (screen) push(screen(arg));
+  if (screen) push(screen(arg), tab, kind);
 }
 
 // ---------------------------------------------------------------- screens

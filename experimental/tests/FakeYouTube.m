@@ -92,6 +92,15 @@
 - (void)playbackController:(id)c didFailWithError:(NSError *)e {}
 @end
 
+// The part of YouTube's player that decides whether the video is drawn: it only looks when the app goes to the background.
+@interface MLHAMQueuePlayer : NSObject
+@property int looked;
+@end
+@implementation MLHAMQueuePlayer
+- (void)willStartPictureInPicture {}
+- (void)didStartPictureInPicture {}
+- (void)updateActiveTrackRenderers { self.looked++; }
+@end
 @interface YTWatchController : NSObject
 @property (nonatomic, weak) id watch;
 @end
@@ -465,6 +474,7 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     step(1, ^{ whole(@"after the ad", slot()); });
     // the floating window, and back
     step(2, ^{ App.watch.pvc.floating = YES; });
+    step(0, ^{ MLHAMQueuePlayer *p = [MLHAMQueuePlayer new]; [p willStartPictureInPicture]; [p didStartPictureInPicture]; Check(@"the small window opening makes YouTube draw the video again", p.looked == 2); });
     shot(@"4-floating");
     step(1, ^{ Check(@"the box stays on the page while the video floats", !player().hidden && Near(player().frame, slot())); App.watch.pvc.floating = NO; });
     step(1, ^{ whole(@"back from the floating window", slot()); });

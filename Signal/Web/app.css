@@ -2439,7 +2439,7 @@ html.video-only .vsignal-card.vsignal-card { border-bottom-left-radius: 10px; bo
 
 /* Shared motion for navigation and panels. Playback and action controls use their existing effects. */
 .video-only .screen.enter:not(.entered):not(.leaving) { animation: signal-page-in .24s var(--signal-motion-ease); }
-@keyframes signal-page-in { from { transform: translateX(7%); opacity: .45; } }
+@keyframes signal-page-in { from { transform: translateX(28%); opacity: 0; } }
 .video-only .screen.leaving { animation: none; transform: translateY(7%); transition: transform .23s var(--signal-motion-ease), opacity .2s; }
 .video-only .screen.watch-return-exit { pointer-events: none; background: transparent; }
 .watch-return-exit .wposter { visibility: hidden; }
@@ -2563,6 +2563,10 @@ html.video-only .vsignal-card.vsignal-card { border-bottom-left-radius: 10px; bo
 /* the page underneath stays in sight while a new one arrives over it */
 .video-only .screen.under-enter { display: block !important; pointer-events: none; }
 .video-only .under-enter.watch-screen { visibility: hidden; }
+.video-only .screen.over-enter { z-index: 2; }
+/* the picture that travels from page to page (moves.js) */
+.flight { position: fixed; z-index: 30; overflow: hidden; pointer-events: none; transform-origin: 0 0; will-change: transform; }
+.flight img { display: block; width: 100%; height: 100%; object-fit: cover; }
 /* the watch page fades up in place (the video itself moves, the page doesn't slide), and what's under the video rises */
 .video-only .watch-screen.enter:not(.entered):not(.leaving) { animation: watch-in .17s ease-out; }
 @keyframes watch-in { from { opacity: 0; } }

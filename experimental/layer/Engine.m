@@ -90,6 +90,16 @@ static void AddChild(id self, SEL sel, UIViewController *child) {
     OldAddChild(self, sel, child);
 }
 
+// Leaving the app, YouTube stops drawing the video unless picture in picture is already on at that very moment, and nothing
+// makes it look again when it comes on a little later: a still picture with the sound going on, until you come back to the
+// app. So it looks again as the small window opens, and once more when it's open.
+static NSMutableDictionary<NSString *, NSValue *> *OldFloat;
+static void Float(id self, SEL sel) {
+    void (*old)(id, SEL) = (void (*)(id, SEL))OldFloat[[NSString stringWithFormat:@"%@ %@", NSStringFromClass([self class]), NSStringFromSelector(sel)]].pointerValue;
+    if (old) old(self, sel);
+    Do(self, @"updateActiveTrackRenderers");
+}
+
 // YouTube pauses when another window takes the keyboard focus. Signal's window does that all the time.
 static BOOL NoPause(__unused id self, __unused SEL sel) { return NO; }
 static void KeyWindowChanged(id self, SEL sel, id note) {
@@ -183,6 +193,12 @@ __attribute__((constructor)) static void Start(void) {
         OldSuperview = (void (*)(id, SEL))Hook(view, @"didMoveToSuperview", (IMP)NewSuperview);
         OldSubview = (void (*)(id, SEL, UIView *))Hook(view, @"didAddSubview:", (IMP)NewSubview);
         OldAddChild = (void (*)(id, SEL, UIViewController *))Hook(@"UIViewController", @"addChildViewController:", (IMP)AddChild);
+        OldFloat = [NSMutableDictionary dictionary];
+        for (NSString *name in @[@"MLHAMQueuePlayer", @"MLHAMMultiPlayer"]) for (NSString *moment in @[@"willStartPictureInPicture", @"didStartPictureInPicture"]) {
+            if (![NSClassFromString(name) instancesRespondToSelector:NSSelectorFromString(@"updateActiveTrackRenderers")]) continue;
+            IMP old = Hook(name, moment, (IMP)Float);
+            if (old) OldFloat[[NSString stringWithFormat:@"%@ %@", name, moment]] = [NSValue valueWithPointer:(const void *)old];
+        }
         // just before iOS draws (its own observer has order 2000000)
         CFRunLoopObserverRef eye = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 1000000, ^(__unused CFRunLoopObserverRef o, __unused CFRunLoopActivity a) {
             if (Moved) { Moved = NO; [SLEngine.shared keepPicture]; }
@@ -584,6 +600,7 @@ static NSString *Words(id o) {
         @"YTMainAppVideoPlayerOverlayViewController": @[@"shouldPauseOnKeyWindowChange", @"handleKeyWindowChangeNotification:"],
         @"YTWatchController": @[@"showSmallScreen"],
         @"YTPlayerView": @[@"renderingView", @"overlayView", PinName, ShiftName], @"MLQuickMenuVideoQualitySettingFormatConstraint": @[@"initWithVideoQualitySetting:formatSelectionReason:qualityLabel:"],
+        @"MLHAMQueuePlayer": @[@"didStartPictureInPicture", @"updateActiveTrackRenderers"],
         @"YTMainWindow": @[],
         @"YTSettingsImpl": @[@"isWelcomeDismissed"], @"YTFirstTimeSignInController": @[@"presentFirstTimeSignInViewController", @"didSelectContinueAsGuest"], @"YTICommand": @[], @"YTIWatchEndpoint": @[],
         @"YTAppDelegate": @[@"application:supportedInterfaceOrientationsForWindow:"],
