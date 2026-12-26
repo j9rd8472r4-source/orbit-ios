@@ -80,11 +80,13 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
     }
     private func hideYouTube() {
         guard let window = SignalLayer.window else { return }
+        // Signal first: from the moment its window is there the screen stays upright, whatever YouTube's page would like
+        window.isHidden = false
+        window.makeKey()
         back?.isHidden = true
         back = nil
         engine.leaveFullscreen()
-        window.isHidden = false
-        window.makeKey()
+        if UIDevice.current.userInterfaceIdiom == .phone { window.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) }
         if let scene = window.windowScene, window.frame != scene.coordinateSpace.bounds { window.frame = scene.coordinateSpace.bounds }
         engine.window?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
         setNeedsUpdateOfSupportedInterfaceOrientations()

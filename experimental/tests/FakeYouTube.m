@@ -432,6 +432,7 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     // the next videos: by itself, and one YouTube chose
     step(1, ^{ [App.watch.pvc seekToTime:App.watch.pvc.total - 2]; });
     until(30, @"the next video", ^BOOL { return [App.watch.pvc.videoID isEqual:@"bbbbbbbbbbb"] && App.watch.pvc.st == 3 && App.watch.pvc.t > 3; });
+    step(3, ^{ });
     step(6, ^{ whole(@"the next in the list started by itself", slot()); [App.watch open:@"ccccccccccc" at:0]; });
     plays(@"ccccccccccc");
     until(20, @"the picture", inBox);
@@ -462,8 +463,8 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
         Check(@"Back to Signal is there, Signal is not", b && layer.hidden);
         [b sendActionsForControlEvents:UIControlEventTouchUpInside];
     });
-    until(40, @"Signal again", ^BOOL { return !layer.hidden && inBox(); });
-    step(1, ^{ whole(@"back to Signal", slot()); });
+    until(40, @"Signal again", ^BOOL { CGRect r = layer.windowScene.coordinateSpace.bounds; return !layer.hidden && r.size.width < r.size.height && inBox(); });
+    step(1, ^{ whole(@"back to Signal", slot()); Check(@"and upright", layer.bounds.size.width < layer.bounds.size.height); });
     // a Short: upright, behind the page, which is see-through there
     run(0, @"vNoShorts = true, openShorts([{ id: 'short000001', title: 'A Short', channel: 'Channel', art: null, duration: 20 }], 0)");
     plays(@"short000001");
