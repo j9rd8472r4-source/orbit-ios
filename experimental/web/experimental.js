@@ -27,6 +27,26 @@ window.signalExtras = e => {
   if (captions) send('videoCaptions', { id: e.id, ...captions });
 };
 
+// The player's box has the video's own shape, like YouTube's: a 4:3 or square video fills the width and the page starts lower.
+// An upright one gets a box of 4:5 at most (black beside it), a very wide one keeps 16:9 (black above and under it). With
+// comments or the description open the box is 4:3 at most, so there is room to read.
+const videoShapes = new Map();
+function fitVideoBox() {
+  const html = document.documentElement, panel = $('#vpanel'), wide = innerWidth >= 1100;   // there the panel opens beside the video
+  const slot = $('#vwatch-slot'), width = slot && slot.offsetWidth || innerWidth;
+  const most = Math.max(.5625, Math.min(panel && panel.panelOpening && !wide ? .75 : 1.25, innerHeight * .6 / width));
+  const tall = String(+Math.min(most, Math.max(.5625, 1 / (VS && videoShapes.get(VS.v.id) || 16 / 9))).toFixed(4));
+  if (html.style.getPropertyValue('--vbox') !== tall) html.style.setProperty('--vbox', tall);
+}
+window.signalShape = e => {
+  if (!e || !(e.shape > .2 && e.shape < 5)) return;
+  videoShapes.set(e.id, e.shape);
+  if (VS && VS.v.id === e.id) videoLayout();
+};
+videoLayout = (place => function () { fitVideoBox(); place(); })(videoLayout);
+openPanel = (open => function (...a) { const r = open(...a); videoLayout(); return r; })(openPanel);
+closePanel = (close => function (...a) { const r = close(...a); videoLayout(); return r; })(closePanel);
+
 let layerReport = null, layerReportDraw = null;
 window.signalLayerReport = r => { layerReport = r; if (layerReportDraw) layerReportDraw(); };
 

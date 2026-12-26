@@ -8,3 +8,15 @@
 .vexp-bad { color: #ff8a7a; overflow-wrap: anywhere; }
 .vexp-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 20px; }
 .vexp-buttons, .big ~ .vrate-tiles:has(+ .vexp-buttons) { margin-left: 16px; margin-right: 16px; }
+
+/* The player's box is as high as the video's shape asks (experimental.js fitVideoBox): --vbox is where it goes, --vtall
+   follows it in the time and with the easing the app moves the player itself (Player.swift layout). */
+@property --vtall { syntax: '<number>'; inherits: true; initial-value: .5625; }
+:root { --vbox: .5625; --vtall: var(--vbox); transition: --vtall .32s cubic-bezier(0, 0, .58, 1); }
+@media (prefers-reduced-motion: reduce) { :root { transition: none; } }
+#vwatch-slot { aspect-ratio: auto; height: calc(var(--wcol) * var(--vbox)); }
+.wposter { aspect-ratio: auto; height: calc(var(--wcol) * var(--vtall)); }
+.screen.watch-screen .body { padding-top: calc(var(--sat) + var(--wcol) * var(--vtall)) !important; }
+.video-only .screen.watch-screen.vglow::before { top: calc(var(--sat) + var(--wcol) * var(--vtall) - 120px); }
+@media (max-width: 1099.98px) { .watching #vpanel, .video-only.watching #vpanel { top: calc(var(--sat) + var(--wcol) * var(--vtall)); } }
+@media (min-width: 1100px) { .screen.watch-screen .wnext { margin-top: calc(-1 * var(--wcol) * var(--vtall)); } }

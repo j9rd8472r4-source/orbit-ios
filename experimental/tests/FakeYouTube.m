@@ -56,6 +56,11 @@
 - (BOOL)readyForDisplay { return _renderingView != nil; }
 @end
 
+@interface FakeVideo : NSObject
+@property (nonatomic) double currentAspectRatio;
+@end
+@implementation FakeVideo
+@end
 @interface YTPlayerViewController : UIViewController
 @property (nonatomic, copy) NSString *videoID; @property (nonatomic) double t, total; @property (nonatomic) NSInteger st; @property (nonatomic) YTPlayerView *pv; @property (nonatomic) BOOL done, ad, floating; @property (nonatomic) float speed;
 @end
@@ -73,6 +78,12 @@
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 700 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ if ([self.videoID isEqual:v]) { self.st = 3; [self.pv draw]; } });
 }
 - (NSString *)contentVideoID { return self.videoID; }
+// the shape is in the id: 4:3, square, upright, very wide
+- (FakeVideo *)activeVideo {
+    FakeVideo *v = [FakeVideo new]; NSString *n = self.videoID;
+    v.currentAspectRatio = [n hasPrefix:@"four"] ? 4.0 / 3 : [n hasPrefix:@"square"] ? 1 : [n hasPrefix:@"upright"] || [n hasPrefix:@"short"] ? 9.0 / 16 : [n hasPrefix:@"wide"] ? 2.4 : 16.0 / 9;
+    return v;
+}
 - (NSString *)currentVideoID { return self.videoID; }
 - (double)currentVideoMediaTime { return self.t; }
 - (double)contentVideoMediaTime { return self.t; }
@@ -492,6 +503,44 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     until(20, @"the picture", inBox);
     step(1, ^{ whole(@"a picture YouTube has nowhere on its page", slot()); });
 
+    // videos of other shapes: the box takes theirs, the page starts under it, and beside the picture is black, never the thumbnail
+    void (^shaped)(NSString *, double, double) = ^(NSString *v, double box, double shape) {
+        run(1, [NSString stringWithFormat:@"playVideo({ id: '%@', title: 'Shape', channel: 'Channel', art: null, duration: 600 }, { queue: [] })", v]);
+        plays(v);
+        CGRect (^frame)(void) = ^{ CGRect r = slot(); r.size.height = r.size.width * box; return r; };
+        until(20, @"its shape", ^BOOL { return Near(player().frame, frame()) && fabs(player().frame.size.height - frame().size.height) < 2; });
+        step(1, ^{
+            CGRect b = frame(), r = video(); CGFloat w = MIN(b.size.width, b.size.height * shape), h = MIN(b.size.height, b.size.width / shape);
+            Check([NSString stringWithFormat:@"%@: the box is %@, the picture %@", v, NSStringFromCGRect(player().frame), NSStringFromCGRect(r)],
+                  fabs(player().frame.size.height - b.size.height) < 2 && fabs(r.size.width - w) < 2 && fabs(r.size.height - h) < 2 && fabs(CGRectGetMidX(r) - CGRectGetMidX(b)) < 2 && fabs(CGRectGetMidY(r) - CGRectGetMidY(b)) < 2);
+            UIView *surface = Named(player(), @"PlayerSurface");
+            Check(@"black beside the picture", [surface.backgroundColor isEqual:UIColor.blackColor] && surface.alpha > 0.99);
+            [self js:@"Math.round($('.screen:not([hidden]) .whead').getBoundingClientRect().top - $('#vwatch-slot').getBoundingClientRect().bottom)" then:^(NSString *said) { Check([@"the title is right under it: " stringByAppendingString:said], said.intValue >= 0 && said.intValue < 30); }];
+        });
+        shot([@"7-" stringByAppendingString:[v substringToIndex:4]]);
+    };
+    shaped(@"fourthree01", 0.75, 4.0 / 3);
+    press(1, @"Full screen");
+    until(20, @"full screen", ^BOOL { CGRect r = layer.windowScene.coordinateSpace.bounds; return r.size.width > r.size.height && player().bounds.size.width > 700; });
+    step(3, ^{ });
+    step(1, ^{
+        CGRect b = layer.windowScene.coordinateSpace.bounds; CGFloat w = b.size.height * 4 / 3;
+        whole(@"4:3 in full screen", CGRectMake((b.size.width - w) / 2, 0, w, b.size.height));
+        UIView *surface = Named(player(), @"PlayerSurface");
+        Check(@"black on both sides, over the thumbnail", [surface.backgroundColor isEqual:UIColor.blackColor] && surface.alpha > 0.99 && surface.bounds.size.width > w + 50);
+    });
+    shot(@"7-four-full");
+    press(0, @"Full screen");
+    until(20, @"upright again", ^BOOL { CGRect r = layer.windowScene.coordinateSpace.bounds; return r.size.width < r.size.height && fabs(player().frame.size.height - layer.bounds.size.width * 0.75) < 2; });
+    run(1, @"orbitVideo({ event: 'minimise' })");
+    until(20, @"the small player", ^BOOL { UIView *p = player(); return p.frame.size.width < 260; });
+    run(1, @"orbitVideo({ event: 'expand' })");
+    until(20, @"full size", ^BOOL { return fabs(player().frame.size.height - layer.bounds.size.width * 0.75) < 2; });
+    step(1, ^{ Check(@"4:3 again after the small player", fabs(player().frame.size.height - layer.bounds.size.width * 0.75) < 2); });
+    shaped(@"square00001", 1, 1);
+    shaped(@"upright0001", 1.25, 9.0 / 16);
+    shaped(@"wide0000001", 9.0 / 16, 2.4);
+
     // the welcome page opens anyway, and a video is chosen while it is there
     step(2, ^{ [SignIn presentFirstTimeSignInViewController]; });
     step(1, ^{ Check(@"when YouTube wants to open its welcome page, signed out is chosen instead", !SignIn.opened && SignIn.guest == 1); SignIn.deaf = YES; [SignIn open]; });
@@ -535,7 +584,7 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     until(40, @"YouTube's watch page to go", ^BOOL { return App.watch.gone; });
     step(1, ^{
         Check(@"closing puts YouTube's watch page away, and the player", App.watch.gone && player().hidden && CGAffineTransformIsIdentity(under.transform));
-        [self js:@"JSON.stringify(layerReport)" then:^(NSString *r) { Note([@"     report " stringByAppendingString:r]); Check(@"all six videos in the checks, each with a start time", [r componentsSeparatedByString:@"\"startMs\""].count == 7); }];
+        [self js:@"JSON.stringify(layerReport)" then:^(NSString *r) { Note([@"     report " stringByAppendingString:r]); Check(@"all ten videos in the checks, each with a start time", [r componentsSeparatedByString:@"\"startMs\""].count == 11); }];
     });
     shot(@"6-checks");
     // a tapped thumbnail grows into the player (no such video: only the opening itself)

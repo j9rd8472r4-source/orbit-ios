@@ -100,6 +100,19 @@ check("chat: a channel's own emoji are pictures, removed messages are gone", cha
   await wait(60); await shot('video-opening'); await wait(600); await shot('video');
   check('opened: Home is out of the way', await run(() => getComputedStyle(stacks.video[0].el).display) === 'none');
 
+  // the box takes the video's shape and the page follows it
+  const box = async (shape, open) => { await run(s => signalShape({ id: VS.v.id, shape: s }), shape); if (open) await run(() => openPanel('Comments', 'x')); await wait(500);
+    const r = await run(() => ({ slot: document.querySelector('#vwatch-slot').getBoundingClientRect().height, poster: document.querySelector('.screen:not([hidden]) .wposter').getBoundingClientRect().height, gap: document.querySelector('.screen:not([hidden]) .whead').getBoundingClientRect().top - document.querySelector('#vwatch-slot').getBoundingClientRect().bottom, panel: document.querySelector('#vpanel.open')?.getBoundingClientRect().top, told: window.sent.filter(m => m.cmd === 'videoLayout').pop() }));
+    if (open) { await run(() => closePanel()); await wait(400); } return r; };
+  const near = (a, b) => Math.abs(a - b) < 1.5;
+  for (const [name, shape, height] of [['4:3', 4 / 3, 292.5], ['square', 1, 390], ['upright, 4:5 at most', 9 / 16, 487.5], ['very wide, 16:9 at least', 2.4, 219.4]]) {
+    const r = await box(shape); await shot(`shape-${name.slice(0, 3).replace(':', '')}`);
+    check(`a video that is ${name}: its box, the page under it, and the app told`, near(r.slot, height) && near(r.poster, height) && near(r.told.h, height) && r.gap >= 0 && r.gap < 30, r);
+  }
+  const read = await box(9 / 16, true);
+  check('with the comments open an upright one leaves room to read', near(read.slot, 292.5) && near(read.panel, 292.5), read);
+  await box(16 / 9);
+
   // like and comments answer the tap, whatever the network does
   await run(() => { window.NET = 1500; }); await felt();
   await tap('.wicons [data-vaction="like"]');
