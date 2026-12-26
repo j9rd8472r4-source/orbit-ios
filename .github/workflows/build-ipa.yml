@@ -18,7 +18,7 @@ on:
       which:
         description: The app the simulator runs
         type: choice
-        options: [Orbit, Sputnik]
+        options: [Orbit, Sputnik, Sides]
         default: Orbit
 
 concurrency:
@@ -106,7 +106,7 @@ jobs:
           if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
           brew install xcodegen >/dev/null && xcodegen generate
           node tests/ear-native.js make /tmp/ear-test
-          xcodebuild -project Orbit.xcodeproj -scheme ${{ inputs.which }} -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ONLY_ACTIVE_ARCH=NO ARCHS=$(uname -m) CODE_SIGN_IDENTITY="-" > /tmp/build.log 2>&1 || { grep -E "error:" /tmp/build.log | sort -u | head -40; exit 1; }
+          xcodebuild -project Orbit.xcodeproj -scheme ${{ inputs.which == 'Sputnik' && 'Sputnik' || 'Orbit' }} -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ONLY_ACTIVE_ARCH=NO ARCHS=$(uname -m) CODE_SIGN_IDENTITY="-" > /tmp/build.log 2>&1 || { grep -E "error:" /tmp/build.log | sort -u | head -40; exit 1; }
       - name: Run it
         run: bash tests/simulator.sh ${{ inputs.which }}
 

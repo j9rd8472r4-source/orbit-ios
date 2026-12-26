@@ -40,7 +40,7 @@ gh api -X POST repos/j9rd8472r4-source/orbit-ios/actions/workflows/build-ipa.yml
 python3 tools/ipa.py get <run id> <folder>       # fetches and checks it
 python3 tools/ipa.py repack <old.ipa> <folder>   # only Web/ changed since that IPA: no cloud Mac
 ```
-Each run builds both apps, Magneto and Sputnik. 3 to 12 minutes; if `macos-15` queues, use `macos-15-intel`. `-f 'inputs[job]=simulator'` (or `both`) with `-f 'inputs[which]=Sputnik'` runs an app in an iPhone simulator instead (up to 45 minutes).
+Each run builds both apps, Magneto and Sputnik. 3 to 12 minutes; if `macos-15` queues, use `macos-15-intel`. `-f 'inputs[job]=simulator'` (or `both`) with `-f 'inputs[which]=Sputnik'` (or `Orbit`, or `Sides` for the switch between the three) runs an app in an iPhone simulator instead (up to 45 minutes).
 Finished files go in `/mnt/project-files/orbit/Magneto-<version>.ipa`.
 
 ## Sputnik, the test app
