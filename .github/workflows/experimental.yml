@@ -25,7 +25,7 @@ jobs:
           gzip -9 -k "$RUNNER_TEMP/kit/SignalLayer.dylib"
           echo "BEGIN SignalLayer.dylib.gz"; base64 -i "$RUNNER_TEMP/kit/SignalLayer.dylib.gz" | fold -w 4000; echo; echo END
   simulator:
-    runs-on: macos-15-intel
+    runs-on: macos-15   # Apple chip: the Intel ones draw without a graphics chip and froze for up to 82 s in this test
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
