@@ -13,7 +13,7 @@ on:
       job:
         description: The apps to install, or a run in the iPhone simulator (what happened is in the log), or both
         type: choice
-        options: [app, simulator, both]
+        options: [app, simulator, both, old-signal]
         default: app
       which:
         description: The app the simulator runs
@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   build:
-    if: inputs.job != 'simulator'
+    if: inputs.job == 'app' || inputs.job == 'both'
     runs-on: ${{ inputs.runner }}   # (was macos-latest: its Apple-silicon Macs were at capacity, 2026-11-24)
     steps:
       - uses: actions/checkout@v4
@@ -95,7 +95,7 @@ jobs:
           for F in *.ipa; do echo "BEGIN $F"; base64 -i "$F" -b 3000; echo "END"; done
 
   simulator:
-    if: inputs.job != 'app'
+    if: inputs.job == 'simulator' || inputs.job == 'both'
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
     steps:
@@ -109,3 +109,23 @@ jobs:
           xcodebuild -project Orbit.xcodeproj -scheme ${{ inputs.which }} -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ONLY_ACTIVE_ARCH=NO ARCHS=$(uname -m) CODE_SIGN_IDENTITY="-" > /tmp/build.log 2>&1 || { grep -E "error:" /tmp/build.log | sort -u | head -40; exit 1; }
       - name: Run it
         run: bash tests/simulator.sh ${{ inputs.which }}
+
+  # The last version of the old, separate Signal: its 3.22 commit plus "Move to Magneto" (tools/old-signal, Signal/MoveBox.swift)
+  old-signal:
+    if: inputs.job == 'old-signal'
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: new }
+      - uses: actions/checkout@v4
+        with: { path: old, ref: 71bcf98df0a81db171ea2f3938420f653d975fb0 }
+      - name: Build
+        run: |
+          cd old; git apply ../new/tools/old-signal/3.22.1.patch; cp ../new/Signal/MoveBox.swift Orbit/
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1); if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          brew install xcodegen >/dev/null; xcodegen generate
+          xcodebuild -project Orbit.xcodeproj -scheme Signal -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > /tmp/s.log 2>&1 || { grep -E "error:" /tmp/s.log | sort -u | head -60; tail -5 /tmp/s.log; exit 1; }
+          mkdir Payload; cp -R build/Build/Products/Release-iphoneos/Signal.app Payload/
+          V=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Payload/Signal.app/Info.plist); zip -qry "Signal-$V.ipa" Payload
+          shasum -a 256 *.ipa; for F in *.ipa; do echo "BEGIN $F"; base64 -i "$F" -b 3000; echo "END"; done

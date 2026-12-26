@@ -17,7 +17,7 @@ One app for one person, sideloaded, with three sides: **Orbit** (music), **Signa
 - **Banners** fade by one class when the direction changes (`Web/sides.js`), never moved per scroll frame, and the notch stays clear.
 
 ## Test
-`node tests/run.js` runs everything (about 90 seconds). `node tests/run.js quick` takes 8 seconds, `node tests/run.js touch words` only those.
+`node tests/run.js` runs everything (about 3 minutes). `node tests/run.js quick` takes 8 seconds, `node tests/run.js touch words` only those.
 
 | Name | Checks |
 |---|---|
@@ -27,6 +27,7 @@ One app for one person, sideloaded, with three sides: **Orbit** (music), **Signa
 | words, artist, reading | lyrics never cover the readouts; the ring of covers; readings of downloaded songs |
 | sides | Orbit's icons row, the melting banner, resting while covered |
 | signal, signalparts, signalcore | every Signal page and pop-up; its bar, banner and old-library copy; its logic (`tests/signal/`) |
+| splashdown | every Splashdown page with made-up posts (`tests/splashdown/run.js`, also with `webkit`) |
 | webkit | the main pages in Safari's engine; run it before a build (needs a few apt packages, it says which) |
 
 `SHOTS=/tmp/shots node tests/run.js screens` also saves pictures. Page tests use made-up songs (`tests/pages/demo*.js`). New page test: add a file to `tests/pages/`, it is picked up by itself.
@@ -67,6 +68,7 @@ Each side is its own static Swift module, so equal names never clash; they meet 
 | `Web/sides.js`, `sides.css`, `sides-*.png` | icons row, melting banner, resting while covered (Orbit and Signal load them); `sides-orbit.css` is Orbit's part |
 | `Signal/*.swift` | Signal's page host, video player, Google sign-in; its files are in Application Support/Signal |
 | `Signal/SignalWeb/` | its pages: `video.js` screens, `local.js` backend, `sides-signal.js` and `.css` the Trace, the wheel, the song strip; `bring.js` the old app's library as text |
+| `Signal/MoveBox.swift`, `tools/old-signal/` | "Move to Magneto": the old Signal (3.22.1 = its 3.22 commit plus this patch and file) leaves its library and YouTube sign-in in the keychain, Magneto picks them up; build it with `-f 'inputs[job]=old-signal'` |
 | `Splashdown/` | Reddit: `SplashdownSide.swift` is what the shell calls, pages in `SplashdownWeb/` |
 
 ## Where things are: Web/

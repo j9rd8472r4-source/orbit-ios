@@ -1,0 +1,118 @@
+diff --git a/Orbit/WebShell.swift b/Orbit/WebShell.swift
+index 88b2c16..61f611c 100644
+--- a/Orbit/WebShell.swift
++++ b/Orbit/WebShell.swift
+@@ -503,6 +503,12 @@ final class Bridge: NSObject, WKScriptMessageHandler {
+         case "repeat": player.cycleRepeat()
+         #if SIGNAL
+         case "googleSignIn": Task { @MainActor in GoogleSignIn.start() }   // Signal-only test
++        case "moveOut":   // 3.22.1: "Move to Magneto" (MoveBox.swift)
++            guard let text = body["text"] as? String, MoveBox.clean(text) != nil else { break }
++            Task { @MainActor [weak self] in
++                let r = await MoveBox.fill(library: text, from: WKWebsiteDataStore.default().httpCookieStore)
++                self?.web?.evaluateJavaScript("window.signalMovedOut && window.signalMovedOut(\(r.library), \(r.session))", completionHandler: nil)
++            }
+         // The home-screen icon (You › App icon): one of the icon sets in Signal/Assets.xcassets, or "AppIcon" for the usual one.
+         case "setIcon":
+             guard let name = body["name"] as? String, name.range(of: #"^[A-Za-z]{2,20}$"#, options: .regularExpression) != nil,
+diff --git a/Signal/Web/bring.js b/Signal/Web/bring.js
+new file mode 100644
+index 0000000..f45b6a4
+--- /dev/null
++++ b/Signal/Web/bring.js
+@@ -0,0 +1,21 @@
++// Bringing the old, separate Signal's library into Magneto. iOS keeps apps apart, so it travels as text on the clipboard:
++// "SIGNAL1:" + z (squeezed) or r (plain) + base64 of the library as JSON. Signal 3.22.1 copies it; Magneto's Signal reads it.
++const Bring = (() => {
++  const LIMIT = 199000;   // the app copies at most 200,000 characters
++  const b64 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192)); return btoa(s); };
++  const through = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
++  const text = async data => { const raw = new TextEncoder().encode(JSON.stringify(data)); return window.CompressionStream ? `SIGNAL1:z${b64(await through(raw, new CompressionStream('gzip')))}` : `SIGNAL1:r${b64(raw)}`; };
++  // Everything that fits. If it is too long, the oldest history goes first; saved videos, playlists and channels always stay.
++  async function pack(data) {
++    let out = await text(data), kept = (data.watched || []).length; const all = kept;
++    if (out.length > LIMIT) { data = { ...data }; delete data.taste; out = await text(data); }
++    while (out.length > LIMIT && kept) { kept = Math.floor(kept * .7); data.watched = data.watched.slice(0, kept); out = await text(data); }
++    if (out.length > LIMIT) throw new Error('This library is too big to copy.');
++    return { out, kept, all };
++  }
++  async function unpack(s) {
++    s = String(s).replace(/^SIGNAL1:/, ''); const bytes = Uint8Array.from(atob(s.slice(1)), c => c.charCodeAt(0));
++    return JSON.parse(new TextDecoder().decode(s[0] === 'z' ? await through(bytes, new DecompressionStream('gzip')) : bytes));
++  }
++  return { pack, unpack };
++})();
+diff --git a/Signal/Web/index.html b/Signal/Web/index.html
+index 0506635..dd9b2bd 100644
+--- a/Signal/Web/index.html
++++ b/Signal/Web/index.html
+@@ -31,6 +31,7 @@
+ <script src="app.js"></script>
+ <script src="aero.js"></script>
+ <script src="video.js"></script>
++<script src="bring.js"></script>
+ <script src="playlists.js"></script>
+ <script src="motion.js"></script>
+ <script src="custom.js"></script>
+diff --git a/Signal/Web/local.js b/Signal/Web/local.js
+index 52bd2b5..ad079dd 100644
+--- a/Signal/Web/local.js
++++ b/Signal/Web/local.js
+@@ -965,7 +965,10 @@
+   }
+ 
+   // ---- the calls (main/api.js names)
++  const CARRY = ['subs', 'watched', 'savedVideos', 'vsearches', 'vLists', 'vHideShorts', 'vAutoplay', 'vSponsors', 'vLearn', 'vFx', 'vAppearance', 'vWatch', 'taste'];
+   const calls = {
++    // 3.22.1: what "Copy my library for Magneto" (Settings) takes along (bring.js)
++    vCarryOut: () => Object.fromEntries(CARRY.filter(k => D[k] !== undefined).map(k => [k, D[k]])),
+     vAbandonPlay(id) { if (foregroundVideoId === id) foregroundVideoId = null; },
+     // Search (core/search.js): the typed query, a short word's top completion, or ONE correction when the results are
+     // weak (your own artist/song words first, then YouTube's suggestion), ranked with exact matches protected and your
+diff --git a/Signal/Web/video.js b/Signal/Web/video.js
+index 3efdad0..4bbd54e 100644
+--- a/Signal/Web/video.js
++++ b/Signal/Web/video.js
+@@ -2189,10 +2189,15 @@ function VSettingsScreen(body, setTitle) {
+         ${sw('data-vsetlearn', S.learn !== false, 'bulb', 'Learn from what I watch')}</section>
+       <section class="signal-settings-page vset-group"><h2>Look</h2>
+         ${NATIVE || PREVIEW ? `<button class="vlink" data-vicons>${icon('grid')}<span>App icon</span><img class="vicon-now" src="icon-${esc(S.icon || 'AppIcon')}.png" alt="">${icon('back')}</button>` : ''}
+-        <button class="vlink" data-go="vcustom"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" fill="currentColor"/><path d="M19 15l.7 2.3L22 18l-2.3.7L19 21l-.7-2.3L16 18l2.3-.7z" fill="currentColor"/></svg><span>Customisation</span><small class="vcount">${fxCount()}</small>${icon('back')}</button></section>`;   // 2.45: the motion pack's styles (custom.js)   // 2.42 (Nozza): About is gone (the version is at the foot of Profile), so the page fits without scrolling
++        <button class="vlink" data-go="vcustom"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" fill="currentColor"/><path d="M19 15l.7 2.3L22 18l-2.3.7L19 21l-.7-2.3L16 18l2.3-.7z" fill="currentColor"/></svg><span>Customisation</span><small class="vcount">${fxCount()}</small>${icon('back')}</button></section>
++      <section class="signal-settings-page vset-group"><h2>Magneto</h2>
++        <button class="vlink" data-vcarry>${icon('bookmark')}<span>Move to Magneto<small>Your library and YouTube sign-in</small></span>${icon('back')}</button></section>`;   // 2.45: the motion pack's styles (custom.js)   // 2.42 (Nozza): About is gone (the version is at the foot of Profile), so the page fits without scrolling
+     body.querySelectorAll('[data-ext]').forEach(b => { b.onclick = () => send('open', { url: b.dataset.ext }); });
+     const flip = b => { const on = !b.classList.contains('on'); b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); buzz(); return on; };
+     $('[data-vplayer]', body).onclick = () => playerPanel(draw);
++    // 3.22.1: into the phone's keychain, where Magneto finds it (MoveBox.swift); the library on the clipboard too, should that not work
++    $('[data-vcarry]', body).onclick = async () => { buzz(); try { const { out } = await Bring.pack(await call('vCarryOut')); if (!NATIVE) return toast('Works in the iPhone app.'); send('copyText', { text: out }); send('moveOut', { text: out }); } catch (e) { toast(e.message); } };
++    window.signalMovedOut = (kept, signed) => toast(kept ? `Ready${signed ? ', with your YouTube sign-in' : ' (no YouTube sign-in here)'}. Now open Signal in Magneto.` : 'Copied. In Magneto: Signal, Settings, Bring in the old Signal.');
+     $('[data-vsetauto]', body).onclick = e => {
+       vAutoOn = flip(e.currentTarget);
+       call('setVAutoplay', vAutoOn).catch(() => {});
+diff --git a/project.yml b/project.yml
+index 7032175..5b1a680 100644
+--- a/project.yml
++++ b/project.yml
+@@ -94,8 +94,8 @@ targets:
+         buildPhase: resources
+     settings:
+       base:
+-        MARKETING_VERSION: "3.22"
+-        CURRENT_PROJECT_VERSION: "130"
++        MARKETING_VERSION: "3.22.1"
++        CURRENT_PROJECT_VERSION: "131"
+         PRODUCT_BUNDLE_IDENTIFIER: app.signal.videos
+         TARGETED_DEVICE_FAMILY: "1,2"          # iPhone and iPad
+         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+@@ -107,8 +107,8 @@ targets:
+         CFBundleDisplayName: Signal
+         UIRequiresFullScreen: true             # iPad: no split screen, so it may turn any way
+         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+-        CFBundleShortVersionString: "3.22"
+-        CFBundleVersion: "130"
++        CFBundleShortVersionString: "3.22.1"
++        CFBundleVersion: "131"
+         UIUserInterfaceStyle: Dark             # 2.34: Dark Aerospace is Signal's only theme (no light or follow-the-phone mode)
+         UIBackgroundModes: [audio]
+         UILaunchScreen: {}

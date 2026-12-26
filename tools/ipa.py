@@ -15,7 +15,11 @@ def mine(f): return open(os.path.join(ROOT, f), 'rb').read()
 def version(app='Orbit'):
     s = mine('project.yml').decode(); s = s[s.index(f'\n  {app}:\n'):]; return re.search(r'CFBundleShortVersionString: "([\d.]+)"', s)[1], re.search(r'CFBundleVersion: "(\d+)"', s)[1]
 def check(path):
-    z = zipfile.ZipFile(path); spk = SPUTNIK + 'Info.plist' in z.namelist(); APP = SPUTNIK if spk else globals()['APP']; name = 'Sputnik' if spk else 'Orbit'; p = plistlib.loads(z.read(APP + 'Info.plist')); names = set(z.namelist()); files = web(spk); bad = []
+    z = zipfile.ZipFile(path)
+    if 'Payload/Signal.app/Info.plist' in z.namelist():   # the old, separate Signal (tools/old-signal)
+        p = plistlib.loads(z.read('Payload/Signal.app/Info.plist')); good = not z.testzip() and p['CFBundleIdentifier'] == 'app.signal.videos' and b'moveOut' in z.read('Payload/Signal.app/Web/video.js')
+        print(path, 'Signal', p['CFBundleShortVersionString'], f"({p['CFBundleVersion']})", 'OK' if good else 'BAD'); return good
+    spk = SPUTNIK + 'Info.plist' in z.namelist(); APP = SPUTNIK if spk else globals()['APP']; name = 'Sputnik' if spk else 'Orbit'; p = plistlib.loads(z.read(APP + 'Info.plist')); names = set(z.namelist()); files = web(spk); bad = []
     if z.testzip(): bad.append('damaged: ' + z.testzip())
     if p['CFBundleIdentifier'] != ('app.orbit.sputnik' if spk else 'app.orbit.test'): bad.append('bundle id ' + p['CFBundleIdentifier'])
     if (p['CFBundleShortVersionString'], p['CFBundleVersion']) != version(name): bad.append(f"version {p['CFBundleShortVersionString']} ({p['CFBundleVersion']}), project.yml says {version(name)}")
@@ -27,12 +31,12 @@ def check(path):
     print(path, os.path.getsize(path), 'bytes, SHA-256', hashlib.sha256(open(path, 'rb').read()).hexdigest()); print(name, p['CFBundleShortVersionString'], f"({p['CFBundleVersion']})", f'{len(files)} pages'); print('\n'.join('BAD ' + b for b in bad) or 'OK'); return not bad
 def get(run, out):
     os.makedirs(out, exist_ok=True); gh = lambda *a: subprocess.run(['gh', 'api', *a], capture_output=True, check=True).stdout.decode('utf-8', 'replace')
-    job = gh(f'repos/{REPO}/actions/runs/{int(run)}/jobs', '--jq', '.jobs[]|select(.name=="build" and .conclusion=="success")|.id').split()
+    job = gh(f'repos/{REPO}/actions/runs/{int(run)}/jobs', '--jq', '.jobs[]|select((.name=="build" or .name=="old-signal") and .conclusion=="success")|.id').split()
     if not job: print('No finished, successful build in that run.'); return False
     name, lines, done = None, [], []
     for l in gh(f'repos/{REPO}/actions/jobs/{job[0]}/logs').splitlines():
         l = re.sub(r'^\ufeff?[0-9T:.\-]+Z ', '', l)
-        if re.fullmatch(r'BEGIN (Magneto|Orbit|Sputnik)-[\d.]+\.ipa', l): name, lines = l[6:], []
+        if re.fullmatch(r'BEGIN (Magneto|Orbit|Sputnik|Signal)-[\d.]+\.ipa', l): name, lines = l[6:], []
         elif l == 'END' and name: done.append(os.path.join(out, name)); open(done[-1], 'wb').write(base64.b64decode(''.join(lines))); name = None
         elif name: lines.append(l)
     if not done: print('The log has no file in it.'); return False

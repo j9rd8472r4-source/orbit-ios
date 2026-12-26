@@ -210,9 +210,16 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "songOpen": SideHub.shared.showSong?()
         // The old, separate Signal copies its library as text; this side reads it when you ask (Settings > Bring in old Signal)
         case "pasteLibrary":
-            let text = UIPasteboard.general.string ?? ""
-            let ours = text.hasPrefix("SIGNAL1:") && text.count < 4_000_000 && text.dropFirst(8).allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "+/=".contains($0)) }
-            web?.evaluateJavaScript("window.signalPasted && window.signalPasted('\(ours ? String(text.dropFirst(8)) : "")')", completionHandler: nil)
+            let text = UIPasteboard.general.string.flatMap(MoveBox.clean) ?? ""
+            web?.evaluateJavaScript("window.signalPasted && window.signalPasted('\(text)')", completionHandler: nil)
+        // The old app's "Move to Magneto" (MoveBox.swift): the page asks at every start and return, and says when it has kept the library
+        case "moveLook":
+            Task { @MainActor [weak self] in
+                guard let text = MoveBox.library() else { return }
+                let signed = await MoveBox.signIn(to: GoogleSignIn.data.httpCookieStore)
+                _ = try? await self?.web?.evaluateJavaScript("window.signalMoved && window.signalMoved('\(text)', \(signed)); 1")
+            }
+        case "moveDone": Task { @MainActor in MoveBox.empty() }
         case "save": if let data = body["data"] as? String { Library.save(data) }
         case "saveVolatile": if let data = body["data"] as? String { Library.saveVolatile(data) }
         // 3.22: videos downloaded for playlists (VideoDownloads.swift; the page's playlists.js decides which)

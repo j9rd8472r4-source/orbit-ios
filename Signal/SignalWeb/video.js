@@ -2161,18 +2161,28 @@ function aeroTitleBar(body, cls = 'vset-screen') {
 }
 // 2.45: how many Customisation styles differ from the defaults (Nozza's picks)
 const fxCount = () => { if (!window.SFX) return 'Defaults'; const n = Object.keys(SFX.DEFAULTS).filter(k => SFX.prefs[k] !== SFX.DEFAULTS[k]).length; return n ? `${n} changed` : 'Defaults'; };
-// The separate Signal app copies its library (Settings there, version 3.22.1); this reads the copy and adds it to what is here
+// The old, separate Signal (3.22.1) has "Move to Magneto" in its Settings: its library and YouTube sign-in wait in the phone's keychain
+// (MoveBox.swift) and come in by themselves. The library is on the clipboard too, for when the two apps can't share a keychain.
+const bringIn = async s => {
+  const r = await call('vBringIn', await Bring.unpack(s)), n = (k, one, many) => (k ? `${k} ${k === 1 ? one : many}` : '');
+  setNoShorts((await call('vSettings')).hideShorts); if (videoHomeRedraw) videoHomeRedraw(); refreshVideoProfile();
+  return [n(r.saved, 'saved video', 'saved videos'), n(r.lists, 'playlist', 'playlists'), n(r.subs, 'channel', 'channels'), n(r.watched, 'video in history', 'videos in history')].filter(Boolean).join(', ');
+};
+let moving = false;
+window.signalMoved = async (s, signed) => {
+  if (moving) return; moving = true;
+  try { const got = await bringIn(s); send('moveDone'); if (signed) window.signalAccountChanged(); toast(`Your old Signal is here${got ? `: ${got}` : ''}${signed ? '. Signed in to YouTube' : ''}`); }
+  catch { toast("Your old Signal's library couldn't be read. Try Move to Magneto there again."); }
+  moving = false;
+};
+if (NATIVE) { const look = () => { if (!document.hidden) send('moveLook'); }; document.addEventListener('visibilitychange', look); setTimeout(look, 1500); }
 function bringPanel(done) {
-  const panel = openPanel('Bring in the old Signal', `<div class="vbring"><ol><li>Open the old Signal app and go to its Settings.</li><li>Tap <b>Copy my library for Magneto</b>.</li><li>Come back here and tap the button. If iOS asks, allow the paste.</li></ol>
-    <p class="hint">Downloaded videos and your YouTube sign-in don't come along. Nothing already here is removed, and the old app keeps its own copy.</p><button class="btn" data-vpaste>Bring it in</button><p class="vbring-say" role="status"></p></div>`);
-  const say = t => { $('.vbring-say', panel).textContent = t; }, n = (k, one, many) => (k ? `${k} ${k === 1 ? one : many}` : '');
+  const panel = openPanel('Bring in the old Signal', `<div class="vbring"><ol><li>Open the old Signal app and go to its Settings.</li><li>Tap <b>Move to Magneto</b>.</li><li>Come back here. It should arrive by itself, with your YouTube sign-in. If not, tap the button and allow the paste.</li></ol>
+    <p class="hint">Downloaded videos download again. Nothing already here is removed, and the old app keeps its own copy.</p><button class="btn" data-vpaste>Bring it in</button><p class="vbring-say" role="status"></p></div>`);
+  const say = t => { $('.vbring-say', panel).textContent = t; };
   window.signalPasted = async s => {
-    if (!s) return say('No Signal library on the clipboard yet. Copy it in the old Signal first.');
-    try {
-      const r = await call('vBringIn', await Bring.unpack(s)), got = [n(r.saved, 'saved video', 'saved videos'), n(r.lists, 'playlist', 'playlists'), n(r.subs, 'channel', 'channels'), n(r.watched, 'video in history', 'videos in history')].filter(Boolean);
-      say(got.length ? `Added ${got.join(', ')}.` : 'Everything in that copy is already here.');
-      setNoShorts((await call('vSettings')).hideShorts); if (videoHomeRedraw) videoHomeRedraw(); refreshVideoProfile(); done();
-    } catch { say("That copy couldn't be read. Copy it again in the old Signal."); }
+    if (!s) return say('No Signal library on the clipboard yet. Tap Move to Magneto in the old Signal first.');
+    try { const got = await bringIn(s); say(got ? `Added ${got}.` : 'Everything in that copy is already here.'); done(); } catch { say("That copy couldn't be read. Tap Move to Magneto in the old Signal again."); }
   };
   $('[data-vpaste]', panel).onclick = () => { buzz(); if (NATIVE) send('pasteLibrary'); };
 }
@@ -2196,7 +2206,7 @@ function VSettingsScreen(body, setTitle) {
       <section class="signal-settings-page vset-group"><h2>Look</h2>
         <button class="vlink" data-go="vcustom"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" fill="currentColor"/><path d="M19 15l.7 2.3L22 18l-2.3.7L19 21l-.7-2.3L16 18l2.3-.7z" fill="currentColor"/></svg><span>Customisation</span><small class="vcount">${fxCount()}</small>${icon('back')}</button></section>
       <section class="signal-settings-page vset-group"><h2>Library</h2>
-        <button class="vlink" data-vbring>${icon('bookmark')}<span>Bring in the old Signal<small>Saved videos, playlists, channels and history</small></span>${icon('back')}</button></section>`;   // 2.45: the motion pack's styles (custom.js)   // 2.42 (Nozza): About is gone (the version is at the foot of Profile), so the page fits without scrolling
+        <button class="vlink" data-vbring>${icon('bookmark')}<span>Bring in the old Signal<small>Library and YouTube sign-in</small></span>${icon('back')}</button></section>`;   // 2.45: the motion pack's styles (custom.js)   // 2.42 (Nozza): About is gone (the version is at the foot of Profile), so the page fits without scrolling
     body.querySelectorAll('[data-ext]').forEach(b => { b.onclick = () => send('open', { url: b.dataset.ext }); });
     const flip = b => { const on = !b.classList.contains('on'); b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); buzz(); return on; };
     $('[data-vplayer]', body).onclick = () => playerPanel(draw);

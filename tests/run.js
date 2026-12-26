@@ -27,14 +27,17 @@ const quick = {
       tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-desktop-')); spawnSync('tar', ['x', '-C', tmp], { input: tar.stdout }); dir = path.join(tmp, 'Desktop/orbit-app'); }
     const r = node('tests/cover-sync.test.js', dir); if (tmp) fs.rmSync(tmp, { recursive: true, force: true }); return r; },
 };
+// Splashdown has its own runner (tests/splashdown/run.js, also with "webkit")
+const splash = () => { const r = spawnSync(process.execPath, ['tests/splashdown/run.js'], { cwd: ROOT, encoding: 'utf8', timeout: 180000 }); return r.status === 0 ? null : r.stdout.split('\n').filter(l => /FAIL/.test(l)).slice(0, 12).join('\n') || (/MODULE_NOT_FOUND/.test(r.stderr) ? { skip: "Playwright isn't installed here" } : `stopped (${r.signal || r.status})`); };
 const pages = fs.readdirSync(path.join(HERE, 'pages')).filter(f => !/^(lib|demo)/.test(f)).map(f => f.replace('.js', ''));
 
 (async () => {
-  const want = process.argv.slice(2), all = [...Object.keys(quick), ...pages, 'webkit'], unknown = want.filter(x => x !== 'quick' && !all.includes(x));
+  const want = process.argv.slice(2), all = [...Object.keys(quick), ...pages, 'splashdown', 'webkit'], unknown = want.filter(x => x !== 'quick' && !all.includes(x));
   if (unknown.length) { console.log(`No test called ${unknown.join(', ')}. There are: quick ${all.join(' ')}`); process.exit(2); }
   const run = n => !want.length || want.includes(n) || (want.includes('quick') && n in quick); let failed = 0, skipped = 0; const start = Date.now();
   const say = (n, t, bad, note = '') => { console.log(`${bad ? 'FAIL' : 'ok  '} ${n.padEnd(10)} ${((Date.now() - t) / 1000).toFixed(1)}s ${note}`); if (bad) { failed++; console.log(String(bad).replace(/^/gm, '     ')); } };
   for (const n of Object.keys(quick).filter(run)) { const t = Date.now(), r = quick[n](); if (r && r.skip) { skipped++; console.log(`SKIP ${n.padEnd(10)} ${r.skip}`); } else say(n, t, r); }
+  if (run('splashdown')) { const t = Date.now(), r = splash(); if (r && r.skip) { skipped++; console.log(`SKIP splashdown ${r.skip}`); } else say('splashdown', t, r); }
   if (want.includes('webkit')) {   // Orbit's pages, then Signal's
     const t = Date.now(), s = await require('./pages/lib').serve(); let out = '', code = 0;
     for (const at of ['app.html', 'signal/index.html?preview']) { const c = require('child_process').spawn('xvfb-run', ['-a', process.env.PYTHON || 'python3.12', path.join(HERE, 'webkit.py'), `http://127.0.0.1:${s.address().port}/${at}`]);

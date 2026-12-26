@@ -18,6 +18,9 @@ module.exports = { side: 'signal', sizes: [[390, 844], [375, 667], [430, 932]], 
   const seen = () => ev(() => +getComputedStyle(document.querySelector('.screen:not([hidden]) .vhead')).opacity);
   await swipe(w / 2, h * .7, 0, -320, 10); await W(900); ok('scrolling down: the banner is gone', await seen() === 0, await seen()); await shot('signal scrolled');
   await swipe(w / 2, h * .4, 0, 120, 10); await W(900); ok('a swipe up: it is back', await seen() === 1, await seen());
+  // the old app's "Move to Magneto": what the phone hands over arrives by itself
+  const moved = await ev(async () => { const p = await Bring.pack({ savedVideos: [{ id: 'BBBBBBBBBBB', title: 'y' }] }); let signed = 0; const was = signalAccountChanged; window.signalAccountChanged = () => { signed++; }; await signalMoved(p.out.slice(8), true); window.signalAccountChanged = was; return { say: document.querySelector('#toast').innerText, signed }; });
+  ok('the old app arrives by itself', /1 saved video\. Signed in to YouTube/.test(moved.say) && moved.signed === 1, moved);
   // the old app's library: out, through text, and in again; twice adds nothing twice
   const r = await ev(async () => { const old = { savedVideos: [{ id: 'AAAAAAAAAAA', title: 'x' }, { id: 'bad' }], vLists: [{ id: 'old1', name: 'Kept', items: [] }], subs: [{ id: 'UCold', name: 'Old channel' }], watched: Array.from({ length: 400 }, (_, i) => ({ v: { id: `old${String(i).padStart(8, '0')}`, title: 'Title '.repeat(8) + i }, at: i, pos: 1, dur: 2 })), vHideShorts: true, junk: 1 };
     const packed = await Bring.pack(old), one = await orbitLocal.call('vBringIn', [await Bring.unpack(packed.out)]), two = await orbitLocal.call('vBringIn', [await Bring.unpack(packed.out)]), back = await orbitLocal.call('vCarryOut'); let no = ''; try { await orbitLocal.call('vBringIn', [null]); } catch (e) { no = e.message; }

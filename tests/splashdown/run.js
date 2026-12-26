@@ -17,7 +17,7 @@ function clip() {   // a real little video with sound
   if (only !== 'shape') {
     const movie = clip(); if (!movie) console.log('note: no ffmpeg here, so videos are not played');
     const browser = await require('playwright').chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] }), errors = [], TYPE = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.ttf': 'font/ttf' };
-    for (const [w, h] of [[390, 844], [375, 667]]) {
+    await Promise.all([[390, 844], [375, 667]].map(async ([w, h]) => {   // both sizes side by side
       const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: SHOTS ? 2 : 1, hasTouch: true, isMobile: true });
       await ctx.route('**/*', r => { const u = new URL(r.request().url()), name = u.pathname.slice(1);
         if (u.host === 'splash.test') { if (name === 'demo.js') return r.fulfill({ body: fs.readFileSync(path.join(__dirname, 'demo.js')), contentType: 'text/javascript' }); const f = path.join(WEB, name); if (!fs.existsSync(f)) return r.fulfill({ status: 404, body: '' }); let body = fs.readFileSync(f); if (name === 'index.html') body = String(body).replace('<script src="shape.js">', '<script src="demo.js"></script><script src="shape.js">').replace('</head>', `<style>:root{--sat:${h > 700 ? 47 : 20}px;--sab:${h > 700 ? 34 : 0}px}</style></head>`); return r.fulfill({ body, contentType: TYPE[path.extname(f)] || 'text/plain' }); }
@@ -60,7 +60,7 @@ function clip() {   // a real little video with sound
       await step('trouble', async () => { await ev(() => setWall('offline')); await ev(() => { R.clear(); push(subPage('bikes')); }); await W(600); ok(`${w} no connection says so`, /No connection/.test(await text())); await ev(() => setWall(false)); await tap('[data-a=again]'); await W(500); ok(`${w} and Try again works`, await has('.card') > 2); await back(); await ev(() => setWall(true)); await ev(() => { R.clear(); push(subPage('cats')); }); await W(500); ok(`${w} a block is explained`, /Connection check/.test(await text())); await ev(() => setWall(false)); await back();
         await ev(() => splash.shown(false)); await W(100); ok(`${w} covered: nothing plays`, await ev(() => ![...document.querySelectorAll('video')].some(v => !v.paused))); await ev(() => splash.shown(true)); await tap('#nav [data-n=you]'); await tap('[data-a=accounts]'); await tap('.sheet .li:has-text("Sign out")'); await tap('.sheet .li:has-text("Sign out")'); await W(300); ok(`${w} signing out`, /Continue to reddit/.test(await text())); });
       const small = await ev(() => 0); void small; await ctx.close();
-    }
+    }));
     ok('no script errors', !errors.length, [...new Set(errors)].slice(0, 5)); await browser.close();
   }
   console.log(`${bad ? `${bad} FAILED of ` : 'All passed, '}${n} checks`); process.exit(bad ? 1 : 0);

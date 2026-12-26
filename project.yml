@@ -25,6 +25,9 @@ targets:
       - path: Signal/SignalWeb                # Signal's screens
         type: folder
         buildPhase: resources
+      - path: Splashdown/SplashdownWeb        # Splashdown's screens
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.orbit.test
@@ -58,6 +61,7 @@ targets:
         # a playlist cover from your photos (the picker can also offer the camera, which needs this line or iOS closes the app)
         NSCameraUsageDescription: Take a photo to use as a playlist cover.
         NSPhotoLibraryUsageDescription: Choose a photo to use as a playlist cover.
+        NSPhotoLibraryAddUsageDescription: Save pictures and videos to your photos.   # Splashdown's share sheet
 
   # "Sputnik": the test copy of Orbit, installed next to it (its own id, never an Orbit update). The same code and screens, built with
   # the SPUTNIK switch, plus Sputnik/: designs from the internet, the lime frame, the panel, the check-up. No widgets and no
