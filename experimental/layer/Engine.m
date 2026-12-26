@@ -119,7 +119,7 @@ static NSString *Numbers(NSError *error) {
 static void DidFail(id self, SEL sel, id controller, NSError *error) {
     if (OldFail) OldFail(self, sel, controller, error);
     id shown = SLEngine.shared.player;
-    if (shown && self != shown) { NSLog(@"Signal: another player of YouTube's failed: %@", Numbers(error)); return; }   // another player of YouTube's (a preview), not the one Signal shows
+    if (shown && self != shown) { NSLog(@"Signal: another player of YouTube's failed: %@", Numbers(error)); return; }   // a preview, not the video Signal shows
     NSString *said = [error isKindOfClass:NSError.class] ? error.localizedDescription : nil, *detail = Numbers(error);
     dispatch_async(dispatch_get_main_queue(), ^{ if (SLEngine.shared.onFailure) SLEngine.shared.onFailure(said ?: @"YouTube couldn't play this video.", detail); });
 }

@@ -42,7 +42,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)play;
 // so iOS keeps the video in a floating window when you leave; says how things stand. YouTube's controller is made anew at most
 // once for each video, unless you are leaving right now.
-- (NSString *)armPictureInPicture:(BOOL)leaving;
+- (NSString *)armPictureInPicture:(BOOL)leaving NS_SWIFT_NAME(armPictureInPicture(_:));
 - (void)pause;
 - (void)seek:(double)seconds;
 - (void)closeWatch;        // stop, and put YouTube's watch page away
