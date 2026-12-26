@@ -12,8 +12,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   layer:
-    runs-on: macos-15
-    timeout-minutes: 45
+    runs-on: macos-15-intel
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Build for iPhone
@@ -24,5 +24,10 @@ jobs:
           shasum -a 256 "$RUNNER_TEMP/kit/SignalLayer.dylib"
           gzip -9 -k "$RUNNER_TEMP/kit/SignalLayer.dylib"
           echo "BEGIN SignalLayer.dylib.gz"; base64 -i "$RUNNER_TEMP/kit/SignalLayer.dylib.gz" | fold -w 4000; echo; echo END
+  simulator:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
       - name: Try it in the simulator
         run: bash experimental/tests/run-sim.sh
