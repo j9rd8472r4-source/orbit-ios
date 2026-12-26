@@ -418,6 +418,23 @@ function warm(tracks) {
   call('prefetch', fresh.slice(0, 12)).catch(() => {});
 }
 const tlist = (tracks, ctx, opts) => { warm(tracks.slice(0, 8)); const k = reg(tracks, ctx); return tracks.map((t, i) => trow(t, k, i, opts)).join(''); };
+// A long list opens with its first rows, on the spot, and an empty space as tall as the rest; restRows(body) fills that in, a hundred
+// at a time, once the page has slid in. A page that is already scrolled gets every row at once, so it never shows the gap.
+const FIRST = 40, ROW = 56;
+const longList = (body, tracks, ctx, opts) => {
+  if (tracks.length <= FIRST * 2 || body.closest('.screen').scrollTop > 0) return tlist(tracks, ctx, opts);
+  warm(tracks.slice(0, 8)); const k = reg(tracks, ctx), row = (t, i) => trow(t, k, i, opts); body._rest = { tracks, row };
+  return `${tracks.slice(0, FIRST).map(row).join('')}<i class="rest" aria-hidden="true" style="display:block;height:${(tracks.length - FIRST) * ROW}px"></i>`;
+};
+function restRows(body) {
+  const gap = $('i.rest', body), { tracks, row } = body._rest || {}; body._rest = null; if (!gap || !tracks) return; let at = FIRST;
+  const step = () => {
+    if (!gap.isConnected) return; const to = Math.min(tracks.length, at + 100);
+    gap.insertAdjacentHTML('beforebegin', tracks.slice(at, to).map((t, i) => row(t, at + i)).join('')); at = to; markPlaying();
+    if (at < tracks.length) { gap.style.height = `${(tracks.length - at) * ROW}px`; setTimeout(step, 40); } else gap.remove();
+  };
+  setTimeout(step, 320);
+}
 const card = (title, sub, art, attrs, round = false) => `<button class="card ${round ? 'round' : ''}" ${attrs}>${img(art)}<span class="ct">${esc(title)}</span>${sub ? `<span class="cs">${sub.html ?? esc(sub)}</span>` : ''}</button>`;
 const shelf = (title, inner, kind = '') => (inner ? `<div class="shelf" data-kind="${esc(kind)}"><h2 class="th2">${esc(title)}</h2><div class="row-scroll">${inner}</div></div>` : '');
 const trackCards = (tracks, ctx = {}) => { warm(tracks.slice(0, 6)); const k = reg(tracks, ctx); return tracks.map((t, i) => card(t.title, { html: artistNames(t) }, t.art, `data-play="${k}:${i}"`)).join(''); };
@@ -1450,8 +1467,8 @@ function ListScreen(title, fetchTracks, kind = 'list') {
       body.innerHTML = `${pageTop({ cls: 'pl', kind: kind === 'chart' ? 'Chart' : 'Playlist', title, pic: '<canvas aria-hidden="true"></canvas>',
           facts: fact('Songs', `${tracks.length}${secs ? `, ${duration(secs * 1000)}` : ''}`) + fact('Your plays', plays ? plays.toLocaleString() : '') + fact('Most played', best && esc(best.title)),
           btns: tracks.length ? `${bk('Play', `data-play="${k}:0"`)}${bk('Shuffle', `data-shuffle="${k}"`)}` : '' })}
-        ${tracks.length ? tlist(tracks, { from }) : OrbitRest.blank(kind === 'liked' ? 'heart' : 'planet', kind === 'liked' ? 'No liked songs yet' : 'Nothing here yet', kind === 'liked' ? 'Tap the heart on any song and it lands here.' : 'Songs show up here as you play them.', bk('Browse', 'data-tabto="search"'))}`;
-      paintTop(body, { sign: kind === 'liked' ? 'liked' : kind === 'recent' ? 'recent' : 'chart', songs: tracks, key: k, plays: counts });
+        ${tracks.length ? longList(body, tracks, { from }) : OrbitRest.blank(kind === 'liked' ? 'heart' : 'planet', kind === 'liked' ? 'No liked songs yet' : 'Nothing here yet', kind === 'liked' ? 'Tap the heart on any song and it lands here.' : 'Songs show up here as you play them.', bk('Browse', 'data-tabto="search"'))}`;
+      restRows(body); paintTop(body, { sign: kind === 'liked' ? 'liked' : kind === 'recent' ? 'recent' : 'chart', songs: tracks, key: k, plays: counts });
     };
     load(body, draw, 'list');
   };
@@ -1478,8 +1495,8 @@ function PlaylistScreen(id) {
           facts: fact('Songs', `${p.tracks.length}${secs ? `, ${duration(secs * 1000)}` : ''}`) + fact('Your plays', plays ? plays.toLocaleString() : '') + fact('Most played', best && esc(best.title)),
           btns: `${p.tracks.length ? `${bk('Play', `data-play="${k}:0"`)}${bk('Shuffle', `data-shuffle="${k}"`)}` : bk('Add songs', 'data-pl-add')}${p.tracks.length ? `<button class="bk dots" data-pl-add aria-label="Add songs">${OrbitTerm.px('plus')}</button>` : ''}<button class="bk dots${down ? ' on' : ''}" data-pl-dl aria-pressed="${down}" aria-label="${dlLabel}">${OrbitTerm.px(down ? 'tick' : 'down')}</button><button class="bk dots" data-pl-menu aria-label="Playlist options">${OrbitTerm.px('more')}</button>` })}
         ${p.tracks.length ? `${down ? `<div class="tbar"><small>${have < p.tracks.length ? `Downloading ${have} of ${p.tracks.length}` : 'Downloaded'}</small></div>` : ''}
-          ${tlist(p.tracks, { playlistId: id, from: ['playlist', p.name], refresh: () => load(body, draw), redraw: () => draw().catch(e => toast(e.message)) }, { grip: true })}` : OrbitRest.blank('note', 'Empty so far', 'Tap Add songs to search, or to pick from a few suggestions.')}`;
-      paintTop(body, art ? { url: art, zoom: 1.24, songs: p.tracks, key: k, plays: counts } : { sign: 'note', songs: p.tracks, key: k, plays: counts });
+          ${longList(body, p.tracks, { playlistId: id, from: ['playlist', p.name], refresh: () => load(body, draw), redraw: () => draw().catch(e => toast(e.message)) }, { grip: true })}` : OrbitRest.blank('note', 'Empty so far', 'Tap Add songs to search, or to pick from a few suggestions.')}`;
+      restRows(body); paintTop(body, art ? { url: art, zoom: 1.24, songs: p.tracks, key: k, plays: counts } : { sign: 'note', songs: p.tracks, key: k, plays: counts });
       $('[data-pl-cover]', body).onclick = () => playlistCoverMenu(p, redraw);
       body.querySelectorAll('[data-pl-add]').forEach(b => { b.onclick = () => push(AddSongsScreen(id, redraw)); });
       const dl = $('[data-pl-dl]', body); if (dl) dl.onclick = () => { if (offlinePl.includes(p.id) && p.tracks.every(t => offlineIds.has(t.id))) { buzz('light'); toast('Already on this phone. Remove downloads in Settings.'); } else setPlaylistDownload(id).then(redraw); };
@@ -1663,7 +1680,7 @@ function SettingsScreen(body, setTitle) {
     body.innerHTML = `<div class="st-plate"><px-pic kind="gear" cell="4"></px-pic><small>${window.SPUTNIK ? "Sputnik, the test app" : "Orbit for iPhone"}</small><h1>Settings</h1></div>
       <nav class="tchips st-tabs st-jump" aria-label="Parts of Settings">${[['look', 'Look'], ['lyrics', 'Lyrics'], ['library', 'Library'], ['pc', 'PC'], ['app', 'App']].map(([k, l]) => `<button class="chip" data-to="${k}">${l}</button>`).join('')}</nav>
       ${L.safeHtml()}
-      ${sec('look', 'Look', lab('coverMotion', 'Moving pictures', 'Landscapes and tiles move with the music') + lab('dockHide', 'Bottom bar') + lab('nightstand'))}
+      ${sec('look', 'Look', sw('coverMotion', L.raw('coverMotion') !== 'off', 'Moving pictures', 'Landscapes and tiles move with the music') + lab('dockHide', 'Bottom bar') + lab('nightstand'))}
       ${sec('lyrics', 'Lyrics', lab('lockStyle') + sw('pop', popLyricsOn(), 'Pop-up lyrics', 'Words over the full player')
         + (X ? row('data-lyx-lang', 'Translate to', 'For lyrics in another language', X.langName(X.prefs().lang)) + row('data-genius', 'Genius notes', 'What a line means, from Genius', X.token() ? 'Connected' : 'Add token') : ''))}
       ${sec('library', 'Library', (sp && sp.signedIn ? row('data-sp="all"', 'Import from Spotify', sp.name ? `Signed in as ${sp.name}` : 'Everything at once', 'Import')
@@ -1682,6 +1699,7 @@ function SettingsScreen(body, setTitle) {
       const k = b.dataset.sw, on = b.getAttribute('aria-checked') !== 'true';
       buzz('selection');
       if (k === 'pop') setPopLyrics(on);
+      if (k === 'coverMotion') L.set(k, on ? 'on' : 'off');
       b.setAttribute('aria-checked', on); $('em', b).textContent = on ? 'On' : 'Off'; $('em', b).classList.toggle('on', on);
     }; });
     body.querySelectorAll('[data-sp]').forEach(b => { b.onclick = async () => {
