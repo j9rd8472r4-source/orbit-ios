@@ -358,16 +358,20 @@ final class VideoPlayer: NSObject {
         fc.onLayout = { [weak self, weak fc] in if let self, let fc, self.fullController === fc { self.layout(animated: false) } }
         fc.onTurned = { [weak self, weak fc] size in
             guard let self, let fc, self.fullController === fc, size.width < size.height else { return }
-            self.finishFull()   // upright again
+            // turned back sideways before this turn was over: it stays full screen
+            if let side = Self.side(for: UIDevice.current.orientation) { self.turn(fc, side) } else { self.finishFull() }
         }
         fullController = fc
         view.quietDuringTurn()
         layout(animated: false)   // the video moves into it
         host.top.present(fc, animated: false) {
             self.engine.landscape = true
-            fc.setNeedsUpdateOfSupportedInterfaceOrientations()
-            fc.view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: side)) { NSLog("Signal: turning failed: \($0.localizedDescription)") }
+            self.turn(fc, side)
         }
+    }
+    private func turn(_ fc: FullVideoController, _ side: UIInterfaceOrientationMask) {
+        fc.setNeedsUpdateOfSupportedInterfaceOrientations()
+        fc.view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: side)) { NSLog("Signal: turning failed: \($0.localizedDescription)") }
     }
     // Leaving: the video starts from where it is on the glass and springs into its box as the page turns into place.
     func finishFull() {

@@ -33,11 +33,13 @@
 @interface YTPlayerView : UIView
 @property (nonatomic) MLHAMSBDLSampleBufferRenderingView *renderingView;
 @property (nonatomic) UILabel *label, *buttons; @property (nonatomic) int taps;
+@property (nonatomic) UIView *box; @property (nonatomic) CGRect fixed; @property (nonatomic, copy) void (^onLayout)(void);
 @end
 @implementation YTPlayerView
 - (instancetype)initWithFrame:(CGRect)f {
     self = [super initWithFrame:f];
     self.backgroundColor = UIColor.blackColor;
+    _fixed = CGRectNull; _box = [UIView new]; _box.clipsToBounds = YES; [self addSubview:_box];
     _buttons = [UILabel new]; _buttons.text = @"YOUTUBE'S BUTTONS (must never show)"; _buttons.numberOfLines = 0; _buttons.textColor = UIColor.redColor; _buttons.userInteractionEnabled = YES; [self addSubview:_buttons];
     _label = [UILabel new]; _label.textColor = UIColor.whiteColor; _label.numberOfLines = 0; _label.textAlignment = NSTextAlignmentCenter;
     _label.font = [UIFont boldSystemFontOfSize:22];
@@ -45,10 +47,12 @@
     return self;
 }
 - (void)tap { self.taps++; NSLog(@"FAKE tapped %d", self.taps); }
-- (void)layoutSubviews { [super layoutSubviews]; _buttons.frame = CGRectInset(self.bounds, 20, 20); _renderingView.frame = self.bounds; }
+- (void)layoutSubviews { [super layoutSubviews]; _buttons.frame = CGRectInset(self.bounds, 20, 20); _box.frame = self.bounds; _renderingView.frame = CGRectIsNull(_fixed) ? _box.bounds : _fixed; if (_onLayout) _onLayout(); }
+// Like YouTube's: once its page has set a size for the picture, the picture keeps that, whatever size this view gets
+- (void)setRenderingViewCustomFrame:(CGRect)r animated:(BOOL)a duration:(double)d { if (CGRectEqualToRect(r, _fixed)) return; _fixed = r; [self setNeedsLayout]; }
 - (void)draw { [_renderingView removeFromSuperview]; _renderingView = [[MLHAMSBDLSampleBufferRenderingView alloc] initWithFrame:self.bounds]; _renderingView.backgroundColor = [UIColor colorWithRed:0.1 green:0.45 blue:0.9 alpha:1];
     _label.frame = _renderingView.bounds; _label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight; [_renderingView addSubview:_label];
-    [self insertSubview:_renderingView atIndex:0]; [_renderingView layoutIfNeeded]; }
+    [_box addSubview:_renderingView]; [self setNeedsLayout]; [_renderingView layoutIfNeeded]; }
 - (BOOL)readyForDisplay { return _renderingView != nil; }
 @end
 
@@ -121,9 +125,12 @@
     CGFloat w = self.view.bounds.size.width, top = self.view.safeAreaInsets.top;
     self.pvc.view.frame = self.full ? self.view.bounds : self.small ? CGRectMake(w - 190, self.view.bounds.size.height - 200, 180, 101) : CGRectMake(0, top, w, w * 9 / 16);
     self.view.hidden = self.gone;
+    [self fixPicture];
 }
+// YouTube's page says how big the picture is on it: when it is laid out, and when the player's size changed
+- (void)fixPicture { CGFloat w = self.view.bounds.size.width; if (w > 1) [self.pvc.pv setRenderingViewCustomFrame:CGRectMake(0, 0, w, w * 9 / 16) animated:NO duration:0]; }
 - (void)open:(NSString *)v at:(double)s {
-    if (!self.pvc) { self.pvc = [YTPlayerViewController new]; [self addChildViewController:self.pvc]; [self.view addSubview:self.pvc.view]; }
+    if (!self.pvc) { self.pvc = [YTPlayerViewController new]; [self addChildViewController:self.pvc]; [self.view addSubview:self.pvc.view]; __weak typeof(self) me = self; self.pvc.pv.onLayout = ^{ [me fixPicture]; }; }
     self.gone = NO; self.small = NO; self.view.hidden = NO; [self.pvc load:v at:s]; [self.view setNeedsLayout];
     // YouTube sometimes plays without its picture on the watch page
     self.lost = [v hasPrefix:@"lost"]; self.page.refuses = [v hasPrefix:@"lostfor"];
@@ -249,6 +256,9 @@ static UIButton *Button(UIView *v, NSString *label) {
     for (UIView *x in v.subviews) { UIButton *b = Button(x, label); if (b) return b; }
     return nil;
 }
+// The way the phone is held; a simulator has no hand to turn it
+static UIDeviceOrientation Way = UIDeviceOrientationPortrait;
+static UIDeviceOrientation HeldWay(__unused id self, __unused SEL sel) { return Way; }
 static BOOL Near(CGRect a, CGRect b) { return fabs(a.origin.x - b.origin.x) < 2 && fabs(a.origin.y - b.origin.y) < 2 && fabs(a.size.width - b.size.width) < 2; }
 @implementation YTAppDelegate
 - (UIInterfaceOrientationMask)application:(UIApplication *)a supportedInterfaceOrientationsForWindow:(UIWindow *)w { return UIInterfaceOrientationMaskAllButUpsideDown; }
@@ -388,6 +398,35 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     until(20, @"upright again", ^BOOL { CGRect r = layer.windowScene.coordinateSpace.bounds; return r.size.width < r.size.height && inBox(); });
     step(1, ^{ whole(@"back from full screen", slot()); });
     shot(@"3-back");
+
+    // the phone turned, again and again: the picture fills its place each time, also after it came to rest
+    void (^turn)(double, UIDeviceOrientation) = ^(double wait, UIDeviceOrientation way) { step(wait, ^{
+        Way = way;
+        [NSNotificationCenter.defaultCenter postNotificationName:UIDeviceOrientationDidChangeNotification object:UIDevice.currentDevice];
+        UIInterfaceOrientationMask side = way == UIDeviceOrientationLandscapeLeft ? UIInterfaceOrientationMaskLandscapeRight : way == UIDeviceOrientationLandscapeRight ? UIInterfaceOrientationMaskLandscapeLeft : UIInterfaceOrientationMaskPortrait;
+        [layer.windowScene requestGeometryUpdateWithPreferences:[[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:side] errorHandler:^(__unused NSError *e) {}];
+    }); };
+    void (^rests)(NSString *, BOOL) = ^(NSString *what, BOOL sideways) {
+        until(10, what, ^BOOL { CGRect r = layer.windowScene.coordinateSpace.bounds; return (r.size.width > r.size.height) == sideways && player().bounds.size.width > 700 == sideways; });
+        step(1.5, ^{ });   // YouTube's view gets its real size 0.6 s after the last movement
+        step(0, ^{
+            CGRect b = layer.windowScene.coordinateSpace.bounds; CGFloat w = b.size.height * 16 / 9;
+            whole(what, sideways ? CGRectMake((b.size.width - w) / 2, 0, w, b.size.height) : slot());
+        });
+    };
+    UIDeviceOrientation left = UIDeviceOrientationLandscapeLeft, right = UIDeviceOrientationLandscapeRight, up = UIDeviceOrientationPortrait;
+    step(0, ^{ class_replaceMethod(UIDevice.class, @selector(orientation), (IMP)HeldWay, "q@:"); });
+    for (int i = 1; i <= 3; i++) {
+        turn(0, i % 2 ? left : right); rests([NSString stringWithFormat:@"turned sideways, time %d", i], YES);
+        turn(0, up); rests([NSString stringWithFormat:@"turned upright, time %d", i], NO);
+    }
+    for (NSNumber *gap in @[@0.15, @0.4, @0.8]) {
+        for (int i = 0; i < 3; i++) { turn(gap.doubleValue, i % 2 ? right : left); turn(gap.doubleValue, up); }
+        rests([NSString stringWithFormat:@"turned six times, %@ s apart, ending upright", gap], NO);
+        turn(gap.doubleValue, left); turn(gap.doubleValue, up); turn(0, right);
+        rests([NSString stringWithFormat:@"turned three times, %@ s apart, ending sideways", gap], YES);
+        turn(0, up); rests(@"and upright", NO);
+    }
 
     // the small player
     run(0, @"orbitVideo({ event: 'minimise' })");

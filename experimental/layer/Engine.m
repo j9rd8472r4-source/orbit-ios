@@ -62,6 +62,18 @@ static void SetCenter(id self, SEL sel, CGPoint p) { if (!Held(self)) OldCenter(
 static void SetTransform(id self, SEL sel, CGAffineTransform t) { if (!Held(self)) OldTransform(self, sel, t); }
 static void SetHidden(id self, SEL sel, BOOL on) { if (!Held(self)) OldHidden(self, sel, on); }
 static void SetAlpha(id self, SEL sel, CGFloat a) { if (!Held(self)) OldAlpha(self, sel, a); }
+// YouTube's page can also pin the picture inside this view to a size of its own (that of its small upright page); the picture
+// then stays that small in Signal's full screen. YouTube asks for it while the view is being laid out too, so Mine doesn't count.
+static void (*OldPin)(id, SEL, CGRect, BOOL, double);
+static void (*OldShift)(id, SEL, CGPoint, double, BOOL, double);
+static BOOL Placed(UIView *v) { UIView *place = SLEngine.shared.place; return place && v.superview == place; }
+static void Pin(id self, SEL sel, CGRect r, BOOL animated, double seconds) { if (!Placed(self)) OldPin(self, sel, r, animated, seconds); }
+static void Shift(id self, SEL sel, CGPoint by, double scale, BOOL animated, double seconds) { if (!Placed(self)) OldShift(self, sel, by, scale, animated, seconds); }
+static NSString *const PinName = @"setRenderingViewCustomFrame:animated:duration:", *const ShiftName = @"setRenderingViewCustomTranslation:customScale:animated:duration:";
+static void Unpin(UIView *v) {
+    if (OldPin) OldPin(v, NSSelectorFromString(PinName), CGRectNull, NO, 0);   // no size of its own: it fills the view
+    if (OldShift) OldShift(v, NSSelectorFromString(ShiftName), CGPointZero, 1, NO, 0);
+}
 static void NewSuperview(id self, SEL sel) { if (OldSuperview) OldSuperview(self, sel); if (!Mine) Moved = YES; }
 static void NewSubview(id self, SEL sel, UIView *v) { if (OldSubview) OldSubview(self, sel, v); Moved = YES; }
 // iOS ends the app when a view controller gets a new parent while its view sits in someone else's page. So when YouTube takes
@@ -166,6 +178,8 @@ __attribute__((constructor)) static void Start(void) {
         OldTransform = (void (*)(id, SEL, CGAffineTransform))Hook(view, @"setTransform:", (IMP)SetTransform);
         OldHidden = (void (*)(id, SEL, BOOL))Hook(view, @"setHidden:", (IMP)SetHidden);
         OldAlpha = (void (*)(id, SEL, CGFloat))Hook(view, @"setAlpha:", (IMP)SetAlpha);
+        OldPin = (void (*)(id, SEL, CGRect, BOOL, double))Hook(view, PinName, (IMP)Pin);
+        OldShift = (void (*)(id, SEL, CGPoint, double, BOOL, double))Hook(view, ShiftName, (IMP)Shift);
         OldSuperview = (void (*)(id, SEL))Hook(view, @"didMoveToSuperview", (IMP)NewSuperview);
         OldSubview = (void (*)(id, SEL, UIView *))Hook(view, @"didAddSubview:", (IMP)NewSubview);
         OldAddChild = (void (*)(id, SEL, UIViewController *))Hook(@"UIViewController", @"addChildViewController:", (IMP)AddChild);
@@ -276,7 +290,7 @@ __attribute__((constructor)) static void Start(void) {
             UIViewController *owner = [self.player isKindOfClass:UIViewController.class] ? self.player : nil, *parent = owner.parentViewController;
             if (parent) { [owner willMoveToParentViewController:nil]; [owner removeFromParentViewController]; _heldParent = parent; }
             for (UIView *old in place.subviews.copy) if (old != v) [old removeFromSuperview];   // the player before this one
-            [UIView performWithoutAnimation:^{ [place addSubview:v]; }];
+            [UIView performWithoutAnimation:^{ [place addSubview:v]; Unpin(v); }];
             _drawn = nil;
         }
         if (v.hidden) v.hidden = NO;
@@ -569,7 +583,7 @@ static NSString *Words(id o) {
         @"YTPlayerViewController": @[@"contentVideoID", @"currentVideoMediaTime", @"currentVideoTotalMediaTime", @"contentVideoMediaTime", @"playerState", @"isPlayingAd", @"isPlaybackFinished", @"isPictureInPictureActive", @"playerView", @"play", @"pause", @"seekToTime:", @"contentPlayerResponse", @"activeVideo", @"setPlaybackRate:", @"setVideoFormatConstraint:", @"playbackController:didFailWithError:"],
         @"YTMainAppVideoPlayerOverlayViewController": @[@"shouldPauseOnKeyWindowChange", @"handleKeyWindowChangeNotification:"],
         @"YTWatchController": @[@"showSmallScreen"],
-        @"YTPlayerView": @[@"renderingView", @"overlayView"], @"MLQuickMenuVideoQualitySettingFormatConstraint": @[@"initWithVideoQualitySetting:formatSelectionReason:qualityLabel:"],
+        @"YTPlayerView": @[@"renderingView", @"overlayView", PinName, ShiftName], @"MLQuickMenuVideoQualitySettingFormatConstraint": @[@"initWithVideoQualitySetting:formatSelectionReason:qualityLabel:"],
         @"YTMainWindow": @[],
         @"YTSettingsImpl": @[@"isWelcomeDismissed"], @"YTFirstTimeSignInController": @[@"presentFirstTimeSignInViewController", @"didSelectContinueAsGuest"], @"YTICommand": @[], @"YTIWatchEndpoint": @[],
         @"YTAppDelegate": @[@"application:supportedInterfaceOrientationsForWindow:"],
