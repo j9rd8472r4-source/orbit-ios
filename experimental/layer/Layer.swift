@@ -90,7 +90,6 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
         setNeedsUpdateOfSupportedInterfaceOrientations()
         engine.lendPicture(false)
         player.layout(animated: false)
-        bridge.run("window.signalAccountChanged && window.signalAccountChanged()")
     }
     @objc private func heldThree(_ g: UILongPressGestureRecognizer) { if g.state == .began { showYouTube() } }
 

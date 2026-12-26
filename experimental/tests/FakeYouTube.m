@@ -53,7 +53,7 @@
 @end
 
 @interface YTPlayerViewController : UIViewController
-@property (nonatomic, copy) NSString *videoID; @property (nonatomic) double t, total; @property (nonatomic) NSInteger st; @property (nonatomic) YTPlayerView *pv; @property (nonatomic) BOOL done; @property (nonatomic) float speed;
+@property (nonatomic, copy) NSString *videoID; @property (nonatomic) double t, total; @property (nonatomic) NSInteger st; @property (nonatomic) YTPlayerView *pv; @property (nonatomic) BOOL done, ad, floating; @property (nonatomic) float speed;
 @end
 @implementation YTPlayerViewController
 - (void)loadView { self.view = self.pv = [[YTPlayerView alloc] initWithFrame:CGRectZero]; }
@@ -74,10 +74,10 @@
 - (double)contentVideoMediaTime { return self.t; }
 - (double)currentVideoTotalMediaTime { return self.total; }
 - (NSInteger)playerState { return self.st; }
-- (BOOL)isPlayingAd { return NO; }
+- (BOOL)isPlayingAd { return self.ad; }
 - (BOOL)isPlaybackFinished { return self.done; }
 - (BOOL)isVideoFinished { return self.done; }
-- (BOOL)isPictureInPictureActive { return NO; }
+- (BOOL)isPictureInPictureActive { return self.floating; }
 - (YTPlayerView *)playerView { return self.pv; }
 - (void)play { self.st = 3; }
 - (void)pause { self.st = 2; }
@@ -351,13 +351,18 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     step(1, ^{ Check(@"the player is there before the video is, in its box", Near(player().frame, slot())); });
     plays(@"aaaaaaaaaaa");
     until(20, @"the picture", inBox);
+    __block NSString *said = @"";
+    void (^page)(NSString *, NSString *, NSString *) = ^(NSString *what, NSString *code, NSString *want) {
+        until(20, what, ^BOOL { [self js:code then:^(NSString *r) { said = r; }]; return [said isEqual:want]; });
+        step(0, ^{ Check([NSString stringWithFormat:@"%@: %@", what, said], [said isEqual:want]); said = @""; });
+    };
     step(1, ^{
         Check([NSString stringWithFormat:@"YouTube plays it (%@, state %ld)", App.watch.pvc.videoID, (long)App.watch.pvc.st], [App.watch.pvc.videoID isEqual:@"aaaaaaaaaaa"] && App.watch.pvc.st == 3);
         whole(@"watch page", slot());
         UIView *hit = [layer hitTest:CGPointMake(120, CGRectGetMidY(slot())) withEvent:nil];
         Check([@"touches on the video are Signal's: " stringByAppendingString:NSStringFromClass(hit.class)], [hit isDescendantOfView:player()] && ![hit isDescendantOfView:App.watch.pvc.pv]);
-        [self js:@"[VS.v.id, VS.started, VS.playing].join()" then:^(NSString *r) { Check([@"the page knows it started: " stringByAppendingString:r], [r isEqual:@"aaaaaaaaaaa,true,true"]); }];
     });
+    page(@"the page knows it started", @"[VS.v.id, VS.started, VS.playing].join()", @"aaaaaaaaaaa,true,true");
     shot(@"2-watch");
     // YouTube lays out its own page again, takes its picture back, shrinks and hides it: nothing of that may show
     step(0.1, ^{ [App.watch takeBack]; App.watch.pvc.view.frame = CGRectMake(150, 500, 100, 50); App.watch.pvc.view.transform = CGAffineTransformMakeScale(0.4, 0.4); });
@@ -410,6 +415,20 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     until(40, @"full size", inBox);
     step(1, ^{ whole(@"opened again", slot()); });
 
+    // an ad that gets through has YouTube's own buttons, which can be pressed; after it everything is Signal's again
+    step(1, ^{ App.watch.pvc.ad = YES; });
+    step(1, ^{
+        UIView *hit = [layer hitTest:CGPointMake(120, CGRectGetMidY(slot())) withEvent:nil];
+        Check([@"an ad shows YouTube's own buttons, and they can be pressed: " stringByAppendingString:NSStringFromClass(hit.class)], !bare() && [hit isDescendantOfView:App.watch.pvc.pv]);
+        App.watch.pvc.ad = NO;
+    });
+    step(1, ^{ whole(@"after the ad", slot()); });
+    // the floating window, and back
+    step(2, ^{ App.watch.pvc.floating = YES; });
+    shot(@"4-floating");
+    step(1, ^{ Check(@"the box stays on the page while the video floats", !player().hidden && Near(player().frame, slot())); App.watch.pvc.floating = NO; });
+    step(1, ^{ whole(@"back from the floating window", slot()); });
+
     // the next videos: by itself, and one YouTube chose
     step(1, ^{ [App.watch.pvc seekToTime:App.watch.pvc.total - 2]; });
     until(30, @"the next video", ^BOOL { return [App.watch.pvc.videoID isEqual:@"bbbbbbbbbbb"] && App.watch.pvc.st == 3 && App.watch.pvc.t > 3; });
@@ -445,11 +464,27 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     });
     until(40, @"Signal again", ^BOOL { return !layer.hidden && inBox(); });
     step(1, ^{ whole(@"back to Signal", slot()); });
+    // a Short: upright, behind the page, which is see-through there
+    run(0, @"vNoShorts = true, openShorts([{ id: 'short000001', title: 'A Short', channel: 'Channel', art: null, duration: 20 }], 0)");
+    plays(@"short000001");
+    until(20, @"the picture", ^BOOL { return seen() && video().size.height > 500; });
+    step(1, ^{
+        CGRect r = video();
+        Check([NSString stringWithFormat:@"a Short fills the screen (%@)", NSStringFromCGRect(r)], seen() && bare() && r.size.height > 500 && r.size.width >= layer.bounds.size.width - 2);
+        Check(@"and lies behind the page", ![player().superview isKindOfClass:WKWebView.class]);
+    });
+    shot(@"5-short");
+    step(1, ^{ [App.watch.pvc seekToTime:App.watch.pvc.total - 1]; });
+    step(4, ^{ });
+    step(0, ^{ Check([NSString stringWithFormat:@"it starts over at its end (%.1f)", App.watch.pvc.t], [App.watch.pvc.videoID isEqual:@"short000001"] && App.watch.pvc.t < 30 && App.watch.pvc.st == 3); });
+    run(1, @"switchTab('video')");
+    until(20, @"the Short to stop", ^BOOL { return App.watch.gone; });
+    step(0, ^{ Check(@"leaving Shorts stops it", App.watch.gone && player().hidden); });
     run(3, @"closeWatch(), VS = null, videoLayout(), send('videoClose'), go('vexp')");
     until(40, @"YouTube's watch page to go", ^BOOL { return App.watch.gone; });
     step(1, ^{
         Check(@"closing puts YouTube's watch page away, and the player", App.watch.gone && player().hidden && CGAffineTransformIsIdentity(under.transform));
-        [self js:@"JSON.stringify(layerReport)" then:^(NSString *r) { Note([@"     report " stringByAppendingString:r]); Check(@"all five videos in the checks, each with a start time", [r componentsSeparatedByString:@"\"startMs\""].count == 6); }];
+        [self js:@"JSON.stringify(layerReport)" then:^(NSString *r) { Note([@"     report " stringByAppendingString:r]); Check(@"all six videos in the checks, each with a start time", [r componentsSeparatedByString:@"\"startMs\""].count == 7); }];
     });
     shot(@"6-checks");
     [self whenReady:^{ [self steps:all]; } tries:120];
