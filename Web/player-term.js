@@ -193,7 +193,8 @@
     let ly = null, failed = false; try { ly = await ensureLyrics(t); } catch { failed = true; }
     const box = $('.fp-ly', st); if (!box || !current() || current().id !== t.id || npView !== 'lyrics') return;
     if (ly && ly.synced && ly.synced.length && window.OrbitLyrics.mount(box, t, ly)) return;
-    box.innerHTML = ly && ly.plain ? ly.plain.map(l => `<p>${esc(l) || '&nbsp;'}</p>`).join('') : `<p class="wait">${failed ? "Couldn't get the lyrics. Check your internet." : 'No lyrics for this song'}</p>`;
+    box.innerHTML = ly && ly.plain ? ly.plain.map(l => `<p>${esc(l) || '&nbsp;'}</p>`).join('') : `<p class="wait">${failed ? "Couldn't get the lyrics. Check your internet." : 'No lyrics for this song'}</p>${failed ? '<button class="bk" data-ly-again><span>Try again</span></button>' : ''}`;
+    const b = $('[data-ly-again]', box); if (b) b.onclick = () => { buzz('light'); lyrics(st, t); };
   }
 
   // ---- twice a second and on every change: only what is different is written

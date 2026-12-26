@@ -572,13 +572,15 @@
       return { songs: r.songs, artist: r.artist, artists: r.artists, albums: r.albums, showing: r.showing };
     },
     // Instant results from your own library (likes, playlists, plays) while the network answer is on its way.
-    searchLocal(q) {
+    searchLocal(q, most = 4) {
       const pl = Search.plan(String(q).slice(0, 200), true);
       if (!pl.words.length) return [];
       const heads = pl.words.map(w => w.slice(0, 3));
       const pool = uniqueBy([...D.likes.map(l => l.t), ...D.playlists.flatMap(x => x.tracks), ...D.history.slice(-2000).reverse().map(h => h.t)], t => t.id)
         .filter(t => { const f = Search.fold(`${t.title} ${(t.artists || []).map(a => a.name).join(' ')}`); return heads.some(h => f.includes(h)); });
-      return Search.rankSongs(pl, pool, { ...searchCtx(), typing: true }).filter(t => t._rank.grade >= 2).slice(0, 4);
+      // a song counts when it answers the search, or when every word typed so far starts a word of its title or artists
+      const begins = t => { const ws = Search.fold(`${t.title} ${(t.artists || []).map(a => a.name).join(' ')}`).split(/[^\p{L}\p{N}]+/u); return pl.words.every(w => ws.some(x => x.startsWith(w))); }, typed = pl.words.join('').length >= 2;
+      return Search.rankSongs(pl, pool, { ...searchCtx(), typing: true }).filter(t => t._rank.grade >= 2 || (typed && begins(t))).slice(0, most);
     },
     // You played this from the results for that query: it ranks first among equals next time (fades over 30 days).
     searchPicked(q, id) { searchFeedback('picks', q, id); searchFeedback('wrong', q, id, false); return null; },
