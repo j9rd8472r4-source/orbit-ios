@@ -170,20 +170,6 @@ static YTAppViewController *App;
 @end
 @interface YTAppDelegate : UIResponder <UIApplicationDelegate>
 @end
-@implementation YTAppDelegate
-- (UIInterfaceOrientationMask)application:(UIApplication *)a supportedInterfaceOrientationsForWindow:(UIWindow *)w { return UIInterfaceOrientationMaskAllButUpsideDown; }
-- (BOOL)application:(UIApplication *)a didFinishLaunchingWithOptions:(NSDictionary *)o { [self performSelector:@selector(script) withObject:nil afterDelay:6]; return YES; }
-
-// ---- the test: uses Signal's page like a person would and writes down what is really on the screen
-static UIWindow *Find(NSString *cls) {
-    for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) for (UIWindow *w in ((UIWindowScene *)sc).windows) if ([NSStringFromClass(w.class) hasSuffix:cls]) return w;
-    return nil;
-}
-static id Below(UIView *v, Class c) {
-    if ([v isKindOfClass:c]) return v;
-    for (UIView *x in v.subviews) { id r = Below(x, c); if (r) return r; }
-    return nil;
-}
 // A finger on the small player: the card's own pan handler, with the numbers a real one would give.
 @interface FakePan : UIPanGestureRecognizer
 @property (nonatomic) UIGestureRecognizerState now; @property (nonatomic) CGPoint by, speed;
@@ -204,6 +190,20 @@ static CGRect OnScreen(UIView *v, UIWindow *w) {
     return CGRectMake(c.x + t.tx + t.a * (r.origin.x - c.x), c.y + t.ty + t.a * (r.origin.y - c.y), r.size.width * t.a, r.size.height * t.a);
 }
 static BOOL Near(CGRect a, CGRect b) { return fabs(a.origin.x - b.origin.x) < 2 && fabs(a.origin.y - b.origin.y) < 2 && fabs(a.size.width - b.size.width) < 2; }
+@implementation YTAppDelegate
+- (UIInterfaceOrientationMask)application:(UIApplication *)a supportedInterfaceOrientationsForWindow:(UIWindow *)w { return UIInterfaceOrientationMaskAllButUpsideDown; }
+- (BOOL)application:(UIApplication *)a didFinishLaunchingWithOptions:(NSDictionary *)o { [self performSelector:@selector(script) withObject:nil afterDelay:6]; return YES; }
+
+// ---- the test: uses Signal's page like a person would and writes down what is really on the screen
+static UIWindow *Find(NSString *cls) {
+    for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) for (UIWindow *w in ((UIWindowScene *)sc).windows) if ([NSStringFromClass(w.class) hasSuffix:cls]) return w;
+    return nil;
+}
+static id Below(UIView *v, Class c) {
+    if ([v isKindOfClass:c]) return v;
+    for (UIView *x in v.subviews) { id r = Below(x, c); if (r) return r; }
+    return nil;
+}
 static int Failed;
 static double Began;
 static void Note(NSString *s) {
