@@ -32,9 +32,9 @@ DEV="$(xcrun simctl list devices available -j | python3 "$W/pick.py")"
 xcrun simctl boot "$DEV" || true
 xcrun simctl bootstatus "$DEV" -b >/dev/null
 xcrun simctl install "$DEV" "$APP"
-xcrun simctl launch --stdout="$W/log.txt" --stderr="$W/log.txt" "$DEV" "$ID"
+xcrun simctl launch "$DEV" "$ID"
 R="$(xcrun simctl get_app_container "$DEV" "$ID" data)/tmp/result.txt"; seen=" "
-for _ in $(seq 1 700); do
+for _ in $(seq 1 1200); do
   sleep 0.25
   [ -f "$R" ] || continue
   for s in $(sed -n 's/^SHOT //p' "$R"); do
@@ -43,7 +43,7 @@ for _ in $(seq 1 700); do
   if grep -q '^DONE' "$R"; then break; fi
 done
 echo "---- checks"; cat "$R" || true
-echo "---- what the stand-in saw"; grep -E "FAKE|Signal:|xception" "$W/log.txt" | tail -40 || true
+echo "---- what the stand-in saw"; xcrun simctl spawn "$DEV" log show --last 6m --style compact --predicate 'process == "YouTube" AND (eventMessage CONTAINS "FAKE" OR eventMessage CONTAINS "xception")' | tail -40 || true
 for p in "$W"/*.png; do
   [ -f "$p" ] || continue
   n="$(basename "${p%.png}").jpg"

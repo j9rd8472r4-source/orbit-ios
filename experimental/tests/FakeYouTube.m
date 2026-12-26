@@ -188,14 +188,14 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     NSMutableArray *all = [NSMutableArray array];
     __block UIWindow *layer, *under;
     void (^step)(double, void (^)(void)) = ^(double wait, void (^what)(void)) { [all addObject:@[@(wait), [what copy]]]; };
-    void (^shot)(NSString *) = ^(NSString *name) { step(3, ^{ Note([@"SHOT " stringByAppendingString:name]); }); };
+    void (^shot)(NSString *) = ^(NSString *name) { step(5, ^{ Note([@"SHOT " stringByAppendingString:name]); }); };
     void (^run)(double, NSString *) = ^(double wait, NSString *code) { step(wait, ^{ [self js:[NSString stringWithFormat:@"(%@, 1)", code] then:^(NSString *r) { if (![r isEqual:@"1"]) Check([@"page code: " stringByAppendingString:r], NO); }]; }); };
     CGPoint (^slot)(void) = ^{ CGFloat w = layer.bounds.size.width; return CGPointMake(w / 2, layer.safeAreaInsets.top + w * 9 / 32); };
 
     step(1, ^{ layer = Find(@"LayerWindow"); under = Find(@"YTMainWindow"); Check(@"Signal's window is there and has the keyboard focus", layer && !layer.hidden && layer.isKeyWindow); });
     step(1, ^{ [self js:@"[typeof playVideo, window.SIGNAL_LAYER, NATIVE, APP_INFO.version].join()" then:^(NSString *r) { Check([@"Signal's page runs: " stringByAppendingString:r], [r hasPrefix:@"function,true,true"]); }]; });
     shot(@"1-home");
-    run(5, @"playVideo({ id: 'aaaaaaaaaaa', title: 'First video', channel: 'Channel', art: null, duration: 60 }, { queue: [{ id: 'bbbbbbbbbbb', title: 'Second video', channel: 'Channel', art: null, duration: 60 }] })");
+    run(8, @"playVideo({ id: 'aaaaaaaaaaa', title: 'First video', channel: 'Channel', art: null, duration: 60 }, { queue: [{ id: 'bbbbbbbbbbb', title: 'Second video', channel: 'Channel', art: null, duration: 60 }] })");
     step(1, ^{
         Check([NSString stringWithFormat:@"YouTube plays it (%@, state %ld)", App.watch.pvc.videoID, (long)App.watch.pvc.st], [App.watch.pvc.videoID isEqual:@"aaaaaaaaaaa"] && App.watch.pvc.st == 3);
         Check(@"touches in the video box go to YouTube", [layer hitTest:slot() withEvent:nil] == nil && [[under hitTest:[under convertPoint:slot() fromWindow:nil] withEvent:nil] isKindOfClass:YTPlayerView.class]);
@@ -203,22 +203,22 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
         [self js:@"[VS.v.id, VS.started, VS.playing].join()" then:^(NSString *r) { Check([@"the page knows it started: " stringByAppendingString:r], [r isEqual:@"aaaaaaaaaaa,true,true"]); }];
     });
     shot(@"2-watch");
-    run(2, @"orbitVideo({ event: 'minimise' })");
+    run(3, @"orbitVideo({ event: 'minimise' })");
     step(1, ^{ CGFloat k = under.transform.a; Check([NSString stringWithFormat:@"small player: scaled to %.2f, still playing", k], k > 0.3 && k < 0.7 && App.watch.pvc.st == 3); });
     shot(@"3-small");
-    run(2, @"orbitVideo({ event: 'expand' })");
-    step(3, ^{ Check(@"opened again at full size", fabs(under.transform.a - 1) < 0.02); App.watch.small = YES; [App.watch.view setNeedsLayout]; });
+    run(3, @"orbitVideo({ event: 'expand' })");
+    step(4, ^{ Check(@"opened again at full size", fabs(under.transform.a - 1) < 0.02); App.watch.small = YES; [App.watch.view setNeedsLayout]; });
     step(1, ^{ Check(@"YouTube's own shrinking is undone", !App.watch.small); [self js:@"document.documentElement.classList.contains('vmini-on')" then:^(NSString *r) { Check(@"and Signal's small player shows instead", [r isEqual:@"true"]); }]; });
-    run(2, @"orbitVideo({ event: 'expand' })");
-    step(1, ^{ App.watch.full = YES; [App.watch.view setNeedsLayout]; });
+    run(3, @"orbitVideo({ event: 'expand' })");
+    step(2, ^{ App.watch.full = YES; [App.watch.view setNeedsLayout]; });
     step(1, ^{ Check(@"full screen: Signal steps aside", layer.hidden && CGAffineTransformIsIdentity(under.transform)); });
     shot(@"4-full-screen");
-    step(1, ^{ App.watch.full = NO; [App.watch.view setNeedsLayout]; });
+    step(2, ^{ App.watch.full = NO; [App.watch.view setNeedsLayout]; });
     step(1, ^{ Check(@"and comes back", !layer.hidden && layer.isKeyWindow); });
     step(8, ^{ [App.watch.pvc seekToTime:58]; });
-    step(6, ^{ Check([@"the next in the list started by itself: " stringByAppendingString:App.watch.pvc.videoID ?: @"none"], [App.watch.pvc.videoID isEqual:@"bbbbbbbbbbb"] && App.watch.pvc.st == 3); [App.watch open:@"ccccccccccc" at:0]; });
+    step(8, ^{ Check([@"the next in the list started by itself: " stringByAppendingString:App.watch.pvc.videoID ?: @"none"], [App.watch.pvc.videoID isEqual:@"bbbbbbbbbbb"] && App.watch.pvc.st == 3); [App.watch open:@"ccccccccccc" at:0]; });
     step(1, ^{ Check(@"a video YouTube chose isn't started again", App.watch.pvc.t > 4); [self js:@"[VS.v.id, VS.started].join()" then:^(NSString *r) { Check([@"and the page follows it: " stringByAppendingString:r], [r isEqual:@"ccccccccccc,true"]); }]; });
-    run(2, @"send('showYouTube')");
+    run(3, @"send('showYouTube')");
     shot(@"5-youtube-by-hand");
     step(1, ^{
         UIButton *b = Below(Find(@"BackWindow"), UIButton.class);
@@ -233,7 +233,14 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
         [self js:@"JSON.stringify(layerReport)" then:^(NSString *r) { Note([@"     report " stringByAppendingString:r]); Check(@"three videos in the checks, each with a start time", [r componentsSeparatedByString:@"\"startMs\""].count == 4); }];
     });
     shot(@"6-checks");
-    [self steps:all];
+    [self whenReady:^{ [self steps:all]; } tries:120];
+}
+// a cold simulator can take a minute to show its first page
+- (void)whenReady:(void (^)(void))go tries:(int)left {
+    [self js:@"document.readyState + typeof playVideo" then:^(NSString *r) {
+        BOOL ready = [r isEqual:@"completefunction"];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (ready ? 4 : 1) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (ready || !left) go(); else [self whenReady:go tries:left - 1]; });
+    }];
 }
 @end
 
