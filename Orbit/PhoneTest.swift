@@ -3,6 +3,10 @@ import UIKit
 import WebKit
 import MediaPlayer
 import AVFoundation
+#if SIDES
+import SideKit
+import Splashdown
+#endif
 
 // Never in the app you install: only in the iPhone simulator, and only when started with ORBIT_TEST=1 (.github/workflows/build-ipa.yml,
 // "simulator"). Opens the real pages, makes the real pictures, plays a real song, leaves the app, and writes down what happened
@@ -13,10 +17,18 @@ import AVFoundation
     private static var started = false
 
     static func start(_ player: Player) {
-        guard !started, ProcessInfo.processInfo.environment["ORBIT_TEST"] == "1" else { return }
+        let what = ProcessInfo.processInfo.environment["ORBIT_TEST"]
+        guard !started, what == "1" || what == "sides" else { return }
         started = true
         for d in [out, want] { try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+        #if SPUTNIK
+        Task { await rest(10); await sputnik(player); say("DONE") }
+        #else
+        #if SIDES
+        if what == "sides" { Task { await rest(12); await sides(player); say("DONE") }; return }
+        #endif
         Task { await rest(12); await pages(player); await parts(); say("DONE") }
+        #endif
     }
     static func say(_ s: String) {
         let line = String(format: "%.1f ", ProcessInfo.processInfo.systemUptime) + s + "\n", f = out.appendingPathComponent("log.txt")
@@ -27,13 +39,13 @@ import AVFoundation
         let f = want.appendingPathComponent(name); try? Data().write(to: f)
         for _ in 0..<60 where FileManager.default.fileExists(atPath: f.path) { await rest(0.25) }
     }
-    private static func web() -> WKWebView? {
-        func look(_ v: UIView) -> WKWebView? { if let w = v as? WKWebView, w.url?.scheme == "orbit" { return w }; for s in v.subviews { if let w = look(s) { return w } }; return nil }
+    private static func web(_ page: String = "orbit://app/") -> WKWebView? {
+        func look(_ v: UIView) -> WKWebView? { if let w = v as? WKWebView, w.url?.absoluteString.hasPrefix(page) == true { return w }; for s in v.subviews { if let w = look(s) { return w } }; return nil }
         for case let s as UIWindowScene in UIApplication.shared.connectedScenes { for w in s.windows { if let f = look(w) { return f } } }
         return nil
     }
-    private static func js(_ code: String) async -> String {
-        guard let w = web() else { return "no page" }
+    private static func js(_ code: String, _ page: String = "orbit://app/") async -> String {
+        guard let w = web(page) else { return "no page" }
         do { return String(describing: try await w.callAsyncJavaScript(code, arguments: [:], in: nil, contentWorld: .page) ?? "nil") } catch { return "JS ERROR \(error.localizedDescription) \((error as NSError).userInfo["WKJavaScriptExceptionMessage"] ?? "")" }
     }
     private static func save(_ i: UIImage, _ name: String) { try? i.jpegData(compressionQuality: 0.7)?.write(to: out.appendingPathComponent(name + ".jpg")) }
@@ -70,6 +82,81 @@ import AVFoundation
         say("\(name): state \(UIApplication.shared.applicationState.rawValue), \(i[MPMediaItemPropertyTitle] ?? "-") / \(i[MPMediaItemPropertyArtist] ?? "-"), keys \(i.keys.filter { $0.lowercased().contains("art") }.sorted()), \(player.lockState)")
         if let a = i[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork, let im = a.image(at: CGSize(width: 600, height: 600)) { save(im, name) }
     }
+
+    #if SPUTNIK
+    // What only Sputnik has: the tag, the panel, a design from the internet, one that is broken, the ports, a mark, a backup, the check-up.
+    private static func sputnik(_ player: Player) async {
+        let s = Sputnik.shared; func ok(_ b: Bool, _ what: String) { say((b ? "ok   " : "FAIL ") + what) }
+        ok(s.answering, "the built-in design answers"); await shot("panel-first")
+        ok(!Skin.shared.panelClosed, "the panel opens by itself the first time")
+        Skin.shared.closePanel(); await rest(1.5); await shot("home")
+        ok(Skin.shared.panelClosed, "the panel closes")
+        say("tells the page: " + (await js("return JSON.stringify(window.SPUTNIK).slice(0, 200) + ' ' + document.documentElement.className")))
+        // ports
+        let ports = [("info", "{}"), ("file.put", "{name:'a.json',text:'hello'}"), ("file.get", "{name:'a.json',as:'text'}"), ("file.list", "{}"), ("music.level", "{to:1}"), ("voice.list", "{}"), ("haptic.play", "{events:[{t:0}]}"), ("deck.where", "{}"), ("sound.play", "{data:'AAAA'}"), ("nothing", "{}")]
+        for (n, v) in ports { say("port \(n): " + (await js("return await sputnik.call('\(n)', \(v)).then(x => 'answered ' + JSON.stringify(x).slice(0, 110), e => 'refused: ' + (e.message || e))"))) }
+        // a song, so the check-up has something to play
+        say("play " + (await js("const a = await call('artist', 'UClYV6hHlupm_S_ObS1W-DYw'); play(a.songs, 0); return a.songs[0].title"))); await rest(12)
+        say(await js("return JSON.stringify({ playing: P.playing, at: Math.round(P.position), err: P.error })"))
+        // online
+        s.check(byHand: true); await rest(6)
+        say("list \(s.store.state.serial), \((s.store.feed?.designs ?? []).map(\.key)), \(s.said)")
+        if let d = s.store.feed?.designs.first {
+            ok(await s.bring(d), "\(d.key) downloaded \(s.said)")
+            s.open(d.key); await rest(1); say("while playing: \(s.said), open \(s.store.state.current)")
+            s.open(d.key, now: true); await rest(8); ok(s.store.state.current == d.key && s.answering, "\(d.key) open and answering; \(await js("return getComputedStyle(document.documentElement).getPropertyValue('--ink')"))")
+            ok(player.current != nil, "the song is still there, playing \(player.isPlaying)"); await shot("design")
+            Skin.shared.openPanel(); await rest(2); await shot("panel"); Skin.shared.closePanel(); await rest(1)
+        } else { ok(false, "no design online") }
+        // a page that never answers: the watchdog brings the last good one back
+        _ = await js("document.documentElement.innerHTML = ''; return ''")
+        s.mark(); await rest(2); ok(!s.marks.isEmpty, "a moment is marked"); if let m = s.marks.first, let i = UIImage(contentsOfFile: m.path) { save(i, "mark") }
+        s.open(DesignStore.builtIn, now: true); await rest(8); ok(s.store.state.current == DesignStore.builtIn && s.answering, "back to the built-in one")
+        // a backup and back
+        let lib = Library.load(), pack = LibraryFile.pack(library: lib, page: ["a": "b"], app: Diary.version, at: Date())
+        ok(pack.flatMap { LibraryFile.open($0, forTests: true) } != nil, "a backup opens again, library \(lib.count) characters")
+        // the check-up
+        CheckUp.shared.start(); await rest(4); await shot("checking")
+        for _ in 0..<150 where CheckUp.shared.running { await rest(2) }
+        ok(!CheckUp.shared.running, "the check-up ended"); await rest(2); await shot("checked")
+        say("CHECK-UP\n" + CheckUp.shared.last); if let i = UIImage(contentsOfFile: CheckUp.sheet.path) { save(i, "check-up") }
+        let t = Date(), r = await Diary.shared.report(player, s.web); say(String(format: "report in %.1f s, %d characters\n", Date().timeIntervalSince(t), r.count) + r)
+    }
+    #endif
+
+    #if SIDES
+    // Magneto: turning to every side and back, one sound at a time, and what the old Signal leaves in the keychain
+    private static func sides(_ player: Player) async {
+        let hub = SideHub.shared, signal = "orbit://signal", splash = "splash://"
+        func ok(_ b: Bool, _ what: String) { say((b ? "ok   " : "FAIL ") + what) }
+        func tap(_ side: String, _ page: String) async { _ = await js("document.querySelector('.side-marks [data-side=\(side)]').click(); return 1", page) }
+        await shot("sides-orbit")
+        say("play " + (await js("const a = await call('artist', 'UClYV6hHlupm_S_ObS1W-DYw'); play(a.songs, 0); return a.songs[0].title"))); await rest(12)
+        say("song playing \(player.isPlaying), sound \(hub.sound), strip \(hub.song.map { $0.title } ?? "none")")
+        // what the old app leaves behind
+        let library = "SIGNAL1:r" + Data(#"{"savedVideos":[{"id":"AAAAAAAAAAA","title":"Moved"}],"vHideShorts":true}"#.utf8).base64EncodedString()
+        let session = #"[{"name":"SAPISID","value":"made-up","domain":".youtube.com","path":"/","secure":true,"http":false,"end":4000000000}]"#
+        for (name, text) in [("library", library), ("session", session)] {
+            let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "app.signal.move", kSecAttrAccount as String: name, kSecValueData as String: Data(text.utf8)]
+            SecItemDelete(q as CFDictionary); say("keychain \(name): \(SecItemAdd(q as CFDictionary, nil))")
+        }
+        await tap("signal", "orbit://app/"); await rest(10)
+        ok(web(signal) != nil, "Signal opens"); await shot("sides-signal")
+        say("signal " + (await js("return JSON.stringify({ size: innerWidth + 'x' + innerHeight, side: appSides, cards: document.querySelectorAll('.vsignal-card').length, strip: (document.querySelector('#songstrip b') || {}).textContent, toast: document.querySelector('#toast').innerText, hidden: document.hidden, noShorts: document.documentElement.classList.contains('no-shorts') })", signal)))
+        say("orbit underneath " + (await js("return JSON.stringify({ hidden: document.hidden, playing: P.playing })")))
+        ok(await js("return (await call('vSaved')).some(v => v.id === 'AAAAAAAAAAA')", signal) == "1", "the old library arrived")
+        say("video " + (await js("const v = (await call('vSearch', 'lighthouse').catch(() => null)); const all = JSON.stringify(v || '').match(/\"id\":\"([\\w-]{11})\"/); if (!all) return 'no video found'; playVideo({ id: all[1], title: 'Test', channel: 'Test' }); return all[1]", signal))); await rest(15)
+        say("video on: sound \(hub.sound), song playing \(player.isPlaying), Lock Screen \(MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyTitle] ?? "-")"); await shot("sides-video")
+        hub.open?(.splashdown, CGPoint(x: 120, y: 80)); await rest(0.2); await shot("sides-turning"); await rest(8)
+        ok(web(splash) != nil, "Splashdown opens"); await shot("sides-splashdown")
+        say("splashdown " + (await js("return innerWidth + 'x' + innerHeight + ' ' + document.body.innerText.slice(0, 200)", splash)))
+        SplashdownSide.shared.openSide?("signal", CGPoint(x: 78, y: 82)); await rest(3); await shot("sides-icons")
+        hub.open?(.orbit, CGPoint(x: 80, y: 120)); await rest(3); await shot("sides-back")
+        ok(hub.sound == .orbit, "Orbit has the sound again"); say("orbit " + (await js("return JSON.stringify({ hidden: document.hidden, covered: document.documentElement.classList.contains('covered'), song: current() && current().title })")))
+        for _ in 0..<3 { for s in SideID.allCases { hub.open?(s, CGPoint(x: 80, y: 80)); await rest(0.9) } }
+        hub.open?(.orbit, CGPoint(x: 80, y: 80)); await rest(2); ok(await js("return document.hidden") == "0", "ten quick turns later Orbit is on top and drawing"); await shot("sides-end")
+    }
+    #endif
 
     // the pieces on their own
     private static func parts() async {

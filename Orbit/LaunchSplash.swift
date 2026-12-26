@@ -66,18 +66,28 @@ struct LaunchGate: View {
             .transition(.opacity)
             .zIndex(1)
             .accessibilityElement()
-            .accessibilityLabel("Orbit is opening")
+            .accessibilityLabel("\(Backup.name) is opening")
         }
     }
 }
 
-// The app icon's planet, drawn in its own square pixels, on ink.
+// The app icon's mark, drawn in its own square pixels, on ink.
 struct LaunchSplashView: View {
     static let pixel: CGFloat = 5
+    #if SIDES
+    static let mark = "MagnetoMark"   // the whole app's icon
+    #else
+    static let mark = "Mark"
+    #endif
     var body: some View {
         ZStack {
+            #if SPUTNIK
+            Color.sputnik   // never to be mistaken for Orbit, from the first moment
+            Text("SPUTNIK").font(Font(Skin.font(40))).foregroundColor(Color(hex: 0x0d0d0c)).offset(y: 112)
+            #else
             Color(hex: 0x0d0d0c)
-            Image("Mark").interpolation(.none).resizable().frame(width: 32 * Self.pixel, height: 32 * Self.pixel)
+            #endif
+            Image(Self.mark).interpolation(.none).resizable().frame(width: 32 * Self.pixel, height: 32 * Self.pixel)
         }
         .ignoresSafeArea()
     }

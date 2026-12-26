@@ -1,0 +1,6 @@
+/* The icons row and the banner that melts away, on Orbit's and Signal's page (sides.js) */
+.side-marks { display:flex; flex:none; } .side-marks button { width:44px; height:46px; padding:0; display:grid; place-items:center; background:none !important; border:0; border-bottom:4px solid #0000; border-radius:0; box-sizing:border-box; } .side-marks button[aria-pressed=true] { border-bottom-color:#f3efe6; } .side-marks img { width:36px; height:36px; border-radius:8px; display:block; }
+.meltable { transition:opacity .24s ease-out, transform .34s cubic-bezier(.2,.8,.2,1) !important; will-change:opacity, transform; }
+.meltable.melt { opacity:0 !important; transform:translateY(-16px) !important; pointer-events:none !important; } .meltable.melt * { pointer-events:none !important; }
+@media (prefers-reduced-motion:reduce) { .meltable { transition:opacity .15s !important; } .meltable.melt { transform:none !important; } }
+html.covered *, html.covered *::before, html.covered *::after { animation-play-state:paused !important; }

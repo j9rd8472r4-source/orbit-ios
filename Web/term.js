@@ -126,7 +126,7 @@ window.OrbitStill = (m => ({ get matches() { return m.matches || (!!window.Orbit
       t.style.fontSize = Math.floor(lo) + 'px'; t.style.overflowWrap = '';
     });
   }
-  const fitted = el => { fit(el); if (document.fonts) document.fonts.ready.then(() => el.isConnected && fit(el)); };
+  const fitted = el => { fit(el); if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(() => el.isConnected && fit(el)); };
 
   // ---- Saturn wears the cover of the song playing and turns while it plays. Its moon is the place in the song: drag it to
   // move through the song. A tap spins it, and where it stops picks a random song from your library (the queue is kept).

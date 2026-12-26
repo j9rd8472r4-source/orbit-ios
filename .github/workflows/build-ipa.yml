@@ -1,5 +1,5 @@
-# Builds the UNSIGNED Orbit IPA on a free cloud Mac (Signal is built from its own branch). Sideloadly signs it with your Apple ID when you install it.
-# Only by hand, never on a push: builds cost usage, so they wait for a decision. How: CLAUDE.md, "Build".
+# Builds the UNSIGNED IPAs of Magneto (target Orbit) and of Sputnik (Orbit's test copy) on a free cloud Mac. Sideloadly signs them with your Apple ID when you
+# install them. Only ever started by hand.
 name: Orbit Fluid candidate
 
 on:
@@ -11,10 +11,15 @@ on:
         options: [macos-15-intel, macos-15]
         default: macos-15-intel
       job:
-        description: The app to install, or a run of it in the iPhone simulator (what happened is in the log)
+        description: The apps to install, or a run in the iPhone simulator (what happened is in the log), or both
         type: choice
-        options: [app, simulator]
+        options: [app, simulator, both, old-signal]
         default: app
+      which:
+        description: The app the simulator runs
+        type: choice
+        options: [Orbit, Sputnik, Sides]
+        default: Orbit
 
 concurrency:
   group: orbit-fluid-${{ github.ref }}-${{ inputs.runner }}-${{ inputs.job }}
@@ -22,8 +27,8 @@ concurrency:
 
 jobs:
   build:
-    if: inputs.job != 'simulator'
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}   # (was macos-latest: its Apple-silicon Macs were at capacity, 2026-11-24)
+    if: inputs.job == 'app' || inputs.job == 'both'
+    runs-on: ${{ inputs.runner }}   # (was macos-latest: its Apple-silicon Macs were at capacity, 2026-11-24)
     steps:
       - uses: actions/checkout@v4
 
@@ -46,43 +51,51 @@ jobs:
       - name: Generate the Xcode project
         run: xcodegen generate
 
+      # Both are tried before it stops, so one run shows every mistake
       - name: Build for iPhone (unsigned)
-        run: >
-          xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Release
-          -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build
-          CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+        run: |
+          BAD=0
+          for A in Orbit Sputnik; do
+            xcodebuild -project Orbit.xcodeproj -scheme $A -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+              -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > /tmp/$A.log 2>&1 \
+              && echo "$A built" || { BAD=1; echo "$A DID NOT BUILD"; grep -E "error:" /tmp/$A.log | sort -u | head -60; tail -5 /tmp/$A.log; }
+          done
+          exit $BAD
 
-      # Unsigned builds carry no entitlements; an ad-hoc signature stamps the app group into the app and the widget so the
-      # installer (Sideloadly) sets it up when it signs them with your Apple ID.
+      # Unsigned builds carry no entitlements; an ad-hoc signature stamps the app group into Orbit and its widget so the installer
+      # (Sideloadly) sets it up when it signs them with your Apple ID. Sputnik has no widget and no group.
       - name: Stamp entitlements
         run: |
-          APP=build/Build/Products/Release-iphoneos/Orbit.app
-          codesign -f -s - --entitlements Entitlements/OrbitWidget.entitlements "$APP/PlugIns/OrbitWidget.appex"
-          codesign -f -s - --entitlements Entitlements/Orbit.entitlements "$APP"
+          P=build/Build/Products/Release-iphoneos
+          codesign -f -s - --entitlements Entitlements/OrbitWidget.entitlements "$P/Orbit.app/PlugIns/OrbitWidget.appex"
+          codesign -f -s - --entitlements Entitlements/Orbit.entitlements "$P/Orbit.app"
+          codesign -f -s - "$P/Sputnik.app"
 
-      # Named from the built app's own version (same bundle id as always: installs as an update).
-      - name: Package Orbit-<version>.ipa
+      # Named from each app's own version (same bundle ids as always: they install as updates).
+      - name: Package <app>-<version>.ipa
         run: |
-          mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/Orbit.app Payload/
-          V=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Payload/Orbit.app/Info.plist)
-          zip -qry "Orbit-$V.ipa" Payload
-          echo "LAB_V=$V" >> "$GITHUB_ENV"
+          mkdir out
+          for A in Orbit Sputnik; do
+            rm -rf Payload; mkdir Payload; cp -R build/Build/Products/Release-iphoneos/$A.app Payload/
+            V=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Payload/$A.app/Info.plist)
+            N=$A; [ $A = Orbit ] && N=Magneto   # the app with the three sides; its target keeps the old name
+            zip -qry "out/$N-$V.ipa" Payload
+          done
 
       - uses: actions/upload-artifact@v4
         with:
           name: Orbit-fluid-ipa
-          path: Orbit-${{ env.LAB_V }}.ipa
+          path: out/*.ipa
 
-      # The same file as text in the log, for a session that can reach the log but not the storage. This repository is public, and so is the
-      # upload above: the app must never contain anything secret.
-      - name: Print the file
+      # The same files as text in the log, for a session that can reach the log but not the storage. This repository is public, and so
+      # is the upload above: the apps must never contain anything secret.
+      - name: Print the files
         run: |
-          shasum -a 256 "Orbit-$LAB_V.ipa"
-          echo "BEGIN Orbit-$LAB_V.ipa"; base64 -i "Orbit-$LAB_V.ipa" -b 3000; echo "END"
+          cd out; shasum -a 256 *.ipa
+          for F in *.ipa; do echo "BEGIN $F"; base64 -i "$F" -b 3000; echo "END"; done
 
   simulator:
-    if: inputs.job == 'simulator'
+    if: inputs.job == 'simulator' || inputs.job == 'both'
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
     steps:
@@ -93,6 +106,26 @@ jobs:
           if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
           brew install xcodegen >/dev/null && xcodegen generate
           node tests/ear-native.js make /tmp/ear-test
-          xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ONLY_ACTIVE_ARCH=NO ARCHS=$(uname -m) CODE_SIGN_IDENTITY="-" > /tmp/build.log 2>&1 || { grep -E "error:" /tmp/build.log | sort -u | head -40; exit 1; }
+          xcodebuild -project Orbit.xcodeproj -scheme ${{ inputs.which == 'Sputnik' && 'Sputnik' || 'Orbit' }} -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ONLY_ACTIVE_ARCH=NO ARCHS=$(uname -m) CODE_SIGN_IDENTITY="-" > /tmp/build.log 2>&1 || { grep -E "error:" /tmp/build.log | sort -u | head -40; exit 1; }
       - name: Run it
-        run: bash tests/simulator.sh
+        run: bash tests/simulator.sh ${{ inputs.which }}
+
+  # The last version of the old, separate Signal: its 3.22 commit plus "Move to Magneto" (tools/old-signal, Signal/MoveBox.swift)
+  old-signal:
+    if: inputs.job == 'old-signal'
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: new }
+      - uses: actions/checkout@v4
+        with: { path: old, ref: 71bcf98df0a81db171ea2f3938420f653d975fb0 }
+      - name: Build
+        run: |
+          cd old; git apply ../new/tools/old-signal/3.22.1.patch; cp ../new/Signal/MoveBox.swift Orbit/
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1); if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          brew install xcodegen >/dev/null; xcodegen generate
+          xcodebuild -project Orbit.xcodeproj -scheme Signal -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > /tmp/s.log 2>&1 || { grep -E "error:" /tmp/s.log | sort -u | head -60; tail -5 /tmp/s.log; exit 1; }
+          mkdir Payload; cp -R build/Build/Products/Release-iphoneos/Signal.app Payload/
+          V=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Payload/Signal.app/Info.plist); zip -qry "Signal-$V.ipa" Payload
+          shasum -a 256 *.ipa; for F in *.ipa; do echo "BEGIN $F"; base64 -i "$F" -b 3000; echo "END"; done

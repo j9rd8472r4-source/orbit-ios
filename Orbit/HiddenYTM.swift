@@ -21,7 +21,8 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         return false
         #else
         UserDefaults.standard.register(defaults: [enabledKey: true, showKey: false])
-        return UserDefaults.standard.bool(forKey: enabledKey)
+        let choice = Engine.value(.youtubePlayer)
+        return choice < 0 ? UserDefaults.standard.bool(forKey: enabledKey) : choice >= 0.5
         #endif
     }()
 
@@ -62,7 +63,7 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     override init() {
         super.init()
         // Ad and tracking hosts never load (compiled once; the page waits for it, a few ms).
-        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "orbit-ytm-ads", encodedContentRuleList: Self.ruleJSON) { [weak self] list, _ in
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "orbit-ytm-ads", encodedContentRuleList: Self.pageRules) { [weak self] list, _ in
             DispatchQueue.main.async {
                 self?.rules = list
                 if let list, let web = self?.web { web.configuration.userContentController.add(list) }
@@ -104,6 +105,16 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func reload(_ id: String) {
         pendingId = id
         pendingStart = 0
+        wantPlaying = true
+        fallbackFor = id
+        open(id, in: ensureWeb())
+    }
+
+    // The page has been silent in the background, so iOS has put it to sleep: words sent to it get no answer (a song after a
+    // downloaded one started 12 s late, 25 Dec). Opening the song's own page wakes it, and it started in under 2 s that way.
+    func wake(_ id: String, at start: Double = 0) {
+        pendingId = id
+        pendingStart = start
         wantPlaying = true
         fallbackFor = id
         open(id, in: ensureWeb())
@@ -217,7 +228,7 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         config.allowsPictureInPictureMediaPlayback = false
         let ucc = config.userContentController
         ucc.add(self, name: "orbitYTM")
-        ucc.addUserScript(WKUserScript(source: Self.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        ucc.addUserScript(WKUserScript(source: Self.pageScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if let rules { ucc.add(rules) }
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 1280, height: 800), configuration: config)
         web.customUserAgent = Self.desktopUA
@@ -338,6 +349,20 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let data = try? JSONSerialization.data(withJSONObject: [s])
         let arr = data.flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
         return String(arr.dropFirst().dropLast())
+    }
+
+    // Sputnik can get newer ones online: when YouTube changes its page, the sound is fixed without a new install.
+    private static var pageScript: String {
+        #if SPUTNIK
+        if let s = Sputnik.shared.tool("ytm.js") { return s }
+        #endif
+        return script
+    }
+    private static var pageRules: String {
+        #if SPUTNIK
+        if let s = Sputnik.shared.tool("ytm-rules.json") { return s }
+        #endif
+        return ruleJSON
     }
 
     // MARK: - Ad blocking: hosts and paths that never load
