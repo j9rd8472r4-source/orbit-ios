@@ -119,7 +119,7 @@ static NSString *Numbers(NSError *error) {
 static void DidFail(id self, SEL sel, id controller, NSError *error) {
     if (OldFail) OldFail(self, sel, controller, error);
     id shown = SLEngine.shared.player;
-    if (shown && self != shown) return;   // another player of YouTube's (a preview), not the one Signal shows
+    if (shown && self != shown) { NSLog(@"Signal: another player of YouTube's failed: %@", Numbers(error)); return; }   // another player of YouTube's (a preview), not the one Signal shows
     NSString *said = [error isKindOfClass:NSError.class] ? error.localizedDescription : nil, *detail = Numbers(error);
     dispatch_async(dispatch_get_main_queue(), ^{ if (SLEngine.shared.onFailure) SLEngine.shared.onFailure(said ?: @"YouTube couldn't play this video.", detail); });
 }
@@ -158,6 +158,8 @@ static void Welcome(id self, SEL sel) {
     double _welcomeSince;
     __weak UIView *_drawn;             // the drawing view that was measured last, and the window it was in
     __weak UIWindow *_drawnIn;
+    __weak id _armed;                  // the picture-in-picture maker that was already asked for its controller, and for which video
+    NSString *_armedFor;
 }
 
 + (SLEngine *)shared {
@@ -467,12 +469,14 @@ static id Part(id o, const char *name) {
 }
 // YouTube makes its picture-in-picture controller when the player changes state, and only if it thinks this account may
 // have one. This makes sure it is there and may start by itself; YTKACE's "only with the button" setting still wins.
-- (NSString *)armPictureInPicture {
+- (NSString *)armPictureInPicture:(BOOL)leaving {
     id keeper = Part(Part(self.player, "_playbackController"), "_playerPIPController"), maker = Part(keeper, "_pipController");
     if (!keeper || !maker) return @"no controller";
     if (!Yes(keeper, @"canEnablePictureInPicture")) return @"YouTube says no";
+    NSString *video = Text(Obj(self.player, @"contentVideoID")) ?: @"";
     AVPictureInPictureController *c = Part(maker, "_pictureInPictureController");
-    if (![c isKindOfClass:AVPictureInPictureController.class] || Yes(maker, @"contentSourceNeedsRefresh")) {
+    if ((![c isKindOfClass:AVPictureInPictureController.class] || Yes(maker, @"contentSourceNeedsRefresh")) && (leaving || _armed != maker || ![video isEqual:_armedFor])) {
+        _armed = maker; _armedFor = video;
         @try { Do(maker, @"activatePiPController"); } @catch (NSException *problem) { return problem.reason ?: @"failed"; }
         c = Part(maker, "_pictureInPictureController");
     }

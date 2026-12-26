@@ -20,6 +20,7 @@ final class Playback {
         var lastTime = -1.0, lastMove = CACurrentMediaTime(), lastProgress = 0.0
         var stopping = false, told = true
         var state = Int.min, offPage = 0
+        var expanded = 0, armed = ""             // what Signal asked of YouTube while it played, for Player checks
         // YouTube's player can break while a video plays, mostly after a jump: the video is then opened again where you were
         var spot = 0.0, jumpedAt = 0.0           // where you are, also when YouTube no longer knows
         var paused = false                       // you paused it
@@ -149,7 +150,11 @@ final class Playback {
 
     private func failed(_ message: String, _ detail: String = "") {
         guard let v = current, !v.warned, !v.closing else { return }
-        let what = detail.isEmpty ? message : "\(message) (\(detail))"
+        let s = engine.state()
+        // everything needed to find out why, also from a photo of Details
+        let detail = [detail, "at \(Int(v.spot)) s", v.jumpedAt > 0 ? "\(String(format: "%.1f", CACurrentMediaTime() - v.jumpedAt)) s after a jump" : "", "state \(v.state) then \(s.playerState)",
+                      "page \(s.expanded ? "open" : s.collapsed ? "small" : "other"), opened \(v.expanded)×", v.armed.isEmpty ? "" : "floating \(v.armed)", v.brokeAt > 0 ? "second time" : ""].filter { !$0.isEmpty }.joined(separator: "; ")
+        let what = "\(message) (\(detail))"
         // YouTube asking you to sign in is an answer, not a fault: that is never tried again
         let refused = ["sign in", "not a bot"].contains { message.lowercased().contains($0) }
         // Once. If it breaks again within a minute, without a jump of yours, YouTube means it: then it is said, not hidden.
@@ -254,7 +259,7 @@ final class Playback {
         }
         v.lastTime = s.time
 
-        if v.started, isPlaying, UIApplication.shared.applicationState == .active, now - armedAt > 2 { armedAt = now; _ = engine.armPictureInPicture() }
+        if v.started, isPlaying, UIApplication.shared.applicationState == .active, now - armedAt > 2, v.brokeAt == 0 { armedAt = now; v.armed = engine.armPictureInPicture(false) }
         if v.started {
             if isPlaying != v.told { v.told = isPlaying; current = v; report(v, "progress"); v.lastProgress = now }
             else if now - v.lastProgress > 5, isPlaying { v.lastProgress = now; current = v; report(v, "progress"); Log.shared.drawing(engine.drawingStory()) }
@@ -270,10 +275,11 @@ final class Playback {
     // YouTube's own page, underneath and out of sight, stays open: it only keeps playing properly that way.
     private func stayOpen(_ v: Video, _ s: SLState) {
         guard v.there, host.view.window?.isHidden == false, UIApplication.shared.applicationState == .active else { return }
-        if s.expanded || s.fullscreen || !s.collapsed { current?.offPage = 0; return }
+        if s.expanded || s.fullscreen || !s.collapsed { current?.offPage = 0; if s.expanded { current?.expanded = 0 }; return }
         current?.offPage += 1
         let n = current?.offPage ?? 0
-        if n == 2 || n % 12 == 0 { engine.expandWatch() }
+        // a page that broke once is left alone, and one that won't open isn't asked for ever
+        if n == 2 || n % 12 == 0, v.brokeAt == 0, v.expanded < 4 { current?.expanded += 1; engine.expandWatch() }
     }
 
     private func ended(_ v: Video, _ s: SLState) {
@@ -301,7 +307,7 @@ final class Playback {
         guard let v = current, v.started else { return }
         report(v, "progress"); askNext(v.id)
         guard playing else { return }
-        let ready = engine.armPictureInPicture(), small = host.player.mode == .mini
+        let ready = engine.armPictureInPicture(true), small = host.player.mode == .mini
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             guard let self, self.current?.id == v.id, UIApplication.shared.applicationState == .background else { return }
             Log.shared.floating("\(self.engine.state().pip ? "floated" : "didn't float") (\(small ? "small player" : "video page"), \(ready); \(self.engine.drawingStory())")
@@ -375,7 +381,7 @@ final class Log {
     func broke(_ what: String, at spot: Double, afterJump: Double?) {
         edit {
             var l = $0["broke"] as? [[String: Any]] ?? []
-            var one: [String: Any] = ["why": String(what.prefix(200)), "at": Int(spot)]
+            var one: [String: Any] = ["why": String(what.prefix(400)), "at": Int(spot)]
             if let afterJump { one["afterJumpMs"] = Int(afterJump * 1000) }
             l.append(one); $0["broke"] = l
         }
@@ -385,7 +391,7 @@ final class Log {
         edit { var l = $0["broke"] as? [[String: Any]] ?? []; if !l.isEmpty { l[l.count - 1]["backMs"] = Int(seconds * 1000) }; $0["broke"] = l }
         save()
     }
-    func error(_ message: String) { edit { $0["error"] = String(message.prefix(200)) }; save() }
+    func error(_ message: String) { edit { $0["error"] = String(message.prefix(400)) }; save() }
     func end() { stopEnded(); save() }
     func clear() { plays = []; stopAt = nil; save() }
     func report() -> [String: Any] {

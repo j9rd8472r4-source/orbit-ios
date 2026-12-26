@@ -56,6 +56,7 @@
 - (BOOL)readyForDisplay { return _renderingView != nil; }
 @end
 
+@class YTPlayerViewController;
 @interface FakeVideo : NSObject
 @property (nonatomic) double currentAspectRatio;
 @end
@@ -589,6 +590,10 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     until(20, @"the video to come back after a jump", ^BOOL { return Broke == 1 && !App.watch.pvc.dead && App.watch.pvc.st == 3 && App.watch.pvc.t > 301; });
     step(1, ^{ Check([NSString stringWithFormat:@"it plays on from where you jumped to (%.1f, broke %d time)", App.watch.pvc.t, Broke], Broke == 1 && App.watch.pvc.t > 300 && App.watch.pvc.t < 312); whole(@"and it shows", slot()); });
     page(@"the page heard of no error", @"[VS.v.id, !!VS.failed, VS.playing].join()", @"breakskip01,false,true");
+    // the error of another player (a preview on YouTube's own page) is none of this video's business
+    step(2, ^{ YTPlayerViewController *other = [YTPlayerViewController new]; other.videoID = @"otherplayer"; Broke = 0; [other fail]; });
+    page(@"another player breaking changes nothing", @"[!!VS.failed, VS.playing].join()", @"false,true");
+    step(0, ^{ Check(@"and the video simply plays on", Broke == 1 && !App.watch.pvc.dead && App.watch.pvc.st == 3); });
     // paused: it waits for you
     press(2, @"Play or pause");
     run(3, @"send('videoSeek', { seconds: 100 })");
@@ -601,7 +606,7 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     run(0, @"send('videoSeek', { seconds: 200 })");
     page(@"a player that keeps breaking ends in an error", @"!!VS.failed", @"true");
     step(1, ^{ Check([NSString stringWithFormat:@"after one try (broke %d times)", Broke], Broke == 2); Stubborn = NO; });
-    page(@"Details has the error's numbers", @"VS.diag && VS.diag.raw", @"Something went wrong (com.youtube.ios.player.ErrorDomain 7 < CoreMediaErrorDomain -12927)");
+    page(@"Details has the error's numbers", @"VS.diag && String(VS.diag.raw).split(';')[0]", @"Something went wrong (com.youtube.ios.player.ErrorDomain 7 < CoreMediaErrorDomain -12927");
     shot(@"8-error");
     run(1, @"playVideo(VS.v, { replace: true, queue: [] })");
     until(20, @"Try again to play it", ^BOOL { return [App.watch.pvc.videoID isEqual:@"breakskip01"] && App.watch.pvc.st == 3 && inBox(); });

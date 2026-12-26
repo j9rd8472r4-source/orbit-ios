@@ -1156,7 +1156,7 @@ window.orbitVideo = e => {
     VS.failed = true;
     if (e.id) call('forgetStream', e.id).catch(() => {});   // its address may be the problem: the next try asks again
     call('vCount', (e.afterStart ?? VS.started) ? 'nativeInterrupted' : 'nativeStartFailed').catch(() => {});
-    call('vLogEvent', 'playerError', { id: e.id, afterStart: !!(e.afterStart ?? VS.started), forbidden: !!e.mediaForbidden, msg: `${e.message || ''}${e.detail ? ` (${e.detail})` : ''}`.slice(0, 200) }).catch(() => {});
+    call('vLogEvent', 'playerError', { id: e.id, afterStart: !!(e.afterStart ?? VS.started), forbidden: !!e.mediaForbidden, msg: `${e.message || ''}${e.detail ? ` (${e.detail})` : ''}`.slice(0, 400) }).catch(() => {});
     if (e.mediaForbidden) call('vCount', 'mediaForbidden').catch(() => {});
     // 2.25: it stays in Signal's player, saying why (it can still go small, full screen, etc.); Try again where that may help
     showUnplayable(VS, e.message || "This video couldn't play.", null, '', e.detail || '');
