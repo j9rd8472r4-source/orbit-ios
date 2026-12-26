@@ -50,10 +50,13 @@ final class RedditPipe: NSObject {
 
     private static func family(_ method: String, _ path: String) -> String {
         if method == "POST" { return "write" }
+        // Lists and faces can be refused on their own: that must not close the way for what still works
+        if path.hasPrefix("/api/user_data") { return "faces" }
+        if path.range(of: #"^/r/[^/]+/(hot|new|top|best|rising|controversial)\.json"#, options: .regularExpression) != nil { return "list" }
         return path.hasPrefix("/api/") ? "api" : path.contains("/api/") ? "subapi" : path.hasPrefix("/message") ? "inbox" : path.contains("/search") ? "search" : path.hasPrefix("/user/") ? "user" : "read"
     }
     private func ways(_ family: String) -> [Way] {
-        var usual: [Way] = ["write", "api", "search"].contains(family) ? [.appOld, .pageOld, .appWww, .pageWww] : [.appWww, .appOld, .pageWww, .pageOld]
+        var usual: [Way] = ["write", "api", "search", "faces"].contains(family) ? [.appOld, .pageOld, .appWww, .pageWww] : [.appWww, .appOld, .pageWww, .pageOld]
         if family == "html" { usual = [.appOld, .pageOld] }
         if let first = worked[family] { usual = [first] + usual.filter { $0 != first } }
         // asking again at a closed door only uses up the number of requests Reddit allows
