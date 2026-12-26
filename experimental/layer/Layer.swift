@@ -55,7 +55,7 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
     // YouTube's player, when YouTube's own window doesn't show it: Signal holds it itself, right behind the page
     private let holder = UIView()
     private(set) var holding = false
-    private var unseenSince: Double?, tried = false, noted = false, everHeld = false, nextTry = 0.0
+    private var unseenFor: Double?, unseenAt = 0.0, tried = false, noted = false, everHeld = false, nextTry = 0.0
     private var miniHome = CGRect.zero, miniRight = true, miniBottom = true      // the page's place for it, and the corner you put it in
     private var dragged: CGRect?, dragStart = CGRect.zero, glide: CGPoint?, glideAt = 0.0
     private let tick = UIImpactFeedbackGenerator(style: .light)
@@ -210,7 +210,7 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
                 if newHole.isNull { newHole = .zero }
             }
         }
-        if !live { letGo(); unseenSince = nil; tried = false; noted = false }
+        if !live { letGo(); unseenFor = nil; tried = false; noted = false }
         let t = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: abs(shift.x) < 0.5 ? 0 : shift.x, ty: abs(shift.y) < 0.5 ? 0 : shift.y)
         if under.transform != t { under.transform = t; moving = true }
         cut(newHole)
@@ -249,7 +249,7 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
     // if it still can't be seen, Signal takes the player's view and shows it in the box itself.
     private func findPicture(seen: Bool, _ now: Double) {
         if holding {
-            guard let v = engine.playerView, v.superview === holder else { holding = false; holder.isHidden = true; unseenSince = nil; return }   // YouTube took it back
+            guard let v = engine.playerView, v.superview === holder else { holding = false; holder.isHidden = true; unseenFor = nil; return }   // YouTube took it back
             if holder.frame != shown { holder.frame = shown }
             holder.layer.cornerRadius = mode == .mini ? 10 : 0
             if v.frame != holder.bounds { v.frame = holder.bounds }
@@ -257,11 +257,13 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
         }
         if seen {
             if tried || !noted { noted = true; Log.shared.picture(tried ? "put back" : "YouTube's window", nil) }
-            unseenSince = nil; tried = false
+            unseenFor = nil; tried = false
             return
         }
-        guard let since = unseenSince else { unseenSince = now; return }
-        let lost = now - since
+        // a frozen moment, or time in another app, counts as one frame: YouTube had no chance to show it then either
+        guard let before = unseenFor else { unseenFor = 0; unseenAt = now; return }
+        let lost = before + min(0.1, now - unseenAt)
+        unseenFor = lost; unseenAt = now
         if !tried, lost > (everHeld ? 0.05 : 0.3) {
             tried = true; noted = true
             Log.shared.picture("missing", engine.pictureStory())
@@ -277,7 +279,7 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
     }
     private func letGo() {
         guard holding else { return }
-        holding = false; unseenSince = nil; tried = false
+        holding = false; unseenFor = nil; tried = false
         holder.isHidden = true
         engine.releasePicture(holder)
     }

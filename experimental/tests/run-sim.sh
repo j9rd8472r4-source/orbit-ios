@@ -39,13 +39,13 @@ for _ in $(seq 1 1200); do
   if [ $stuck -lt 1 ] && [ -f "${R%result.txt}stuck" ]; then stuck=1; sample "$PID" 2 -f "$W/stuck.txt" >/dev/null 2>&1 || true; fi
   [ -f "$R" ] || continue
   for s in $(sed -n 's/^SHOT //p' "$R"); do
-    case "$seen" in *" $s "*) ;; *) seen="$seen$s "; sleep 0.4; xcrun simctl io "$DEV" screenshot --type=png "$W/$s.png" >/dev/null 2>&1 || true;; esac
+    case "$seen" in *" $s "*) ;; *) seen="$seen$s "; sleep 0.4; xcrun simctl io "$DEV" screenshot --type=png "$W/$s.png" >/dev/null 2>&1 || true; touch "$(dirname "$R")/taken-$s";; esac
   done
   if grep -q '^DONE' "$R"; then break; fi
 done
 echo "---- checks"; cat "$R" || true
 if [ -f "$W/stuck.txt" ]; then echo "---- stuck in"; grep -m1 -A60 "Call graph" "$W/stuck.txt" | cut -c1-190; fi
-echo "---- what the stand-in saw"; xcrun simctl spawn "$DEV" log show --last 15m --style compact --predicate 'process == "YouTube" AND (eventMessage CONTAINS "FAKE" OR eventMessage CONTAINS "xception" OR eventMessage CONTAINS "Signal:")' | tail -40 || true
+echo "---- what the stand-in saw"; xcrun simctl spawn "$DEV" log show --last 15m --style compact --predicate 'process == "YouTube" AND (eventMessage CONTAINS "FAKE" OR eventMessage CONTAINS "xception" OR eventMessage CONTAINS "Signal:")' | tail -80 || true
 for p in "$W"/*.png; do
   [ -f "$p" ] || continue
   n="$(basename "${p%.png}").jpg"

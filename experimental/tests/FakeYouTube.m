@@ -51,7 +51,7 @@
     }];
 }
 - (void)load:(NSString *)v at:(double)s {
-    self.videoID = v; self.t = s; self.total = 60; self.done = NO; self.st = 1;
+    self.videoID = v; self.t = s; self.total = 600; self.done = NO; self.st = 1;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 700 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ if ([self.videoID isEqual:v]) self.st = 3; });
 }
 - (NSString *)contentVideoID { return self.videoID; }
@@ -67,7 +67,7 @@
 - (YTPlayerView *)playerView { return self.pv; }
 - (void)play { self.st = 3; }
 - (void)pause { self.st = 2; }
-- (void)seekToTime:(double)s { self.t = s; if (s < self.total) self.done = NO; }
+- (void)seekToTime:(double)s { NSLog(@"FAKE moved %@ from %.1f to %.1f", self.videoID, self.t, s); self.t = s; if (s < self.total) self.done = NO; }
 - (id)contentPlayerResponse { return nil; }
 - (void)playbackController:(id)c didFailWithError:(NSError *)e {}
 @end
@@ -255,16 +255,21 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     NSMutableArray *all = [NSMutableArray array];
     __block UIWindow *layer, *under;
     void (^step)(double, void (^)(void)) = ^(double wait, void (^what)(void)) { [all addObject:@[@(wait), [what copy]]]; };
-    void (^shot)(NSString *) = ^(NSString *name) { step(5, ^{ Note([@"SHOT " stringByAppendingString:name]); }); };
     // A cloud Mac's page can be many seconds behind (busy taking pictures): wait for the thing itself, not for a fixed time.
     void (^until)(double, NSString *, BOOL (^)(void)) = ^(double most, NSString *what, BOOL (^so)(void)) { [all addObject:@[@(most), what, [so copy]]]; };
+    // The picture is taken from outside (run-sim.sh), which says when it has it. Going on before that shows a later step.
+    void (^shot)(NSString *) = ^(NSString *name) {
+        NSString *taken = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"taken-" stringByAppendingString:name]];
+        step(1, ^{ Note([@"SHOT " stringByAppendingString:name]); });
+        until(60, [@"the picture " stringByAppendingString:name], ^BOOL { return [NSFileManager.defaultManager fileExistsAtPath:taken]; });
+    };
     void (^run)(double, NSString *) = ^(double wait, NSString *code) { step(wait, ^{ double asked = CACurrentMediaTime(); [self js:[NSString stringWithFormat:@"(%@, 1)", code] then:^(NSString *r) { if (CACurrentMediaTime() - asked > 1) Note([NSString stringWithFormat:@"     the page took %.1f s to answer", CACurrentMediaTime() - asked]); if (![r isEqual:@"1"]) Check([@"page code: " stringByAppendingString:r], NO); }]; }); };
     CGPoint (^slot)(void) = ^{ CGFloat w = layer.bounds.size.width; return CGPointMake(w / 2, layer.safeAreaInsets.top + w * 9 / 32); };
 
     step(1, ^{ layer = Find(@"LayerWindow"); under = Find(@"YTMainWindow"); Check(@"Signal's window is there and has the keyboard focus", layer && !layer.hidden && layer.isKeyWindow); });
     step(1, ^{ [self js:@"[typeof playVideo, window.SIGNAL_LAYER, NATIVE, APP_INFO.version].join()" then:^(NSString *r) { Check([@"Signal's page runs: " stringByAppendingString:r], [r hasPrefix:@"function,true,true"]); }]; });
     shot(@"1-home");
-    run(8, @"playVideo({ id: 'aaaaaaaaaaa', title: 'First video', channel: 'Channel', art: null, duration: 60 }, { queue: [{ id: 'bbbbbbbbbbb', title: 'Second video', channel: 'Channel', art: null, duration: 60 }] })");
+    run(8, @"playVideo({ id: 'aaaaaaaaaaa', title: 'First video', channel: 'Channel', art: null, duration: 600 }, { queue: [{ id: 'bbbbbbbbbbb', title: 'Second video', channel: 'Channel', art: null, duration: 600 }] })");
     step(1, ^{
         Check([NSString stringWithFormat:@"YouTube plays it (%@, state %ld)", App.watch.pvc.videoID, (long)App.watch.pvc.st], [App.watch.pvc.videoID isEqual:@"aaaaaaaaaaa"] && App.watch.pvc.st == 3);
         Check(@"touches in the video box go to YouTube", [layer hitTest:slot() withEvent:nil] == nil && [[under hitTest:[under convertPoint:slot() fromWindow:nil] withEvent:nil] isKindOfClass:YTPlayerView.class]);
@@ -305,12 +310,14 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     shot(@"4-full-screen");
     step(2, ^{ App.watch.full = NO; [App.watch.view setNeedsLayout]; });
     step(1, ^{ Check(@"and comes back", !layer.hidden && layer.isKeyWindow); });
-    step(8, ^{ [App.watch.pvc seekToTime:58]; });
+    step(1, ^{ Check([@"still the first video: " stringByAppendingString:App.watch.pvc.videoID ?: @"none"], [App.watch.pvc.videoID isEqual:@"aaaaaaaaaaa"]); [App.watch.pvc seekToTime:App.watch.pvc.total - 2]; });
+    until(30, @"the next video", ^BOOL { return [App.watch.pvc.videoID isEqual:@"bbbbbbbbbbb"] && App.watch.pvc.st == 3; });
     step(8, ^{ Check([@"the next in the list started by itself: " stringByAppendingString:App.watch.pvc.videoID ?: @"none"], [App.watch.pvc.videoID isEqual:@"bbbbbbbbbbb"] && App.watch.pvc.st == 3); [App.watch open:@"ccccccccccc" at:0]; });
     step(1, ^{ Check(@"a video YouTube chose isn't started again", App.watch.pvc.t > 4); [self js:@"[VS.v.id, VS.started].join()" then:^(NSString *r) { Check([@"and the page follows it: " stringByAppendingString:r], [r isEqual:@"ccccccccccc,true"]); }]; });
-    run(6, @"playVideo({ id: 'lostonce123', title: 'Put back', channel: 'Channel', art: null, duration: 60 }, { queue: [] })");
+    run(6, @"playVideo({ id: 'lostonce123', title: 'Put back', channel: 'Channel', art: null, duration: 600 }, { queue: [] })");
+    until(20, @"the picture to be back", ^BOOL { return App.watch.pvc.view.superview == App.watch.page && [layer hitTest:slot() withEvent:nil] == nil; });
     step(1, ^{ UIView *v = App.watch.pvc.view; Check(@"a picture that was nowhere is put back on YouTube's page", v.superview == App.watch.page && [layer hitTest:slot() withEvent:nil] == nil); });
-    run(8, @"playVideo({ id: 'lostforgood', title: 'Held', channel: 'Channel', art: null, duration: 60 }, { queue: [] })");
+    run(8, @"playVideo({ id: 'lostforgood', title: 'Held', channel: 'Channel', art: null, duration: 600 }, { queue: [] })");
     step(1, ^{
         UIView *v = App.watch.pvc.view; CGRect r = [v convertRect:v.bounds toView:nil];
         Check([NSString stringWithFormat:@"or Signal shows it itself, in the box (%@)", NSStringFromCGRect(r)], v.window == layer && fabs(r.size.width - layer.bounds.size.width) < 1 && CGRectContainsPoint(r, slot()));
