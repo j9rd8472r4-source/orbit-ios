@@ -184,6 +184,26 @@ static id Below(UIView *v, Class c) {
     for (UIView *x in v.subviews) { id r = Below(x, c); if (r) return r; }
     return nil;
 }
+// A finger on the small player: the card's own pan handler, with the numbers a real one would give.
+@interface FakePan : UIPanGestureRecognizer
+@property (nonatomic) UIGestureRecognizerState now; @property (nonatomic) CGPoint by, speed;
+@end
+@implementation FakePan
+- (UIGestureRecognizerState)state { return self.now; }
+- (CGPoint)translationInView:(UIView *)v { return self.by; }
+- (CGPoint)velocityInView:(UIView *)v { return self.speed; }
+@end
+static UIView *Card(UIView *v) {
+    if ([NSStringFromClass(v.class) hasSuffix:@"MiniCard"]) return v;
+    for (UIView *x in v.subviews) { UIView *c = Card(x); if (c) return c; }
+    return nil;
+}
+// where a view of YouTube's window ends up on the screen once that window is moved and scaled
+static CGRect OnScreen(UIView *v, UIWindow *w) {
+    CGRect r = [v convertRect:v.bounds toView:w]; CGAffineTransform t = w.transform; CGPoint c = CGPointMake(CGRectGetMidX(w.bounds), CGRectGetMidY(w.bounds));
+    return CGRectMake(c.x + t.tx + t.a * (r.origin.x - c.x), c.y + t.ty + t.a * (r.origin.y - c.y), r.size.width * t.a, r.size.height * t.a);
+}
+static BOOL Near(CGRect a, CGRect b) { return fabs(a.origin.x - b.origin.x) < 2 && fabs(a.origin.y - b.origin.y) < 2 && fabs(a.size.width - b.size.width) < 2; }
 static int Failed;
 static double Began;
 static void Note(NSString *s) {
@@ -241,6 +261,24 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     run(3, @"orbitVideo({ event: 'minimise' })");
     step(1, ^{ CGFloat k = under.transform.a; Check([NSString stringWithFormat:@"small player: scaled to %.2f, still playing", k], k > 0.3 && k < 0.7 && App.watch.pvc.st == 3); });
     shot(@"3-small");
+    __block FakePan *pan; __block UIView *card; __block CGRect home;
+    void (^move)(UIGestureRecognizerState, CGPoint, CGPoint) = ^(UIGestureRecognizerState st, CGPoint by, CGPoint speed) {
+        pan.now = st; pan.by = by; pan.speed = speed;
+        [card performSelector:NSSelectorFromString(@"pan:") withObject:pan];
+    };
+    step(2, ^{
+        pan = [FakePan new]; card = Card(layer); home = card.frame;
+        move(UIGestureRecognizerStateBegan, CGPointZero, CGPointZero);
+        move(UIGestureRecognizerStateChanged, CGPointMake(-90, -210), CGPointZero);
+        CGRect f = card.frame, p = OnScreen(App.watch.pvc.view, under);
+        Check([NSString stringWithFormat:@"the small player follows the finger at once (%@)", NSStringFromCGRect(f)], Near(f, CGRectOffset(home, -90, -210)));
+        Check([NSString stringWithFormat:@"and the picture with it (%@)", NSStringFromCGRect(p)], Near(p, f));
+        move(UIGestureRecognizerStateEnded, CGPointMake(-90, -210), CGPointMake(-900, -2400));
+    });
+    step(1, ^{ CGRect f = card.frame; Check([NSString stringWithFormat:@"a flick up and left puts it in that corner (%@)", NSStringFromCGRect(f)], f.origin.x < 20 && f.origin.y < 120 && f.origin.y > 20 && Near(OnScreen(App.watch.pvc.view, under), f)); });
+    shot(@"3-small-moved");
+    step(2, ^{ move(UIGestureRecognizerStateBegan, CGPointZero, CGPointZero); move(UIGestureRecognizerStateChanged, CGPointMake(15, 12), CGPointZero); move(UIGestureRecognizerStateEnded, CGPointMake(15, 12), CGPointZero); });
+    step(1, ^{ CGRect f = card.frame; Check(@"a small nudge goes back to its corner", f.origin.x < 20 && f.origin.y < 120); });
     run(3, @"orbitVideo({ event: 'expand' })");
     step(4, ^{ Check(@"opened again at full size", fabs(under.transform.a - 1) < 0.02); App.watch.small = YES; [App.watch.view setNeedsLayout]; });
     step(1, ^{ Check(@"YouTube's own shrinking is undone", !App.watch.small); [self js:@"document.documentElement.classList.contains('vmini-on')" then:^(NSString *r) { Check(@"and Signal's small player shows instead", [r isEqual:@"true"]); }]; });

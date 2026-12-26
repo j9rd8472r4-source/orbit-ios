@@ -24,7 +24,7 @@ window.VExpScreen = (body, setTitle) => {
     const r = layerReport;
     if (!r) { body.innerHTML = '<h1 class="big">Player checks</h1><p class="hint">Reading…</p>'; return; }
     const plays = r.plays || [], done = plays.filter(p => p.startMs != null), missing = (r.checks || []).filter(c => !c.ok);
-    const how = p => [netName(p.net), p.ad ? 'an ad played' : '', p.stops ? `stopped ${p.stops}× (${s(p.stopMs)})` : '', p.watched ? `${Math.round(p.watched)} s played` : '', p.picture && p.picture !== "YouTube's window" ? `picture: ${p.picture}` : '', p.error || ''].filter(Boolean).join(' · ');
+    const how = p => [netName(p.net), p.ad ? 'an ad played' : '', p.stops ? `stopped ${p.stops}× (${s(p.stopMs)})` : '', p.watched ? `${Math.round(p.watched)} s played` : '', p.picture && p.picture !== "YouTube's window" ? `picture: ${p.picture}` : '', p.left ? `left the app: ${p.left}` : '', p.error || ''].filter(Boolean).join(' · ');
     body.innerHTML = `<h1 class="big">Player checks</h1>
       <div class="vrate-tiles"><div><b>${s(median(done.map(p => p.startMs)))}</b><span>usual start</span></div><div><b>${done.length} of ${plays.length}</b><span>started</span></div><div><b>${plays.reduce((n, p) => n + (p.stops || 0), 0)}</b><span>stops while playing</span></div></div>
       <div class="vexp-buttons"><button class="vbtn" data-exp-copy>Copy all</button><button class="vbtn ghost" data-exp-clear>Clear</button><button class="vbtn ghost" data-exp-yt>Show YouTube’s app</button></div>

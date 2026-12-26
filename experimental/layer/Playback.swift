@@ -32,6 +32,7 @@ final class Playback {
     private var nextUp: (forId: String, id: String, title: String, generation: Int?, start: Double, live: Bool)?
     private var askedNext = ""
     private var toggledAt = 0.0
+    private var armedAt = 0.0
     private var timer: Timer?
     private let path = NWPathMonitor()
     private(set) var network = ""
@@ -167,6 +168,7 @@ final class Playback {
         }
         v.lastTime = s.time
 
+        if v.started, isPlaying, UIApplication.shared.applicationState == .active, now - armedAt > 2 { armedAt = now; _ = engine.armPictureInPicture() }
         if v.started {
             if isPlaying != playing { playing = isPlaying; current = v; report(v, "progress"); v.lastProgress = now }
             else if now - v.lastProgress > 5, isPlaying { v.lastProgress = now; current = v; report(v, "progress") }
@@ -221,7 +223,16 @@ final class Playback {
         askedNext = id
         host.bridge.prepareNext(id, prepare: true)
     }
-    private func leaving() { if let v = current, v.started { report(v, "progress"); askNext(v.id) } }
+    private func leaving() {
+        guard let v = current, v.started else { return }
+        report(v, "progress"); askNext(v.id)
+        guard playing else { return }
+        let ready = engine.armPictureInPicture(), small = host.mode == .mini
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, self.current?.id == v.id, UIApplication.shared.applicationState == .background else { return }
+            Log.shared.floating("\(self.engine.state().pip ? "floated" : "didn't float") (\(small ? "small player" : "video page"), \(ready))")
+        }
+    }
 
     // YouTube went to another video by itself: its next button, an end card, the Lock Screen.
     private func moved(from v: Video, to id: String) {
@@ -268,6 +279,7 @@ final class Log {
     func started(_ seconds: Double) { edit { $0["startMs"] = Int(seconds * 1000) }; save() }
     // how the picture got on the screen, and where it was if it wasn't there by itself
     func picture(_ how: String, _ story: String?) { edit { $0["picture"] = how; if let story { $0["pictureStory"] = String(story.prefix(1200)) } }; save() }
+    func floating(_ how: String) { edit { $0["left"] = how }; save() }
     func ad() { edit { $0["ad"] = true } }
     func watched(_ seconds: Double) { edit { $0["watched"] = ($0["watched"] as? Double ?? 0) + seconds } }
     func stopBegan(_ already: Double) { stopAt = CACurrentMediaTime() - already; edit { $0["stops"] = ($0["stops"] as? Int ?? 0) + 1 } }

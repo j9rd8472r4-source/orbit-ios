@@ -56,6 +56,9 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
     private let holder = UIView()
     private(set) var holding = false
     private var unseenSince: Double?, tried = false, noted = false, everHeld = false, nextTry = 0.0
+    private var miniHome = CGRect.zero, miniRight = true, miniBottom = true      // the page's place for it, and the corner you put it in
+    private var dragged: CGRect?, dragStart = CGRect.zero, glide: CGPoint?, glideAt = 0.0
+    private let tick = UIImpactFeedbackGenerator(style: .light)
     private var hole = CGRect.zero, drawnHole = CGRect.null
     private var touchedAt = 0.0, sheetSeenAt = 0.0
     private var byHand = false          // "Show YouTube's app" was tapped
@@ -85,6 +88,7 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
         mini.isHidden = true
         mini.onExpand = { [weak self] in self?.bridge.video(["event": "expand"]) }
         mini.onToggle = { [weak self] in self?.playback.toggle() }
+        mini.onMove = { [weak self] in self?.moveMini($0, $1, $2) }
         mini.onClose = { [weak self] in self?.playback.close(tellPage: true) }
         view.addSubview(mini)
         for m in [backdropMask, webMask] { m.fillRule = .evenOdd; m.fillColor = UIColor.black.cgColor }
@@ -113,12 +117,60 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
         if new != .hidden, rect.width > 1 {
             // moving between the watch page and the small card is animated; the first time it is simply there
             from = (was == .hidden || was == .short || new == .short || shown.isEmpty) ? rect : shown
-            box = rect
+            if new == .mini {
+                if was == .watch { miniRight = true; miniBottom = true }   // from the watch page it always starts bottom right, as in Signal
+                miniHome = rect
+            }
+            box = new == .mini ? miniBox() : rect
+            if new != .mini || was != .mini { dragged = nil; glide = nil }
             movedAt = CACurrentMediaTime()
         }
         if new == .hidden { shown = .zero }
         if was != new, #available(iOS 16.0, *) { setNeedsUpdateOfSupportedInterfaceOrientations() }
         frame()
+    }
+
+    // MARK: moving the small player
+
+    // It follows the finger exactly, then glides into the corner it was let go nearest, or the one a flick points at.
+    private func miniBox() -> CGRect {
+        let b = view.bounds, w = miniHome.width, h = miniHome.height, side = max(8, b.width - miniHome.maxX)
+        return CGRect(x: miniRight ? b.width - side - w : side, y: miniBottom ? miniHome.minY : view.safeAreaInsets.top + 8, width: w, height: h)
+    }
+    private func moveMini(_ state: UIGestureRecognizer.State, _ by: CGPoint, _ v: CGPoint) {
+        guard mode == .mini else { return }
+        switch state {
+        case .began, .changed:
+            if dragged == nil { dragStart = shown.isEmpty ? box : shown; glide = nil; tick.prepare() }
+            dragged = CGRect(origin: CGPoint(x: dragStart.minX + by.x, y: dragStart.minY + by.y), size: box.size)
+        default:
+            guard let r = dragged else { return }
+            dragged = nil
+            let fast = hypot(v.x, v.y) > 250
+            miniRight = r.midX + (fast ? v.x * 0.15 : 0) > view.bounds.midX
+            miniBottom = r.midY + (fast ? v.y * 0.15 : 0) > view.bounds.midY
+            box = miniBox()
+            glide = v
+            glideAt = CACurrentMediaTime()
+            tick.impactOccurred()
+        }
+        frame()
+    }
+    // One step of the glide: a spring that starts at the finger's speed and doesn't bounce.
+    private func glideStep(_ now: Double) {
+        guard var v = glide else { return }
+        var p = shown.origin, left = min(0.05, now - glideAt)
+        glideAt = now
+        while left > 0 {
+            let dt = CGFloat(min(left, 0.004)); left -= 0.004
+            v.x += (-260 * (p.x - box.minX) - 32 * v.x) * dt
+            v.y += (-260 * (p.y - box.minY) - 32 * v.y) * dt
+            p.x += v.x * dt; p.y += v.y * dt
+        }
+        let there = hypot(p.x - box.minX, p.y - box.minY) < 0.5 && hypot(v.x, v.y) < 12
+        glide = there ? nil : v
+        shown = there ? box : CGRect(origin: p, size: box.size)
+        from = shown
     }
 
     func screenChanged() { frame() }
@@ -134,11 +186,17 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
         var moving = false
         var newHole = CGRect.zero, scale: CGFloat = 1, shift = CGPoint.zero
         let live = playback.showsVideo && mode != .hidden
-        if live {
+        if mode != .hidden, let dragged {
+            shown = dragged; from = dragged; moving = true
+        } else if mode != .hidden, glide != nil {
+            glideStep(now); moving = true
+        } else if mode != .hidden {
             let t = min(1, max(0, (now - movedAt) / 0.28)), e = CGFloat(1 - pow(1 - t, 3))
             moving = t < 1
             shown = CGRect(x: from.minX + (box.minX - from.minX) * e, y: from.minY + (box.minY - from.minY) * e,
                            width: from.width + (box.width - from.width) * e, height: from.height + (box.height - from.height) * e)
+        }
+        if live {
             let r = holding ? CGRect.zero : engine.playerRect()
             findPicture(seen: !r.isEmpty, now)
             if holding { newHole = shown }
@@ -317,9 +375,10 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
     }
 }
 
-// The small player: a frame around the hole, with play and close. A tap opens the video again; a flick down closes it.
+// The small player: a frame around the hole, with play and close. A tap opens the video again; a finger moves it.
 final class MiniCard: UIView {
     var onExpand: (() -> Void)?, onToggle: (() -> Void)?, onClose: (() -> Void)?
+    var onMove: ((UIGestureRecognizer.State, CGPoint, CGPoint) -> Void)?
     private let toggle = UIButton(type: .system), close = UIButton(type: .system)
     var playing = false { didSet { if playing != oldValue { draw() } } }
 
@@ -339,12 +398,9 @@ final class MiniCard: UIView {
         close.setImage(UIImage(systemName: "xmark"), for: .normal)
         draw()
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapCard)))
-        let down = UISwipeGestureRecognizer(target: self, action: #selector(tapClose))
-        down.direction = .down
-        addGestureRecognizer(down)
-        let up = UISwipeGestureRecognizer(target: self, action: #selector(tapCard))
-        up.direction = .up
-        addGestureRecognizer(up)
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(pan(_:)))
+        pan.maximumNumberOfTouches = 1
+        addGestureRecognizer(pan)
         isAccessibilityElement = false
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -354,6 +410,7 @@ final class MiniCard: UIView {
         toggle.frame = CGRect(x: 6, y: bounds.height - 50, width: 44, height: 44)
         close.frame = CGRect(x: bounds.width - 50, y: 6, width: 44, height: 44)
     }
+    @objc private func pan(_ g: UIPanGestureRecognizer) { onMove?(g.state, g.translation(in: nil), g.velocity(in: nil)) }
     @objc private func tapCard() { onExpand?() }
     @objc private func tapToggle() { onToggle?() }
     @objc private func tapClose() { onClose?() }

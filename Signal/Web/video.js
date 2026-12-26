@@ -1349,7 +1349,10 @@ function VideoScreen(body) {
     const one = u => new Promise(res => { const im = new Image(); im.decoding = 'async'; im.onload = () => (im.decode ? im.decode().catch(() => {}) : Promise.resolve()).then(res); im.onerror = res; im.src = u; });
     return Promise.race([Promise.all(urls.map(one)), new Promise(res => setTimeout(res, 1200))]);
   };
-  const refreshFeed = async (home, searches) => {
+  // INTENTIONAL (Nozza, 2026-12-26), not a bug: refreshing Home ends at the top of the page. You pull down to refresh, so
+  // the new videos are up there. 3.14 "fixed" it to keep the card you were on in place; don't bring that back for a refresh
+  // you asked for. Only the quiet swap at launch keeps your place, and only if you had scrolled already.
+  const refreshFeed = async (home, searches, toTop) => {
     const scroller = body.closest('.screen');
     let draft = null;
     if (window.VIDEO_ONLY && homeFilter === 'Home') {
@@ -1389,6 +1392,7 @@ function VideoScreen(body) {
     } else {
       draw(home, searches);
     }
+    if (scroller && (toTop || scroller.scrollTop < 40)) { scroller.scrollTop = 0; return; }
     if (anchor && scroller) {
       const current = out.querySelector(`.vcard[data-vid="${CSS.escape(anchor.dataset.vid)}"]`);
       if (current) scroller.scrollTop += current.getBoundingClientRect().top - offset;
@@ -1415,7 +1419,7 @@ function VideoScreen(body) {
     try {
       const h = await call('vHomeRefresh', !!force);
       if (current()) {
-        if (quiet || cached) await refreshFeed(h, searches); else draw(h, searches);
+        if (quiet || cached) await refreshFeed(h, searches, force); else draw(h, searches);
         if (!current()) return;
         observeCards(); schedulePreview();
         homePainted();

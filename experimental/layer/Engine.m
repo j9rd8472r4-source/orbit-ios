@@ -1,4 +1,5 @@
 #import "Engine.h"
+#import <AVKit/AVKit.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -270,6 +271,27 @@ static BOOL IsVideo(NSString *s) {
         if ([app respondsToSelector:@selector(application:openURL:options:)]) return [app application:UIApplication.sharedApplication openURL:url options:@{}];
     } @catch (NSException *problem) { NSLog(@"Signal: opening by link failed: %@", problem.reason); }
     return NO;
+}
+
+static id Part(id o, const char *name) {
+    Ivar v = o ? class_getInstanceVariable(object_getClass(o), name) : NULL;
+    const char *type = v ? ivar_getTypeEncoding(v) : NULL;
+    return type && type[0] == '@' ? object_getIvar(o, v) : nil;
+}
+// YouTube makes its picture-in-picture controller when the player changes state, and only if it thinks this account may
+// have one. This makes sure it is there and may start by itself; YTKACE's "only with the button" setting still wins.
+- (NSString *)armPictureInPicture {
+    id keeper = Part(Part(self.player, "_playbackController"), "_playerPIPController"), maker = Part(keeper, "_pipController");
+    if (!keeper || !maker) return @"no controller";
+    if (!Yes(keeper, @"canEnablePictureInPicture")) return @"YouTube says no";
+    AVPictureInPictureController *c = Part(maker, "_pictureInPictureController");
+    if (![c isKindOfClass:AVPictureInPictureController.class] || Yes(maker, @"contentSourceNeedsRefresh")) {
+        @try { Do(maker, @"activatePiPController"); } @catch (NSException *problem) { return problem.reason ?: @"failed"; }
+        c = Part(maker, "_pictureInPictureController");
+    }
+    if (![c isKindOfClass:AVPictureInPictureController.class]) return @"not made";
+    if (!c.canStartPictureInPictureAutomaticallyFromInline) c.canStartPictureInPictureAutomaticallyFromInline = YES;
+    return c.pictureInPictureActive ? @"active" : c.pictureInPicturePossible ? @"ready" : @"not possible";
 }
 
 - (void)play { Do(self.player, @"play"); }
