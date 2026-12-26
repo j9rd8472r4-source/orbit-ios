@@ -64,6 +64,19 @@ static void SetHidden(id self, SEL sel, BOOL on) { if (!Held(self)) OldHidden(se
 static void SetAlpha(id self, SEL sel, CGFloat a) { if (!Held(self)) OldAlpha(self, sel, a); }
 static void NewSuperview(id self, SEL sel) { if (OldSuperview) OldSuperview(self, sel); if (!Mine) Moved = YES; }
 static void NewSubview(id self, SEL sel, UIView *v) { if (OldSubview) OldSubview(self, sel, v); Moved = YES; }
+// iOS ends the app when a view controller gets a new parent while its view sits in someone else's page. So when YouTube takes
+// its player back, the view leaves Signal's page first; keepPicture fetches both again before the next frame.
+static void (*OldAddChild)(id, SEL, UIViewController *);
+static void AddChild(id self, SEL sel, UIViewController *child) {
+    UIView *place = SLEngine.shared.place;
+    if (!Mine && place && child == SLEngine.shared.player && child.isViewLoaded && [child.view isDescendantOfView:place]) {
+        Mine = YES;
+        [child.view removeFromSuperview];
+        Mine = NO;
+        Moved = YES;
+    }
+    OldAddChild(self, sel, child);
+}
 
 // YouTube pauses when another window takes the keyboard focus. Signal's window does that all the time.
 static BOOL NoPause(__unused id self, __unused SEL sel) { return NO; }
@@ -155,6 +168,7 @@ __attribute__((constructor)) static void Start(void) {
         OldAlpha = (void (*)(id, SEL, CGFloat))Hook(view, @"setAlpha:", (IMP)SetAlpha);
         OldSuperview = (void (*)(id, SEL))Hook(view, @"didMoveToSuperview", (IMP)NewSuperview);
         OldSubview = (void (*)(id, SEL, UIView *))Hook(view, @"didAddSubview:", (IMP)NewSubview);
+        OldAddChild = (void (*)(id, SEL, UIViewController *))Hook(@"UIViewController", @"addChildViewController:", (IMP)AddChild);
         // just before iOS draws (its own observer has order 2000000)
         CFRunLoopObserverRef eye = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 1000000, ^(__unused CFRunLoopObserverRef o, __unused CFRunLoopActivity a) {
             if (Moved) { Moved = NO; [SLEngine.shared keepPicture]; }
