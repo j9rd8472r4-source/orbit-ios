@@ -221,7 +221,19 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
 }
 - (void)steps:(NSMutableArray *)all {
     if (!all.count) { Note(Failed ? [NSString stringWithFormat:@"DONE %d failed", Failed] : @"DONE all passed"); return; }
-    NSArray *one = all.firstObject; [all removeObjectAtIndex:0];
+    NSArray *one = all.firstObject;
+    if (one.count == 3) {   // a wait: the next step comes when this is so, or after so many seconds
+        static double since; double now = CACurrentMediaTime();
+        if (!since) since = now;
+        if (!((BOOL (^)(void))one[2])() && now - since < [one[0] doubleValue]) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [self steps:all]; });
+            return;
+        }
+        Note([NSString stringWithFormat:@"     waited %.1f s for %@", now - since, one[1]]);
+        since = 0; [all removeObjectAtIndex:0]; [self steps:all];
+        return;
+    }
+    [all removeObjectAtIndex:0];
     ((void (^)(void))one[1])();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)([one[0] doubleValue] * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self steps:all]; });
 }
@@ -244,7 +256,9 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     __block UIWindow *layer, *under;
     void (^step)(double, void (^)(void)) = ^(double wait, void (^what)(void)) { [all addObject:@[@(wait), [what copy]]]; };
     void (^shot)(NSString *) = ^(NSString *name) { step(5, ^{ Note([@"SHOT " stringByAppendingString:name]); }); };
-    void (^run)(double, NSString *) = ^(double wait, NSString *code) { step(wait, ^{ [self js:[NSString stringWithFormat:@"(%@, 1)", code] then:^(NSString *r) { if (![r isEqual:@"1"]) Check([@"page code: " stringByAppendingString:r], NO); }]; }); };
+    // A cloud Mac's page can be many seconds behind (busy taking pictures): wait for the thing itself, not for a fixed time.
+    void (^until)(double, NSString *, BOOL (^)(void)) = ^(double most, NSString *what, BOOL (^so)(void)) { [all addObject:@[@(most), what, [so copy]]]; };
+    void (^run)(double, NSString *) = ^(double wait, NSString *code) { step(wait, ^{ double asked = CACurrentMediaTime(); [self js:[NSString stringWithFormat:@"(%@, 1)", code] then:^(NSString *r) { if (CACurrentMediaTime() - asked > 1) Note([NSString stringWithFormat:@"     the page took %.1f s to answer", CACurrentMediaTime() - asked]); if (![r isEqual:@"1"]) Check([@"page code: " stringByAppendingString:r], NO); }]; }); };
     CGPoint (^slot)(void) = ^{ CGFloat w = layer.bounds.size.width; return CGPointMake(w / 2, layer.safeAreaInsets.top + w * 9 / 32); };
 
     step(1, ^{ layer = Find(@"LayerWindow"); under = Find(@"YTMainWindow"); Check(@"Signal's window is there and has the keyboard focus", layer && !layer.hidden && layer.isKeyWindow); });
@@ -259,6 +273,8 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     });
     shot(@"2-watch");
     run(3, @"orbitVideo({ event: 'minimise' })");
+    until(40, @"the small player", ^BOOL { UIView *c = Card(layer); return c && !c.hidden && c.frame.size.width > 100; });
+    step(1, ^{ });
     step(1, ^{ CGFloat k = under.transform.a; Check([NSString stringWithFormat:@"small player: scaled to %.2f, still playing", k], k > 0.3 && k < 0.7 && App.watch.pvc.st == 3); });
     shot(@"3-small");
     __block FakePan *pan; __block UIView *card; __block CGRect home;
@@ -278,8 +294,9 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     step(1, ^{ CGRect f = card.frame; Check([NSString stringWithFormat:@"a flick up and left puts it in that corner (%@)", NSStringFromCGRect(f)], f.origin.x < 20 && f.origin.y < 120 && f.origin.y > 20 && Near(OnScreen(App.watch.pvc.view, under), f)); });
     shot(@"3-small-moved");
     step(2, ^{ move(UIGestureRecognizerStateBegan, CGPointZero, CGPointZero); move(UIGestureRecognizerStateChanged, CGPointMake(15, 12), CGPointZero); move(UIGestureRecognizerStateEnded, CGPointMake(15, 12), CGPointZero); });
-    step(1, ^{ CGRect f = card.frame; Check(@"a small nudge goes back to its corner", f.origin.x < 20 && f.origin.y < 120); });
+    step(1, ^{ CGRect f = card.frame; Check(@"a small nudge goes back to its corner", f.size.width > 100 && f.origin.x < 20 && f.origin.y < 120); });
     run(3, @"orbitVideo({ event: 'expand' })");
+    until(40, @"full size", ^BOOL { return Card(layer).hidden && fabs(under.transform.a - 1) < 0.02; });
     step(4, ^{ Check(@"opened again at full size", fabs(under.transform.a - 1) < 0.02); App.watch.small = YES; [App.watch.view setNeedsLayout]; });
     step(1, ^{ Check(@"YouTube's own shrinking is undone", !App.watch.small); [self js:@"document.documentElement.classList.contains('vmini-on')" then:^(NSString *r) { Check(@"and Signal's small player shows instead", [r isEqual:@"true"]); }]; });
     run(3, @"orbitVideo({ event: 'expand' })");
@@ -301,6 +318,8 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     });
     shot(@"5-held");
     run(3, @"orbitVideo({ event: 'minimise' })");
+    until(40, @"the small player", ^BOOL { UIView *c = Card(layer); return c && !c.hidden && c.frame.size.width > 100; });
+    step(1, ^{ });
     step(1, ^{ UIView *v = App.watch.pvc.view; CGRect r = [v convertRect:v.bounds toView:nil]; Check([NSString stringWithFormat:@"small too (%@)", NSStringFromCGRect(r)], v.window == layer && r.size.width < 230 && r.size.width > 100); });
     shot(@"5-held-small");
     run(3, @"orbitVideo({ event: 'expand' })");

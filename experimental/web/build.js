@@ -22,6 +22,7 @@ const CHANGES = {
       "        <button class=\"vlink\" data-go=\"vexp\">${icon('video')}<span>Player checks<small>Start times and stops</small></span>${icon('back')}</button>\n        <button class=\"vlink\" data-vshowyt>${icon('person')}<span>Show YouTube’s app<small>To sign in or change its settings</small></span>${icon('back')}</button>"],
     ["    $('[data-vplayer]', body).onclick = () => playerPanel(draw);", "    $('[data-vshowyt]', body).onclick = () => send('showYouTube');"],
     ["        ${NATIVE || PREVIEW ? `<button class=\"vlink\" data-vicons>", "        ${false ? `<button class=\"vlink\" data-vicons>"],
+    ["const SIGNAL_ICONS = [['AppIcon', 'Header wedge'], ", "const SIGNAL_ICONS = [['AppIcon', 'Radar']]; const OTHER_ICONS = ["],
     ['  if (!embed) return;   // 2.22', "  if (window.SIGNAL_LAYER) return toast(`Skipped ${SEGMENT_NAMES[e.category] || 'sponsor'}`, 'Undo', () => send('videoSeek', { seconds: e.from, undo: true }));\n  if (!embed) return;   // 2.22"],
     ['`Signal ${a.version} (build ${a.build}) installed`', '`Signal Experimental ${a.version} (build ${a.build}) on YouTube ${a.youtube || "?"}`'],
   ],
@@ -53,5 +54,7 @@ for (const f of fs.readdirSync(SRC)) {
   }
   fs.writeFileSync(path.join(OUT, f), data);
 }
-for (const f of ['layer.js', 'experimental.js', 'experimental.css']) fs.copyFileSync(path.join(__dirname, f), path.join(OUT, f));
+// the yellow radar icon (icon/make.py) in place of Signal's; the other icons to choose from are left out with their page
+for (const f of fs.readdirSync(OUT)) if (/^icon-.*\.png$/.test(f)) fs.unlinkSync(path.join(OUT, f));
+for (const f of ['layer.js', 'experimental.js', 'experimental.css', 'icon-AppIcon.png', 'signal-header.svg', 'signal-loader.svg']) fs.copyFileSync(path.join(__dirname, f), path.join(OUT, f));
 console.log(`${fs.readdirSync(OUT).length} files in ${OUT}`);

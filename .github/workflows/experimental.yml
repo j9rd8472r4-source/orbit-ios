@@ -3,7 +3,7 @@
 name: Experimental layer
 on:
   push:
-    branches: ['claude/project-thread-o894gg']
+    branches: ['claude/project-thread-o894gg', 'claude/project-thread-ds8lcp']
     paths: ['experimental/layer/**', 'experimental/web/**', 'experimental/tests/FakeYouTube.m', 'experimental/tests/run-sim.sh', '.github/workflows/experimental.yml']
 permissions:
   contents: read
