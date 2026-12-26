@@ -69,7 +69,7 @@ static void NewSubview(id self, SEL sel, UIView *v) { if (OldSubview) OldSubview
 static void (*OldAddChild)(id, SEL, UIViewController *);
 static void AddChild(id self, SEL sel, UIViewController *child) {
     UIView *place = SLEngine.shared.place;
-    if (!Mine && place && child == SLEngine.shared.player && child.isViewLoaded && [child.view isDescendantOfView:place]) {
+    if (!Mine && place && child.isViewLoaded && child.view.superview == place) {
         Mine = YES;
         [child.view removeFromSuperview];
         Mine = NO;
