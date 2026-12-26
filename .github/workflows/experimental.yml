@@ -1,0 +1,28 @@
+# Signal Experimental: builds Signal's layer for iPhone and tries it over a stand-in app in the simulator.
+# YouTube's own app is never here: experimental/assemble.py adds it on your own computer.
+name: Experimental layer
+on:
+  push:
+    branches: ['claude/project-thread-o894gg']
+    paths: ['experimental/layer/**', 'experimental/web/**', 'experimental/tests/FakeYouTube.m', 'experimental/tests/run-sim.sh', '.github/workflows/experimental.yml']
+permissions:
+  contents: read
+concurrency:
+  group: experimental
+  cancel-in-progress: true
+jobs:
+  layer:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for iPhone
+        run: |
+          bash experimental/layer/build.sh iphoneos "$RUNNER_TEMP/kit"
+          codesign -f -s - "$RUNNER_TEMP/kit/SignalLayer.dylib"
+          otool -L "$RUNNER_TEMP/kit/SignalLayer.dylib"
+          shasum -a 256 "$RUNNER_TEMP/kit/SignalLayer.dylib"
+          gzip -9 -k "$RUNNER_TEMP/kit/SignalLayer.dylib"
+          echo "BEGIN SignalLayer.dylib.gz"; base64 -i "$RUNNER_TEMP/kit/SignalLayer.dylib.gz" | fold -w 4000; echo; echo END
+      - name: Try it in the simulator
+        run: bash experimental/tests/run-sim.sh

@@ -1,0 +1,273 @@
+#import "Engine.h"
+#import <objc/message.h>
+#import <objc/runtime.h>
+
+@implementation SLState
+@end
+
+// ---- asking an object whose class we only know by name. A missing method answers `none`.
+static BOOL Has(id o, NSString *name) { return o != nil && [o respondsToSelector:NSSelectorFromString(name)]; }
+static id Obj(id o, NSString *name) { return Has(o, name) ? ((id (*)(id, SEL))objc_msgSend)(o, NSSelectorFromString(name)) : nil; }
+static BOOL Yes(id o, NSString *name) { return Has(o, name) && ((BOOL (*)(id, SEL))objc_msgSend)(o, NSSelectorFromString(name)); }
+static double Num(id o, NSString *name) { return Has(o, name) ? ((double (*)(id, SEL))objc_msgSend)(o, NSSelectorFromString(name)) : 0; }
+static NSInteger Int(id o, NSString *name) { return Has(o, name) ? ((NSInteger (*)(id, SEL))objc_msgSend)(o, NSSelectorFromString(name)) : -1; }
+static BOOL Do(id o, NSString *name) {
+    if (!Has(o, name)) return NO;
+    ((void (*)(id, SEL))objc_msgSend)(o, NSSelectorFromString(name));
+    return YES;
+}
+static NSString *Text(id o) { return [o isKindOfClass:NSString.class] && [o length] ? o : nil; }
+static id Key(id o, NSString *key) {
+    @try { return [o valueForKey:key]; } @catch (__unused NSException *e) { return nil; }
+}
+static BOOL SetKey(id o, id value, NSString *key) {
+    if (!o || !value) return NO;
+    @try { [o setValue:value forKey:key]; return YES; } @catch (__unused NSException *e) { return NO; }
+}
+
+// Replaces a method on a YouTube class and gives back the one that was there.
+static IMP Hook(NSString *className, NSString *name, IMP with) {
+    Class cls = NSClassFromString(className);
+    SEL sel = NSSelectorFromString(name);
+    Method m = cls ? class_getInstanceMethod(cls, sel) : NULL;
+    if (!m) return NULL;
+    IMP old = method_getImplementation(m);
+    if (!class_addMethod(cls, sel, with, method_getTypeEncoding(m))) method_setImplementation(class_getInstanceMethod(cls, sel), with);
+    return old;
+}
+
+static void (*OldKeyWindow)(id, SEL, id);
+static void (*OldFail)(id, SEL, id, id);
+static UIInterfaceOrientationMask (*OldOrientations)(id, SEL, UIApplication *, UIWindow *);
+
+// YouTube pauses when another window takes the keyboard focus. Signal's window does that all the time.
+static BOOL NoPause(__unused id self, __unused SEL sel) { return NO; }
+static void KeyWindowChanged(id self, SEL sel, id note) {
+    UIWindow *layer = SLEngine.shared.layerWindow;
+    if (OldKeyWindow && (!layer || layer.hidden)) OldKeyWindow(self, sel, note);
+}
+static void DidFail(id self, SEL sel, id controller, NSError *error) {
+    if (OldFail) OldFail(self, sel, controller, error);
+    NSString *said = [error isKindOfClass:NSError.class] ? error.localizedDescription : nil;
+    dispatch_async(dispatch_get_main_queue(), ^{ if (SLEngine.shared.onFailure) SLEngine.shared.onFailure(said ?: @"YouTube couldn't play this video."); });
+}
+// Signal's window says itself which ways it turns (its view controller); YouTube's answer is only about YouTube's window.
+static UIInterfaceOrientationMask Orientations(id self, SEL sel, UIApplication *app, UIWindow *window) {
+    if (window && window == SLEngine.shared.layerWindow) return UIInterfaceOrientationMaskAll;
+    return OldOrientations ? OldOrientations(self, sel, app, window) : UIInterfaceOrientationMaskAllButUpsideDown;
+}
+
+@implementation SLEngine {
+    __weak UIViewController *_watch;   // YTWatchLayerViewController: the watch page and its small player
+    __weak UIWindow *_window;
+}
+
++ (SLEngine *)shared {
+    static SLEngine *it;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ it = [SLEngine new]; });
+    return it;
+}
+
+// Runs before YouTube starts: settings for the ad blocker, the hooks, then Signal's window as soon as there is a screen.
+__attribute__((constructor)) static void Start(void) {
+    @autoreleasepool {
+        NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+        if ([d integerForKey:@"SignalExperimental.Settings"] < 1) {   // once: later changes in YTKACE's own settings stay
+            NSDictionary<NSString *, NSNumber *> *first = @{
+                @"Ads.Blocking": @YES, @"Playback.BackgroundAudio": @YES, @"Player.PiP": @YES,
+                @"Playback.AutoplayDisabled": @YES,          // Signal picks the next video
+                @"Feed.InlinePlaybackDisabled": @YES,        // nothing plays by itself in YouTube's hidden Home
+                @"Playback.YouThereDisabled": @YES, @"Overlay.ContinueWatchingDisabled": @YES,
+                @"Onboarding.Shown": @YES, @"App.UpdateAlerts": @NO, @"Appearance.LaunchAnimationDisabled": @YES,
+            };
+            [first enumerateKeysAndObjectsUsingBlock:^(NSString *key, NSNumber *on, __unused BOOL *stop) {
+                [d setBool:on.boolValue forKey:[@"YTKACE.Preference." stringByAppendingString:key]];
+            }];
+            [d setInteger:1 forKey:@"SignalExperimental.Settings"];
+        }
+        NSString *overlay = @"YTMainAppVideoPlayerOverlayViewController";
+        Hook(overlay, @"shouldPauseOnKeyWindowChange", (IMP)NoPause);
+        OldKeyWindow = (void (*)(id, SEL, id))Hook(overlay, @"handleKeyWindowChangeNotification:", (IMP)KeyWindowChanged);
+        OldFail = (void (*)(id, SEL, id, id))Hook(@"YTPlayerViewController", @"playbackController:didFailWithError:", (IMP)DidFail);
+        OldOrientations = (UIInterfaceOrientationMask (*)(id, SEL, UIApplication *, UIWindow *))Hook(@"YTAppDelegate", @"application:supportedInterfaceOrientationsForWindow:", (IMP)Orientations);
+        for (NSNotificationName name in @[UISceneWillEnterForegroundNotification, UISceneDidActivateNotification]) {
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n) {
+                Do(NSClassFromString(@"SignalLayer"), @"boot");
+            }];
+        }
+    }
+}
+
+- (NSString *)youtubeVersion {
+    return [NSBundle.mainBundle objectForInfoDictionaryKey:@"SignalYouTubeVersion"] ?: [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"";
+}
+
+// ---- finding YouTube's window, watch page and player
+- (UIWindow *)window {
+    if (_window && _window.windowScene) return _window;
+    Class main = NSClassFromString(@"YTMainWindow");
+    UIWindow *other = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+            if (w == self.layerWindow) continue;
+            if (main && [w isKindOfClass:main]) return _window = w;
+            if (!main && !other && w.rootViewController && w.windowLevel == UIWindowLevelNormal) other = w;
+        }
+    }
+    return _window = other;
+}
+
+- (UIViewController *)find:(Class)cls {
+    if (!cls) return nil;
+    NSMutableArray<UIViewController *> *todo = [NSMutableArray array];
+    UIViewController *root = self.window.rootViewController;
+    if (root) [todo addObject:root];
+    for (NSUInteger i = 0; i < todo.count && i < 400; i++) {
+        UIViewController *vc = todo[i];
+        if ([vc isKindOfClass:cls]) return vc;
+        [todo addObjectsFromArray:vc.childViewControllers];
+        if (vc.presentedViewController && ![todo containsObject:vc.presentedViewController]) [todo addObject:vc.presentedViewController];
+    }
+    return nil;
+}
+
+- (UIViewController *)watch {
+    if (!_watch) _watch = [self find:NSClassFromString(@"YTWatchLayerViewController")];
+    return _watch;
+}
+- (id)player { return Obj(self.watch, @"playerViewController"); }
+- (UIView *)playerView {
+    id v = Obj(self.player, @"playerView");
+    return [v isKindOfClass:UIView.class] ? v : nil;
+}
+
+- (SLState *)state {
+    SLState *s = [SLState new];
+    id watch = self.watch, player = self.player;
+    s.hasPlayer = player != nil;
+    s.videoID = Text(Obj(player, @"contentVideoID")) ?: Text(Obj(player, @"currentVideoID"));
+    s.ad = Yes(player, @"isPlayingAd");
+    s.time = Num(player, s.ad ? @"contentVideoMediaTime" : @"currentVideoMediaTime");
+    s.total = s.ad ? 0 : Num(player, @"currentVideoTotalMediaTime");
+    if (!isfinite(s.time)) s.time = 0;
+    if (!isfinite(s.total)) s.total = 0;
+    s.playerState = Int(player, @"playerState");
+    s.finished = Yes(player, @"isPlaybackFinished") || Yes(player, @"isVideoFinished");
+    s.pip = Yes(player, @"isPictureInPictureActive");
+    s.expanded = Yes(watch, @"isWatchExpanded");
+    s.fullscreen = Yes(watch, @"isWatchFullScreen");
+    s.collapsed = Yes(watch, @"isCollapsed");
+    s.hiddenWatch = Yes(watch, @"isWatchHidden");
+    return s;
+}
+
+- (CGRect)playerRect {
+    UIView *v = self.playerView;
+    UIWindow *w = self.window;
+    if (!v || !w || v.window != w) return CGRectZero;
+    CGRect r = [v convertRect:v.bounds toView:w];
+    return isfinite(r.origin.x) && isfinite(r.origin.y) && r.size.width > 40 && r.size.height > 20 ? r : CGRectZero;
+}
+
+// ---- telling it what to do
+static BOOL IsVideo(NSString *s) {
+    return [s rangeOfString:@"^[A-Za-z0-9_-]{11}$" options:NSRegularExpressionSearch].location != NSNotFound;
+}
+
+- (BOOL)open:(NSString *)videoID start:(double)seconds {
+    if (!IsVideo(videoID)) return NO;
+    UIViewController *root = self.window.rootViewController;
+    Class event = NSClassFromString(@"YTCommandResponderEvent");
+    SEL make = NSSelectorFromString(@"eventWithCommand:fromView:displayTitle:firstResponder:");
+    id command = Obj(NSClassFromString(@"YTICommand"), @"message"), endpoint = Obj(NSClassFromString(@"YTIWatchEndpoint"), @"message");
+    if (!root || ![event respondsToSelector:make] || !SetKey(endpoint, videoID, @"videoId")) return NO;
+    if (seconds >= 1) SetKey(endpoint, @((NSInteger)seconds), @"startTimeSeconds");
+    if (!SetKey(command, endpoint, @"watchEndpoint")) return NO;
+    // the event travels up YouTube's own responder chain, which its app-level controller belongs to
+    UIViewController *from = [self find:NSClassFromString(@"YTAppViewController")] ?: root;
+    @try {
+        id e = ((id (*)(id, SEL, id, id, id, id))objc_msgSend)(event, make, command, from.viewIfLoaded ?: root.view, nil, from);
+        return Do(e, @"send");
+    } @catch (NSException *problem) {
+        NSLog(@"Signal: opening failed: %@", problem.reason);
+        return NO;
+    }
+}
+
+- (BOOL)openByLink:(NSString *)videoID start:(double)seconds {
+    if (!IsVideo(videoID)) return NO;
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"youtube://www.youtube.com/watch?v=%@&t=%ld", videoID, (long)MAX(0, seconds)]];
+    id app = UIApplication.sharedApplication.delegate;
+    SEL old = NSSelectorFromString(@"application:openURL:sourceApplication:annotation:");
+    @try {
+        if ([app respondsToSelector:old]) return ((BOOL (*)(id, SEL, id, id, id, id))objc_msgSend)(app, old, UIApplication.sharedApplication, url, nil, nil);
+        if ([app respondsToSelector:@selector(application:openURL:options:)]) return [app application:UIApplication.sharedApplication openURL:url options:@{}];
+    } @catch (NSException *problem) { NSLog(@"Signal: opening by link failed: %@", problem.reason); }
+    return NO;
+}
+
+- (void)play { Do(self.player, @"play"); }
+- (void)pause { Do(self.player, @"pause"); }
+- (void)seek:(double)seconds {
+    id p = self.player;
+    if (Has(p, @"seekToTime:") && isfinite(seconds)) ((void (*)(id, SEL, double))objc_msgSend)(p, NSSelectorFromString(@"seekToTime:"), MAX(0, seconds));
+}
+- (void)closeWatch {
+    [self pause];
+    id w = self.watch;
+    if (Yes(w, @"isWatchFullScreen")) [self leaveFullscreen];
+    SEL away = NSSelectorFromString(@"collapseAndDismissWatchWithCompletion:");
+    if ([w respondsToSelector:away]) ((void (*)(id, SEL, id))objc_msgSend)(w, away, ^{});
+}
+- (void)expandWatch { Do(self.watch, @"minibarViewControllerDidRequestWatchExpansion"); }
+- (void)leaveFullscreen { Do(Obj(self.watch, @"currentWatchController"), @"showSmallScreen"); }
+
+- (BOOL)showsSheet {
+    for (NSString *name in @[@"YTDefaultSheetController", @"YTActionSheetController"]) {
+        id sheet = Obj(NSClassFromString(name), [name isEqualToString:@"YTDefaultSheetController"] ? @"displayedSheetController" : @"displayedActionSheetController");
+        if (sheet && Yes(sheet, @"isPresented")) return YES;
+    }
+    for (UIViewController *vc = self.window.rootViewController; vc; vc = vc.presentedViewController) {
+        // YouTube's full screen is a presented controller too; that isn't a menu
+        if (vc.presentedViewController && !vc.presentedViewController.isBeingDismissed && !Yes(self.watch, @"isPresentedViewControllerFullscreenController")) return YES;
+    }
+    return NO;
+}
+
+- (NSDictionary<NSString *, id> *)videoDetails {
+    id details = Key(Obj(Obj(self.player, @"contentPlayerResponse"), @"playerData"), @"videoDetails");
+    if (!details) return nil;
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    d[@"title"] = Text(Key(details, @"title"));
+    d[@"channel"] = Text(Key(details, @"author"));
+    d[@"channelId"] = Text(Key(details, @"channelId"));
+    double total = Num(self.player, @"currentVideoTotalMediaTime");
+    if (isfinite(total) && total > 0) d[@"duration"] = @(round(total));
+    return d;
+}
+
+- (NSArray<NSDictionary<NSString *, id> *> *)checks {
+    NSMutableArray *out = [NSMutableArray array];
+    void (^add)(NSString *, BOOL) = ^(NSString *name, BOOL ok) { [out addObject:@{ @"name": name, @"ok": @(ok) }]; };
+    NSDictionary<NSString *, NSArray<NSString *> *> *needs = @{
+        @"YTWatchLayerViewController": @[@"playerViewController", @"currentWatchController", @"isWatchExpanded", @"isCollapsed", @"isWatchHidden", @"isWatchFullScreen", @"collapseAndDismissWatchWithCompletion:", @"minibarViewControllerDidRequestWatchExpansion"],
+        @"YTPlayerViewController": @[@"contentVideoID", @"currentVideoMediaTime", @"currentVideoTotalMediaTime", @"contentVideoMediaTime", @"playerState", @"isPlayingAd", @"isPlaybackFinished", @"isPictureInPictureActive", @"playerView", @"play", @"pause", @"seekToTime:", @"contentPlayerResponse", @"playbackController:didFailWithError:"],
+        @"YTMainAppVideoPlayerOverlayViewController": @[@"shouldPauseOnKeyWindowChange", @"handleKeyWindowChangeNotification:"],
+        @"YTWatchController": @[@"showSmallScreen"],
+        @"YTMainWindow": @[], @"YTAppViewController": @[], @"YTICommand": @[], @"YTIWatchEndpoint": @[],
+        @"YTAppDelegate": @[@"application:supportedInterfaceOrientationsForWindow:"],
+        @"YTCommandResponderEvent": @[@"send"],
+    };
+    for (NSString *name in [needs.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        Class cls = NSClassFromString(name);
+        add(name, cls != Nil);
+        if (cls) for (NSString *method in needs[name]) add([NSString stringWithFormat:@"%@ %@", name, method], [cls instancesRespondToSelector:NSSelectorFromString(method)]);
+    }
+    add(@"YTCommandResponderEvent eventWithCommand", [NSClassFromString(@"YTCommandResponderEvent") respondsToSelector:NSSelectorFromString(@"eventWithCommand:fromView:displayTitle:firstResponder:")]);
+    add(@"YouTube's window", self.window != nil);
+    add(@"YTKACE (ad blocking)", NSClassFromString(@"YTKACEOpenLinkTarget") != Nil);
+    return out;
+}
+@end

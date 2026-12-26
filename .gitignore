@@ -3,3 +3,4 @@ Config/
 build/
 .DS_Store
 *.ipa
+__pycache__/

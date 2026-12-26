@@ -1,0 +1,9 @@
+/* Experimental has no downloads: YouTube's app holds the video, not Signal. */
+[data-vpl-dl] { display: none !important; }
+.vexp-list { display: grid; gap: 1px; margin: 12px 0 20px; }
+.vexp-play { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 12px 0; border-bottom: 1px solid var(--line, #2a2a2a); }
+.vexp-play b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vexp-play strong { font-variant-numeric: tabular-nums; }
+.vexp-play small { grid-column: 1 / -1; }
+.vexp-bad { color: #ff8a7a; }
+.vexp-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 20px; }
