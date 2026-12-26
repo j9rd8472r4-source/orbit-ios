@@ -1724,7 +1724,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     private let speedBadge = UILabel()                 // "2×" while you hold the video
     private lazy var holdPress = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
     private var skipTotal: Double = 0, skipDir: Double = 0, skipAt = Date.distantPast   // double-tap skips in a row add up
-    private var lastDragP: Double = 0
+    private var lastDragP: Double = 0, dragCommitted = false
     // Signal's mini player is a video card (about 16:9); Orbit's is a wide bar with the title.
     private var miniCard: Bool { style == .mini && bounds.height > 0 && bounds.width / bounds.height < 2.6 }
     #if SIGNAL
@@ -1747,6 +1747,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     var onLoaderDrawn: (() -> Void)?
     private var bufferShown = false, bufferWeb = false, bufferHandoff = 0
     private var speedWeb = false
+    private var drawnGlyphs = ""
     private var sponsorEndWork: DispatchWorkItem?
     private var segmentClear = 0
     #endif
@@ -1847,8 +1848,9 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             if zoom < 1.08 {
                 if zoomStart > 1.001 || zoom < 1 { note = "Original" }
                 zoom = 1; zoomShift = .zero
+                if note != nil { PlayerFeel.play("soft") }
             } else if fill > 1.02, abs(zoom - fill) < fill * 0.12 {
-                zoom = fill; zoomShift = .zero; note = "Zoomed to fill"
+                zoom = fill; zoomShift = .zero; note = "Zoomed to fill"; PlayerFeel.play("rigid")
             }
             zoomShift = clampShift(zoomShift)
             UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.88, initialSpringVelocity: 0.2, options: [.allowUserInteraction]) { self.applyZoom() }
@@ -2173,11 +2175,60 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     }
 
     func setTitle(_ title: String, channel: String) { resetZoom(); zoomBadge.alpha = 0; titleLabel.text = title; channelLabel.text = channel; miniTitle.text = title; miniChannel.text = channel; poster.image = nil }
+    // The thumbnail stands in until there is really a picture; then the video fades in over it, wherever the player is by then.
     func showStartupPoster(_ visible: Bool) {
-        surface.alpha = visible ? 0 : 1
-        #if SIGNAL
-        backgroundColor = visible ? .clear : .black
-        #endif
+        if visible {
+            UIView.performWithoutAnimation { surface.alpha = 0 }
+            dropCover(animated: false)
+            return
+        }
+        endQuiet(showing: false)
+        UIView.animate(withDuration: 0.18, delay: 0, options: [.allowUserInteraction, .curveEaseOut]) { self.surface.alpha = 1 }
+        dropCover()
+    }
+
+    // Opening a video: only its picture, no buttons flashing by. They come when you tap, or by themselves if nothing has
+    // started after a moment (then you may want to go back).
+    private(set) var quiet = false
+    private var quietTimer: Timer?
+    func openQuietly() {
+        quiet = true
+        showControls(false)
+        quietTimer?.invalidate()
+        quietTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self] _ in self?.endQuiet(showing: true) }
+    }
+    func endQuiet(showing: Bool) {
+        guard quiet else { return }
+        quiet = false
+        quietTimer?.invalidate(); quietTimer = nil
+        showControls(showing)
+    }
+
+    // The picture you tapped, lifted off the page: it lies over the player while that grows out of the thumbnail's place.
+    private var cover: UIView?
+    private var growing = false
+    func grow(from start: CGRect, radius: CGFloat, cover picture: UIView?, then settle: () -> Void) {
+        dropCover(animated: false)
+        growing = true
+        UIView.performWithoutAnimation {
+            transform = .identity
+            frame = start
+            if let picture { insertSubview(picture, belowSubview: captionLabel); cover = picture }
+            layoutIfNeeded()
+            layer.cornerRadius = radius
+        }
+        settle()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            guard let self else { return }
+            self.growing = false
+            self.setNeedsLayout()
+        }
+    }
+    private func dropCover(animated: Bool = true) {
+        guard let old = cover else { return }
+        cover = nil
+        guard animated else { old.removeFromSuperview(); return }
+        UIView.animate(withDuration: 0.2, delay: 0, options: [.allowUserInteraction, .curveEaseOut], animations: { old.alpha = 0 }) { _ in old.removeFromSuperview() }
     }
     func warmPlayerEffects() {
         #if SIGNAL
@@ -2185,7 +2236,10 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         #endif
     }
 
-    func setPoster(_ image: UIImage) { poster.image = image }
+    func setPoster(_ image: UIImage) {
+        if cover == nil, surface.alpha < 1 { UIView.transition(with: poster, duration: 0.16, options: [.transitionCrossDissolve, .allowUserInteraction]) { self.poster.image = image } }
+        else { poster.image = image; dropCover() }   // the sharp one is there: the lifted copy (with its length badge) fades off it
+    }
 
     // Autoplay on: a red pill, like YouTube's switch.
     func setAutoplay(_ on: Bool) {
@@ -2224,25 +2278,40 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         // while scrubbing it shows the drag target. 2.31: "LIVE" only for a live stream (every video said LIVE while it
         // loaded, before its length was known); a video still loading says 0:00.
         if preview.isHidden {
-            if live { behind = behindLive ?? 0; timePill.setAttributedTitle(liveTitle(behind), for: .normal) }
-            else { timePill.setAttributedTitle(nil, for: .normal); timePill.setTitle(duration > 0 ? "\(Self.clock(position)) / \(Self.clock(duration))" : "0:00", for: .normal) }
+            // (this runs several times a second: only a text that really changed is set and laid out)
+            if live {
+                let was = behind
+                behind = behindLive ?? 0
+                if timePill.attributedTitle(for: .normal) == nil || Int(was) != Int(behind) { timePill.setAttributedTitle(liveTitle(behind), for: .normal); setNeedsLayout() }
+            } else {
+                let text = duration > 0 ? "\(Self.clock(position)) / \(Self.clock(duration))" : "0:00"
+                let wasLive = timePill.attributedTitle(for: .normal) != nil
+                if wasLive { timePill.setAttributedTitle(nil, for: .normal) }
+                if wasLive || timePill.title(for: .normal) != text { timePill.setTitle(text, for: .normal); setNeedsLayout() }
+            }
         }
         scrubber.set(position: position, duration: duration)
         showChapter(at: scrubber.shownPosition)   // the bar's position: your finger while dragging, not the paused video
         let ended = !live && duration > 0 && position >= duration - 0.5
         #if SIGNAL
         atEnd = ended && !playing
+        let look = "\(playing)\(atEnd)\(controlScale)"
+        if look != drawnGlyphs {
+        drawnGlyphs = look
         if atEnd {
             playPause.setImage(UIImage(systemName: "arrow.counterclockwise", withConfiguration: UIImage.SymbolConfiguration(pointSize: 30 * controlScale, weight: .bold)), for: .normal)
         } else {
             playPause.setImage(playing ? PlayerGlyph.pause(44 * controlScale) : PlayerGlyph.play(44 * controlScale), for: .normal)
         }
+        miniPlay.setImage(UIImage(systemName: playing ? "pause.fill" : "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20 * controlScale, weight: .bold)), for: .normal)
+        }
         #else
         playPause.setImage(UIImage(systemName: playing ? "pause.fill" : ended ? "arrow.counterclockwise" : "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: (style == .full ? 34 : 28) * controlScale, weight: .bold)), for: .normal)
-        #endif
         miniPlay.setImage(UIImage(systemName: playing ? "pause.fill" : "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20 * controlScale, weight: .bold)), for: .normal)
+        #endif
         setBuffering(buffering && playing)
-        setNeedsLayout()
+        lineFill.frame = CGRect(x: 0, y: 0, width: line.bounds.width * progress, height: line.bounds.height)
+        if !playing { endQuiet(showing: false) }
         if !playing, style == .inline || style == .full, !shown, more.isHidden { showControls(true) }   // paused: the controls stay up, like YouTube
     }
 
@@ -2260,7 +2329,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
                 self.showBuffer(true)
             }
             pendingBuffer = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + (quiet ? 0.6 : 0.25), execute: work)   // most videos start before that: no loader flashing by
         }
         #else
         if eligible { spinner.startAnimating() } else { spinner.stopAnimating() }
@@ -2371,6 +2440,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
 
     // Picture in picture is on and this box stays on the page: black, with the PiP mark, no controls.
     private var inPip = false
+    private lazy var pipNoteSize = pipNote.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
     func setPip(_ on: Bool) {
         guard on != inPip else { return }
         inPip = on
@@ -2413,6 +2483,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     // few seconds; tapping it unlocks and says "Unlocked" briefly.
     func setLocked(_ on: Bool) {
         locked = on
+        PlayerFeel.play(on ? "rigid" : "medium")
         lockCatcher.isHidden = !on
         showControls(!on)
         lockPill(on ? "Screen locked" : "Unlocked", symbol: on ? "lock.fill" : "lock.open.fill", for: on ? 1.6 : 1.1)
@@ -2478,10 +2549,10 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     // MARK: showing and hiding
 
     func showControls(_ on: Bool) {
-        shown = on && !locked && !inPip && (style == .inline || style == .full)
+        shown = on && !quiet && !locked && !inPip && (style == .inline || style == .full)
         hideTimer?.invalidate()
         // Full screen has no faint line when the controls hide; the watch page keeps its thin bar.
-        let barVisible = !locked && (shown || style == .inline)
+        let barVisible = !locked && !quiet && (shown || style == .inline)
         UIView.animate(withDuration: 0.22, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseInOut]) {   // 2.22: the reference's gentler fade
             self.chrome.alpha = self.shown ? 1 : 0
             self.line.alpha = self.style == .mini ? 1 : 0
@@ -2507,6 +2578,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
     @objc private func singleTap(_ g: UITapGestureRecognizer) {
         if style == .mini { onAction?(.expand); return }
         if Date().timeIntervalSince(heldUntil) < 0.3 || holding { return }
+        if quiet { endQuiet(showing: true); return }
         if style == .inline || style == .full, skipping {
             // the second tap of the double tap that started this run is the double tap's, not another skip
             if Date().timeIntervalSince(skipAt) > 0.08, side(g) == skipDir { skip(skipDir) }
@@ -2747,8 +2819,16 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             guard abs(Double(p) - self.lastDragP) >= 0.01 || (p == 0 && self.lastDragP != 0) else { return }
             self.lastDragP = Double(p); self.onAction?(.dragProgress(Double(p)))
         }
+        // far enough that letting go does it: felt as you cross that line, both ways
+        let commit = { (on: Bool) in
+            guard on != self.dragCommitted else { return }
+            self.dragCommitted = on
+            PlayerFeel.play(on ? "light" : "soft")
+        }
         switch g.state {
         case .began:
+            dragCommitted = false
+            endQuiet(showing: false)
             dragStart = frame
             morePulling = false
             if style == .inline { showControls(false) }
@@ -2761,13 +2841,13 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
                     transform = .identity
                     frame = CGRect(x: dragStart.minX + (target.minX - dragStart.minX) * e, y: dragStart.minY + (target.minY - dragStart.minY) * p,
                                    width: dragStart.width + (target.width - dragStart.width) * e, height: dragStart.height + (target.height - dragStart.height) * e)
-                    tellPage(p)
+                    tellPage(p); commit(p > 0.18)
                 } else {
                     // pulling up (towards full screen): the video grows where it is, like YouTube's; sliding it up
                     // used to uncover the page's thumbnail underneath
                     let s = 1 + min(0.08, max(0, -t.y) / 600)
                     transform = CGAffineTransform(scaleX: s, y: s)
-                    tellPage(0)
+                    tellPage(0); commit(t.y < -45)
                 }
             case .full:
                 if t.y >= 0 || !morePulling && t.y > -8 {
@@ -2776,6 +2856,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
                     let d = max(0, t.y), sc = 1 - min(0.16, d / 1500)   // 2.40: YouTube's shrinks only a little
                     transform = CGAffineTransform(rotationAngle: baseRotation).translatedBy(x: 0, y: d).scaledBy(x: sc, y: sc)
                     if morePulling { pullMore(0) }
+                    commit(d > 60)
                 } else {
                     // 2.38: pulling up is the "More videos" button: the video lifts a little and the lists rise under your finger
                     if !morePulling {
@@ -2783,7 +2864,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
                         if more.isHidden { moreAwaiting = true; moreDeclined = false; onAction?(.upNext) }
                     }
                     transform = CGAffineTransform(rotationAngle: baseRotation)
-                    pullMore(-t.y / moreTravel)
+                    pullMore(-t.y / moreTravel); commit(-t.y > moreTravel / 3)
                 }
             case .mini:
                 // Signal's card moves anywhere, like picture in picture; Orbit's bar slides away to close
@@ -2894,7 +2975,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         super.layoutSubviews()
         let b = bounds
         // inline, the progress dot sits on the very bottom edge: it may hang over the page below, on top of it, uncut
-        clipsToBounds = style != .inline || zoomed
+        clipsToBounds = style != .inline || zoomed || growing
         CATransaction.begin(); CATransaction.setDisableActions(true); shade.frame = b; CATransaction.commit()
         #if SIGNAL
         updateControlGlyphs()
@@ -2906,15 +2987,16 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
         unlock.frame = CGRect(x: b.midX - uw / 2, y: b.height - 64, width: uw, height: 38)
         lockCatcher.frame = b
         #if SIGNAL
-        fx.frame = b
         fx.isHidden = !(style == .inline || style == .full) || inPip || locked
+        // a web view: it gets its size once the player is where it's going, not on every frame of a drag
+        if !fx.isHidden, !dragging, !growing, fx.frame != b { fx.frame = b }
         if !fx.isHidden { fx.start() }
         #endif
         #if !SIGNAL
         spinner.center = CGPoint(x: b.midX, y: b.midY)
         #endif
         line.frame = CGRect(x: 0, y: b.height - 2, width: b.width, height: 2)
-        let ps = pipNote.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        let ps = pipNoteSize
         pipNote.frame = CGRect(x: b.midX - ps.width / 2, y: b.midY - ps.height / 2, width: ps.width, height: ps.height)
         let sw = speedBadge.intrinsicContentSize.width + 28
         speedBadge.frame = CGRect(x: b.midX - sw / 2, y: style == .full ? max(16, safeAreaInsets.top) : 12, width: sw, height: 32)
@@ -2947,6 +3029,7 @@ final class VideoView: UIView, UIGestureRecognizerDelegate {
             layer.cornerRadius = 0
         }
         preview.frame = surface.frame
+        cover?.frame = surface.frame
         applyZoom()
         let showWhy = unavailableOn && (style == .inline || style == .full)
         unavailableBox.isHidden = !showWhy; unavailableDim.isHidden = !showWhy
@@ -3134,7 +3217,7 @@ final class Scrubber: UIView {
     private func layoutHeat(barTop: CGFloat, width w: CGFloat) {
         let on = dragging && heat.count > 1 && duration > 0
         let maxH: CGFloat = edge ? 30 : 38, minH: CGFloat = 3, base = barTop - 2
-        if heat.count > 1 {
+        if on {
             let p = UIBezierPath(), n = CGFloat(heat.count)
             p.move(to: CGPoint(x: 0, y: base))
             var last = CGPoint(x: 0, y: base - (minH + (maxH - minH) * CGFloat(heat[0])))
@@ -3168,14 +3251,19 @@ final class Scrubber: UIView {
 
     // Dragging, like YouTube: from wherever you grab the bar, the position moves by how far you drag (it never jumps
     // to your finger), so a drag anywhere along it nudges from where you are now.
-    private var panFrom: Double = 0
+    private var panFrom: Double = 0, scrubChapter = 0
     @objc private func pan(_ g: UIPanGestureRecognizer) {
         guard duration > 0 else { return }
-        if g.state == .began { panFrom = position }
+        if g.state == .began { panFrom = position; PlayerFeel.play("select") }
         position = max(0, min(duration, panFrom + Double(g.translation(in: self).x / max(1, bounds.width)) * duration))
         switch g.state {
-        case .began, .changed: dragging = true; onScrub?(position)
-        default: dragging = false; hold(at: position); onSeek?(position)
+        case .began, .changed:
+            // a tick as you pass from one chapter into the next
+            let chapter = chapterStarts.lastIndex { $0 <= position } ?? 0
+            if dragging, chapter != scrubChapter { PlayerFeel.play("select") }
+            scrubChapter = chapter
+            dragging = true; onScrub?(position)
+        default: PlayerFeel.play("light"); dragging = false; hold(at: position); onSeek?(position)
         }
         setNeedsLayout()
     }
@@ -3297,7 +3385,7 @@ final class PlayerMenu: UIViewController {
         return b
     }
 
-    @objc private func tapRow(_ b: UIButton) { dismissMenu(then: rows[b.tag].action) }
+    @objc private func tapRow(_ b: UIButton) { PlayerFeel.play("select"); dismissMenu(then: rows[b.tag].action) }
     @objc private func close() { dismissMenu(then: nil) }
 
     private func dismissMenu(then next: (() -> Void)?) {
@@ -3568,6 +3656,28 @@ func cutCorner(_ v: UIView, _ c: CGFloat) {
     v.layer.mask = m
 }
 
+// What your finger feels in the player and on the pages: taps and actions only, never the music or the video. The generators
+// are kept and warmed up, so it is felt at the touch; two for the same moment (the page's and the player's) are felt once.
+enum PlayerFeel {
+    private static let impacts: [String: UIImpactFeedbackGenerator] = ["light": .init(style: .light), "medium": .init(style: .medium), "soft": .init(style: .soft), "rigid": .init(style: .rigid)]
+    private static let selection = UISelectionFeedbackGenerator(), notice = UINotificationFeedbackGenerator()
+    private static var last = 0.0
+    static func play(_ name: String) {
+        let now = CACurrentMediaTime()
+        guard now - last > 0.06 else { return }
+        last = now
+        switch name {
+        case "select": selection.selectionChanged(); selection.prepare()
+        case "success": notice.notificationOccurred(.success)
+        case "warning": notice.notificationOccurred(.warning)
+        case "error": notice.notificationOccurred(.error)
+        default:
+            guard let g = impacts[name] ?? impacts["light"] else { return }
+            g.impactOccurred(); g.prepare()
+        }
+    }
+}
+
 // Pictures for the cards, kept in memory while the app runs.
 enum ImageLoader {
     private static let cache = NSCache<NSURL, UIImage>()
@@ -3575,7 +3685,8 @@ enum ImageLoader {
         guard let url, url.scheme == "https" else { return }
         if let image = cache.object(forKey: url as NSURL) { view.image = image; return }
         URLSession.shared.dataTask(with: url) { data, _, _ in
-            guard let data, let image = UIImage(data: data) else { return }
+            guard let data, let raw = UIImage(data: data) else { return }
+            let image = raw.preparingForDisplay() ?? raw   // decoded here, not in the middle of a scroll
             cache.setObject(image, forKey: url as NSURL)
             DispatchQueue.main.async { view.image = image }
         }.resume()

@@ -30,14 +30,47 @@ const vtitle = v => `<span data-vt="${esc(v.id)}">${esc(ORIG.get(v.id) || v.titl
 // 3.0 (Nozza): no original-title lookups any more (they were about a sixth of all YouTube requests). Cards show the title
 // YouTube gives; titles already kept on the phone from earlier versions are still used.
 let vtTimer = 0;
-function watchTitles() {
-  for (const e of document.querySelectorAll('[data-vt]:not([data-vt-done])')) {
+function watchTitles(root = document) {
+  for (const e of root.querySelectorAll('[data-vt]:not([data-vt-done])')) {
     e.setAttribute('data-vt-done', '');
     const t = ORIG.get(e.dataset.vt);
     if (t && e.textContent !== t) e.textContent = t;
   }
 }
-new MutationObserver(() => { clearTimeout(vtTimer); vtTimer = setTimeout(() => { watchTitles(); markLoaded(); markSaved(); }, 120); }).observe(document.documentElement, { childList: true, subtree: true });
+// Only what was added is looked at (it used to be the whole page, every time anything on it changed).
+const addedNodes = new Set();
+new MutationObserver(changes => {
+  for (const c of changes) for (const n of c.addedNodes) if (n.nodeType === 1 && n.firstElementChild) addedNodes.add(n);
+  if (!addedNodes.size || vtTimer) return;
+  vtTimer = setTimeout(() => {
+    vtTimer = 0;
+    const roots = [...addedNodes].filter(n => n.isConnected);
+    addedNodes.clear();
+    for (const root of roots) { if (roots.some(r => r !== root && r.contains(root))) continue; watchTitles(root); markLoaded(root); markSaved(root); }
+  }, 120);
+}).observe(document.documentElement, { childList: true, subtree: true });
+// A long list in parts: the first screenful at once, the rest over the next frames, so opening one never freezes.
+// htmlOf(i) gives one row. finishParts puts in whatever is still missing.
+function drawInParts(el, count, htmlOf, first = 10, step = 8) {
+  const part = (from, to) => { let html = ''; for (let i = from; i < Math.min(to, count); i++) html += htmlOf(i); return html; };
+  el.innerHTML = part(0, first);
+  let at = Math.min(first, count);
+  const mine = el.signalParts = () => { if (at < count) el.insertAdjacentHTML('beforeend', part(at, count)); at = count; };
+  const next = () => {
+    if (at >= count || el.signalParts !== mine) return;
+    el.insertAdjacentHTML('beforeend', part(at, at + step)); at += step;
+    requestAnimationFrame(next);
+  };
+  if (at < count) requestAnimationFrame(next);
+}
+const finishParts = el => { if (el && el.signalParts) el.signalParts(); };
+// A list of videos drawn that way.
+function listInParts(el, videos, kind = vcard, first = 10) {
+  const k = reg(videos), own = vrowOwn;
+  drawInParts(el, videos.length, i => { const was = vrowOwn; vrowOwn = own; const html = kind(videos[i], `${k}:${i}`, i); vrowOwn = was; return html; }, first);
+}
+// A card fades in once: not again each time its page is shown.
+document.addEventListener('animationend', e => { if (e.animationName === 'vfadein') e.target.signalIn = true, e.target.classList.add('fi'); }, true);
 
 // Loading, hidden like YouTube does (placeholder until the redesign): pictures fade in over a softly pulsing box once
 // they've loaded, and at launch a wordmark with a red line covers the first load until Home has videos (6 s at most).
@@ -46,7 +79,7 @@ const loaded = img => { img.classList.add('in'); const box = img.parentElement; 
 document.addEventListener('load', e => {
   if (e.target.tagName === 'IMG' && e.target.matches(fadeSel) && e.target.complete && e.target.naturalWidth) loaded(e.target);
 }, true);
-function markLoaded() { document.querySelectorAll(fadeSel).forEach(img => { if (!img.classList.contains('in') && img.complete && img.naturalWidth) loaded(img); }); }
+function markLoaded(root = document) { root.querySelectorAll(fadeSel).forEach(img => { if (!img.classList.contains('in') && img.complete && img.naturalWidth) loaded(img); }); }
 let splashFinished = Promise.resolve();
 let finishSplashTimeline = () => {};
 function splashDone() {
@@ -94,8 +127,42 @@ const compact = n => (n == null ? '' : new Intl.NumberFormat('en', { notation: '
 const vtime = s => (s == null ? '' : s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}` : clock(s));
 // 2.25: also the ones YouTube refused as members-only when opened (local.js vMembersKnown), wherever the card came from
 const membersKnown = new Set();
-if (window.VIDEO_ONLY) call('vMembersKnown').then(l => (l || []).forEach(id => membersKnown.add(id))).catch(() => {});
-const badge = v => (v.members || membersKnown.has(v.id) ? `<span class="vmembers">${icon('star')}Members only</span>` : '')
+if (window.VIDEO_ONLY) call('vMembersKnown').then(l => markMembers(l || [])).catch(() => {});
+// Experimental 0.6 (Nozza: the mark must always be there before you tap). Three ways to know: YouTube's badge on this card;
+// the badge seen on any other list, ever (local.js keeps them); and, for a card that came with neither a badge nor a view
+// count (a members-only video never has one), the channel's own members-only list, asked quietly after the cards are up.
+const membersMark = () => `<span class="vmembers">${icon('star')}Members only</span>`;
+const membersClear = new Set(), membersDoubt = new Map(), membersNew = new Set();
+let membersTimer = 0;
+const isMembers = v => !!(v && (v.members || membersKnown.has(v.id)));
+const inDoubt = v => !!v && !isMembers(v) && !v.views && !!v.ago && !v.live && !v.soon && !v.short && !membersClear.has(v.id);
+// HARD RULE (Nozza, 2026-12-26): nothing may start one of these by itself: not Up next, not a queue, not YouTube's app.
+const neverAutoplay = v => !v || isMembers(v) || inDoubt(v) || !!v.soon;
+function markMembers(ids) {
+  for (const id of ids) {
+    membersKnown.add(id); membersDoubt.delete(id);
+    document.querySelectorAll(`[data-vid="${CSS.escape(id)}"] .vthumb`).forEach(t => { if (!$('.vmembers', t)) t.insertAdjacentHTML('beforeend', membersMark()); });
+  }
+}
+function noteMembers(v) {
+  if (!window.VIDEO_ONLY) return;
+  if (v.members && !membersKnown.has(v.id)) { membersKnown.add(v.id); membersNew.add(v.id); }
+  else if (inDoubt(v) && v.channelId && !membersDoubt.has(v.id)) membersDoubt.set(v.id, { id: v.id, channelId: v.channelId, asked: false });
+  else return;
+  if (!membersTimer) membersTimer = setTimeout(async () => {
+    membersTimer = 0;
+    if (membersNew.size) { const ids = [...membersNew]; membersNew.clear(); markMembers(ids); call('vMembersLearn', ids).catch(() => {}); }
+    const ask = [...membersDoubt.values()].filter(x => !x.asked);
+    if (!ask.length) return;
+    ask.forEach(x => { x.asked = true; });
+    await pendingVideoPlay;   // a video that's starting goes first
+    const r = await call('vMembersCheck', ask).catch(() => null);
+    if (!r) return;
+    markMembers(r.members);
+    r.clear.forEach(id => { membersClear.add(id); membersDoubt.delete(id); });
+  }, 350);
+}
+const badge = v => (noteMembers(v), isMembers(v) ? membersMark() : '')
   + (v.soon ? `<span class="vsoon">${icon('clock')}${esc(v.soon)}</span>` : v.live ? '<span class="vbadge live">LIVE</span>' : v.duration ? `<span class="vbadge">${vtime(v.duration)}</span>` : '');
 const bar = v => (v.pos && v.dur ? `<i class="vbar" style="--p:${Math.min(100, Math.round(v.pos / v.dur * 100))}%"></i>` : '');
 // The channel's initial under its picture: if the picture can't load (app.js removes it), the initial is still there.
@@ -257,28 +324,86 @@ function closePanel() {
 // longer each time (15 s, 30 s, 1 min, 2 min), then stops with Try again. Followed signed out, from the same connection
 // and visitor id as the rest of Signal; chatting goes through your account (one request when you start typing for the
 // chat box, then one per message), and signed out the box asks you to sign in, like YouTube.
+// Experimental 0.6: the first page is asked once, when the live card is drawn (chatPeek), so the panel opens with the chat
+// already in it; closing keeps the last messages, so opening it again picks up where it was. New lines glide in and are
+// followed smoothly; scrolled up, nothing moves under you and "New messages" takes you back down. A channel's own emoji are
+// pictures, the pinned message stays on top, and what the moderators remove disappears.
+const chatRole = m => m.role === 'owner' ? '<i class="vlc-role owner">Owner</i>' : m.role === 'mod' ? '<i class="vlc-role mod">Mod</i>' : m.role === 'member' ? `<i class="vlc-role member">${icon('star')}</i>` : '';
+const chatText = m => m.parts ? m.parts.map(p => typeof p === 'string' ? esc(p) : `<img class="vlc-emoji" src="${esc(safeImg(p.src))}" alt="${esc(p.e)}">`).join('') : esc(m.text);
+const chatKey = m => m.id || `${m.author}${m.text}`;
+function chatPeek(w) {
+  if (w.chat || !w.liveChat) return w.chat ? w.chat.first : Promise.resolve(null);
+  const chat = w.chat = { token: w.liveChat, messages: [], pinned: null, dueAt: 0, ended: false };
+  chat.first = call('vLiveChat', w.liveChat).then(r => { chatTake(chat, r); return r; }, () => { w.chat = null; return null; });
+  return chat.first;
+}
+// what the panel shows is kept with the video: the last 100 messages, the next token and when it's due
+function chatTake(chat, r) {
+  const have = new Set(chat.messages.map(chatKey));
+  const fresh = (r.messages || []).filter(m => { const k = chatKey(m); return !have.has(k) && have.add(k); });
+  const gone = new Set(r.removed || []), by = new Set(r.removedBy || []);
+  chat.messages = [...chat.messages, ...fresh].filter(m => !gone.has(m.id) && !(m.authorId && by.has(m.authorId))).slice(-100);
+  if (r.pinned !== undefined) chat.pinned = r.pinned;
+  chat.token = r.more; chat.ended = !r.more || !!r.ended;
+  chat.wait = Math.min(30000, Math.max(5000, r.waitMs || 0));
+  chat.dueAt = Date.now() + chat.wait;
+  return fresh;
+}
 function showLiveChat(w) {
-  let token = w.liveChat, timer = 0, stop = false, busy = false, fails = 0, drip = [], dripTimer = 0, box = null, boxAsked = null, firstDone = false;
-  const seen = new Set(), openedAt = performance.now();
+  let timer = 0, stop = false, busy = false, fails = 0, drip = [], dripTimer = 0, boxAsked = null;
+  let follow = true, touching = false, glide = 0, unread = 0;
+  const openedAt = performance.now(), peeked = !!(w.chat && w.chat.messages.length);
   // 3.21: the placeholder sits in its own box, removed by the first answer (3.18–3.20 looked for classes the comments
   // placeholder doesn't have, so it stayed and every message went in below it, out of sight)
-  const body = openPanel('Live chat', `<div class="vlive-chat"><div class="vlc-list"><div class="vlc-loading">${skeleton('comments')}</div></div></div>`,
-    `<form class="vc-compose vlc-compose" autocomplete="off"><input placeholder="Chat…" maxlength="200" enterkeyhint="send"><button>Send</button></form>`);
-  const panel = $('#vpanel'), list = $('.vlc-list', body), wrap = $('.vlive-chat', body), input = $('.vlc-compose input', panel), form = $('.vlc-compose', panel);
+  const body = openPanel('Live chat', `<div class="vlive-chat"><div class="vlc-list">${peeked ? '' : `<div class="vlc-loading">${skeleton('comments')}</div>`}</div></div>`,
+    `<button class="vlc-down" type="button" hidden>${icon('down')}<span>New messages</span></button><form class="vc-compose vlc-compose" autocomplete="off"><input placeholder="Chat…" maxlength="200" enterkeyhint="send"><button>Send</button></form>`);
+  const panel = $('#vpanel'), list = $('.vlc-list', body), wrap = $('.vlive-chat', body), input = $('.vlc-compose input', panel), form = $('.vlc-compose', panel), down = $('.vlc-down', panel);
   const open = () => !stop && panel && panel.classList.contains('open') && !panel.hidden && body.isConnected;
   const playingThis = () => !VS || VS.v.id !== w.id || VS.playing !== false;
-  const roleTag = m => m.role === 'owner' ? '<i class="vlc-role owner">Owner</i>' : m.role === 'mod' ? '<i class="vlc-role mod">Mod</i>' : m.role === 'member' ? `<i class="vlc-role member">${icon('star')}</i>` : '';
-  const line = m => `<div class="vlc-msg${m.paid ? ' paid' : ''}${m.member ? ' member' : ''}"${m.paid && /^rgba\(\d{1,3},\d{1,3},\d{1,3},[01](?:\.\d+)?\)$/.test(m.color || '') ? ` style="background:${m.color}"` : ''}>${avatarImg(m.art, m.author)}<p><b>${esc(m.author)}</b>${roleTag(m)}${m.paid ? `<em>${esc(m.paid)}</em>` : ''}${m.member ? `<em>${esc(m.member)}</em>` : ''} ${esc(m.text)}</p></div>`;
-  const atEnd = () => body.scrollTop + body.clientHeight >= body.scrollHeight - 40;
+  const line = (m, fresh) => `<div class="vlc-msg${fresh ? ' fresh' : ''}${m.paid ? ' paid' : ''}${m.member ? ' member' : ''}" data-mid="${esc(m.id)}" data-by="${esc(m.authorId || '')}"${m.paid && RGBA.test(m.color || '') ? ` style="background:${m.color}"` : ''}>${avatarImg(m.art, m.author)}<p><b>${esc(m.author)}</b>${chatRole(m)}${m.paid ? `<em>${esc(m.paid)}</em>` : ''}${m.member ? `<em>${esc(m.member)}</em>` : ''} ${chatText(m)}</p></div>`;
+  const atEnd = () => body.scrollTop + body.clientHeight >= body.scrollHeight - 48;
   const loading = () => !!list.querySelector('.vlc-loading');
   const unload = () => { const l = list.querySelector('.vlc-loading'); if (l) l.remove(); list.querySelectorAll('.vlc-wait').forEach(x => x.remove()); };
-  const add = msgs => {
+  const toEnd = () => { cancelAnimationFrame(glide); glide = 0; body.scrollTop = body.scrollHeight; };
+  // follows the end a little every frame, so a burst of messages is one movement instead of a row of jumps
+  const glideToEnd = () => {
+    if (stillMotion() || document.hidden) return toEnd();
+    if (glide) return;
+    const step = () => {
+      const left = body.scrollHeight - body.clientHeight - body.scrollTop;
+      if (!open() || touching || left < 1) { glide = 0; return; }
+      body.scrollTop += Math.max(1, Math.ceil(left * 0.2));
+      glide = requestAnimationFrame(step);
+    };
+    glide = requestAnimationFrame(step);
+  };
+  const showDown = () => { down.hidden = follow || !unread; if (!down.hidden) $('span', down).textContent = unread > 99 ? '99+ new messages' : `${plural(unread, 'new message')}`; };
+  body.addEventListener('touchstart', () => { touching = true; cancelAnimationFrame(glide); glide = 0; }, { passive: true });
+  const lifted = e => { if (e.touches.length) return; touching = false; follow = atEnd(); if (follow) { unread = 0; } showDown(); };
+  body.addEventListener('touchend', lifted, { passive: true });
+  body.addEventListener('touchcancel', lifted, { passive: true });
+  body.addEventListener('scroll', () => { if (glide) return; const was = follow; follow = atEnd(); if (follow !== was) { if (follow) unread = 0; showDown(); } }, { passive: true });
+  down.onclick = () => { follow = true; unread = 0; showDown(); if (body.scrollHeight - body.scrollTop > body.clientHeight * 3) body.scrollTop = body.scrollHeight - body.clientHeight * 2; glideToEnd(); };
+  const trim = max => {
+    const extra = list.children.length - max;
+    if (extra <= 0) return;
+    const before = body.scrollHeight;
+    for (let i = 0; i < extra; i++) list.firstElementChild.remove();
+    body.scrollTop -= before - body.scrollHeight;   // what you're reading stays where it is
+  };
+  const add = (msgs, fresh = true) => {
     if (!msgs.length) return;
-    const follow = atEnd();
     unload(); list.querySelectorAll('.hint:not(.vlc-retry)').forEach(x => x.remove());
-    list.insertAdjacentHTML('beforeend', msgs.map(line).join(''));
-    while (list.children.length > 150) list.firstElementChild.remove();
-    if (follow) body.scrollTop = body.scrollHeight;
+    list.insertAdjacentHTML('beforeend', msgs.map(m => line(m, fresh)).join(''));
+    if (follow && !touching) { trim(150); if (fresh) glideToEnd(); else toEnd(); }
+    else { trim(400); unread += msgs.length; showDown(); }
+  };
+  const pin = m => {
+    let el = $('.vlc-pin', panel);
+    if (!m) { if (el) el.remove(); return; }
+    if (!el) { el = document.createElement('div'); el.className = 'vlc-pin'; body.before(el); }
+    el.innerHTML = `${icon('bookmark')}<p><b>${esc(m.author)}</b> ${chatText(m)}</p>`;
+    el.onclick = () => el.classList.toggle('open');
   };
   // one batch, spread over the wait before the next (at most 4 lines at a time, at least 120 ms apart)
   const dripOver = (msgs, ms) => {
@@ -289,30 +414,37 @@ function showLiveChat(w) {
     const next = () => { if (!open()) { drip = []; return; } add(drip.splice(0, per)); if (drip.length) dripTimer = setTimeout(next, step); };
     next();
   };
+  const ended = () => { list.insertAdjacentHTML('beforeend', '<p class="hint">The chat has ended.</p>'); form.hidden = true; };
   const schedule = ms => { clearTimeout(timer); timer = setTimeout(tick, ms); };
   const tick = async () => {
     if (!open()) { stop = true; return; }
-    if (!token) { unload(); list.insertAdjacentHTML('beforeend', '<p class="hint">This stream has no chat to show.</p>'); call('vLogEvent', 'chatFail', { id: w.id, msg: 'no chat token' }).catch(() => {}); return; }
+    const chat = w.chat, first = !chat || !chat.dueAt;
+    if (!w.liveChat) { unload(); list.insertAdjacentHTML('beforeend', '<p class="hint">This stream has no chat to show.</p>'); call('vLogEvent', 'chatFail', { id: w.id, msg: 'no chat token' }).catch(() => {}); return; }
     // after the first page, nothing is asked while Signal is away or the video is paused: checked again shortly (no
     // request). The first page is always asked, so opening the chat on a paused stream still shows it.
-    if (firstDone && (document.hidden || !playingThis())) return schedule(2000);
+    if (!first && (document.hidden || !playingThis())) return schedule(2000);
     if (busy) return;
     busy = true;
     try {
-      const r = await call('vLiveChat', token);
+      let r, fresh;
+      if (first) {
+        r = await chatPeek(w);
+        if (!r) throw new Error('no answer');
+        fresh = w.chat.messages;
+        call('vLogEvent', 'chatFirst', { id: w.id, n: fresh.length, ms: Math.round(performance.now() - openedAt), wait: r.waitMs || 0, ended: !!r.ended, next: !!r.more }).catch(() => {});
+      } else { r = await call('vLiveChat', chat.token); fresh = chatTake(chat, r); }
       if (!open()) { stop = true; return; }
       fails = 0;
-      const fresh = (r.messages || []).filter(m => { const k = m.id || `${m.author}${m.text}`; return !seen.has(k) && seen.add(k); });
-      const wait = Math.min(30000, Math.max(6000, r.waitMs || 0));
-      if (!firstDone) call('vLogEvent', 'chatFirst', { id: w.id, n: fresh.length, ms: Math.round(performance.now() - openedAt), wait: r.waitMs || 0, ended: !!r.ended, next: !!r.more }).catch(() => {});
-      firstDone = true;
-      if (loading()) { unload(); add(fresh); body.scrollTop = body.scrollHeight; }
-      else dripOver(fresh, wait);
+      for (const id of r.removed || []) list.querySelector(`[data-mid="${CSS.escape(id)}"]`)?.remove();
+      for (const by of r.removedBy || []) list.querySelectorAll(`[data-by="${CSS.escape(by)}"]`).forEach(x => x.remove());
+      drip = drip.filter(m => !(r.removed || []).includes(m.id) && !(m.authorId && (r.removedBy || []).includes(m.authorId)));
+      if (r.pinned !== undefined || first) pin(w.chat.pinned);
+      if (loading()) { unload(); add(fresh, false); }
+      else dripOver(fresh, w.chat.wait);
       unload();
       if (!list.children.length) list.innerHTML = '<p class="hint">No messages yet.</p>';
-      token = r.more;
-      if (!token || r.ended) { list.insertAdjacentHTML('beforeend', '<p class="hint">The chat has ended.</p>'); form.hidden = true; return; }
-      schedule(wait);
+      if (w.chat.ended) return ended();
+      schedule(w.chat.wait);
     } catch (e) {
       fails++;
       call('vLogEvent', 'chatFail', { id: w.id, msg: String((e && e.message) || e).slice(0, 160), fails }).catch(() => {});
@@ -326,7 +458,7 @@ function showLiveChat(w) {
     } finally { busy = false; }
   };
   // the chat box: signed out, it asks you to sign in; signed in, YouTube's own chat box params (asked once)
-  const chatBox = () => boxAsked || (boxAsked = call('vLiveChatBox', token || w.liveChat).then(b => { box = b; return b; }, e => { boxAsked = null; throw e; }));
+  const chatBox = () => boxAsked || (boxAsked = call('vLiveChatBox', (w.chat && w.chat.token) || w.liveChat).then(b => b, e => { boxAsked = null; throw e; }));
   input.addEventListener('focus', () => { chatBox().then(b => {
     if (!b.signedIn) { input.blur(); signInPrompt('Sign in to chat'); }
     else if (!b.sendParams) { input.blur(); toast(b.restricted || "You can't chat in this stream."); }
@@ -340,29 +472,36 @@ function showLiveChat(w) {
     if (!b.sendParams) return toast(b.restricted || "You can't chat in this stream.");
     input.value = ''; buzz('medium');
     const mine = { id: `mine-${Date.now()}`, author: 'You', text, art: null };
-    seen.add(mine.id); add([mine]); body.scrollTop = body.scrollHeight;
+    follow = true; unread = 0; add([mine]); showDown();
+    const row = list.querySelector(`[data-mid="${mine.id}"]`);
     try {
       const r = await call('vLiveChatSend', b.sendParams, text);
-      (r.messages || []).forEach(m => seen.add(m.id || `${m.author}${m.text}`));   // YouTube's copy arrives in a batch: not twice
+      // YouTube's copy arrives in a batch later: known already, so it isn't shown twice
+      if (w.chat) w.chat.messages = [...w.chat.messages, ...(r.messages || [])].slice(-100);
     } catch (err) {
-      const row = list.lastElementChild; if (row) row.classList.add('failed');
-      toast(err.message || "Your message wasn't sent.");
+      if (row) row.classList.add('failed');
+      buzz('error'); toast(err.message || "Your message wasn't sent.");
     }
   };
-  const watch = new MutationObserver(() => { if (!open()) { stop = true; clearTimeout(timer); clearTimeout(dripTimer); watch.disconnect(); } });
+  const watch = new MutationObserver(() => { if (!open()) { stop = true; clearTimeout(timer); clearTimeout(dripTimer); cancelAnimationFrame(glide); watch.disconnect(); } });
   watch.observe(panel, { attributes: true, attributeFilter: ['class', 'hidden'] });
-  tick();
   if (wrap) wrap.dataset.on = '1';
+  if (!peeked) return void tick();
+  pin(w.chat.pinned); add(w.chat.messages, false);
+  if (w.chat.ended) return void ended();
+  call('vLogEvent', 'chatFirst', { id: w.id, n: w.chat.messages.length, ms: 0, wait: w.chat.wait, ended: false, next: true }).catch(() => {});
+  schedule(Math.max(0, w.chat.dueAt - Date.now()));
 }
 
 // opts (a channel post's comments): { fetch: token => page, title } — the same panel, threads and sorts as a video's
 async function showVideoComments(v, opts = {}) {
   const fetchC = opts.fetch || (tok => call('vComments', v.id, tok));
-  let signedIn;
-  try { signedIn = !!(await call('vActionAccount')); } catch (e) { return toast(e.message); }
+  // the panel opens with the tap; whether you're signed in is known a moment later (it used to wait for that)
+  let signedIn = false;
+  const account = call('vActionAccount').then(a => { signedIn = !!a; if (input.isConnected && !replyTo) input.placeholder = signedIn ? 'Add a comment…' : 'Sign in to comment'; }).catch(() => {});
   const body = openPanel(esc(opts.title || 'Comments'), `<div class="vc-sorts"><button class="on" data-csort="Top">Top</button>${opts.fetch ? '' : '<button data-csort="Timed">Timed</button>'}<button data-csort="Newest">Newest</button></div><div class="vc-list">${skeleton('comments')}</div>`,
     `<div class="vc-replying" hidden><span></span><button data-cnoreply aria-label="Cancel reply">×</button></div>
-     <form class="vc-compose" autocomplete="off"><input placeholder="${signedIn ? 'Add a comment…' : 'Sign in to comment'}" maxlength="10000" enterkeyhint="send"><button>Post</button></form>`);
+     <form class="vc-compose" autocomplete="off"><input placeholder="Add a comment…" maxlength="10000" enterkeyhint="send"><button>Post</button></form>`);
   const panel = $('#vpanel'), list = $('.vc-list', body), input = $('.vc-compose input', panel), replying = $('.vc-replying', panel);
   let more = null, start = null, busy = false, sorts = {}, createParams = null, replyTo = null, timed = false;
   const seenComments = [];   // everything loaded so far, for Timed
@@ -446,6 +585,7 @@ async function showVideoComments(v, opts = {}) {
       return null;
     }
     const act = e.target.closest('[data-cact]'); if (!act) return null;
+    await account;
     if (act.dataset.cact === 'reply') return c.replyParams ? setReply(c) : signedIn ? toast('Replies are unavailable for this comment.') : signInPrompt('Sign in to reply');
     const like = act.dataset.cact === 'like', on = like ? c.liked : c.disliked;
     const token = like ? (on ? c.act.unlike : c.act.like) : (on ? c.act.undislike : c.act.dislike);
@@ -465,10 +605,11 @@ async function showVideoComments(v, opts = {}) {
     return null;
   };
   panel.addEventListener('click', panel._comments);
-  input.onfocus = () => { if (!signedIn) { input.blur(); signInPrompt('Sign in to comment'); } };
+  input.onfocus = async () => { await account; if (!signedIn) { input.blur(); signInPrompt('Sign in to comment'); } };
   $('.vc-compose', panel).onsubmit = async e => {
     e.preventDefault();
     const text = input.value.trim(); if (!text) return;
+    await account;
     if (!signedIn) return signInPrompt('Sign in to comment');
     const mine = { id: `mine-${Date.now()}`, author: 'You', art: null, body: text, ago: 'just now', likes: '', replies: 0, act: {}, liked: false, disliked: false };
     const target = replyTo;
@@ -485,7 +626,8 @@ async function showVideoComments(v, opts = {}) {
     try {
       await call(target ? 'vReply' : 'vComment', target ? target.replyParams : createParams, text);
       toast(target ? 'Reply posted' : 'Comment posted');
-    } catch (err) { if (row) row.remove(); input.value = text; toast(err.message); }
+      buzz('success');
+    } catch (err) { if (row) row.remove(); input.value = text; buzz('error'); toast(err.message); }
   };
   page();
 }
@@ -500,7 +642,23 @@ function showDescription(v, w) {
     ${w.channelId ? `<button class="vdesc-channel" data-go="vchannel" data-arg="${esc(w.channelId)}">${avatarImg(w.channelArt, w.channel)}<span><b>${esc(w.channel)}</b><small>${esc(w.subs)}</small></span></button>` : ''}`);
 }
 
-const buzz = (style = 'light') => { if (NATIVE) send('haptic', { style }); };
+// A tap you can feel. One per touch: when a tap has several reasons, the strongest one is felt, not all of them.
+// select: moving between tabs, topics and sorts; light: buttons and cards; medium: something you did (a like, a hold);
+// success / error: how it went. For your own actions only, never for the video or for scrolling.
+const FELT = { select: 1, light: 2, soft: 2, rigid: 3, medium: 3, warning: 4, success: 5, error: 5 };
+let feltTimer = 0, feltNext = null, feltAt = 0;
+const buzz = (style = 'light') => {
+  if (!NATIVE) return;
+  if (!feltNext || (FELT[style] || 0) > (FELT[feltNext] || 0)) feltNext = style;
+  if (feltTimer) return;
+  feltTimer = 1;
+  queueMicrotask(() => setTimeout(() => {
+    const s = feltNext, now = performance.now();
+    feltTimer = 0; feltNext = null;
+    if (now - feltAt < 60 && (FELT[s] || 0) < 4) return;
+    feltAt = now; send('haptic', { style: s });
+  }, 0));
+};
 // Double tap to like (Shorts, comments): a thumb pops where you tapped and floats off.
 function likeBurst(host, x, y) {
   const r = host.getBoundingClientRect(), b = document.createElement('i');
@@ -533,9 +691,6 @@ function paintVotes(id) {
 // Like / dislike a video with your account (tap again to undo). The watch page shows which you chose.
 const WSTATE = new Map();   // video id -> its watch details (likeStatus is kept up to date here)
 async function rateVideo(v, kind) {
-  try {
-    if (!await call('vActionAccount')) return signInPrompt(`Sign in to ${kind} videos`);
-  } catch (e) { return toast(e.message); }
   let w = WSTATE.get(v.id);
   if (!w) WSTATE.set(v.id, w = {});   // a Short (no watch page): its like is remembered here
   const cur = w.likeStatus || 'INDIFFERENT';
@@ -548,8 +703,10 @@ async function rateVideo(v, kind) {
     document.querySelectorAll(`.watch[data-vid="${id}"] [data-vaction="dislike"], .vshort-page[data-vid="${id}"] [data-vaction="dislike"]`).forEach(b => b.classList.toggle('on', st === 'DISLIKE'));
     paintVotes(v.id);
   };
-  show(now); buzz();   // at once; YouTube confirms in the background
-  try { await call('vRate', v.id, rating); } catch (e) { show(cur); return toast(`Couldn't save that: ${e.message}`); }
+  show(now); buzz(rating === 'like' ? 'medium' : 'light');   // with the tap; your account and YouTube are asked behind it
+  try { if (!await call('vActionAccount')) { show(cur); return signInPrompt(`Sign in to ${kind} videos`); } } catch (e) { show(cur); return toast(e.message); }
+  if (w.likeStatus !== now) return null;   // tapped again meanwhile: that tap sends its own
+  try { await call('vRate', v.id, rating); } catch (e) { if (w.likeStatus === now) show(cur); buzz('error'); return toast(`Couldn't save that: ${e.message}`); }
   return null;   // 2.42 (Nozza): no "Added to Liked videos" popup: the filled thumb says it
 }
 
@@ -581,14 +738,32 @@ let VS = null;
 let nextVideoGeneration = 0;
 let vAutoOn = true;
 call('vSettings').then(s => { vAutoOn = s.autoplay; }).catch(() => {});
+let tappedCard = null;
+document.addEventListener('click', e => { const c = e.target.closest && e.target.closest('[data-vid]'); tappedCard = c && c.isConnected ? { el: c, at: performance.now() } : null; }, true);
+function tappedPicture(id) {
+  const t = tappedCard;
+  tappedCard = null;
+  if (!NATIVE || !t || t.el.dataset.vid !== id || performance.now() - t.at > 200 || !$('#sheet').hidden) return null;
+  const pic = $('.vthumb', t.el);
+  if (!pic) return null;
+  const r = pic.getBoundingClientRect(), screen = t.el.closest('.screen'), head = screen && ($('.vhead', screen) || $('.topbar', screen));
+  const top = head ? Math.max(0, head.getBoundingClientRect().bottom) : 0, end = $('#tabs').getBoundingClientRect().top || innerHeight;
+  // mostly under the header or the tab bar: no picture to grow from
+  if (r.width < 40 || Math.min(end, r.bottom) - Math.max(top, r.top) < r.height * 0.6 || r.left < -r.width * 0.4 || r.right > innerWidth + r.width * 0.4) return null;
+  return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), r: Math.round(parseFloat(getComputedStyle(pic).borderRadius) || 0) };
+}
 async function playVideo(v, { replace = false, queue = null, fromBack = false, auto = false, retried = false, preparedEmbed = null, adopted = null } = {}) {
   if (!v || !v.id) return;
+  if (auto && neverAutoplay(v) && !adopted) return;   // the hard rule once more, whoever asks
   stopPreview();
   closePanel();
+  // the picture you tapped: the player grows out of it (the app draws that, over the page)
+  const from = !replace && !auto ? tappedPicture(v.id) : null;
   const onWatch = $('.screen:not([hidden]) .watch');
   const previous = VS;
   const back = previous ? (fromBack ? previous.back.slice(0, -1) : [...previous.back, previous.v].slice(-30)) : [];
-  const remaining = queue || (replace && previous?.queue[0]?.id === v.id ? previous.queue.slice(1) : []);
+  const place = replace && previous ? previous.queue.findIndex(x => x.id === v.id) : -1;
+  const remaining = queue || (place >= 0 ? previous.queue.slice(place + 1) : []);
   // inARow: videos started by autoplay since you last chose one (2.41: it stops after 12, taste.js AUTOPLAY_RUN)
   // adopted (2.41): the app already started this one itself (autoplay while the page slept), with the number given then
   const playback = VS = { v, generation: adopted ? adopted.generation : ++nextVideoGeneration, related: [], queue: remaining, back, inARow: auto ? (previous?.inARow || 0) + 1 : 0 };
@@ -597,7 +772,7 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
   playback.loading = true;
   if (window.VIDEO_ONLY && !adopted) document.documentElement.classList.remove('vnative-on');
   if (NATIVE && window.VIDEO_ONLY && !preparedEmbed && !adopted && !(auto && !onWatch)) {
-    send('videoPreparing', { video: { id: v.id, title: v.title, channel: v.channel, art: (v.art || '').split('#')[0] }, generation: playback.generation });
+    send('videoPreparing', { video: { id: v.id, title: v.title, channel: v.channel, art: (v.art || '').split('#')[0], live: !!v.live }, generation: playback.generation, ...(from ? { from } : {}) });
   }
   call('vLogEvent', 'playTap', { id: v.id, attempt: playback.generation }).catch(() => {});
   const lookup = NATIVE && !preparedEmbed
@@ -620,7 +795,14 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
     for (let i = s.length - 1; i > 0; i--) if ($('.watch', s[i].el)) { s[i].el.remove(); s.splice(i, 1); }
     go('watch', v);
   }
-  else { const s = stacks[tab]; s.pop().el.remove(); push(WatchScreen(v)); }
+  else {
+    // the next video on the same page: it changes in place, nothing slides
+    const s = stacks[tab], old = s.pop().el;
+    push(WatchScreen(v));
+    s[s.length - 1].el.classList.add('entered', 'watch-swap');
+    document.querySelectorAll('.under-enter').forEach(x => x.classList.remove('under-enter'));
+    old.remove();
+  }
   videoLayout();
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (VS === playback) call('vLogEvent', 'playFeedback', { id: v.id, attempt: playback.generation, ms: Math.round(performance.now() - playback.tapped) }).catch(() => {});
@@ -650,7 +832,7 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
       if (VS && VS.v.id === v.id && r.captions) send('videoCaptions', { id: v.id, ...r.captions });
   } catch (e) {
     if (VS !== playback || adopted) return;   // (adopted: it's already playing in the app)
-    if (e.members) { membersKnown.add(v.id); v.members = true; document.querySelectorAll(`[data-vid="${CSS.escape(v.id)}"] .vthumb`).forEach(t => { if (!$('.vmembers', t)) t.insertAdjacentHTML('afterbegin', badge(v)); }); }
+    if (e.members) { v.members = true; markMembers([v.id]); }
     playback.loading = false;
     document.querySelectorAll('.watch-screen').forEach(screen => screen.classList.remove('lookup-pending'));
     playback.failed = true;
@@ -839,8 +1021,10 @@ function embedEvent(e) {
 async function playNextVideo(automatic = false) {
   const current = VS;
   if (!current || current.short) return;
+  // by itself, a queue steps over what may not start by itself; Next (your tap) plays what's next
+  if (automatic) while (current.queue.length && neverAutoplay(current.queue[0])) current.queue.shift();
   if (current.queue.length) return playVideo(current.queue[0], { replace: true });
-  if (automatic && current.autoNext) return playVideo(current.autoNext.v, { replace: true, auto: true });   // already chosen (and its stream saved)
+  if (automatic && current.autoNext && !neverAutoplay(current.autoNext.v)) return playVideo(current.autoNext.v, { replace: true, auto: true });   // already chosen (and its stream saved)
   const candidates = current.related.filter(v => v.id !== current.v.id);
   const [resume, allowed] = await Promise.all([
     call('vResume', candidates.map(v => v.id)).catch(() => ({})),
@@ -856,7 +1040,7 @@ async function playNextVideo(automatic = false) {
 }
 async function firstAutoplayable(list, inARow) {
   // 3.19: members-only and scheduled videos are skipped (they can't be watched; their lookup would only be refused)
-  for (const v of list.filter(v => v && !v.members && !membersKnown.has(v.id) && !v.soon).slice(0, 8)) if (await call('vMayAutoplay', v, inARow).catch(() => false)) return v;
+  for (const v of list.filter(v => !neverAutoplay(v)).slice(0, 8)) if (await call('vMayAutoplay', v, inARow).catch(() => false)) return v;
   return null;
 }
 // 2.41: leaving the app (screen off, another app) while a video plays: the page will be asleep when it ends, so the next
@@ -865,7 +1049,7 @@ async function firstAutoplayable(list, inARow) {
 async function prepareAutoNext() {
   const current = VS;
   if (!current || current.short || current.embed || !vAutoOn || current.autoNext) return;
-  let next = current.queue[0] || null;
+  let next = current.queue.find(v => !neverAutoplay(v)) || null;
   if (!next) {
     const candidates = current.related.filter(v => v.id !== current.v.id);
     const [resume, allowed] = await Promise.all([
@@ -991,7 +1175,7 @@ window.orbitVideo = e => {
   }
   if (e.event === 'action' && VS) {
     const v = VS.v;
-    if (e.action === 'comments') showVideoComments(v);
+    if (e.action === 'comments') { const w = WSTATE.get(v.id); if (w && w.live && w.liveChat) showLiveChat(w); else showVideoComments(v); }
     if (e.action === 'chapters') showChapters(v);
     if (e.action === 'save') call('vToggleSaved', v).then(on => { showSaved(v.id, on); }).catch(err => toast(err.message));
     if (e.action === 'rate') rateVideo(v, 'like');
@@ -1074,6 +1258,7 @@ function leaveWatch() {
   top.el.classList.add('entered', 'watch-return-exit');
   top.el.dataset.departing = '';
   show();
+  if (window.signalMoves) signalMoves.settle(stack[stack.length - 1].el);
   top.el.animate([{ opacity: 1 }, { opacity: 0 }], {
     duration: 180, easing: 'ease-out', fill: 'forwards',
   }).finished.catch(() => {}).finally(() => top.el.remove());
@@ -1303,7 +1488,15 @@ function VideoScreen(body) {
     const q = e.target.closest('[data-q]'); if (q) search(q.dataset.q);
     const filter = e.target.closest('[data-vfilter]');
     if (filter) {
-      homeFilter = filter.dataset.vfilter; selectSignalTab(filter, '[data-vfilter]'); draw(lastHome, lastSearches); observeCards();
+      const screen = body.closest('.screen');
+      if (filter.dataset.vfilter === homeFilter) { if (screen) glideToTop(screen); return; }   // the one you're on: back to its top
+      stopPreview();
+      keepTopic(screen);
+      const side = window.signalMoves ? signalMoves.side(filter, '[data-vfilter]') : 0;
+      homeFilter = filter.dataset.vfilter; selectSignalTab(filter, '[data-vfilter]');
+      if (!putTopic(screen)) { draw(lastHome, lastSearches); if (screen) jumpTo(screen, 0); }
+      if (window.signalMoves) signalMoves.content(out, side);
+      observeCards();
       schedulePreview();
       // 3.8: right after launch Home leaves your subscriptions for later; opening Subs fetches them now
       if (homeFilter === 'Subs' && lastHome && lastHome.partial) {
@@ -1313,6 +1506,27 @@ function VideoScreen(body) {
     }
     if (e.target.closest('[data-vrefresh]')) refresh(true);
   });
+  // Each topic keeps its page and its place while you look at another one, so going back is instant (it used to be built
+  // again from nothing every time). Home and Subs as long as they're the same feed; Music and Live for 20 minutes.
+  const topics = new Map();
+  const keepTopic = screen => {
+    out.signalTopic = null;
+    if (!screen || $('.sk', out) || !out.firstElementChild) return;
+    const page = document.createDocumentFragment(), y = screen.scrollTop;
+    finishParts(out);
+    while (out.firstChild) page.append(out.firstChild);
+    topics.set(homeFilter, { page, y, home: lastHome, shorts: vNoShorts, at: Date.now() });
+  };
+  const putTopic = screen => {
+    const t = topics.get(homeFilter);
+    topics.delete(homeFilter);
+    const live = homeFilter === 'Music' || homeFilter === 'Live';
+    if (!t || !screen || t.shorts !== vNoShorts || (live ? Date.now() - t.at > 20 * 60e3 : homeFilter !== 'More' && t.home !== lastHome)) return false;
+    out.replaceChildren(t.page);
+    jumpTo(screen, t.y);
+    refreshBars();
+    return true;
+  };
   const draw = (h, searches, target = out) => {
     lastHome = h; lastSearches = searches; if (h) vLastHome = h;
     if (window.VIDEO_ONLY) {
@@ -1327,8 +1541,10 @@ function VideoScreen(body) {
       if (homeFilter === 'Music' || homeFilter === 'Live') { topicInto(out, homeFilter); return; }
       if (homeFilter === 'More') { out.innerHTML = moreList(); return; }
       setGlow(body.closest('.screen'), videos[0] && videos[0].id);
+      out.signalTopic = null;
       target.innerHTML = `${vlist(videos.slice(0, 2))}${rail}${vlist(videos.slice(2))}
         ${!videos.length && !rail ? `<div class="vempty"><b>${homeFilter === 'Home' ? 'Find something to watch' : `No ${esc(homeFilter)} videos yet`}</b><p class="hint">${homeFilter === 'Home' ? 'Search or watch a video to start your feed.' : 'Try another category.'}</p><div class="chips wrap">${['Music videos', 'Podcasts', 'Gaming', 'News'].map(q => `<button class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div></div>` : ''}`;
+      if (target === out) drawnAs(out);
       return;
     }
     const empty = !h || (!h.resume.length && !h.latest.length && !h.forYou.length);
@@ -1340,6 +1556,10 @@ function VideoScreen(body) {
       ${h && h.latest.length ? `<h2 class="sh">Latest from subscriptions</h2>${vlist(h.latest.slice(0, 20))}` : ''}
       ${h && h.forYou.length ? `<h2 class="sh">For you</h2>${vlist(h.forYou)}` : ''}`;
   };
+  // How each card was drawn, so a refresh can tell which ones are really the same (loaded pictures and filled buttons
+  // change a card's markup, which used to make every one of them look new and be drawn again).
+  const plain = node => node.outerHTML.replace(/ data-(?:video|vref|vshort)="[^"]*"/g, '');
+  const drawnAs = root => { for (const node of root.children) if (!node.signalPlain) node.signalPlain = plain(node); };
   // 3.19: the new cards' first pictures are fetched and decoded before the feed changes (at most 1.2 s), so a refresh
   // swaps finished cards in place instead of flashing grey boxes that fill in one by one. Same pictures, fetched sooner.
   const warmPictures = (root, have) => {
@@ -1349,9 +1569,13 @@ function VideoScreen(body) {
     const one = u => new Promise(res => { const im = new Image(); im.decoding = 'async'; im.onload = () => (im.decode ? im.decode().catch(() => {}) : Promise.resolve()).then(res); im.onerror = res; im.src = u; });
     return Promise.race([Promise.all(urls.map(one)), new Promise(res => setTimeout(res, 1200))]);
   };
-  const refreshFeed = async (home, searches) => {
+  // INTENTIONAL (Nozza, 2026-12-26), not a bug: refreshing Home ends at the top of the page. You pull down to refresh, so
+  // the new videos are up there. 3.14 "fixed" it to keep the card you were on in place; don't bring that back for a refresh
+  // you asked for. Only the quiet swap at launch keeps your place, and only if you had scrolled already.
+  const refreshFeed = async (home, searches, toTop) => {
     const scroller = body.closest('.screen');
     let draft = null;
+    if (window.VIDEO_ONLY && !toTop && ['Music', 'Live', 'More'].includes(homeFilter)) { lastHome = home; vLastHome = home; return; }   // not about Home: its next visit draws it
     if (window.VIDEO_ONLY && homeFilter === 'Home') {
       draft = document.createElement('template');
       // Build in an inert tree, so WebKit only sees the final DOM changes.
@@ -1370,11 +1594,11 @@ function VideoScreen(body) {
       const refs = node => [...node.querySelectorAll(refSelector)].flatMap(el =>
         [el.dataset.video, el.dataset.vref, el.dataset.vshort].filter(Boolean).map(ref => ref.split(':')[0]));
       const priorRefs = new Set(refs(out));
-      const comparable = node => node.outerHTML.replace(/ data-(?:video|vref)="[^"]*"/g, '');
+      drawnAs(draft.content);
       let cursor = out.firstElementChild;
       for (const fresh of [...draft.content.children]) {
         const kept = fresh.dataset.vid && prior.get(fresh.dataset.vid);
-        const node = kept && comparable(kept) === comparable(fresh) ? kept : fresh;
+        const node = kept && kept.signalPlain && kept.signalPlain === fresh.signalPlain ? kept : fresh;
         if (node === kept) {
           kept.dataset.video = fresh.dataset.video;
           const freshActions = fresh.querySelectorAll('[data-vref]');
@@ -1389,6 +1613,7 @@ function VideoScreen(body) {
     } else {
       draw(home, searches);
     }
+    if (scroller && (toTop || scroller.scrollTop < 40)) { jumpTo(scroller, 0); return; }
     if (anchor && scroller) {
       const current = out.querySelector(`.vcard[data-vid="${CSS.escape(anchor.dataset.vid)}"]`);
       if (current) scroller.scrollTop += current.getBoundingClientRect().top - offset;
@@ -1415,7 +1640,7 @@ function VideoScreen(body) {
     try {
       const h = await call('vHomeRefresh', !!force);
       if (current()) {
-        if (quiet || cached) await refreshFeed(h, searches); else draw(h, searches);
+        if (quiet || cached) await refreshFeed(h, searches, force); else draw(h, searches);
         if (!current()) return;
         observeCards(); schedulePreview();
         homePainted();
@@ -1462,7 +1687,7 @@ function VideoScreen(body) {
         const have = new Set([...out.querySelectorAll('[data-vid]')].map(el => el.dataset.vid));
         const fresh = window.OrbitYT.diversify((r.videos || []).filter(v => !have.has(v.id)));
         h.more = r.more === h.more ? null : r.more;
-        if (fresh.length && homeFilter === 'Home') { out.insertAdjacentHTML('beforeend', vlist(fresh)); observeCards(); }
+        if (fresh.length && homeFilter === 'Home') { out.insertAdjacentHTML('beforeend', vlist(fresh)); drawnAs(out); observeCards(); }
       } catch { h.more = null; } finally { loadingMore = false; }
     }, { passive: true });
     hideHeaderOnScroll(screen, $('.vhead', body));
@@ -1665,16 +1890,18 @@ async function topicShelves(name, current) {
   return shelves.filter(s => s.videos.length);
 }
 async function topicInto(el, name) {
-  el.innerHTML = skeleton();
+  // refreshing a topic keeps what's there until the new page is in
+  const mine = {}, refreshing = el.signalTopicName === name && el.signalTopic !== null && !$('.sk', el) && el.firstElementChild;
+  el.signalTopic = mine; el.signalTopicName = name;
+  if (!refreshing) el.innerHTML = skeleton();
   try {
-    const marker = el.firstChild;
-    const current = () => el.isConnected && !el.closest('[hidden]') && el.firstChild === marker;
+    const current = () => el.isConnected && !el.closest('[hidden]') && el.signalTopic === mine;
     const shelves = await topicShelves(name, current);
     if (!current()) return;
     el.innerHTML = shelves.map((s, i) => (i === 0 ? `<h2 class="sh">${esc(s.title)}</h2>${vlist(s.videos.slice(0, 8))}` : `<section class="ch-shelf"><h2 class="sh">${esc(s.title)}</h2><div class="row-scroll">${vlist(s.videos.slice(0, 12), vsmall)}</div></section>`)).join('')
       || `<p class="hint">Nothing in ${esc(name)} right now.</p>`;
     schedulePreview();
-  } catch (e) { el.innerHTML = `<p class="hint">${esc(e.message)}</p>`; }
+  } catch (e) { if (el.signalTopic === mine) { if (refreshing) toast(e.message); else el.innerHTML = `<p class="hint">${esc(e.message)}</p>`; } }
 }
 // More, like YouTube's: its topic pages
 const moreList = () => `<div class="vmore">${['Gaming', 'Podcasts', 'News', 'Sports', 'Learning', 'Fashion & Beauty'].map(n => `<button class="vlink" data-go="vtopic" data-arg="${esc(n)}">${icon(TOPICS[n].icon)}<span>${esc(n)}</span></button>`).join('')}
@@ -1770,13 +1997,15 @@ function fitShorts(view) {
     const tabs = $('#tabs').getBoundingClientRect(), top = view.getBoundingClientRect().top;
     if (!(tabs.height && tabs.top > top + 200)) return;
     const h = Math.round(tabs.top - top);
+    if (view.style.height === `${h}px` && view.signalWide === innerWidth) return;   // nothing moved: no late jump
+    view.signalWide = innerWidth;
     view.style.height = `${h}px`;
     // a wide screen (iPad, sideways): an upright 9:16 column in the middle, like YouTube, not a cropped full-width video
     const wide = innerWidth > h * 0.75;
     view.style.width = wide ? `${Math.round(h * 9 / 16)}px` : '';
     view.style.margin = wide ? '0 auto' : '';
   };
-  requestAnimationFrame(fit); setTimeout(fit, 400); addEventListener('resize', fit);   // again once the page has settled
+  fit(); requestAnimationFrame(fit); setTimeout(fit, 400); addEventListener('resize', fit);   // again once the page has settled
 }
 function VShortsScreen(body) {
   const screen = body.closest('.screen'), locked = shortsLock;
@@ -1820,6 +2049,7 @@ function VShortsScreen(body) {
   };
   const land = el => {
     if (el.classList.contains('live')) return;
+    if (view.querySelector('.vshort-page.live')) buzz('select');   // the next one snapped into place
     view.querySelectorAll('.vshort-page.live').forEach(p => p.classList.remove('live', 'paused'));
     el.classList.add('live');
     const r = fromRef(el.dataset.sref);
@@ -1878,16 +2108,16 @@ function VShortsScreen(body) {
     if (held) { held = false; return; }
     if (e.target.closest('[data-vshort-back]')) { switchTab(shortsFrom); return; }
     const sub = e.target.closest('[data-vshortsub]');
-    if (sub) { const row = sub.closest('.vshort-chan'); toggleSub({ id: sub.dataset.vshortsub, name: row.dataset.name, art: row.dataset.art || null }, sub).then(() => sub.classList.toggle('on', sub.textContent === 'Subscribed')); return; }
+    if (sub) { const row = sub.closest('.vshort-chan'); toggleSub({ id: sub.dataset.vshortsub, name: row.dataset.name, art: row.dataset.art || null }, sub).then(() => sub.classList.toggle('on', sub.textContent === 'Subscribed')).catch(err => toast(err.message)); return; }
     if (e.target.closest('[data-vshort-search]') && window.VIDEO_ONLY) return openSearch();
     if (e.target.closest('[data-vshort-search]')) { switchTab('video'); const form = $('.searchbox', stacks.video[0].el); if (form) { form.hidden = false; $('input', form).focus(); } return; }
     if (e.target.closest('button')) return;
     const p = e.target.closest('.vshort-page.live');
     if (!p) return;
     clearTimeout(tapTimer);
-    if (Date.now() - lastTap < 320) { lastTap = 0; likeBurst(p, e.clientX, e.clientY); const r = fromRef(p.dataset.sref); if (r && r.track && (WSTATE.get(r.track.id) || {}).likeStatus !== 'LIKE') rateVideo(r.track, 'like'); return; }
+    if (Date.now() - lastTap < 260) { lastTap = 0; likeBurst(p, e.clientX, e.clientY); const r = fromRef(p.dataset.sref); if (r && r.track && (WSTATE.get(r.track.id) || {}).likeStatus !== 'LIKE') rateVideo(r.track, 'like'); return; }
     lastTap = Date.now();
-    tapTimer = setTimeout(() => { p.classList.toggle('paused'); send('videoToggle'); }, 320);
+    tapTimer = setTimeout(() => { p.classList.toggle('paused'); send('videoToggle'); }, 230);
   };
   draw();
 }
@@ -1919,7 +2149,8 @@ function VSignedListScreen(id) {
     // like YouTube's playlist page: its first picture behind the title, the count, and Play all
     body.innerHTML = `<div class="pl-head ${list[0] ? 'ambient' : ''}" ${list[0] ? ambient(list[0].art) : ''}>${list[0] ? img(list[0].art) : ''}<h1>${esc(title)}</h1><p class="hint">${list.length} videos</p>
       ${list.length ? `<button class="ch-sub" data-plplay>${icon('play')} Play all</button>` : ''}</div>
-      <div class="vfeed">${vlist(list, vrow) || '<p class="hint">Nothing here yet.</p>'}</div>`;
+      <div class="vfeed">${list.length ? '' : '<p class="hint">Nothing here yet.</p>'}</div>`;
+    if (list.length) listInParts($('.vfeed', body), list, vrow);
     const play = $('[data-plplay]', body);
     if (play) play.onclick = () => playVideo(list[0], { queue: list.slice(1) });
   });
@@ -1930,7 +2161,8 @@ function VSavedScreen(body, setTitle) {
   aeroTitleBar(body, 'vset-screen vlib-screen');   // 2.44: the same bar as Settings
   load(body, async () => {
     const saved = await call('vSaved');
-    body.innerHTML = `<h1 class="big">Saved on this phone</h1><div class="vfeed">${vlist(saved) || '<p class="hint">Use Save on a video to keep it here.</p>'}</div>`;
+    body.innerHTML = `<h1 class="big">Saved on this phone</h1><div class="vfeed">${saved.length ? '' : '<p class="hint">Use Save on a video to keep it here.</p>'}</div>`;
+    if (saved.length) listInParts($('.vfeed', body), saved, vcard, 4);
   });
 }
 
@@ -2340,10 +2572,12 @@ function VResultsScreen(q) {
       }
       const chipButtons = () => (chipRow || body).querySelectorAll('[data-vsr]');
       chipButtons().forEach(b => { b.onclick = () => {
+        const side = window.signalMoves ? signalMoves.side(b, '[data-vsr]') : 0;
         selectSignalTab(b, '[data-vsr]');
         chipNow = b.dataset.vsr;
         $('.vfeed', body).innerHTML = feed(b.dataset.vsr);
         if (screen) screen.scrollTop = 0;
+        if (window.signalMoves) signalMoves.content($('.vfeed', body), side);
       }; });
       const vq = $('.vq', body);
       if (window.VIDEO_ONLY && vq) { vq.setAttribute('role', 'button'); vq.onclick = () => openSearch(q); }
@@ -2383,15 +2617,22 @@ function WatchScreen(v) {
     screen.classList.add('watch-screen');
     screen.classList.toggle('lookup-pending', !!playback?.loading);
     setGlow(screen, v.id);
-    const poster = `<div class="wtopbar aero-play" data-aero="play"></div><button class="wposter" data-vreplay aria-label="Play">${img(v.art)}<span class="vplay">${icon('play')}</span><span class="wpip">${icon('pip')}<small>Playing in picture in picture</small></span></button><button class="wdown" data-wdown aria-label="Close the video">${icon('down')}</button>`;
+    const poster = `<div class="wtopbar aero-play" data-aero="play"></div><button class="wposter" data-vreplay aria-label="Play"><span class="wpip">${icon('pip')}<small>Playing in picture in picture</small></span></button><button class="wdown" data-wdown aria-label="Close the video">${icon('down')}</button>`;
     const updateDetails = html => {
       const watch = $('.watch', body);
       if (!watch) return;
-      for (let child = watch.querySelector('.whead'); child;) {
-        const next = child.nextElementSibling;
-        child.remove(); child = next;
-      }
-      watch.insertAdjacentHTML('beforeend', html);
+      // the title you're already reading stays put when it's the same; the rest fades in under it
+      const old = watch.querySelector('.whead'), draft = document.createElement('template');
+      draft.innerHTML = html;
+      const fresh = draft.content.querySelector('.whead');
+      while (old && old.nextElementSibling) old.nextElementSibling.remove();
+      if (old && fresh && $('.wtitle', old).textContent === fresh.querySelector('.wtitle').textContent) {
+        const meta = $('.wmeta', old), now = fresh.querySelector('.wmeta');
+        if (meta.innerHTML !== now.innerHTML) { meta.innerHTML = now.innerHTML; meta.classList.add('wfresh'); }
+        fresh.remove();
+      } else if (old) old.remove();
+      for (const n of draft.content.children) if (!n.matches('.whead, .wnext')) n.classList.add('wfresh');
+      watch.append(draft.content);
     };
     const head = (t, meta) => `<button class="whead" data-wdesc><h1 class="wtitle" data-vt="${esc(v.id)}">${esc(ORIG.get(v.id) || t)}</h1><span class="wmeta">${esc(meta)} <b>...more</b></span></button>`;
     // What the tapped card already knows shows at once; the rest fills in.
@@ -2427,11 +2668,20 @@ function WatchScreen(v) {
           <button class="wsub ${subbed ? 'on' : ''}" data-vsub>${subbed ? 'Subscribed' : 'Subscribe'}</button>` : ''}
           <span class="wicons">${ib('like', 'likeO', 'Like', likesOn, true)}${ib('dislike', 'dislikeO', 'Dislike', dislikesOn, true)}${ib('share', 'shareO', 'Share')}${ib('save', 'bookmarkO', 'Save')}${ib('more', 'more', 'More')}</span></div>
         ${isLive && w.liveChat ? `<button class="wcomments wcomments-card wlive-chat" data-wlivechat><span><b>Live chat</b><small>${icon('live')}Live</small></span>
-          <span class="wcomment-field"><span>Tap to follow the chat</span></span></button>` : `<button class="wcomments wcomments-card" data-vaction="comments" data-vref="${watchRef}"><span><b>Comments</b><small>${esc((w.commentsCount || '').replace(/\s*Comments?$/i, ''))}</small></span>
+          <span class="wcomment-field wcomment-top"><span class="wtop-comment">Tap to follow the chat</span></span></button>` : `<button class="wcomments wcomments-card" data-vaction="comments" data-vref="${watchRef}"><span><b>Comments</b><small>${esc((w.commentsCount || '').replace(/\s*Comments?$/i, ''))}</small></span>
           <span class="wcomment-field"><span class="vav wme">?</span><span>Comment…</span></span></button>`}
-        <div class="wnext">${vlist(w.related) || '<p class="hint">Nothing suggested.</p>'}</div>`);
+        <div class="wnext">${w.related.length ? '' : '<p class="hint">Nothing suggested.</p>'}</div>`);
+        if (w.related.length) listInParts($('.wnext', body), w.related, vcard, 3);
         if (isLive) { const h = $('.whead', body); if (h) h.insertAdjacentHTML('afterbegin', '<span class="wlive-badge"><i></i>LIVE</span>'); }
-        const lc = $('[data-wlivechat]', body); if (lc) lc.onclick = () => showLiveChat(w);
+        const lc = $('[data-wlivechat]', body);
+        if (lc) {
+          lc.onclick = () => showLiveChat(w);
+          // the chat's first page now: the card shows the latest message, and the panel opens full
+          chatPeek(w).then(() => {
+            const m = w.chat && w.chat.messages[w.chat.messages.length - 1], field = $('.wcomment-field', lc);
+            if (m && field) field.innerHTML = `${avatarImg(m.art, m.author)}<span class="wtop-comment"><b>${esc(m.author)}</b> ${chatText(m)}</span>`;
+          });
+        }
         call('vAccount').then(a => { if (window.SFX) SFX.signedIn = !!a; const me = $('.wme', body); if (me && a && a.name) me.textContent = a.name.trim().charAt(0).toUpperCase(); else if (me) me.textContent = ''; }).catch(() => {});
         markSaved(body);
         w.votes = { was: w.likeStatus || 'INDIFFERENT', likeText: w.likes && /\d/.test(w.likes) ? w.likes : '', likeN: /^\d+$/.test(w.likes || '') ? +w.likes : null, disText: '', disN: null };
@@ -2481,6 +2731,7 @@ function WatchScreen(v) {
             const seen = new Set([v.id, ...playback.related.map(y => y.id)]);
             const fresh = r.videos.filter(x => !seen.has(x.id) && seen.add(x.id));
             playback.related.push(...fresh);
+            finishParts(wn);
             wn.insertAdjacentHTML('beforeend', vlist(fresh));
           } catch { more = null; }
           if (more) { mb.disabled = false; mb.textContent = 'More'; } else mb.remove();
@@ -2518,8 +2769,8 @@ async function performToggleSub(ch, btn) {
   const on = btn ? /Subscribed/.test(btn.textContent) : (await call('subs')).some(s => s.id === ch.id);
   if (on && !(await confirmBox(`Unsubscribe from ${ch.name}?`, 'Their new videos stop showing in your feed.', 'Unsubscribe'))) return;
   const paint = sub => { if (btn) { if (window.SFX) SFX.subChanged(btn, sub); btn.textContent = sub ? 'Subscribed' : 'Subscribe'; btn.classList.toggle('on', sub); btn.classList.toggle('primary', !sub); } };   // 2.45: SFX plays the change (motion.js)
-  paint(!on); buzz(on ? 'light' : 'medium');   // at once; YouTube confirms in the background
-  try { await call(on ? 'unsubscribe' : 'subscribe', on ? ch.id : ch); } catch (e) { paint(on); toast(`Couldn't ${on ? 'unsubscribe' : 'subscribe'}: ${e.message}`); return; }
+  paint(!on); buzz(on ? 'light' : 'success');   // at once; YouTube confirms in the background
+  try { await call(on ? 'unsubscribe' : 'subscribe', on ? ch.id : ch); } catch (e) { paint(on); buzz('error'); toast(`Couldn't ${on ? 'unsubscribe' : 'subscribe'}: ${e.message}`); return; }
   if (btn) { btn.textContent = on ? 'Subscribe' : 'Subscribed'; btn.classList.toggle('primary', on); }
   // 3.0 (Nozza): Home isn't reloaded after a subscribe or unsubscribe (one request each); it picks the change up on its next refresh
 }
@@ -2540,7 +2791,7 @@ function VChannelScreen(id) {
       document.querySelectorAll(`[data-chdot="${CSS.escape(id)}"] .chdot`).forEach(d => d.remove());
     }
     const subbed = subs.some(s => s.id === id);
-    const known = ['Home', 'Videos', 'Shorts', 'Live', 'Playlists', 'Posts'];
+    const known = ['Home', 'Videos', 'Shorts', 'Live', 'Shows', 'Playlists', 'Posts'];
     const tabs = ((c.tabs || []).length ? c.tabs.map(t => t.title) : ['Videos', 'Playlists', 'Posts']).filter((t, i, l) => known.includes(t) && l.indexOf(t) === i && !(t === 'Shorts' && vNoShorts));
     if (!tabs.includes('Home')) tabs.unshift('Home');
     if (!tabs.includes('Videos')) tabs.splice(tabs.includes('Home') ? 1 : 0, 0, 'Videos');
@@ -2559,16 +2810,24 @@ function VChannelScreen(id) {
     let sortCtx = null, stopPager = null;
     const scroller = body.closest('.screen') || body;
     const listTab = async (latest, sorts, order = 'Latest', what = 'videos', latestMore = null, target = out) => {
-      sortCtx = { latest, sorts, what, latestMore };
+      const again = sortCtx && sortCtx.target === target && $('.ch-sorts', target);
+      sortCtx = { latest, sorts, what, latestMore, target };
       if (stopPager) { stopPager(); stopPager = null; }
-      target.innerHTML = `<div class="ch-sorts">${['Latest', 'Popular', 'Oldest'].filter(s => s === 'Latest' || sorts[s]).map(s => `<button class="${s === order ? 'on' : ''}" data-chsort="${s}">${s}</button>`).join('')}</div><div class="ch-list">${skeleton(window.VIDEO_ONLY ? 'vrows' : undefined)}</div>`;
+      // another order: the chips stay, and the list you see dims until the new one is in
+      if (again) { selectSignalTab($(`[data-chsort="${order}"]`, target), '[data-chsort]'); const next = document.createElement('div'); next.className = 'ch-list waiting'; const old = $('.ch-list', target); finishParts(old); next.append(...old.childNodes); old.replaceWith(next); }
+      // Experimental 0.6: also YouTube's two filters on a channel with members-only videos
+      else target.innerHTML = `<div class="ch-sorts">${['Latest', 'Popular', 'Oldest', 'Members only', 'Public'].filter(s => s === 'Latest' || sorts[s]).map(s => `<button class="${s === order ? 'on' : ''}" data-chsort="${s}">${s}</button>`).join('')}</div><div class="ch-list">${skeleton(window.VIDEO_ONLY ? 'vrows' : undefined)}</div>`;
       const requestedList = $('.ch-list', target);
       try {
         let list = latest, more = latestMore;
         if (order !== 'Latest') { const r = await call('vChannelSorted', id, sorts[order]); list = r.videos; more = r.more; }
+        if (order === 'Members only') list = list.map(v => ({ ...v, members: true }));
         const box = $('.ch-list', target);
         if (!box?.isConnected || target !== out || box !== requestedList) return;
-        vrowOwn = true; box.innerHTML = vlist(list, vrow) || `<p class="hint">No ${what}.</p>`; vrowOwn = false;
+        box.classList.remove('waiting');
+        vrowOwn = true;
+        if (list.length) listInParts(box, list, vrow); else box.innerHTML = `<p class="hint">No ${what}.</p>`;
+        vrowOwn = false;
         // 3.1: Latest, Popular and Oldest keep going as you scroll, a page per request (a failed page stops it)
         const seen = new Set(list.map(v => v.id));
         if (more) stopPager = scrollPager(scroller, 900, async () => {
@@ -2577,9 +2836,11 @@ function VChannelScreen(id) {
           more = r ? r.more : null;
           if (!r || !box.isConnected) return;
           const fresh = r.videos.filter(v => v && !seen.has(v.id) && seen.add(v.id));
+          if (order === 'Members only') fresh.forEach(v => { v.members = true; });
+          finishParts(box);
           vrowOwn = true; box.insertAdjacentHTML('beforeend', vlist(fresh, vrow)); vrowOwn = false;
         });
-      } catch (e) { if (requestedList?.isConnected) requestedList.innerHTML = `<p class="hint">${esc(e.message)}</p>`; }
+      } catch (e) { if (requestedList?.isConnected) { requestedList.classList.remove('waiting'); requestedList.innerHTML = `<p class="hint">${esc(e.message)}</p>`; } }
     };
     const shelfRow = (title, html) => `<section class="ch-shelf"><h2 class="sh">${esc(title)}</h2><div class="row-scroll">${html}</div></section>`;
     const render = {
@@ -2622,6 +2883,11 @@ function VChannelScreen(id) {
         target.innerHTML = r.shorts.length ? `<div class="ch-shorts">${vlist(r.shorts, (v, ref) => `<button class="vshort-tile" data-vshort="${ref}" data-vid="${esc(v.id)}">${img(v.art)}<span>${vtitle(v)}</span>${v.views ? `<em>${esc(v.views)}</em>` : ''}</button>`)}</div>` : '<p class="hint">No Shorts.</p>';
       },
       Live: async target => { const r = await call('vChannelTab', id, paramsOf('Live')); if (target === out) return listTab(r.videos, r.sorts, 'Latest', 'streams', r.more, target); },
+      Shows: async target => {
+        const list = await call('vChannelShows', id, paramsOf('Shows'));
+        list.forEach(s => SHOWS.set(s.id, { ...s, by: s.by || c.name, channelId: id }));
+        target.innerHTML = list.length ? `<div class="show-grid">${list.map(s => `<button class="show-tile" data-go="vshow" data-arg="${esc(s.id)}"><span class="vthumb">${img(s.art)}${s.count ? `<span class="vbadge">${esc(s.count)}</span>` : ''}</span><b>${esc(s.title)}</b></button>`).join('')}</div>` : '<p class="hint">No shows.</p>';
+      },
       Playlists: async target => {
         const list = await call('vChannelPlaylists', id);
         target.innerHTML = list.length ? list.map(p => `<button class="ch-playlist" data-go="vplist" data-arg="${esc(p.id)}"><span class="ch-pl-art">${img(p.art)}<em>${icon('queue')}${esc((p.count || '').replace(/\s*videos?$/i, ''))}</em></span>
@@ -2666,11 +2932,14 @@ function VChannelScreen(id) {
       if (t) {
         const selected = $('.ch-tabs [data-chtab="' + t.dataset.chtab + '"]', body);
         if (selected?.classList.contains('on')) return;
+        const side = window.signalMoves ? signalMoves.side(selected, '[data-chtab]') : 0;
         selectSignalTab(selected, '.ch-tabs button');
         selected?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: stillMotion() ? 'auto' : 'smooth' });
-        return showTab(t.dataset.chtab);
+        const drawn = showTab(t.dataset.chtab);
+        if (window.signalMoves) signalMoves.content(out, side);
+        return drawn;
       }
-      const s = e.target.closest('[data-chsort]'); if (s && sortCtx) return listTab(sortCtx.latest, sortCtx.sorts, s.dataset.chsort, sortCtx.what, sortCtx.latestMore);
+      const s = e.target.closest('[data-chsort]'); if (s && s.classList.contains('on')) return null; if (s && sortCtx) return listTab(sortCtx.latest, sortCtx.sorts, s.dataset.chsort, sortCtx.what, sortCtx.latestMore, sortCtx.target);
       // 2.44 (Nozza): the bio opens in place, all of it, pushing the page down by as many lines as it needs; its links
       // (and the channel's link list) open as usual. "Show less" folds it back.
       if (e.target.closest('[data-chabout]') && (c.about || (c.links || []).length)) {
@@ -2706,6 +2975,73 @@ function VChannelScreen(id) {
   };
 }
 
+// Experimental 0.6: a show, like YouTube's own page for one: its picture, what it is, Play (carrying on where you were),
+// the season picker and the episodes, which play on in order.
+const SHOWS = new Map();   // id -> the tile it was opened from
+function VShowScreen(ref) {
+  return (body, setTitle) => (aeroTitleBar(body, 'vch-screen'), load(body, async () => {
+    const tile = SHOWS.get(ref) || { id: ref, params: '', title: '' };
+    setTitle(tile.title);
+    const screen = body.closest('.screen');
+    screen.classList.add('vshow-screen');
+    const season = async (params, s) => {
+      const s0 = s || await call('vShow', tile.id, params);
+      if (!body.isConnected) return;
+      const now = s0.seasons.find(x => x.on) || s0.seasons[0], numbered = !now || /^season/i.test(now.title);
+      const whole = e => ({ ...e, short: undefined, channel: e.channel || tile.by || '', channelId: e.channelId || tile.channelId || null });
+      const eps = s0.episodes.map(whole), k = reg(eps, { series: true });
+      const row = (v, i) => `<div class="vrow" role="button" data-video="${k}:${i}" data-vid="${esc(v.id)}"><div class="vthumb">${img(videoArt(v))}${badge(v)}${bar(v)}</div>
+        <span class="vtext"><b>${vtitle(v)}</b><small>${esc([numbered ? `Episode ${v.n || i + 1}` : '', v.views, v.ago].filter(Boolean).join(' · '))}</small></span><button class="more" data-vmenu="${k}:${i}" aria-label="More">${icon('more')}</button></div>`;
+      const art = s0.art || tile.art || (eps[0] && eps[0].art);
+      const facts = [tile.by, s0.stats, !s0.more && eps.length ? plural(eps.length, 'episode') : tile.count].filter(Boolean).join(' · ');
+      if (!$('.show-list', body)) {
+        body.innerHTML = `<div class="pl-head show-head">${img(art)}<h1>${esc(s0.title || tile.title)}</h1><p class="hint">${esc(facts)}</p>${s0.about ? `<p class="show-about">${esc(s0.about)}</p>` : ''}
+          ${eps.length ? `<button class="ch-sub" data-showplay>${icon('play')}<span>Play</span></button>` : ''}</div><div class="show-bar"></div><div class="show-list"></div>`;
+        if (s0.title) setTitle(s0.title);
+        const about = $('.show-about', body); if (about) about.onclick = () => about.classList.toggle('open');
+      }
+      $('.show-bar', body).innerHTML = s0.seasons.length > 1 ? `<button class="vsort" data-seasons>${esc(now.title)} ${icon('down')}</button>` : now ? `<h2 class="sh">${esc(now.title)}</h2>` : '';
+      const list = $('.show-list', body);
+      list.classList.remove('waiting');
+      if (eps.length) drawInParts(list, eps.length, i => row(eps[i], i)); else list.innerHTML = '<p class="hint">No episodes here.</p>';
+      // where you are in it: the last one you started, or the one after it once you finished that
+      const seen = await call('vResume', eps.map(v => v.id)).catch(() => ({}));
+      if (!body.isConnected || $('.show-list', body) !== list) return;
+      let at = eps.reduce((last, v, i) => (seen[v.id] != null ? i : last), -1);
+      const started = at >= 0 && (seen[eps[at].id] < 0.9 || at + 1 < eps.length);
+      if (at >= 0 && seen[eps[at].id] >= 0.9) at = at + 1 < eps.length ? at + 1 : 0;
+      if (at < 0) at = Math.max(0, s0.start ? eps.findIndex(v => v.id === s0.start.id) : 0);
+      const play = $('[data-showplay]', body);
+      if (play) {
+        $('span', play).textContent = `${started ? 'Continue' : 'Play'}${numbered && eps[at] ? ` episode ${eps[at].n || at + 1}` : ''}`;
+        play.onclick = () => { buzz(); playVideo(eps[at], { queue: eps.slice(at + 1) }); };
+      }
+      refreshBars();
+      const pick = $('[data-seasons]', body);
+      if (pick) pick.onclick = () => sheet('<div class="sheet-title">Seasons</div>', s0.seasons.map((x, i) => [x === now ? `✓  ${x.title}` : x.title, String(i)]), async i => {
+        const next = s0.seasons[+i];
+        if (i === '' || !next || next === now) return;
+        buzz('select'); list.classList.add('waiting');
+        try { await season(next.params); } catch (e) { list.classList.remove('waiting'); buzz('error'); toast(e.message); }
+      }, 'vmenu');
+      if (screen.stopShow) screen.stopShow();
+      let more = s0.more;
+      screen.stopShow = more ? scrollPager(screen, 900, async () => {
+        if (!more) return;
+        const r = await call('vShowMore', more).catch(() => null);
+        more = r ? r.more : null;
+        if (!r || !list.isConnected || $('[data-video]', list)?.dataset.video.split(':')[0] !== k) return;
+        const have = new Set(eps.map(v => v.id)), fresh = r.episodes.filter(v => !have.has(v.id)).map(whole), from = eps.length;
+        if (!fresh.length) more = null;
+        finishParts(list);
+        eps.push(...fresh);
+        list.insertAdjacentHTML('beforeend', fresh.map((v, i) => row(v, from + i)).join(''));
+      }) : null;
+    };
+    await season(tile.params);
+  }));
+}
+
 // 3.1 (Nozza): a list that keeps loading as you scroll, one page (one request) at a time and only near its end, so a
 // channel's videos go all the way back to its first upload and search results don't run out. Returns a stop function.
 function scrollPager(scroller, near, loadMore) {
@@ -2727,10 +3063,10 @@ function VPlaylistScreen(id) {
   return (body, setTitle) => load(body, async () => {
     const p = await call('vPlaylist', id);
     setTitle(p.title);
-    const k = reg(p.videos);
     body.innerHTML = `<div class="pl-head">${p.videos[0] ? img(p.videos[0].art) : ''}<h1>${esc(p.title)}</h1><p class="hint">${p.videos.length} videos</p>
       ${p.videos.length ? `<button class="ch-sub" data-plplay>${icon('play')} Play all</button>` : ''}</div>
-      ${p.videos.map((v, i) => vrow(v, `${k}:${i}`)).join('') || '<p class="hint">This playlist is empty.</p>'}`;
+      <div class="vfeed">${p.videos.length ? '' : '<p class="hint">This playlist is empty.</p>'}</div>`;
+    if (p.videos.length) listInParts($('.vfeed', body), p.videos, vrow);
     const play = $('[data-plplay]', body);
     if (play) play.onclick = () => playVideo(p.videos[0], { queue: p.videos.slice(1) });
   });
@@ -2753,7 +3089,9 @@ function VHistoryScreen(body, setTitle) {
     const drawList = () => {
       const shown = list.filter(v => (kind === 'All' || (kind === 'Shorts') === !!isShort(v)) && (!q || `${ORIG.get(v.id) || v.title} ${v.channel}`.toLowerCase().includes(q)));
       const groups = new Map(); shown.forEach(v => { const g = when(v); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(v); });
-      $('.vh-list', body).innerHTML = [...groups].map(([g, vs]) => `<h2 class="sh">${g}</h2>${vlist(vs, vrow)}`).join('') || (list.length ? '<p class="hint">Nothing matches.</p>' : $('.vh-list', body).innerHTML);
+      const box = $('.vh-list', body), rows = [];
+      for (const [g, vs] of groups) { const k = reg(vs); rows.push(() => `<h2 class="sh">${g}</h2>`, ...vs.map((v, i) => () => vrow(v, `${k}:${i}`))); }
+      if (rows.length) drawInParts(box, rows.length, i => rows[i]()); else box.innerHTML = '<p class="hint">Nothing matches.</p>';
     };
     if (list.length) {
       drawList();
@@ -3001,10 +3339,16 @@ document.addEventListener('click', e => {
   if (e.target.closest('[data-go], [data-vmenu]')) { const m = e.target.closest('[data-vmenu]'); if (m) { e.stopPropagation(); videoMenu(m.dataset.vmenu); } return; }
   const sh = e.target.closest('[data-vshort]'); if (sh) { const [k, i] = sh.dataset.vshort.split(':'); const l = lists.get(k); if (l) openShorts(l.tracks, +i); return; }
   const el = e.target.closest('[data-video]'); if (!el) return;
-  const r = fromRef(el.dataset.video); if (r && r.track) playVideo(r.track);
+  const r = fromRef(el.dataset.video); if (r && r.track) playVideo(r.track, r.ctx && r.ctx.series ? { queue: r.tracks.slice(r.i + 1) } : {});   // a show plays on
 });
+// What each kind of tap feels like (see buzz). The ones left to their own code say how it went, not just that you tapped.
+const OWN_FEEL = '[data-vaction="rate"], [data-vaction="like"], [data-vaction="dislike"], [data-vaction="save"], [data-cact], [data-vsub], [data-vshortsub]';
+const SELECT_FEEL = '[data-tab], [data-vfilter], [data-chtab], [data-chsort], [data-vsr], [data-csort], [data-vhkind]';
 document.addEventListener('click', e => {
-  if (e.target.closest && e.target.closest('button, .vcard, .vrow, .vsmall, .vshort-tile, .vchan-hit, .chit, .sug, .chip, .card')) buzz('light');
+  const t = e.target.closest && e.target.closest('button, .vcard, .vrow, .vsmall, .vshort-tile, .vchan-hit, .chit, .sug, .chip, .card, .vsp-row');
+  if (!t || t.matches(OWN_FEEL)) return;
+  if (t.matches(SELECT_FEEL)) return buzz(t.classList.contains('on') ? 'light' : 'select');
+  buzz('light');
 }, true);
 // A finger on a video: start fetching its stream now (it's probably about to be tapped).
 document.addEventListener('touchstart', e => {

@@ -11,7 +11,7 @@
 // One drag at a time: a recognizer claims a touch once it has moved AXIS px in a direction it wants, and owns it until
 // the finger lifts, so scrolling, seeking, skipping and closing never fight. Every gesture also has a button (close, ⋯,
 // next, Queue, ×, Move up/down), so VoiceOver and tap-only use lose nothing. Reduce Motion: finishes jump, no glide.
-// Signal (VIDEO_ONLY) keeps its own simple edge swipe; nothing else here runs there.
+// Signal (VIDEO_ONLY) uses the back swipe only (it follows the finger there too, since Experimental 0.6).
 (() => {
   const AXIS = 10;      // px a finger moves before a drag picks its direction
   const FLICK = 0.5;    // px/ms: a release this fast finishes the gesture even if it was short
@@ -80,21 +80,11 @@
     el.addEventListener('touchcancel', up, { passive: true });
   }
 
-  // ------------------------------------------------------------ Signal: the plain edge swipe it always had
-  if (window.VIDEO_ONLY) {
-    let t = null;
-    document.addEventListener('touchstart', e => { const p = e.touches[0]; t = { x: p.clientX, y: p.clientY, edge: p.clientX < EDGE }; }, { passive: true });
-    document.addEventListener('touchend', e => {
-      if (!t) return;
-      const p = e.changedTouches[0], dx = p.clientX - t.x, dy = p.clientY - t.y;
-      if (t.edge && dx > 70 && Math.abs(dy) < 60) back();
-      t = null;
-    }, { passive: true });
-    return;
-  }
+  let hold = null, held = false, liftedAt = 0;
+  // ------------------------------------------------------------ Signal: only the back swipe
+  if (window.VIDEO_ONLY) { backSwipe(); return; }
 
   // ------------------------------------------------------------ hold for a menu
-  let hold = null, held = false, liftedAt = 0;
   function cancelHold() { if (hold) { clearTimeout(hold.t); hold = null; } }
   document.addEventListener('touchstart', e => {
     cancelHold(); held = false;
@@ -274,13 +264,23 @@
     },
   });
 
+  backSwipe();
   // ------------------------------------------------------------ back: the screen follows the finger from the left edge
+  function backSwipe() {
   let backTimer = 0, backFinish = null;   // the last swipe's settle, finished at once if a new swipe starts first
   recognizer(document, {
     begin(e, x) {
       if (backFinish) { clearTimeout(backTimer); const f = backFinish; backFinish = null; f(); }
       const s = stacks[tab];
-      if (x > EDGE || s.length < 2 || openNow() || !$('#sheet').hidden) return null;
+      if (x > EDGE) return null;
+      if (window.VIDEO_ONLY) {
+        // what's on top goes first: a sheet, the search page, a panel; then the page itself
+        const search = $('#vsearchpage'), panel = $('#vpanel');
+        if (!$('#sheet').hidden) return $('#sheet').classList.contains('open') ? { close: () => $('#sheet').dispatchEvent(new MouseEvent('click', { bubbles: true })) } : null;
+        if (search && search.classList.contains('open')) return { close: () => $('.vsp-back', search).click() };
+        if (panel && panel.classList.contains('open')) return { close: () => closePanel() };
+      } else if ($('#player').classList.contains('open') || !$('#sheet').hidden) return null;
+      if (s.length < 2) return null;
       const top = s[s.length - 1];
       // the watch page and Shorts move the native video with them: those keep the one-shot swipe
       if (top.el.matches('.watch-screen, .shorts-screen') || document.documentElement.classList.contains('watching')) return { legacy: true };
@@ -288,7 +288,7 @@
     },
     accept: (c, axis, dx) => axis === 'x' && dx > 0,
     move(c, dx) {
-      if (c.legacy) return;
+      if (c.legacy || c.close) return;
       const w = innerWidth, d = Math.max(0, dx), u = c.under.el;
       if (!c.shown) {
         c.shown = true;
@@ -303,7 +303,13 @@
       if (!window.VIDEO_ONLY) u.style.filter = `brightness(${0.6 + 0.4 * d / w})`;
     },
     end(c, dx, dy, vx) {
-      if (c.legacy) { if (dx > 70) back(); return; }
+      if (c.close) { if (dx > 60 || vx > FLICK) { haptic(); c.close(); } return; }
+      if (c.legacy) {
+        if (dx <= 70 && !(vx > FLICK)) return;
+        haptic();
+        if (window.VIDEO_ONLY && document.documentElement.classList.contains('watching')) leaveWatch(); else back(true);
+        return;
+      }
       if (!c.shown) return;
       const w = innerWidth, done = dx > w * 0.33 || vx > FLICK, u = c.under.el;
       const ms = glide(c.top.el, done ? `translateX(${w}px)` : '', vx);
@@ -312,11 +318,13 @@
       if (!window.VIDEO_ONLY) u.style.filter = done ? 'brightness(1)' : 'brightness(.6)';
       backFinish = () => {
         for (const el of [c.top.el, u]) { el.style.transition = el.style.transform = el.style.filter = ''; el.classList.remove('swiping', 'swipe-under'); }
-        if (done) { haptic(); back(); } else u.hidden = true;
+        if (done) { if (!window.VIDEO_ONLY) haptic(); back(); } else u.hidden = true;
       };
+      if (done && window.VIDEO_ONLY) haptic();   // as it's decided, not when the page has landed
       backTimer = setTimeout(() => { const f = backFinish; backFinish = null; if (f) f(); }, ms + 20);
     },
   });
+  }
 
   // ------------------------------------------------------------ song rows: swipe for a quick action
   function rowActions(row) {
