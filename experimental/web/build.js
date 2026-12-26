@@ -20,6 +20,8 @@ const CHANGES = {
   'video.js': [
     ["        <button class=\"vlink\" data-vplayer>${icon('video')}<span>Player</span><small class=\"vcount\">${esc(PLAYER_NAMES[S.player] || 'Signal')}</small>${icon('back')}</button>",
       "        <button class=\"vlink\" data-go=\"vexp\">${icon('video')}<span>Player checks<small>Start times and stops</small></span>${icon('back')}</button>\n        <button class=\"vlink\" data-vshowyt>${icon('person')}<span>Show YouTube’s app<small>To sign in or change its settings</small></span>${icon('back')}</button>"],
+    // Hide Shorts: one Short alone kept its title under the tab bar
+    ["add(start || []); return; }", "add(start || []); fitShorts(view); return; }"],
     ["    $('[data-vplayer]', body).onclick = () => playerPanel(draw);", "    $('[data-vshowyt]', body).onclick = () => send('showYouTube');"],
     ["        ${NATIVE || PREVIEW ? `<button class=\"vlink\" data-vicons>", "        ${false ? `<button class=\"vlink\" data-vicons>"],
     ["const SIGNAL_ICONS = [['AppIcon', 'Header wedge'], ", "const SIGNAL_ICONS = [['AppIcon', 'Radar']]; const OTHER_ICONS = ["],

@@ -274,7 +274,7 @@ static void Note(NSString *s) {
 static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString stringWithFormat:@"%@ %@", ok ? @"ok  " : @"FAIL", what]); }
 
 - (void)js:(NSString *)code then:(void (^)(NSString *))then {
-    WKWebView *web = Below(Find(@"LayerWindow"), WKWebView.class);
+    WKWebView *web = (WKWebView *)Named(Find(@"LayerWindow"), @"PageView");   // the effects on the player are a web view too
     if (!web) { then(@"(no page)"); return; }
     [web evaluateJavaScript:[NSString stringWithFormat:@"(() => { try { return String(%@) } catch (e) { return 'ERROR ' + e.message } })()", code]
           completionHandler:^(id v, NSError *e) { then(v ?: e.localizedDescription ?: @"(nothing)"); }];
