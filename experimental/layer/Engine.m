@@ -37,6 +37,10 @@ static IMP Hook(NSString *className, NSString *name, IMP with) {
     return old;
 }
 
+@interface SLEngine ()
+- (id)player;
+@end
+
 static void (*OldKeyWindow)(id, SEL, id);
 static void (*OldFail)(id, SEL, id, id);
 static void (*OldWelcome)(id, SEL);
@@ -106,10 +110,18 @@ static void KeyWindowChanged(id self, SEL sel, id note) {
     UIWindow *layer = SLEngine.shared.layerWindow;
     if (OldKeyWindow && (!layer || layer.hidden)) OldKeyWindow(self, sel, note);
 }
+// An error and the ones it came from, by kind and number only: their texts can hold a video's address.
+static NSString *Numbers(NSError *error) {
+    NSMutableArray *parts = [NSMutableArray array];
+    for (id e = error; [e isKindOfClass:NSError.class] && parts.count < 4; e = ((NSError *)e).userInfo[NSUnderlyingErrorKey]) [parts addObject:[NSString stringWithFormat:@"%@ %ld", ((NSError *)e).domain, (long)((NSError *)e).code]];
+    return [parts componentsJoinedByString:@" < "];
+}
 static void DidFail(id self, SEL sel, id controller, NSError *error) {
     if (OldFail) OldFail(self, sel, controller, error);
-    NSString *said = [error isKindOfClass:NSError.class] ? error.localizedDescription : nil;
-    dispatch_async(dispatch_get_main_queue(), ^{ if (SLEngine.shared.onFailure) SLEngine.shared.onFailure(said ?: @"YouTube couldn't play this video."); });
+    id shown = SLEngine.shared.player;
+    if (shown && self != shown) return;   // another player of YouTube's (a preview), not the one Signal shows
+    NSString *said = [error isKindOfClass:NSError.class] ? error.localizedDescription : nil, *detail = Numbers(error);
+    dispatch_async(dispatch_get_main_queue(), ^{ if (SLEngine.shared.onFailure) SLEngine.shared.onFailure(said ?: @"YouTube couldn't play this video.", detail); });
 }
 // Signal is upright on an iPhone, except its full screen. YouTube's answer only counts while you are in YouTube's app.
 static UIInterfaceOrientationMask Orientations(id self, SEL sel, UIApplication *app, UIWindow *window) {

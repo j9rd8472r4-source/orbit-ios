@@ -853,12 +853,12 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
 // 2.25: a video that can't play (members only, YouTube won't play it, an age gate) behaves like any other: Signal's player
 // takes it with its picture and title, so it minimises, goes full screen and takes the usual gestures; the video box says
 // why, with Open on YouTube. (Until 2.24 the page kept a bare picture, a pull down closed it and a message stayed up.)
-function showUnplayable(playback, message, diag = null, kind = '') {
+function showUnplayable(playback, message, diag = null, kind = '', detail = '') {
   const v = playback.v;
   playback.unplayable = true;
   // 2.29: what happened, under the video (and in Settings › Diagnostics): built here when the app's player said it
   playback.diag = diag;
-  if (!diag) call('vDiagFor', v.id, { kind: kind || 'player', message }).then(d => { if (VS === playback) { playback.diag = d; placeDiag(playback); } }).catch(() => {});
+  if (!diag) call('vDiagFor', v.id, { kind: kind || 'player', message, raw: detail && `${message} (${detail})` }).then(d => { if (VS === playback) { playback.diag = d; placeDiag(playback); } }).catch(() => {});
   call('vLogEvent', 'failed', { id: v.id, kind: kind || (diag && diag.kind) || 'player', msg: String(message || '').slice(0, 200) }).catch(() => {});
   placeDiag(playback);
   if (!NATIVE || playback.short) return showProblem(message, 'youtube', v.id);
@@ -1156,10 +1156,10 @@ window.orbitVideo = e => {
     VS.failed = true;
     if (e.id) call('forgetStream', e.id).catch(() => {});   // its address may be the problem: the next try asks again
     call('vCount', (e.afterStart ?? VS.started) ? 'nativeInterrupted' : 'nativeStartFailed').catch(() => {});
-    call('vLogEvent', 'playerError', { id: e.id, afterStart: !!(e.afterStart ?? VS.started), forbidden: !!e.mediaForbidden, msg: String(e.message || '').slice(0, 200) }).catch(() => {});
+    call('vLogEvent', 'playerError', { id: e.id, afterStart: !!(e.afterStart ?? VS.started), forbidden: !!e.mediaForbidden, msg: `${e.message || ''}${e.detail ? ` (${e.detail})` : ''}`.slice(0, 200) }).catch(() => {});
     if (e.mediaForbidden) call('vCount', 'mediaForbidden').catch(() => {});
     // 2.25: it stays in Signal's player, saying why (it can still go small, full screen, etc.); Try again where that may help
-    showUnplayable(VS, e.message || "This video couldn't play.");
+    showUnplayable(VS, e.message || "This video couldn't play.", null, '', e.detail || '');
     if (!e.mediaForbidden) showProblem(e.message || "This video couldn't play.", 'retry', e.id);
   }
   if (e.event === 'started' && VS && !VS.short && VS.v.id === e.id && !VS.timingRecorded && VS.tapped != null) {

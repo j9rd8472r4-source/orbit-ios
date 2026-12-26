@@ -555,10 +555,23 @@ final class VideoPlayer: NSObject {
         let now = CACurrentMediaTime()
         if now - lastChase > 0.35 { lastChase = now; seek(s) }
     }
+    // YouTube's player broke and the video is being opened again: the storyboard frame of that moment covers the gap
+    func lost(at s: Double) {
+        guard showing, !scrubbing else { return }
+        storyboardPosition = s
+        if let frame = storyboardFrame(at: s) { view.showPreview(frame) }
+        showTime()
+    }
+    // it plays again: a new player of YouTube's, which knows nothing of your speed and quality
+    func found() {
+        if speed != 1 { engine.setSpeed(speed) }
+        if quality > 0 { engine.setQuality(quality) }
+        hidePreviewSoon()
+    }
     // the storyboard frame stays until the video itself has got there
     private func hidePreviewSoon(_ tries: Int = 12) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            guard let self, !self.scrubbing else { return }
+            guard let self, !self.scrubbing, !self.playback.recovering else { return }   // found() comes back here
             if tries > 0, self.playback.stalled { self.hidePreviewSoon(tries - 1) } else { self.view.showPreview(nil) }
         }
     }
@@ -658,7 +671,7 @@ final class VideoPlayer: NSObject {
                         guard let self, self.board.id == id, self.requestedSheet == index else { return }
                         self.storyboardTask = nil
                         self.board.sheets[index] = image
-                        if self.scrubbing, let frame = self.storyboardFrame(at: self.storyboardPosition) { self.view.showPreview(frame) }
+                        if self.scrubbing || self.playback.recovering, let frame = self.storyboardFrame(at: self.storyboardPosition) { self.view.showPreview(frame) }
                     }
                 }
                 storyboardTask = task

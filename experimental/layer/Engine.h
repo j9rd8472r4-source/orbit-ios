@@ -15,7 +15,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface SLEngine : NSObject
 @property (class, readonly) SLEngine *shared;
-@property (nonatomic, copy, nullable) void (^onFailure)(NSString *message);   // YouTube's player gave up on a video
+@property (nonatomic, copy, nullable) void (^onFailure)(NSString *message, NSString *detail);   // YouTube's player gave up on a video; detail: the error's kind and number
 @property (nonatomic, weak, nullable) UIWindow *layerWindow;                   // Signal's window, left alone by everything here
 @property (nonatomic, readonly, nullable) UIWindow *window;                    // YouTube's
 @property (nonatomic, readonly, nullable) UIView *playerView;
