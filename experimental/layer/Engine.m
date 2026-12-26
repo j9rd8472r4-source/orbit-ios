@@ -204,6 +204,12 @@ __attribute__((constructor)) static void Start(void) {
             if (Moved) { Moved = NO; [SLEngine.shared keepPicture]; }
         });
         CFRunLoopAddObserver(CFRunLoopGetMain(), eye, kCFRunLoopCommonModes);
+        // no queue: the answer has to come before the window is drawn, not a moment after
+        [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+            Class layer = NSClassFromString(@"SignalLayer");
+            SEL covers = NSSelectorFromString(@"covers:");
+            if (NSThread.isMainThread && [n.object isKindOfClass:UIWindow.class] && [layer respondsToSelector:covers]) ((void (*)(id, SEL, id))objc_msgSend)(layer, covers, n.object);
+        }];
         for (NSNotificationName name in @[UISceneWillEnterForegroundNotification, UISceneDidActivateNotification]) {
             [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n) {
                 Do(NSClassFromString(@"SignalLayer"), @"boot");

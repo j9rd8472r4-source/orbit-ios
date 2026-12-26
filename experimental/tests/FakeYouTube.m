@@ -245,15 +245,42 @@ static YTAppViewController *App;
 - (void)handleKeyWindowChangeNotification:(id)n {}
 @end
 
+// YouTube's own start screen: over its page from the first moment, and a second one in a window above everything. Each frame of
+// the first seconds, the window in front has to be Signal's.
+@interface YTStartupWindow : UIWindow
+@end
+@implementation YTStartupWindow
+@end
+static BOOL CoveredAtOnce;
+static int StartFrames, StartSeen;
+static UIWindow *Front(UIWindowScene *scene) {
+    UIWindow *front = nil;
+    for (UIWindow *w in scene.windows) if (!w.hidden && (!front || w.windowLevel >= front.windowLevel)) front = w;
+    return front;
+}
+static BOOL IsSignals(UIWindow *w) { return [NSStringFromClass(w.class) hasSuffix:@"LayerWindow"]; }
+
 @interface YTSceneDelegate : UIResponder <UIWindowSceneDelegate>
-@property (nonatomic) UIWindow *window;
+@property (nonatomic) UIWindow *window, *startup;
+@property (nonatomic) CADisplayLink *eye;
 @end
 @implementation YTSceneDelegate
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)s options:(UISceneConnectionOptions *)o {
     self.window = [[YTMainWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     self.window.rootViewController = App = [YTAppViewController new];
     [self.window makeKeyAndVisible];
+    CoveredAtOnce = IsSignals(Front((UIWindowScene *)scene));
+    self.eye = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
+    [self.eye addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+        self.startup = [[YTStartupWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+        self.startup.windowLevel = UIWindowLevelAlert;
+        self.startup.backgroundColor = UIColor.redColor;
+        self.startup.hidden = NO;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ self.startup.hidden = YES; self.startup = nil; [self.eye invalidate]; });
+    });
 }
+- (void)frame:(__unused CADisplayLink *)l { StartFrames++; if (!IsSignals(Front(self.window.windowScene))) StartSeen++; }
 @end
 @interface YTAppDelegate : UIResponder <UIApplicationDelegate>
 @end
@@ -374,6 +401,9 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
 
     step(1, ^{ layer = Find(@"LayerWindow"); under = Find(@"YTMainWindow"); Check(@"Signal's window is there and has the keyboard focus", layer && !layer.hidden && layer.isKeyWindow); });
     step(1, ^{ [self js:@"[typeof playVideo, window.SIGNAL_LAYER, NATIVE, APP_INFO.version].join()" then:^(NSString *r) { Check([@"Signal's page runs: " stringByAppendingString:r], [r hasPrefix:@"function,true,true"]); }]; });
+    step(0, ^{ Check(@"at the start Signal's window is there with YouTube's, before anything is drawn", CoveredAtOnce); });
+    step(0, ^{ Check([NSString stringWithFormat:@"YouTube's start screens are never in front (%d of %d frames)", StartSeen, StartFrames], StartFrames > 5 && !StartSeen); });
+    step(5, ^{ Check(@"afterwards Signal's window is back at its own height", layer.windowLevel == UIWindowLevelNormal + 1); });
     step(1, ^{ Check(@"YouTube's welcome page doesn't open at the start", SignIn && !SignIn.opened); });
     shot(@"1-home");
     run(0.3, @"playVideo({ id: 'aaaaaaaaaaa', title: 'First video', channel: 'Channel', art: null, duration: 600 }, { queue: [{ id: 'bbbbbbbbbbb', title: 'Second video', channel: 'Channel', art: null, duration: 600 }] })");

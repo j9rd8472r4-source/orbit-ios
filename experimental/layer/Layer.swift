@@ -6,10 +6,25 @@ import WebKit
 // ask for it with "Show YouTube's app".
 @objc(SignalLayer) final class SignalLayer: NSObject {
     static var window: LayerWindow?
+    private static let started = Date()
     // Called whenever a screen appears; makes the window once.
     @objc static func boot() {
         if window != nil { return }
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState != .unattached }) else { return }
+        open(in: scene)
+    }
+    // A window of YouTube's app is about to be seen, at the start its own start screen. Signal's goes over it in the same
+    // moment, before iOS draws either, so not one picture of YouTube's shows.
+    @objc static func covers(_ other: UIWindow) {
+        if other === window || other is BackWindow { return }
+        guard let w = window else { if let scene = other.windowScene { open(in: scene) }; return }
+        // a start screen that lies above everything (iOS's own windows, such as the keyboard and alerts, stay above Signal)
+        let name = NSStringFromClass(type(of: other))
+        guard Date().timeIntervalSince(started) < 8, !w.isHidden, other.windowScene === w.windowScene, other.windowLevel >= w.windowLevel, name == "UIWindow" || !(name.hasPrefix("UI") || name.hasPrefix("_UI")) else { return }
+        w.windowLevel = other.windowLevel + 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { w.windowLevel = LayerWindow.level }
+    }
+    private static func open(in scene: UIWindowScene) {
         let w = LayerWindow(scene: scene)
         window = w
         SLEngine.shared.layerWindow = w
@@ -20,11 +35,12 @@ import WebKit
 }
 
 final class LayerWindow: UIWindow {
+    static let level = UIWindow.Level.normal + 1
     let controller = LayerController()
     init(scene: UIWindowScene) {
         super.init(windowScene: scene)
         frame = scene.coordinateSpace.bounds
-        windowLevel = .normal + 1
+        windowLevel = LayerWindow.level
         backgroundColor = .clear
         overrideUserInterfaceStyle = .dark
         rootViewController = controller
