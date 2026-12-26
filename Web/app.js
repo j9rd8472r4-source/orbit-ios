@@ -520,11 +520,16 @@ document.addEventListener('click', e => { const b = e.target.closest && e.target
 // ---------------------------------------------------------------- navigation: a stack of screens per tab
 const stacks = { home: [], search: [], library: [] };
 let tab = 'home';
+// A page can say how it catches up with what changed while it was out of sight (likes, playlists, plays): el._fresh. It runs once
+// the page is back in view, after the movement that brought it there, and draws only when something really is different.
+let freshTimer = 0, inView = null;
+function freshen(ms = 60) { clearTimeout(freshTimer); freshTimer = setTimeout(() => { const s = stacks[tab][stacks[tab].length - 1]; if (s && s.el._fresh && $('#sheet').hidden) Promise.resolve(s.el._fresh()).catch(() => {}); }, ms); }
 function show() {
   if (window.dockShow) window.dockShow();   // a new page always starts with the bar in view
   for (const [k, stack] of Object.entries(stacks)) stack.forEach((s, i) => {
     const on = k === tab && i === stack.length - 1;
     if (!on && !s.el.hidden) s.y = s.el.scrollTop;   // remembered as it hides, put back as it shows
+    if (on && s !== inView) { inView = s; freshen(); }
     s.el.hidden = !on;
     if (on && s.y != null) { s.el.scrollTop = s.y; s.y = null; }
   });
@@ -591,7 +596,7 @@ function push(screen, destination = tab) {
   screen(el.querySelector('.body'), title => { const t = $('.topbar-title', el); if (t) t.textContent = title; });
   if (destination === tab) show();
 }
-function back() { const s = stacks[tab]; if (s.length > 1) { s.pop().el.remove(); routes[tab].pop(); saveRoute(); show(); setTimeout(gcLists, 400); } }
+function back() { const s = stacks[tab]; if (s.length > 1) { s.pop().el.remove(); saveRoute(); show(); setTimeout(gcLists, 400); } }
 function switchTab(t) {
   if (t !== 'library' && libPicked) { libPicked = null; pickBar(null); if (libraryRedraw) libraryRedraw(); }   // leaving the Library ends Edit
   buzz('selection');
@@ -601,7 +606,7 @@ function switchTab(t) {
     if (box) { stacks.search[0].el.scrollTo({ top: 0, behavior: 'smooth' }); box.focus(); }
     return;
   }
-  if (t === tab) { routes[t] = []; while (stacks[t].length > 1) stacks[t].pop().el.remove(); const top = stacks[t][0]; if (top) top.el.scrollTo({ top: 0, behavior: 'smooth' }); }
+  if (t === tab) { while (stacks[t].length > 1) stacks[t].pop().el.remove(); const top = stacks[t][0]; if (top) top.el.scrollTo({ top: 0, behavior: 'smooth' }); }
   tab = t;
   if (!stacks[t].length) push(ROOTS[t]);
   show(); saveRoute();
@@ -609,8 +614,8 @@ function switchTab(t) {
 // Orbit 4.3: where you are is remembered (this session only), so if iOS stops the page for memory and Orbit reloads it,
 // you land back on the same pages instead of Home (WebShell sets window.orbitRecovered when that happens).
 const ROUTE_KEY = 'orbit.route.v1';
-const routes = { home: [], search: [], library: [] };
-const saveRoute = () => { try { localStorage.setItem(ROUTE_KEY, JSON.stringify({ tab, routes, at: Date.now() })); } catch { /* private */ } };
+// Each page carries its own address (go(), below), so closing a page without one, such as Releases, never drops another's.
+const saveRoute = () => { try { const routes = Object.fromEntries(Object.entries(stacks).map(([k, s]) => [k, s.map(x => x.route).filter(Boolean).slice(-8)])); localStorage.setItem(ROUTE_KEY, JSON.stringify({ tab, routes, at: Date.now() })); } catch { /* private */ } };
 const bootRoute = (() => { try { return JSON.parse(localStorage.getItem(ROUTE_KEY) || 'null'); } catch { return null; } })();
 function restoreRoute() {
   const r = bootRoute;
@@ -621,10 +626,9 @@ function restoreRoute() {
 }
 function go(kind, arg, title) {
   closePlayer();
-  if (['artist', 'album', 'chart', 'playlist', 'liked', 'recent', 'stats', 'settings'].includes(kind)) { routes[tab].push({ kind, arg, title }); if (routes[tab].length > 8) routes[tab].shift(); saveRoute(); }
   const screen = { artist: ArtistScreen, album: AlbumScreen, chart: id => ListScreen(title || 'Chart', () => call('playlistTracks', id), 'chart'), playlist: PlaylistScreen,
     liked: () => ListScreen('Liked songs', () => call('likes'), 'liked'), recent: () => ListScreen('Recently played', () => call('recent', 60), 'recent'), stats: () => StatsScreen, settings: () => SettingsScreen }[kind];
-  if (screen) push(screen(arg));
+  if (screen) { push(screen(arg)); stacks[tab][stacks[tab].length - 1].route = { kind, arg, title }; saveRoute(); }
 }
 
 // ---------------------------------------------------------------- screens
@@ -656,17 +660,32 @@ function HomeScreen(body) {
     body.querySelectorAll('#home-chips .chip').forEach(x => x.classList.toggle('on', x.dataset.filter === homeFilter));
     applyHomeFilter();
   };
+  let feedNow = null, topSig = '', wide = false;
+  const allPlaylists = () => { const b = $('[data-pl-all]', feedEl); if (b) b.onclick = () => { libFilter = 'playlists'; switchTab('library'); while (stacks.library.length > 1) back(); if (libraryRedraw) libraryRedraw(); }; };
+  const openAll = () => { const b = $('[data-recents] > [data-tall]', feedEl); if (b) { b.previousElementSibling.classList.add('all'); b.remove(); } };   // "Show more" stays open
+  const tilesOf = () => {
+    const T = OrbitTerm, lists = [{ go: 'liked', name: 'Liked songs', sign: 'liked', n: liked.size }, { go: 'recent', name: 'Recently played', sign: 'recent', n: '' }, ...playlists.slice(0, 7).map(p => ({ go: 'playlist', arg: p.id, name: p.name, art: plArt(p), n: p.count ?? (p.tracks || []).length }))];
+    // your playlists come first: Liked songs, then the ones you made
+    const tiles = [lists[0], ...lists.slice(2)];
+    return `<section class="hp tq">${tiles.map(l => `<button data-go="${l.go}"${l.arg != null ? ` data-arg="${esc(l.arg)}"` : ''}><span class="hp-art">${l.sign ? `<canvas data-sign="${l.sign}" aria-hidden="true"></canvas>` : l.art || `<i>${T.px('queue', 1.7)}</i>`}</span><b>${esc(l.name)}</b></button>`).join('')}${playlists.length > 7 ? '<button class="hp-all" data-pl-all><b>All playlists</b></button>' : ''}</section>`;
+  };
+  const recentsOf = (recent, quickKey) => (recent.length ? `<section class="tsec tq" data-recents>${th2('Recently played', recent.length)}<div class="tlist">${recent.slice(0, 20).map((t, i) => trow(t, quickKey, i)).join('')}</div>${recent.length > 5 ? bk('Show more', 'data-tall', 'wide') : ''}</section>` : '');
+  const quiet = feed => feed && ({ ...feed, shelves: feed.shelves.map(x => (x.kind === 'tracks' ? { ...x, items: (x.items || []).filter(t => !hiddenHome.has(t.id)) } : x)) });
+  const sigOf = recent => JSON.stringify([recent.map(t => t.id), playlists.slice(0, 7).map(p => [p.id, p.name, p.cover ? p.cover.length + p.cover.slice(-24) : 0, p.arts]), playlists.length > 7]);
+  // the shelves alone: new ones arriving leave the top of the page, and wherever you have scrolled to, as they were
+  const drawShelves = feed => {
+    feedNow = feed; const box = $('.home-shelves', feedEl); box.innerHTML = quiet(feed).shelves.map(homeShelf).join('');
+    box.querySelectorAll('.mixart').forEach(b => { const cv = $('canvas', b); seenOnce(b, () => OrbitTerm.live(cv, () => OrbitTerm.dither(cv, b.dataset.url, { cell: 2 }))); });
+    tintMonos(box); applyHomeFilter(); markPlaying(true); markShown();
+  };
   const draw = (feed, recentAll) => {
-    // songs you hid from Home (⋯ › Hide) stay off it: the quick grid, the shelves, everywhere on this screen
+    // songs you hid from Home (⋯ › Hide) stay off it: the list, the shelves, everywhere on this screen
     const recent = recentAll.filter(t => !hiddenHome.has(t.id));
-    if (feed) feed = { ...feed, shelves: feed.shelves.map(x => (x.kind === 'tracks' ? { ...x, items: (x.items || []).filter(t => !hiddenHome.has(t.id)) } : x)) };
+    feedNow = feed; feed = quiet(feed); topSig = sigOf(recent);
     const quickKey = reg(recent, { home: true, from: ['Home', 'Recently played'] });
     const last = recent[0], T = OrbitTerm, layout = document.documentElement.dataset.home;
     lastRecent = recentAll;
-    const lists = [{ go: 'liked', name: 'Liked songs', sign: 'liked', n: liked.size }, { go: 'recent', name: 'Recently played', sign: 'recent', n: '' }, ...playlists.slice(0, 7).map(p => ({ go: 'playlist', arg: p.id, name: p.name, art: plArt(p), n: p.count ?? (p.tracks || []).length }))];
-    // your playlists come first: Liked songs, then the ones you made
-    const tiles = [lists[0], ...lists.slice(2)], pls = `<section class="hp tq">${tiles.map(l => `<button data-go="${l.go}"${l.arg != null ? ` data-arg="${esc(l.arg)}"` : ''}><span class="hp-art">${l.sign ? `<canvas data-sign="${l.sign}" aria-hidden="true"></canvas>` : l.art || `<i>${T.px('queue', 1.7)}</i>`}</span><b>${esc(l.name)}</b></button>`).join('')}${playlists.length > 7 ? '<button class="hp-all" data-pl-all><b>All playlists</b></button>' : ''}</section>`;
-    const recents = recent.length ? `<section class="tsec tq">${th2('Recently played', recent.length)}<div class="tlist">${recent.slice(0, 20).map((t, i) => trow(t, quickKey, i)).join('')}</div>${recent.length > 5 ? bk('Show more', 'data-tall', 'wide') : ''}</section>` : '';
+    const pls = tilesOf(), recents = recentsOf(recent, quickKey);
     const stat = ks => ks.map(([k, l]) => `<button data-box="${k}" data-go="stats"><small>${l}</small><b>${k === 'artist' ? '' : '0'}</b><span></span></button>`).join(''), S3 = [['week', 'This week'], ['streak', 'Day streak'], ['plays', 'All plays']];
     const spin = `<section class="tsat tq"><div class="tsat-cv"><canvas aria-label="Saturn: tap to spin for a random song, drag its moon to move through the song"></canvas></div><div><b data-say aria-live="polite">A random song from your library</b>${bk('Spin', 'data-spin')}</div></section>`;
     const tops = {
@@ -679,13 +698,14 @@ function HomeScreen(body) {
       crate: () => `<section class="lead crate" data-lead><div class="cr-row" role="group" aria-label="Recently played">${recent.slice(0, 14).map((t, i) => `<button data-cr="${i}" data-id="${esc(t.id)}" aria-label="${esc(t.title)} by ${esc(artistLine(t))}">${img(t.art, '', true)}<canvas aria-hidden="true"></canvas></button>`).join('')}</div>
           <div class="cr-txt"><span data-fit="44" data-h="90"><h1></h1></span><p></p><div class="pt-btns">${bk('Play', 'data-hc-play', 'go')}${bk('Open player', 'data-lead-open')}<button class="bk dots" data-lead-more aria-label="More">${T.px('more')}</button></div></div></section>` };
     const rest = { night: () => recents + `<section class="tstats row tq">${stat(S3)}</section>` + spin, board: () => `<div class="bd-two tq"><section class="tstats row">${stat(S3.slice(0, 2))}</section>${spin}</div>` + recents, crate: () => `<section class="tstats row tq">${stat(S3)}</section>` + recents + spin };
-    feedEl.innerHTML = `${pls}${last ? tops[layout]() : ''}${rest[layout]()}${feed ? feed.shelves.map(homeShelf).join('') : skeleton('home')}`;
+    feedEl.innerHTML = `${pls}${last ? tops[layout]() : ''}${rest[layout]()}<div class="home-shelves">${feed ? feed.shelves.map(homeShelf).join('') : skeleton('home')}</div>`;
+    if (wide) openAll();
     if (last) paintLead(feedEl, recent, quickKey, layout);
     feedEl.querySelectorAll('.mixart').forEach(b => { const cv = $('canvas', b); seenOnce(b, () => T.live(cv, () => T.dither(cv, b.dataset.url, { cell: 2 }))); });
     feedEl.querySelectorAll('[data-sign]').forEach(cv => T.live(cv, () => T.sign(cv, cv.dataset.sign, 2)));
     { const sat = $('.tsat', feedEl), say = $('[data-say]', sat), pl = T.planet($('canvas', sat), { say: x => { say.textContent = x || 'A random song from your library'; } }); $('[data-spin]', sat).onclick = () => pl.spin(); }
     paintStats(feedEl); T.sync();
-    { const b = $('[data-pl-all]', feedEl); if (b) b.onclick = () => { libFilter = 'playlists'; switchTab('library'); while (stacks.library.length > 1) back(); if (libraryRedraw) libraryRedraw(); }; }
+    allPlaylists();
     tintMonos(feedEl);
     applyHomeFilter();
     if (feed) markShown(); else setTimeout(markShown, 700);   // the launch screen waits briefly for the shelves
@@ -702,6 +722,26 @@ function HomeScreen(body) {
   const screen = body.closest('.screen'), net = () => { if (!body.isConnected) { removeEventListener('online', net); removeEventListener('offline', net); return; } applyHomeFilter(); };
   addEventListener('online', net); addEventListener('offline', net);
   hideHeaderOnScroll(screen, '.mhead');
+  // back on Home: a new playlist, a new name or cover, and what you just played are there. all: the shelves too
+  screen._fresh = async all => {
+    if (!$('.home-shelves', feedEl)) return;
+    const list = await call('recent', 19).catch(() => lastRecent), recent = list.filter(t => !hiddenHome.has(t.id));
+    if (!all && sigOf(recent) === topSig) return;
+    const y = screen.scrollTop, old = $('[data-recents]', feedEl), all5 = !!(old && old.querySelector('.tlist.all'));
+    if (all || !old || !recent.length || document.documentElement.dataset.home !== 'night') { wide = all5; draw(feedNow, list); wide = false; } else {   // only the tiles and the list change; the picture and the shelves stay
+      topSig = sigOf(recent); lastRecent = list;
+      $('.hp', feedEl).outerHTML = tilesOf(); old.outerHTML = recentsOf(recent, reg(recent, { home: true, from: ['Home', 'Recently played'] }));
+      if (all5) openAll(); feedEl.querySelectorAll('.hp [data-sign]').forEach(cv => OrbitTerm.live(cv, () => OrbitTerm.sign(cv, cv.dataset.sign, 2))); allPlaylists(); applyHomeFilter();
+    }
+    markPlaying(true); screen.scrollTop = y;
+  };
+  // the newest shelves. Without an answer your own playlists and songs stay, and only this part says so
+  const shelves = async cached => {
+    try { const feed = await call('homeFeedRefresh', false); if (feed !== cached) drawShelves(feed); } catch (e) {
+      if (cached) return; const box = $('.home-shelves', feedEl);
+      box.innerHTML = errBox(e.message); $('[data-retry]', box).onclick = () => { box.innerHTML = skeleton('home'); shelves(null); };
+    }
+  };
   pullToRefresh(screen, feedEl, async () => {
     try { const [recent, feed] = await Promise.all([call('recent', 19).catch(() => lastRecent), call('homeFeedRefresh', true)]); draw(feed, recent); buzz('success'); } catch (e) { toast(e.message); }
   });
@@ -709,7 +749,7 @@ function HomeScreen(body) {
     const recent = await call('recent', 19).catch(() => []);
     const cached = await call('homeFeedCached').catch(() => null);
     draw(cached, recent);
-    try { draw(await call('homeFeedRefresh', false), recent); } catch (e) { if (!cached) throw e; }
+    await shelves(cached);
   });
 }
 // The songs that play without internet: Home when you're offline, and the page behind "You're offline, Show".
@@ -828,8 +868,9 @@ function SearchScreen(body) {
   const showRecent = async () => {
     const list = await call('searches').catch(() => []);
     if (input.value.trim()) return;
-    out.innerHTML = `${list.length ? `<section class="tsec">${th2('Recent searches')}<div class="fs-rec">${list.slice(0, 5).map((q, i) => `<div class="rc"><button data-q="${esc(q)}"><span class="ln">${i + 1}</span><b>${esc(q)}</b></button><button class="rx" data-xq="${esc(q)}" aria-label="Remove ${esc(q)}">${OrbitTerm.px('close', 1.2)}</button></div>`).join('')}</div></section>` : ''}
-      <section class="tsec">${th2('Browse')}${OrbitFind.tiles()}</section>`;
+    const recents = list.length ? `<section class="tsec">${th2('Recent searches')}<div class="fs-rec">${list.slice(0, 5).map((q, i) => `<div class="rc"><button data-q="${esc(q)}"><span class="ln">${i + 1}</span><b>${esc(q)}</b></button><button class="rx" data-xq="${esc(q)}" aria-label="Remove ${esc(q)}">${OrbitTerm.px('close', 1.2)}</button></div>`).join('')}</div></section>` : '';
+    const box = $('.fs-top', out); if (box) { box.innerHTML = recents; return; }   // one taken off the list: the tiles below stay as they are
+    out.innerHTML = `<div class="fs-top">${recents}</div><section class="tsec">${th2('Browse')}${OrbitFind.tiles()}</section>`;
     OrbitFind.browse(out);
   };
   // live: while typing (results update in place, not saved as a recent search). Enter or a tap: a real search.
@@ -868,14 +909,18 @@ function SearchScreen(body) {
         ${cat === 'all' ? localBlock(q) : ''}
         ${restSongs.length ? `<section class="tsec">${th2('Songs', restSongs.length)}${five(tlist(restSongs, { query: r.showing || q, from: ['search', q] }, { hl: q }), restSongs.length)}<p class="fs-note">Wrong version? Hold the song and choose Not this version.</p></section>` : (cat === 'all' || cat === 'songs') && !mineIds.size && !top ? '<p class="hint">No songs found.</p>' : ''}
         ${cat === 'artists' ? (artists.length ? `${th2('Artists')}<div class="grid-cards">${artists.map(a => card(a.name, 'Artist', a.art, `data-go="artist" data-arg="${esc(a.id)}"`, true)).join('')}</div>` : '<p class="hint">No artists found.</p>') : shelf('Artists', artists.map(a => card(a.name, 'Artist', a.art, `data-go="artist" data-arg="${esc(a.id)}"`, true)).join(''))}
-        ${cat === 'albums' ? ((r.albums || []).length ? `${th2('Albums')}<div class="grid-cards">${r.albums.map(a => card(a.title, [a.year, (a.artists || []).join(', ')].filter(Boolean).join(' · '), a.art, `data-go="album" data-arg="${esc(a.id)}"`)).join('')}</div>` : '<p class="hint">No albums found.</p>') : shelf('Albums', (r.albums || []).map(a => card(a.title, [a.year, (a.artists || []).join(', ')].filter(Boolean).join(' · '), a.art, `data-go="album" data-arg="${esc(a.id)}"`)).join(''))}`;
+        ${cat === 'albums' ? ((r.albums || []).length ? `${th2('Albums')}<div class="grid-cards">${r.albums.map(a => card(a.title, [a.year, (a.artists || []).join(', ')].filter(Boolean).join(', '), a.art, `data-go="album" data-arg="${esc(a.id)}"`)).join('')}</div>` : '<p class="hint">No albums found.</p>') : shelf('Albums', (r.albums || []).map(a => card(a.title, [a.year, (a.artists || []).join(', ')].filter(Boolean).join(', '), a.art, `data-go="album" data-arg="${esc(a.id)}"`)).join(''))}`;
       out.querySelectorAll('.tophit[data-tint-art]').forEach(c => tintOf(c.dataset.tintArt).then(x => { if (x && c.isConnected) c.style.setProperty('--c', seamHex(x)); }));
       OrbitTerm.fitted(out); OrbitFind.scope(out); paintSigns(out);
       const nb = $('[data-browse]', out); if (nb) nb.onclick = () => { input.value = ''; input.oninput(); };
       const ex = $('[data-exact]', out); if (ex) ex.onclick = () => run(q, false, true);
       markPlaying();
       warm((r.songs || []).slice(0, 6));   // the likeliest taps start sooner
-    } catch (e) { if (my === seq) { out.innerHTML = errBox(e.message); $('[data-retry]', out).onclick = () => run(q); } }
+    } catch (e) {   // no answer from the internet: your own songs still are one
+      if (my !== seq) return;
+      const own = await call('searchLocal', q, 30).catch(() => []); if (my !== seq) return;
+      local = { q, list: own }; out.innerHTML = localBlock(q) + errBox(e.message); markPlaying(true); $('[data-retry]', out).onclick = () => run(q);
+    }
   };
   // As you type: what people usually search for (YouTube Music's suggestions) and the results themselves, updating live.
   // Orbit 2.1: suggestions as full-width rows (YouTube Music style): a magnifier, the text with what you typed in normal
@@ -908,7 +953,7 @@ function SearchScreen(body) {
   };
   out.addEventListener('click', e => {
     const x = e.target.closest('[data-xq]');
-    if (x) { call('removeSearch', x.dataset.xq).catch(() => {}); x.closest('.rc').remove(); showRecent(); return; }   // the × removes just this one
+    if (x) { buzz('light'); call('removeSearch', x.dataset.xq).catch(() => {}).then(showRecent); return; }   // the × removes just this one
     const b = e.target.closest('[data-q]'); if (b) { input.value = b.dataset.q; run(b.dataset.q); }
   });
   sugg.addEventListener('pointerdown', e => { if (e.target.closest('[data-fill]')) e.preventDefault(); });   // ↖ keeps the keyboard up
@@ -934,7 +979,7 @@ function LibraryScreen(body) {
   body.classList.add('tm', 'tm-lib');
   let shown = [], got = null;
   // get() reads the library; paint() draws it from what was read, so a chip, the sort and the view answer at once
-  const draw = async () => { await get(); paint(); };
+  const draw = async () => { await get(); paint(); }, sigOf = () => JSON.stringify([got.map(x => [x.key, x.title, x.sub, x.pic ? x.pic.length + x.pic.slice(-24) : 0, x.plays]), libFilter === 'songs' ? [...liked] : 0]); let sig = '';
   const get = async () => {
     await refreshLibrary();
     const [artists, albums, st, counts] = await Promise.all([call('libraryArtists').catch(() => []), call('libraryAlbums').catch(() => []),
@@ -975,7 +1020,7 @@ function LibraryScreen(body) {
       ${libFilter === 'songs' ? '<div class="lib-songs"></div>' : `<div class="lib-list ${libPicked ? 'picking' : ''} ${libGrid ? 'grid' : ''}">${shown.map((x, i) => (libPicked
         ? llRow(`class="ll ${libPicked.has(x.key) ? 'picked' : ''}" data-pick="${esc(x.key)}" aria-pressed="${libPicked.has(x.key)}"`, `<i class="ll-c">${T.px('tick', 1.2)}</i>`, llPic(x), esc(x.title), sub(x)).replace('class="ll" ', '')
         : llRow(x.attrs, i + 1, llPic(x), esc(x.title), sub(x)))).join('') || OrbitRest.blank('note', 'Nothing here yet', 'Save albums, follow artists or make a playlist and they show up here.', bk('Browse', 'data-tabto="search"'))}</div>`}`;
-    paintSigns(body); $('#lib-chips', body).scrollLeft = chipsAt; drawAll();
+    sig = sigOf(); paintSigns(body); $('#lib-chips', body).scrollLeft = chipsAt; drawAll();
     { const sh = $('.fl-shelf', body); if (sh) OrbitFind.shelf(sh, shown.map(x => ({ ...x, pic: picOf(x) }))); }
     if (libFilter === 'songs') {   // Songs: your liked songs, as rows
       const box = $('.lib-songs', body);
@@ -1037,6 +1082,8 @@ function LibraryScreen(body) {
   hideHeaderOnScroll(screen, '.mhead');
   pullToRefresh(screen, body, () => draw().catch(e => toast(e.message)));
   load(body, draw);
+  // back in the Library: a like, a follow or a new song in a playlist shows, and the page stays where it was
+  screen._fresh = async () => { if (!got || libPicked) return; await get(); if (libPicked || sigOf() === sig) return; const y = screen.scrollTop; paint(); screen.scrollTop = y; };
   libraryRedraw = () => load(body, draw);
 }
 // Orbit 2.1 Library Edit: the actions float above the tab bar (and above the mini player when it shows), outside the
@@ -1244,7 +1291,7 @@ function ArtistScreen(id) {
     const fb = $('[data-ar-follow]', body);
     fb.onclick = () => { const on = !isFollowing(id); setFollow(a, on); buzz(on ? 'success' : 'light'); fb.classList.toggle('on', on); fb.setAttribute('aria-pressed', on); $('span', fb).textContent = on ? 'Followed' : 'Follow'; toast(on ? `Following ${a.name}` : `Unfollowed ${a.name}`); };
     $('[data-ax-disco]', body).onclick = () => push(DiscographyScreen(a));
-    const lk = $('[data-ax-liked]', body); if (lk) lk.onclick = () => push(ListScreen(`Liked · ${a.name}`, async () => liked, 'liked'));
+    const lk = $('[data-ax-liked]', body); if (lk) lk.onclick = () => push(ListScreen(`Liked, ${a.name}`, async () => liked, 'liked'));
     $('[data-ax-info]', body).onclick = () => push(ArtistInfoScreen(a, id));
   }, 'artist');
 }
@@ -1392,8 +1439,9 @@ function syncAlbumPlay() {
 function ListScreen(title, fetchTracks, kind = 'list') {
   return (body, setTitle) => {
     setTitle(title);
-    load(body, async () => {
-      const tracks = await fetchTracks();
+    const draw = async () => {
+      const tracks = await fetchTracks(), ids = tracks.map(t => t.id).join();
+      if (kind === 'liked' || kind === 'recent') body.closest('.screen')._fresh = async () => { if ((await fetchTracks()).map(t => t.id).join() !== ids) load(body, draw); };
       const art = (tracks.find(t => safeImg(t.art)) || {}).art;
       const secs = tracks.reduce((n, t) => n + (+t.duration || 0), 0);
       const k = reg(tracks, { from: [kind === 'chart' ? 'chart' : 'playlist', title] });
@@ -1404,7 +1452,8 @@ function ListScreen(title, fetchTracks, kind = 'list') {
           btns: tracks.length ? `${bk('Play', `data-play="${k}:0"`)}${bk('Shuffle', `data-shuffle="${k}"`)}` : '' })}
         ${tracks.length ? tlist(tracks, { from }) : OrbitRest.blank(kind === 'liked' ? 'heart' : 'planet', kind === 'liked' ? 'No liked songs yet' : 'Nothing here yet', kind === 'liked' ? 'Tap the heart on any song and it lands here.' : 'Songs show up here as you play them.', bk('Browse', 'data-tabto="search"'))}`;
       paintTop(body, { sign: kind === 'liked' ? 'liked' : kind === 'recent' ? 'recent' : 'chart', songs: tracks, key: k, plays: counts });
-    }, 'list');
+    };
+    load(body, draw, 'list');
   };
 }
 
@@ -1412,12 +1461,14 @@ function ListScreen(title, fetchTracks, kind = 'list') {
 // big and overlapping (tap to rename), "You · N songs · time", then Download, Shuffle, ⋯ and the lime Play.
 function PlaylistScreen(id) {
   return (body, setTitle) => {
+    let drawn = ''; const sigOf = p => JSON.stringify([p.name, p.tracks.map(t => t.id), p.cover ? p.cover.length + p.cover.slice(-24) : 0]);
     const draw = async () => {
       const p = await call('playlist', id);
       if (!p || p.id == null) { body.innerHTML = OrbitRest.blank('note', 'This playlist is gone', 'It was deleted. Its songs are still in your library.', bk('Open Library', 'data-tabto="library"')); return; }
       setTitle(p.name);
       const art = coverOk(p.cover) && !p.cover.startsWith('data:') ? p.cover : (p.arts || [])[0] || (p.tracks.find(t => safeImg(t.art)) || {}).art;
       const redraw = () => load(body, draw);
+      drawn = sigOf(p);
       const down = offlinePl.includes(p.id), have = p.tracks.filter(t => offlineIds.has(t.id)).length;
       const secs = p.tracks.reduce((n, t) => n + (+t.duration || 0), 0);
       const dlLabel = down ? (have < p.tracks.length ? `Downloading: ${have} of ${p.tracks.length}` : 'Downloaded') : 'Download';
@@ -1431,7 +1482,7 @@ function PlaylistScreen(id) {
       paintTop(body, art ? { url: art, zoom: 1.24, songs: p.tracks, key: k, plays: counts } : { sign: 'note', songs: p.tracks, key: k, plays: counts });
       $('[data-pl-cover]', body).onclick = () => playlistCoverMenu(p, redraw);
       body.querySelectorAll('[data-pl-add]').forEach(b => { b.onclick = () => push(AddSongsScreen(id, redraw)); });
-      const dl = $('[data-pl-dl]', body); if (dl) dl.onclick = () => { if (down && have >= p.tracks.length) { buzz('light'); toast('Already on this phone. Remove downloads in Settings.'); } else setPlaylistDownload(id).then(redraw); };
+      const dl = $('[data-pl-dl]', body); if (dl) dl.onclick = () => { if (offlinePl.includes(p.id) && p.tracks.every(t => offlineIds.has(t.id))) { buzz('light'); toast('Already on this phone. Remove downloads in Settings.'); } else setPlaylistDownload(id).then(redraw); };
       $('[data-pl-rename]', body).onclick = async () => { if (await renamePlaylist(id, p.name)) redraw(); };
       $('[data-pl-menu]', body).onclick = () => sheet(`<div class="sheet-title">${esc(p.name)}</div>`, [mi('Rename', 'rename', 'pencil'), mi('Change the cover', 'cover', 'camera'), SEP, mi('Delete playlist', 'delete', 'trash', 'danger')], async act => {
         if (act === 'rename' && await renamePlaylist(id, p.name)) redraw();
@@ -1440,7 +1491,17 @@ function PlaylistScreen(id) {
       }, 'float');
     };
     load(body, draw);
-    window.addEventListener('orbit-offline', () => { if (body.isConnected && $('[data-pl-dl]', body)) draw().catch(() => {}); });
+    body.closest('.screen')._fresh = async () => { const p = await call('playlist', id); if (drawn && p && sigOf(p) !== drawn) load(body, draw); };
+    // While it downloads only the count moves. The page is drawn again just once, when downloading starts.
+    const count = async () => {
+      if (!body.isConnected) return removeEventListener('orbit-offline', count);
+      await refreshOffline(); const dl = $('[data-pl-dl]', body); if (!dl) return;
+      const down = offlinePl.includes(+id); if (String(down) !== dl.getAttribute('aria-pressed')) return draw().catch(() => {});
+      const say = $('.tbar small', body); if (!down || !say) return;
+      const p = await call('playlist', id), have = p.tracks.filter(t => offlineIds.has(t.id)).length, all = have >= p.tracks.length;
+      say.textContent = all ? 'Downloaded' : `Downloading ${have} of ${p.tracks.length}`; dl.setAttribute('aria-label', all ? 'Downloaded' : `Downloading: ${have} of ${p.tracks.length}`);
+    };
+    addEventListener('orbit-offline', count);
   };
 }
 
@@ -1527,7 +1588,7 @@ async function spotifyImport() {
   const st = await spotifyConnect(); if (!st) return;
   const lists = await spotifyLists(); if (!lists.length) return;
   sheet(`<div class="sheet-title">Import from Spotify<small>Signed in as ${esc(st.name || 'you')}. Each song is matched on YouTube Music.</small></div>`,
-    [['Import everything', '*'], ...lists.map(p => [`${p.id === 'liked' ? 'Liked Songs → your Liked songs' : p.name} · ${plural(p.count, 'song')}`, p.id]), ['Sign out of Spotify', 'out', 'danger']],
+    [['Import everything', '*'], ...lists.map(p => [`${p.id === 'liked' ? 'Liked Songs' : p.name}\n${plural(p.count, 'song')}`, p.id]), ['Sign out of Spotify', 'out', 'danger']],
     async key => {
       if (!key) return;
       if (key === 'out') { await call('spotifySignOut').catch(() => {}); return toast('Signed out of Spotify'); }
@@ -1649,16 +1710,20 @@ function SettingsScreen(body, setTitle) {
 // Settings › Downloads: the one place that takes songs off the phone. They stay in the library and in their playlists.
 function ManageDownloadsScreen(body, setTitle) {
   setTitle('Downloads'); body.classList.add('tm'); body.closest('.screen').classList.add('tm-screen');
+  let tally = null; const sized = () => { if (!body.isConnected) return removeEventListener('orbit-offline', sized); if (tally) tally(); }; addEventListener('orbit-offline', sized);   // the space comes back a moment after a song goes
   const draw = async () => {
+    tally = null;
     const [st, list] = await Promise.all([call('offlineState'), call('offlineTracks')]), pls = playlists.filter(p => st.playlists.includes(p.id));
-    const mb = n => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`), rm = (attr, what) => `<button class="md-x" ${attr} aria-label="Remove the download of ${esc(what)}">${OrbitTerm.px('close', 1.6)}</button>`;
-    body.innerHTML = `<div class="tplain"><small>On this phone</small><h1>Downloads</h1><p>${plural(st.ids.length, 'song')}, ${mb(st.bytes || 0)}. Removing one keeps it in your library.</p></div>
+    const mb = n => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`), line = (n, bytes) => `${plural(n, 'song')}, ${mb(bytes || 0)}. Removing one keeps it in your library.`, rm = (attr, what) => `<button class="md-x" ${attr} aria-label="Remove the download of ${esc(what)}">${OrbitTerm.px('close', 1.6)}</button>`;
+    body.innerHTML = `<div class="tplain"><small>On this phone</small><h1>Downloads</h1><p>${line(st.ids.length, st.bytes)}</p></div>
       ${st.all ? '<div class="md-row"><span><b>Whole library</b><small>New songs download by themselves</small></span><button class="bk" data-stop-all><span>Stop</span></button></div>' : ''}
       ${pls.length ? `<section class="tsec">${th2('Playlists', pls.length)}${pls.map(p => `<div class="md-row"><span><b>${esc(p.name)}</b><small>${plural(p.count, 'song')}</small></span>${rm(`data-rm-pl="${p.id}"`, p.name)}</div>`).join('')}</section>` : ''}
       ${list.length ? `<section class="tsec">${th2('Songs', list.length)}${list.map(t => `<div class="md-row">${img(t.art, '', true)}<span><b>${esc(t.title)}</b><small>${esc(artistLine(t))}</small></span>${rm(`data-rm="${esc(t.id)}"`, t.title)}</div>`).join('')}${bk('Remove all downloads', 'data-rm-all', 'wide')}</section>` : OrbitRest.blank('planet', 'Nothing downloaded', 'Songs you play or download show up here.')}`;
     body.onclick = async e => {
       const b = e.target.closest('[data-rm],[data-rm-pl],[data-rm-all],[data-stop-all]'); if (!b) return; const d = b.dataset;
-      if (d.rm != null) { buzz('light'); await call('removeDownloads', [d.rm]); b.closest('.md-row').remove(); return refreshOffline(); }
+      if (d.rm != null) { buzz('light'); await call('removeDownloads', [d.rm]); const sec = b.closest('.tsec'); b.closest('.md-row').remove(); const left = sec.querySelectorAll('.md-row').length;
+        if (!left) { await refreshOffline(); return draw(); }
+        $('.th2 span', sec).textContent = left; tally = async () => { const s = await call('offlineState'); $('.tplain p', body).textContent = line(Math.min(left, s.ids.length), s.bytes); }; tally(); return refreshOffline(); }
       if (d.rmPl != null) { buzz('light'); await call('removeDownloads', { playlist: +d.rmPl }); toast('Download removed'); }
       if (d.stopAll != null) { await call('stopDownloadAll'); toast('New songs won\'t download by themselves'); }
       if (d.rmAll != null) { if (!await confirmBox('Remove every download?', 'The songs stay in your library and playlists. They need internet until you download them again.', 'Remove')) return; await call('removeDownloads', 'all'); buzz('warning'); toast('Downloads removed'); }
@@ -1901,8 +1966,8 @@ function songMenu(ref) {
   const M = window.OrbitMonolith;
   const items = r.ctx.player
     ? [mi('Appearance…', 'labCustom', 'hanger'), mi(window.labSleepLabel ? window.labSleepLabel() : 'Sleep timer…', 'labSleep', 'clock'), mi('Nightstand', 'labNight', 'bulb'), SEP,
-      mi('Add to queue', 'queue', 'queue'), mi('Add to playlist…', 'addto', 'plus'), SEP, ...goArtist, ...goAlbum, SEP,
-      mi(popLyricsOn() ? 'Turn off pop-up lyrics' : 'Turn on pop-up lyrics', 'pop', 'mic'), mi(`Look: ${window.OrbitVibe.NAMES[window.OrbitVibe.of(t)]}`, 'look', 'bulb'),
+      mi('Add to queue', 'queue', 'queue'), mi('Add to playlist', 'addto', 'plus'), SEP, ...goArtist, ...goAlbum, SEP,
+      mi(popLyricsOn() ? 'Turn off pop-up lyrics' : 'Turn on pop-up lyrics', 'pop', 'mic'), mi(`Look: ${window.OrbitVibe.NAMES[window.OrbitVibe.of(t)]}`, 'look', 'music'),
       ...(M && M.ok() && window.OrbitLab && window.OrbitLab.get('object') === 'monolith' ? [mi('Next metal', 'slabNext', 'swap'), ...(M.isManual(t) ? [mi('Automatic metal', 'slabAuto', 'refresh')] : []), mi(M.showingBack() ? 'Turn the slab to the front' : 'Turn the slab around', 'flip', 'flipIcon')] : [])]
     : [mi('Play next', 'next', 'playNext'), mi('Add to queue', 'queue', 'queue'), mi('Start radio', 'radio', 'live'), SEP,
       mi('Add to playlist', 'addto', 'plus'), ...(goArtist.length || goAlbum.length ? [SEP, ...goArtist, ...goAlbum] : []), SEP,
@@ -1929,10 +1994,16 @@ function songMenu(ref) {
     if (act === 'hide') {
       hiddenHome.add(t.id); call('hideOnHome', t.id, true).catch(() => {});
       document.querySelectorAll('#screens .screen').forEach(sc => sc.querySelectorAll('.tsec .trow, .shelf [data-play]').forEach(b => { if (b.dataset.id === t.id) { b.remove(); return; } const x = b.dataset.play && fromRef(b.dataset.play); if (x && x.track && x.track.id === t.id) b.remove(); }));
-      toast('Hidden from Home', 'Undo', () => { hiddenHome.delete(t.id); call('hideOnHome', t.id, false).catch(() => {}); });
+      toast('Hidden from Home', 'Undo', () => { hiddenHome.delete(t.id); call('hideOnHome', t.id, false).catch(() => {}); const h = stacks.home[0]; if (h && h.el._fresh) h.el._fresh(true).catch(() => {}); });
     }
     if (act === 'wrong') notThisVersion(t, r.ctx);
-    if (act === 'remove') { try { await call('removeFromPlaylist', r.ctx.playlistId, t.id); r.ctx.refresh && r.ctx.refresh(); refreshLibrary(); } catch (e) { toast(e.message); } }
+    if (act === 'remove') {
+      const id = r.ctx.playlistId, again = () => { r.ctx.refresh && r.ctx.refresh(); refreshLibrary(); };
+      try {
+        const was = (await call('playlist', id)).tracks, at = was.findIndex(x => x.id === t.id), n = was.length; await call('removeFromPlaylist', id, t.id); again();
+        toast('Removed from the playlist', 'Undo', async () => { try { await call('addToPlaylist', id, t); const last = (await call('playlist', id)).tracks.length - 1; if (at >= 0 && at < last && last < n) await call('movePlaylistTrack', id, last, at); again(); } catch (e) { toast(e.message); } });
+      } catch (e) { toast(e.message); }
+    }
   }, 'float');
 }
 // Go to artist: straight there for one artist; for several, a choice of each (with their names as the song lists them).
@@ -2005,8 +2076,8 @@ async function notThisVersion(t, ctx) {
   try { list = await call('versionsOf', t); } catch (e) { if (!ctx.query) toast(e.message); return; }
   if (!list.length) { if (!ctx.query) toast('No other versions found'); return; }
   const k = reg(list);
-  sheet(`<div class="sheet-title">Pick the right version<small>${esc(t.title)} · ${esc(artistLine(t))}</small></div>`,
-    list.map((v, i) => [`${v.title} · ${artistLine(v)}${v.duration ? ` · ${clock(v.duration)}` : ''}${v.kind === 'video' ? ' · video' : ''}`, String(i), 'with-art', img(v.art, 'si-img')]), async i => {
+  sheet(`<div class="sheet-title">Pick the right version<small>${esc(t.title)}, ${esc(artistLine(t))}</small></div>`,
+    list.map((v, i) => [`${v.title}\n${artistLine(v)}${v.duration ? `, ${clock(v.duration)}` : ''}${v.kind === 'video' ? ', video' : ''}`, String(i), 'with-art', img(v.art, 'si-img')]), async i => {
       if (i === '') return;
       const v = list[+i];
       if (ctx.query) call('searchPicked', ctx.query, v.id).catch(() => {});
@@ -2091,7 +2162,7 @@ function drawMini() {
   }
   // Orbit 4.5: written only when something changed (this runs on every update from the phone, several times a
   // second, and rewriting the dock each time kept the page busy while you scrolled)
-  const tx = P.error ? P.error : P.loading ? `${t.title} · Loading…` : t.title, tEl = $('.t', el);
+  const tx = P.error ? P.error : P.loading ? `Loading ${t.title}` : t.title, tEl = $('.t', el);
   if (tEl.textContent !== tx) tEl.textContent = tx;
   tEl.classList.toggle('bad', !!P.error);
   const pk = P.playing ? 'pause' : 'play', mp = $('.mini-play', el);
@@ -2142,7 +2213,7 @@ function openPlayer() {
     if (window.OrbitMonolith) requestAnimationFrame(() => { window.OrbitMonolith.layout(); window.OrbitMonolith.kick(); });
   }));
 }
-function closePlayer() { $('#player').classList.remove('open'); syncLyricsOrientation(); if (window.stageIdle) window.stageIdle(); }
+function closePlayer() { if ($('#player').classList.contains('open')) freshen(450); $('#player').classList.remove('open'); syncLyricsOrientation(); if (window.stageIdle) window.stageIdle(); }
 let lyricsLandscape = false;
 function syncLyricsOrientation() {
   const on = npView === 'lyrics' && $('#player').classList.contains('open');

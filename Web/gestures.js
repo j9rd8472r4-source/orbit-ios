@@ -212,6 +212,7 @@
     const ms = dur(v);
     player.style.transition = ms ? `transform ${ms}ms ${ease}, opacity ${ms}ms` : 'none';
     player.style.transform = ''; player.style.opacity = '';
+    if (!open && player.classList.contains('open')) freshen(450);
     player.classList.toggle('open', open);
     player.classList.remove('dragging');
     settleTimer = setTimeout(() => { player.style.transition = ''; }, ms + 40);
@@ -478,7 +479,7 @@
   });
 
   // ------------------------------------------------------------ back: the screen follows the finger from the left edge
-  let backTimer = 0, backFinish = null;   // the last swipe's settle, finished at once if a new swipe starts first
+  let backTimer = 0, backFinish = null;   // the last swipe's settle (back, or gliding home again), finished at once by the next touch, so nothing waits for it
   // Orbit 4.4: swipe right from anywhere on a page goes back (not only from the edge), except where a sideways swipe
   // means something else: song rows (queue/like), shelves that scroll sideways, chips, sliders, inputs. From the very
   // edge it always goes back. While it is held, the page can't scroll under the finger.
@@ -514,10 +515,6 @@
       const ms = glide(c.top.el, done ? `translateX(${w}px)` : '', vx);
       glide(u, done ? 'translateX(0)' : 'translateX(-28%)', vx, `, filter ${dur(vx)}ms`);
       u.style.filter = done ? 'brightness(1)' : 'brightness(.6)';
-      if (!done) {   // a cancelled swipe puts everything back at once: nothing waits for a timer
-        for (const el of [c.top.el, u]) { el.style.transition = el.style.transform = el.style.filter = ''; el.classList.remove('swiping', 'swipe-under'); }
-        u.hidden = true; return;
-      }
       backFinish = () => {
         for (const el of [c.top.el, u]) { el.style.transition = el.style.transform = el.style.filter = ''; el.classList.remove('swiping', 'swipe-under'); }
         if (done) { haptic(); back(); } else u.hidden = true;
