@@ -51,6 +51,7 @@ targets:
         BGTaskSchedulerPermittedIdentifiers: [app.orbit.sync]   # the one background task Orbit may register
         NSSupportsLiveActivities: true        # the Lock Screen / Dynamic Island activity (Orbit/LiveActivity.swift); Orbit only
         UILaunchScreen: { UIColorName: LaunchBackground }   # the launch picture's own ink, so nothing flashes before it
+        CADisableMinimumFrameDurationOnPhone: true   # 120 pictures a second where the screen has them
         # Portrait, except a video full screen (OrbitAppDelegate.allowLandscape)
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UIUserInterfaceStyle: Dark

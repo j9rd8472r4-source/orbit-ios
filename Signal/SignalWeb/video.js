@@ -1513,76 +1513,43 @@ function observeRecommendationCards(screen, feed, slate) {
 }
 const HOME_STALE_MS = 20 * 60e3;   // away longer than this: Home is rebuilt when you come back
 
-// Pull down at the top of Home: only the feed moves (the title, buttons and categories stay put), by at most MAX px,
-// with the refresh mark in the gap. Let go past AT to refresh; a half pull eased back off does nothing.
+// Pull down at the top of a feed: iOS's own bounce moves the page, and the refresh mark turns in the gap above it. Let go past AT to
+// refresh; the feed then waits a little lower with the mark until it is done. Every listener is passive: one that may stop the scroll
+// makes iOS ask the page before each drag, and Home answered late when it was busy.
 function pullToRefresh(screen, area, onRefresh) {
   const MAX = 74, AT = 58;
-  const mark = document.createElement('div');
-  mark.className = 'vpull'; mark.innerHTML = `<i>${icon('refresh')}</i>`;
-  area.before(mark);
-  let y0 = null, d = 0, busy = false;
-  const set = (px, anim) => {
-    area.style.transition = mark.style.transition = anim ? '' : 'none';
-    area.style.transform = px ? `translateY(${px}px)` : '';
-    mark.style.setProperty('--p', Math.min(1, px / AT).toFixed(3));
-    mark.classList.toggle('ready', px >= AT);
-  };
-  // 2.40 (Nozza: "it hits a wall at the top"): like YouTube's, a pull can start mid-gesture. Scrolling up to the top and
-  // carrying on down with the same finger turns into the pull from wherever the top was reached; no letting go first.
+  const mark = document.createElement('div'), top = document.createElement('div');
+  mark.className = 'vpull'; top.className = 'vpull vpull-top'; mark.innerHTML = top.innerHTML = `<i>${icon('refresh')}</i>`;
+  area.before(mark); screen.append(top);
+  let y0 = null, lastY = null, d = 0, busy = false;
+  const set = px => { top.style.setProperty('--p', Math.min(1, px / AT).toFixed(3)); top.classList.toggle('ready', px >= AT); };
   const canPull = () => !busy && screen.scrollTop <= 0 && !document.documentElement.classList.contains('watching');
-  let lastY = null, fingers = 0;
+  const cancel = () => { lastY = y0 = null; d = 0; set(0); };
   screen.addEventListener('touchstart', e => {
-    if (e.touches.length !== 1) { cancelPull(); return; }
-    fingers = e.touches.length;
-    lastY = e.touches[0].clientY;
-    y0 = canPull() ? lastY : null; d = 0;
+    if (e.touches.length !== 1) { cancel(); return; }
+    lastY = e.touches[0].clientY; y0 = canPull() ? lastY : null; d = 0;
   }, { passive: true });
   screen.addEventListener('touchmove', e => {
-    if (e.touches.length !== 1) { cancelPull(); return; }
-    const y = e.touches[0].clientY, down = lastY != null && y > lastY;
+    if (e.touches.length !== 1) { cancel(); return; }
+    if (lastY == null) return;   // a second finger ended this pull
+    const y = e.touches[0].clientY, down = y > lastY;
     lastY = y;
-    if (y0 == null) {
-      if (fingers === 1 && down && canPull()) { y0 = y; d = 0; }   // reached the top while still dragging: pull from here
-      return;
-    }
-    const dy = y - y0;
-    if (!d && dy < -4) { y0 = null; return; }   // scrolling the feed, not pulling
-    if (!d && dy <= 0) return;                    // finger jitter before it goes anywhere
-    if (e.cancelable) e.preventDefault();         // no rubber band: the header stays where it is
+    if (y0 == null) { if (down && canPull()) { y0 = y; d = 0; } return; }   // reached the top while still dragging: pull from here
+    if (!d && y < y0 - 4) { y0 = null; return; }   // scrolling the feed, not pulling
     const was = d;
-    d = Math.min(MAX, Math.max(0, dy) * 0.42);
+    d = Math.min(MAX, Math.max(0, y - y0) * 0.42);
     if (was < AT && d >= AT) buzz();
-    set(d, false);
-  }, { passive: false });
-  // A fling that reaches the top lands softly instead of stopping dead: the feed dips by a little (more for a faster
-  // fling, at most 36 px) and springs back, like iOS's own bounce. Only with no finger down and nothing pulling.
-  let lastTop = screen.scrollTop, lastAt = performance.now(), speed = 0, landing = 0;
-  screen.addEventListener('scroll', () => {
-    const now = performance.now(), top = screen.scrollTop, dt = Math.max(1, now - lastAt);
-    speed = (lastTop - top) / dt;   // px per ms, upward positive
-    const hit = top <= 0 && lastTop > 0;
-    lastTop = top; lastAt = now;
-    if (!hit || y0 != null || busy || fingers > 0 || speed < 0.6 || landing) return;
-    const dip = Math.round(Math.min(36, speed * 14));
-    area.style.transition = 'transform .14s cubic-bezier(.2,.7,.3,1)';
-    area.style.transform = `translateY(${dip}px)`;
-    landing = setTimeout(() => {
-      if (y0 != null || busy) { landing = 0; return; }   // a pull took over: it owns the feed's position now
-      area.style.transition = 'transform .38s cubic-bezier(.2,.8,.2,1)'; area.style.transform = '';
-      setTimeout(() => { landing = 0; if (y0 == null && !busy) area.style.transition = ''; }, 400);
-    }, 140);
+    if (d !== was) set(d);
   }, { passive: true });
   const end = async () => {
-    if (y0 == null) return;
-    y0 = null;
-    if (d < AT) { set(0, true); return; }
-    busy = true; mark.classList.add('busy'); set(AT, true);
-    try { await onRefresh(); } finally { busy = false; mark.classList.remove('busy'); set(0, true); }
+    const go = y0 != null && d >= AT;
+    cancel();
+    if (!go) return;
+    busy = true; mark.classList.add('busy'); area.style.transform = `translateY(${AT}px)`;
+    try { await onRefresh(); } finally { busy = false; mark.classList.remove('busy'); area.style.transform = ''; }
   };
-  const cancelPull = () => { fingers = 0; lastY = y0 = null; d = 0; if (!busy) set(0, true); };
-  const lift = e => { fingers = e.touches.length; if (!fingers) { lastY = null; end().catch(e => toast(e.message)); } };
-  screen.addEventListener('touchend', lift, { passive: true });
-  screen.addEventListener('touchcancel', cancelPull, { passive: true });
+  screen.addEventListener('touchend', e => { if (!e.touches.length) end().catch(err => toast(err.message)); }, { passive: true });
+  screen.addEventListener('touchcancel', cancel, { passive: true });
 }
 
 // Home › Subs, laid out like YouTube's: your channels in a row (a dot on those with uploads you haven't seen) and All,
@@ -2987,7 +2954,7 @@ document.addEventListener('scroll', e => {
   if (!e.target.classList || !e.target.classList.contains('screen')) return;
   if (pv && pv.card.isConnected) { const r = pv.box.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight - 90) stopPreview(); }
   schedulePreview();
-}, true);
+}, { capture: true, passive: true });
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopPreview(); else schedulePreview(); });
 
 // ---------------------------------------------------------------- taps

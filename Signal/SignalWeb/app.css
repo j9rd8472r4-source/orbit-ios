@@ -739,8 +739,7 @@ html.shorts-live, .shorts-live body, .shorts-live #app, .shorts-live #screens, .
 .whead .wtitle, .whead .wmeta { pointer-events: none; }
 
 /* ---- smoother: long lists skip work for what's off screen */
-.vcard, .vsignal-card { content-visibility: auto; contain-intrinsic-size: auto 300px; }
-.vrow { content-visibility: auto; contain-intrinsic-size: auto 110px; }
+/* (cards and rows are drawn ahead like any page: skipping them left gaps in a fast fling and shifted the page as they came in) */
 .vc { content-visibility: auto; contain-intrinsic-size: auto 120px; }
 
 /* the page as a whole never scrolls or wobbles sideways (screens scroll inside themselves) */
@@ -776,12 +775,12 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 
 /* ---- Signal 1.24 */
 /* Home: pull to refresh. Only the feed moves; the gap is capped and holds the refresh mark. No rubber band on Home. */
-.vhome-screen { overscroll-behavior-y: none; }
 .vfeed { transition: transform .32s cubic-bezier(.2, .8, .2, 1); will-change: auto; }
 .vpull { position: relative; height: 0; z-index: 1; --p: 0; }
 .vpull i { position: absolute; left: 50%; top: 14px; display: grid; place-items: center; width: 34px; height: 34px; margin-left: -17px; background: var(--panel-2); color: var(--sub); clip-path: var(--cut-s);
   opacity: var(--p); transform: scale(calc(.5 + var(--p) * .5)) rotate(calc(var(--p) * 300deg)); transition: opacity .2s, transform .2s, color .15s; }
 .vpull i svg { width: 18px; height: 18px; }
+.vpull-top { position: absolute; left: 0; right: 0; top: calc(var(--sat) - 44px); z-index: 7; pointer-events: none; }   /* in the gap the bounce opens */
 .vpull.ready i { color: var(--accent); }
 .vpull.busy i { opacity: 1; color: var(--accent); animation: vpull-spin .7s linear infinite; }
 @keyframes vpull-spin { from { transform: rotate(0); } to { transform: rotate(360deg); } }

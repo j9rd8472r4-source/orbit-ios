@@ -27,7 +27,7 @@ function element() {
   const handlers={};const classes=new Set();
   return {handlers,isConnected:true,hidden:false,scrollTop:0,scrollHeight:1000,clientHeight:400,
     style:{setProperty(){}},classList:{add:c=>classes.add(c),remove:c=>classes.delete(c),contains:c=>classes.has(c),toggle(c,on){on?classes.add(c):classes.delete(c);}},
-    closest:()=>null,before(){},addEventListener:(k,fn)=>handlers[k]=fn,removeEventListener:k=>delete handlers[k]};
+    closest:()=>null,before(){},append(){},addEventListener:(k,fn)=>handlers[k]=fn,removeEventListener:k=>delete handlers[k]};
 }
 test('Signal cancelled and multitouch pulls never refresh; deliberate release refreshes once', async () => {
   const screen=element(),area=element();let requests=0;
@@ -35,9 +35,13 @@ test('Signal cancelled and multitouch pulls never refresh; deliberate release re
   vm.runInContext(section(source('video.js'),'function pullToRefresh(', '// Home › Subs'),ctx);
   ctx.pullToRefresh(screen,area,async()=>requests++);
   const touch=(y,n=1)=>({touches:Array.from({length:n},()=>({clientY:y})),cancelable:true,preventDefault(){}});
-  screen.handlers.touchstart(touch(0));screen.handlers.touchmove(touch(180));screen.handlers.touchcancel(touch(180,0));await flush();assert.equal(requests,0);assert.equal(area.style.transform,'');
+  screen.handlers.touchstart(touch(0));screen.handlers.touchmove(touch(180));screen.handlers.touchcancel(touch(180,0));await flush();assert.equal(requests,0);assert.equal(area.style.transform||'','');
   screen.handlers.touchstart(touch(0));screen.handlers.touchmove(touch(180));screen.handlers.touchmove(touch(180,2));screen.handlers.touchend(touch(180,0));await flush();assert.equal(requests,0);
   screen.handlers.touchstart(touch(0));screen.handlers.touchmove(touch(180));screen.handlers.touchend(touch(180,0));await flush();assert.equal(requests,1);
+});
+test('Nothing on Home may hold back a scroll', () => {
+  assert.doesNotMatch(section(source('video.js'),'function pullToRefresh(', '// Home › Subs'),/passive: false|preventDefault/);
+  assert.doesNotMatch(source('app.css'),/\.vcard[^{]*\{ content-visibility: auto|\.vrow \{ content-visibility: auto|vhome-screen \{ overscroll-behavior-y: none/);
 });
 test('Signal pagination batches geometry checks and respects stop and hidden pages', async () => {
   const frames=new Map();let id=0,reads=0,loads=0;const scroller=element();

@@ -50,15 +50,16 @@ public final class SignalSide {
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []   // Home's muted previews start by themselves, like YouTube's
         let web = PageView(frame: .zero, configuration: config)
-        web.isOpaque = false
+        web.isOpaque = true   // nothing to blend with what lies under it while a page scrolls
         web.backgroundColor = UIColor(Color.appBg)
         web.scrollView.backgroundColor = UIColor(Color.appBg)
         SignalAppearance.follow(web)
         web.scrollView.contentInsetAdjustmentBehavior = .never   // the page handles the notch and home bar itself
         web.scrollView.bounces = false
-        // The page never moves as a whole (each screen scrolls inside itself), so the web view's own scrolling is off from
-        // the start: no sideways wobble while the first screen is still loading.
-        web.scrollView.isScrollEnabled = false
+        // The page never moves as a whole, but the web view's own scrolling stays on, as on Orbit's side: switched off, it can hold
+        // back the lists that scroll inside the page.
+        web.scrollView.isScrollEnabled = true
+        web.scrollView.alwaysBounceVertical = false
         // No pinch-zoom anywhere (the page, the mini player, picture in picture, the feed previews): the web view ignores
         // the page's own "no zoom" setting, so its pinch recognizer is switched off.
         web.scrollView.pinchGestureRecognizer?.isEnabled = false

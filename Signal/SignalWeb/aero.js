@@ -250,7 +250,7 @@
     strip.hidden = true;
     document.body.append(strip);
     attach(strip);
-    document.addEventListener('scroll', () => { scrolledAt = Date.now(); soon(); clearTimeout(afterScroll); afterScroll = setTimeout(soon, 280); }, { capture: true, passive: true });
+    if (!window.appSides) document.addEventListener('scroll', () => { scrolledAt = Date.now(); soon(); clearTimeout(afterScroll); afterScroll = setTimeout(soon, 280); }, { capture: true, passive: true });
     document.addEventListener('transitionend', soon, true);
     document.addEventListener('click', () => setTimeout(soon, 60), true);
     setInterval(() => { if (!document.hidden) soon(); }, 700);

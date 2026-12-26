@@ -14,6 +14,7 @@ One app for one person, sideloaded, with three sides: **Orbit** (music), **Signa
 - **Design work:** read the rules and guide in `/mnt/project-files/design-kit/` first (project sessions). Show ideas before building a new look.
 
 - **One sound at a time:** whoever starts calls `SideHub.shared.claim`; Signal gives it back when its video closes or you leave. Splashdown never touches the Lock Screen.
+- **Nothing may hold back a scroll:** touch listeners on a page that scrolls are passive (pull to refresh uses iOS's own bounce), no `content-visibility` on feed cards.
 - **Banners** fade by one class when the direction changes (`Web/sides.js`), never moved per scroll frame, and the notch stays clear.
 
 ## Test
@@ -111,6 +112,6 @@ In the folder but not loaded: `mars.js`, `mars-figure.js`, `mars.css` (the AI DJ
 
 ## Other apps and old versions
 - **Desktop Orbit (Windows):** `Desktop/` on branch `claude/project-thread-cipxzw`. Its `web/` has gone its own way: never copy `Web/` over it. When that branch changes, update `DESKTOP` in `tests/run.js`.
-- **Signal alone:** the old separate app is on `claude/project-thread-zwud1t` (3.22; 3.22.1 only adds Copy my library for Magneto). `Videos/` is an old copy.
+- **Signal alone:** the old separate app is on `claude/project-thread-zwud1t` (3.22; 3.22.1 only adds Move to Magneto). `Videos/` is an old copy.
 - **Before the tidy-up:** branch `old-main-1.9` is the main version from before 6.5. Other branches are history; don't start from them.
 - `sync-web.js` is from before Orbit 6 and would overwrite `Web/`: don't run it.
