@@ -2618,3 +2618,26 @@ html.video-only .vsignal-card.vsignal-card { border-bottom-left-radius: 10px; bo
 @media (prefers-reduced-motion: reduce) {
   .video-only :is(.watch-screen.enter, .watch-screen.enter .watch > *, .wfresh, .watch-swap .whead, .vlc-msg.fresh, .vlc-down) { animation: none !important; }
 }
+
+/* =====================================================================================================================
+   Experimental 0.7 (Nozza: "make everything feel smoother"). What you choose changes with the tap itself, and nothing
+   that's replaced goes through black on the way. */
+.video-only :is([data-tab], [data-vfilter], [data-chtab], [data-chsort], [data-vsr], [data-csort], [data-vhkind], .chip) { transition: transform .18s cubic-bezier(.2, .8, .2, 1); }
+.video-only :is([data-chsort], [data-csort], [data-vhkind]):active { opacity: .8; }
+/* new content takes over from what was there at half strength, not out of nothing */
+.video-only :is(.vfeed, .ch-body, .vh-list, .wnext) > :not(.fi) { animation: vsoften .16s ease-out; }
+@keyframes vsoften { from { opacity: .5; } }
+@keyframes watch-fresh { from { opacity: .45; } }
+/* placeholders come soon enough that there's no empty page first; on the watch page they're part of the page */
+.video-only :is(.sk-video, .sk-comment, .sk-hero, .sk-shelf, .sk-row) { animation: sk-in .12s ease-out .05s backwards; }
+.video-only .sk-watch { animation: none; }
+.sk-wrow { box-sizing: border-box; min-height: 62px; margin-top: 8px; padding-bottom: 12px; }
+.sk-wrow .pill { width: 106px; height: 38px; border-radius: 20px; }
+.sk-wrow .av { width: 38px; height: 38px; }
+.wicons.wsoon { opacity: .35; pointer-events: none; }
+.wicons.wsoon > span { display: grid; place-items: center; width: 40px; height: 40px; }
+.wicons.wsoon > span:last-child svg { stroke: none; fill: currentColor; }
+/* a picture that was on screen before is simply there */
+.vthumb:has(> img.in), .vshort-tile:has(> img.in) { animation: none; }
+.vc-list { transition: opacity .16s ease-out; }
+.vc-list.waiting { opacity: .38; pointer-events: none; }

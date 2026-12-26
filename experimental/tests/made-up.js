@@ -21,13 +21,13 @@
     vWatch: v => ({ id: v, title: 'The title of this video', channel: 'Channel 3', channelId: subs[3].id, channelArt: subs[3].art, handle: '@channel3', subs: '4K', likes: '1.2K', views: '12K views', ago: '3 days ago', commentsCount: '240',
       subscribed: false, description: 'A long description. '.repeat(60), related: videos('Rel', 20), relatedMore: 'rm', chapters: [{ title: 'Start', start: 0, time: '0:00' }], likeStatus: 'INDIFFERENT', ...(String(v).startsWith('Liv') ? { live: true, liveChat: 'chat-token-1' } : {}) }),
     vRelated: () => ({ videos: videos(`Rm${++page}`, 20), more: null }),
-    vComments: (v, t) => ({ count: '240 Comments', comments: comments(`c${++page}-`, 20), more: 'next', sorts: { Top: 't', Newest: 'n' }, createParams: 'cp' }),
+    vComments: (v, t) => ({ count: '240 Comments', comments: comments(`${t || 'c'}${++page}-`, 20), more: 'next', sorts: { Top: 't', Newest: 'n' }, createParams: 'cp' }),
     vVotes: () => ({ likes: 1200, dislikes: 14 }), vSegments: () => [],
     vChannel: c => ({ id: c, name: 'Channel 3', handle: '@channel3', subs: '4K subscribers', count: '300 videos', art: subs[3].art, banner: pic('banner'), about: 'About this channel', links: [], videos: videos('Chv', 30), more: 'c', sorts: { Popular: 'p', Oldest: 'o' },
       sorts: { Latest: 'l', Popular: 'p', Oldest: 'o', 'Members only': 'm', Public: 'u' },
       tabs: ['Home', 'Videos', 'Shorts', 'Live', 'Shows', 'Playlists', 'Posts'].map(title => ({ title, params: title })) }),
     vChannelTab: (c, p) => ({ shelves: [1, 2, 3].map(n => ({ title: `Shelf ${n}`, videos: videos(`Sf${n}`, 12), channels: [] })), shortShelves: [], shorts: videos('Chs', 30), videos: videos('Chl', 30), sorts: {}, more: null }),
-    vChannelSorted: () => ({ videos: videos(`So${++page}`, 30), more: 'c' }),
+    vChannelSorted: (c, t) => ({ videos: videos(`So${t}`, 30), more: 'c' }),
     vChannelPlaylists: () => Array.from({ length: 12 }, (_, i) => ({ id: `PL${i}`, title: `Playlist ${i}`, art: pic(`pl${i}`), count: '12 videos' })), vChannelPosts: () => [],
     vSearch: q => ({ videos: videos('Res', 24), shorts: videos('Rss', 10), channels: [subs[1]], playlists: [], watched: [], more: 's' }), vSearchMore: () => ({ videos: videos(`Rs${++page}`, 20), more: 's' }),
     vSearchPanel: q => ({ past: Array.from({ length: 8 }, (_, i) => ({ q: `past search ${i}` })), suggestions: q ? Array.from({ length: 10 }, (_, i) => ({ q: `${q} idea ${i}` })) : [] }),
@@ -43,14 +43,19 @@
     vMembersKnown: () => window.MEMBERS || [], vMembersLearn: l => { window.learned = [...(window.learned || []), ...l]; return true; }, vMembersCheck: l => { window.checked = l; return { members: l.filter(v => (window.DOUBT || []).includes(v.id)).map(v => v.id), clear: [] }; }, vMayAutoplay: () => true, vNotInterested: () => null,
   };
   const quick = new Set(['vSaved', 'subs', 'vHomeCached', 'vResume', 'vSubDots', 'vAccount', 'vAllowedRecommendations', 'vMayAutoplay']);   // answered from the phone itself
+  const kept = new Map(), keeps = new Set(['vChannelSorted', 'vChannelTab', 'vChannelPlaylists', 'vComments']);   // the real ones are kept a while too: asked once
   let local;
   Object.defineProperty(window, 'orbitLocal', { configurable: true, get: () => local, set: v => {
     const old = v.call;
     v.call = (name, args) => {
       const a = answers[name];
       if (!a) return old.call(v, name, args);
+      const key = keeps.has(name) && JSON.stringify([name, args]);
+      if (key && kept.has(key)) return kept.get(key);
       window.asked.push(name);
-      return new Promise(r => setTimeout(() => r(a(...(args || []))), quick.has(name) ? 2 : window.NET));
+      const answer = new Promise(r => setTimeout(() => r(a(...(args || []))), quick.has(name) ? 2 : window.NET));
+      if (key) kept.set(key, answer);
+      return answer;
     };
     local = v;
   } });

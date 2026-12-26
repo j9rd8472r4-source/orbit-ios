@@ -24,7 +24,10 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const safeImg = u => (typeof u === 'string' && /^https:\/\//.test(u) ? u : '');
 const artistLine = t => (t.artists || []).map(a => a && a.name).filter(Boolean).join(', ');
 const clock = s => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-const img = (url, cls = '', eager = false) => (safeImg(url) ? `<img src="${esc(safeImg(url))}" alt="" loading="${eager ? 'eager' : 'lazy'}" decoding="async" class="${cls}">` : `<div class="noimg ${cls}"></div>`);
+// Pictures that have been on screen before are simply there the next time (Signal): no fade, no grey box first.
+const seenPictures = new Set();
+const pictureSeen = url => { if (window.VIDEO_ONLY && url) { seenPictures.add(url); if (seenPictures.size > 4000) seenPictures.delete(seenPictures.values().next().value); } };
+const img = (url, cls = '', eager = false) => (safeImg(url) ? `<img src="${esc(safeImg(url))}" alt="" ${seenPictures.has(safeImg(url)) ? `loading="eager" decoding="sync" class="${cls ? `${cls} ` : ''}in"` : `loading="${eager ? 'eager' : 'lazy'}" decoding="async" class="${cls}"`}>` : `<div class="noimg ${cls}"></div>`);
 const plural = (n, one, many = `${one}s`) => `${Number(n).toLocaleString()} ${n === 1 ? one : many}`;
 const duration = ms => { const m = Math.round(ms / 60000); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
 
@@ -273,9 +276,9 @@ const errBox = msg => `<div class="err">${icon('wifi')}<p>${esc(msg)}</p><button
 // card first; the square shelf and list rows were music's (Orbit) and stood in for videos wrongly.
 const SK_VCARD = '<div class="sk-vcard"><i class="sk"></i><div><span class="sk av"></span><div><b class="sk"></b><b class="sk short"></b></div></div></div>';
 const SK_VROW = '<div class="sk-vrow"><i class="sk"></i><div><b class="sk"></b><b class="sk mid"></b><b class="sk short"></b></div></div>';
-const skeleton = (kind = window.VIDEO_ONLY ? 'vcards' : 'rows') => kind === 'vcards' ? `<div class="sk-video">${SK_VCARD.repeat(3)}</div>`
+const skeleton = (kind = window.VIDEO_ONLY ? 'vcards' : 'rows', who = '') => kind === 'vcards' ? `<div class="sk-video">${SK_VCARD.repeat(3)}</div>`
   : kind === 'vrows' ? `<div class="sk-video">${SK_VROW.repeat(7)}</div>`
-  : kind === 'watch' ? `<div class="sk-video sk-watch"><div class="sk-wrow"><span class="sk av"></span><b class="sk pill"></b><span class="sk-wicons">${'<span class="sk dot"></span>'.repeat(5)}</span></div><div class="sk sk-wcomments"></div>${SK_VCARD.repeat(2)}</div>`
+  : kind === 'watch' ? `<div class="sk-video sk-watch"><div class="sk-wrow">${who || '<span class="sk av"></span>'}<b class="sk pill"></b><span class="wicons wsoon" aria-hidden="true">${['likeO', 'dislikeO', 'shareO', 'bookmarkO', 'more'].map(n => `<span>${icon(n)}</span>`).join('')}</span></div><div class="sk sk-wcomments"></div>${SK_VCARD.repeat(2)}</div>`
   : kind === 'comments'
   // a comment section loading (Signal 2.20): an avatar, a name and two lines of text per comment, never wider than the panel
   ? '<div class="sk-comment"><i class="sk"></i><div><b class="sk name"></b><b class="sk"></b><b class="sk short"></b></div></div>'.repeat(7)
@@ -357,15 +360,12 @@ function selectSignalTab(next, selector) {
       else el.removeAttribute('aria-current');
     }
   });
-  if (!window.VIDEO_ONLY || !from?.width || stillMotion() || !next.animate) return;
+  // A filled choice changes with the tap, all of it at once. (It used to slide over, which left the words of the one you
+  // tapped dark on dark until it arrived.) Only the line under a channel's tabs travels: it never covers any words.
+  if (!parent.classList.contains('ch-tabs') || !window.VIDEO_ONLY || !from?.width || stillMotion() || !next.animate) return;
   if (!next.offsetWidth) return;
-  const style = getComputedStyle(next);
-  const underline = parent.classList.contains('ch-tabs');
-  if (!underline && style.backgroundColor === 'rgba(0, 0, 0, 0)') return;
   const indicator = document.createElement('span');
-  indicator.className = underline ? 'signal-selection signal-selection-line' : 'signal-selection';
-  if (!underline) indicator.style.backgroundColor = style.backgroundColor;
-  if (!underline) indicator.style.borderRadius = style.borderRadius;
+  indicator.className = 'signal-selection signal-selection-line';
   next.prepend(indicator);
   next.classList.add('moving-selection');
   const end = indicator.getBoundingClientRect();
@@ -374,11 +374,11 @@ function selectSignalTab(next, selector) {
     next.classList.remove('moving-selection');
     return;
   }
-  const start = visual || (underline ? { left: from.left + 10, top: from.bottom - 3, width: from.width - 20, height: 2 } : from);
+  const start = visual || { left: from.left + 10, top: from.bottom - 3, width: from.width - 20, height: 2 };
   const animation = indicator.animate([
     { transform: `translate(${start.left - end.left}px, ${start.top - end.top}px) scale(${start.width / end.width}, ${start.height / end.height})` },
     { transform: 'none' },
-  ], { duration: 240, easing: 'cubic-bezier(.2,.75,.2,1)' });
+  ], { duration: 200, easing: 'cubic-bezier(.2,.75,.2,1)' });
   const current = { indicator, animation, button: next };
   tabMotion.set(parent, current);
   animation.finished.catch(() => {}).finally(() => {
