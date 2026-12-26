@@ -1,4 +1,4 @@
-# Builds the UNSIGNED IPAs of Orbit and of Sputnik (its test copy) on a free cloud Mac. Sideloadly signs them with your Apple ID when you
+# Builds the UNSIGNED IPAs of Magneto (target Orbit) and of Sputnik (Orbit's test copy) on a free cloud Mac. Sideloadly signs them with your Apple ID when you
 # install them. Only ever started by hand.
 name: Orbit Fluid candidate
 
@@ -78,7 +78,8 @@ jobs:
           for A in Orbit Sputnik; do
             rm -rf Payload; mkdir Payload; cp -R build/Build/Products/Release-iphoneos/$A.app Payload/
             V=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Payload/$A.app/Info.plist)
-            zip -qry "out/$A-$V.ipa" Payload
+            N=$A; [ $A = Orbit ] && N=Magneto   # the app with the three sides; its target keeps the old name
+            zip -qry "out/$N-$V.ipa" Payload
           done
 
       - uses: actions/upload-artifact@v4

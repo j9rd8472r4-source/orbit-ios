@@ -92,7 +92,7 @@ const cx=d=>d>0?W*.78:W*.22,cy=H*.46;
 /* ---------- SKIP styles: each {make(ov,dir)->el, hit(el,dir,total,first,ov), out(el,dir)} ---------- */
 const SEEK={
  plain:{name:'Plain pill',desc:'The current pill, no motion',
-  make(ov,d){return mk(ov,'lbl',`left:${cx(d)}px;top:${cy}px;height:44px;padding:0 20px;border-radius:22px;background:#13101Ee6;border:2px solid ${Y};color:${Y};font:800 18px Inter;gap:10px;white-space:nowrap;opacity:0`)},
+  make(ov,d){return mk(ov,'lbl',`left:${cx(d)}px;top:${cy}px;height:44px;padding:0 20px;border-radius:22px;background:#161613e6;border:2px solid ${Y};color:${Y};font:800 18px Inter;gap:10px;white-space:nowrap;opacity:0`)},
   hit(e,d,t,first){e.innerHTML=d>0?`+${t} SECONDS <span>››</span>`:`<span>‹‹</span> −${t} SECONDS`;if(first)A(e,[{opacity:0},{opacity:1}],120)},
   out(e){return A(e,[{opacity:1},{opacity:0}],160)}},
  overload:{name:'Overload',desc:'Yellow block glitches, pixels blast out',
@@ -135,7 +135,7 @@ const SEEK={
 const badge=(ov,html,css)=>mk(ov,'lbl',`left:${W/2}px;top:34px;${css}`,html);
 const SPEED={
  plain:{name:'Plain pill',desc:'The current 2× pill, no motion',
-  on(ov){const b=badge(ov,`2× <span style="margin-left:6px">››</span>`,`height:36px;padding:0 16px;border-radius:18px;background:#13101Ee6;border:2px solid ${Y};color:${Y};font:800 16px Inter`);A(b,[{opacity:0},{opacity:1}],120);return{b}},
+  on(ov){const b=badge(ov,`2× <span style="margin-left:6px">››</span>`,`height:36px;padding:0 16px;border-radius:18px;background:#161613e6;border:2px solid ${Y};color:${Y};font:800 16px Inter`);A(b,[{opacity:0},{opacity:1}],120);return{b}},
   off(s){A(s.b,[{opacity:1},{opacity:0}],140).onfinish=()=>s.b.remove()}},
  overload:{name:'Overload',desc:'Glitches in, ›› keeps racing, micro-glitches',
   on(ov){const b=badge(ov,`<span class="num" style="font-size:22px">2×</span><span class="ch" style="display:flex;margin-left:6px">${[0,1,2].map(i=>`<span style="display:block;margin-left:${i?-12:0}px">${chev(20,'#101010',4)}</span>`).join('')}</span>`,`height:40px;padding:0 12px 0 14px;border-radius:7px;background:${Y};color:#101010`);
@@ -181,7 +181,7 @@ const SPON={
   make(ov){return chipAt(ov,`height:40px;padding:0 14px 0 18px;border-radius:20px;background:#2a2a2ae6;border:1px solid #fff6;color:#fff;font:600 15px Inter;gap:10px`)},
   tick(e,n){e.innerHTML=`Skipping sponsor in ${n}`+xBtn('#fff')},
   skip(){},
-  result(e,s){e.style.cssText+=`;background:#13101Ee6;border:2px solid ${Y};color:${Y};font:800 15px Inter`;e.innerHTML=`+${s} SECONDS ››`+undo(Y)},
+  result(e,s){e.style.cssText+=`;background:#161613e6;border:2px solid ${Y};color:${Y};font:800 15px Inter`;e.innerHTML=`+${s} SECONDS ››`+undo(Y)},
   out(e){return A(e,[{opacity:1},{opacity:0}],180)}},
  hyper:{name:'Hyperspace',desc:'Countdown drains, then a jump to lightspeed',
   make(ov){const e=chipAt(ov,`height:44px;padding:0 14px 0 16px;border-radius:22px;background:#080808cc;box-shadow:0 0 0 1.5px #fff3,0 0 24px ${Y}40;color:#fff;font:700 15px Inter;gap:8px;overflow:hidden`);A(e,[{opacity:0,transform:'translateY(-50%) translateX(40px)',filter:'blur(6px)'},{opacity:1,transform:'translateY(-50%)',filter:'blur(0)'}],260);return e},
@@ -191,7 +191,7 @@ const SPON={
   result(e,s){e.innerHTML=`<span style="color:${Y};font-weight:800">Sponsor skipped</span><span style="color:#9a96aa;font-weight:500;margin-left:6px">${fmtS(s)}</span>`+undo('#fff')},
   out(e){return A(e,[{opacity:1,transform:'translateY(-50%)',filter:'blur(0)'},{opacity:0,transform:'translateY(-50%) translateX(80px) scaleX(1.6)',filter:'blur(8px)'}],240)}},
  ring:{name:'Countdown ring',desc:'A ring ticks down, then bursts into stardust',
-  make(ov){const e=chipAt(ov,`height:48px;padding:0 12px 0 8px;border-radius:24px;background:#13101Ee6;color:#fff;font:700 15px Inter;gap:10px`);A(e,[{opacity:0,transform:'translateY(-50%) scale(.6)'},{opacity:1,transform:'translateY(-50%)'}],220);return e},
+  make(ov){const e=chipAt(ov,`height:48px;padding:0 12px 0 8px;border-radius:24px;background:#161613e6;color:#fff;font:700 15px Inter;gap:10px`);A(e,[{opacity:0,transform:'translateY(-50%) scale(.6)'},{opacity:1,transform:'translateY(-50%)'}],220);return e},
   tick(e,n,first){if(first){e.innerHTML=`<span class="rg" style="position:relative;width:34px;height:34px;display:flex;align-items:center;justify-content:center"><svg width="34" height="34" viewBox="0 0 34 34" style="position:absolute;inset:0;transform:rotate(-90deg)"><circle cx="17" cy="17" r="14.5" fill="none" stroke="#ffffff22" stroke-width="3"/><circle class="arc" cx="17" cy="17" r="14.5" fill="none" stroke="${Y}" stroke-width="3" stroke-linecap="round" stroke-dasharray="91.1" stroke-dashoffset="0"/></svg><b class="n" style="font:800 15px Inter;color:${Y}">${n}</b></span>Sponsor${xBtn('#fff')}`;A(e.querySelector('.arc'),[{strokeDashoffset:0},{strokeDashoffset:91.1}],{duration:3000,easing:'linear'})}
    else{const b=e.querySelector('.n');b.textContent=n;A(b,[{transform:'translateY(-10px)',opacity:0},{transform:'none',opacity:1}],200)}},
   skip(e,ov){const r=e.getBoundingClientRect(),o=ov.getBoundingClientRect(),k=o.width/W,x=(r.left-o.left)/k+25,y=SBY;
@@ -215,7 +215,7 @@ const SPON={
   result(e,s){e.innerHTML=`SKIPPED<span class="num" style="font-size:20px">${fmtS(s)}</span>`+undo('#101010')},
   out(e){return A(e,[{opacity:1,transform:'translateY(-50%)',clipPath:'inset(0)'},{opacity:0,transform:'translateY(-50%) translateX(30px) scaleY(.1)',clipPath:'inset(45% 0)'}],{duration:200,easing:'steps(3)'})}},
  tab:{name:'Streak tab',desc:'Stripes light up as it counts down',
-  make(ov){const e=chipAt(ov,`right:0;height:46px;padding:0 18px 0 0;border-radius:10px 0 0 10px;background:#13101E;color:#fff;font:700 15px Inter;gap:12px;overflow:hidden`);A(e,[{transform:'translateY(-50%) translateX(100%)'},{transform:'translateY(-50%)'}],260);return e},
+  make(ov){const e=chipAt(ov,`right:0;height:46px;padding:0 18px 0 0;border-radius:10px 0 0 10px;background:#161613;color:#fff;font:700 15px Inter;gap:12px;overflow:hidden`);A(e,[{transform:'translateY(-50%) translateX(100%)'},{transform:'translateY(-50%)'}],260);return e},
   tick(e,n,first){if(first)e.innerHTML=`<span class="sts" style="display:flex;height:100%;margin-left:-8px">${ST.map(c=>`<i style="display:block;width:12px;height:100%;background:${c};transform:skewX(-32.6deg);margin-right:3px;opacity:.18"></i>`).join('')}</span><span>Sponsor in <b class="n" style="color:${Y}">${n}</b></span>${xBtn('#fff')}`;else e.querySelector('.n').textContent=n;
    const is=e.querySelectorAll('.sts i');is[3-n]&&A(is[3-n],[{opacity:.18,filter:'brightness(2.5)'},{opacity:1,filter:'brightness(1)'}],260)},
   skip(e,ov){const is=e.querySelectorAll('.sts i');A(is[3],[{opacity:.18},{opacity:1}],120);

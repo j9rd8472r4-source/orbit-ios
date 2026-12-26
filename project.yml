@@ -40,9 +40,10 @@ targets:
     info:
       path: Config/Info.plist                 # generated; kept outside Orbit/ so it isn't bundled twice
       properties:
-        CFBundleDisplayName: Orbit
-        CFBundleShortVersionString: "6.5.1"   # shown in crash reports and Settings (was always 1.0: the generated plist ignored MARKETING_VERSION)
-        CFBundleVersion: "123"
+        CFBundleDisplayName: Magneto
+        INAlternativeAppNames: [{ INAlternativeAppName: Orbit }]   # "Hey Siri, play Orbit" still works
+        CFBundleShortVersionString: "1.0.0"   # shown in crash reports and Settings (was always 1.0: the generated plist ignored MARKETING_VERSION)
+        CFBundleVersion: "125"
         UIBackgroundModes: [audio, fetch]     # keep playing with the screen locked; fetch: iOS background refresh for the PC link (Orbit/BackgroundSync.swift)
         BGTaskSchedulerPermittedIdentifiers: [app.orbit.sync]   # the one background task Orbit may register
         NSSupportsLiveActivities: true        # the Lock Screen / Dynamic Island activity (Orbit/LiveActivity.swift); Orbit only
@@ -53,7 +54,7 @@ targets:
         # An optional linked PC answers plain http on your Wi-Fi or Tailscale (Tailscale encrypts the link itself).
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        NSLocalNetworkUsageDescription: Orbit can sync your likes, playlists and plays with Orbit on your PC.
+        NSLocalNetworkUsageDescription: Magneto can sync your likes, playlists and plays with Orbit on your PC.
         # a playlist cover from your photos (the picker can also offer the camera, which needs this line or iOS closes the app)
         NSCameraUsageDescription: Take a photo to use as a playlist cover.
         NSPhotoLibraryUsageDescription: Choose a photo to use as a playlist cover.
@@ -177,6 +178,6 @@ targets:
     info:
       path: Config/Widget-Info.plist
       properties:
-        CFBundleDisplayName: Orbit
+        CFBundleDisplayName: Magneto
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension

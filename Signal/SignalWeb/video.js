@@ -1271,7 +1271,7 @@ function setGlow(screenEl, id) {
 // ---------------------------------------------------------------- screens
 function VideoScreen(body) {
   const header = window.VIDEO_ONLY
-    ? `<div class="vtop"><img class="signal-home-wordmark"><span class="head-btns"><button data-go="vnotifications" aria-label="Notifications">${icon('bell')}</button><button data-vsearch aria-label="Search">${icon('search')}</button></span></div>`
+    ? `<div class="vtop">${sidesRow()}<img class="signal-home-wordmark"><span class="head-btns"><button data-go="vnotifications" aria-label="Notifications">${icon('bell')}</button><button data-vsearch aria-label="Search">${icon('search')}</button></span></div>`
     : `<div class="head"><div><small class="kicker">From YouTube</small><h1 class="big">Video</h1></div>
       <div class="head-btns"><button class="icon-btn" data-go="vhistory" aria-label="History">${icon('clock')}</button><button class="icon-btn" data-vrefresh aria-label="Refresh">${icon('refresh')}</button></div></div>`;
   body.innerHTML = `${window.VIDEO_ONLY ? '<div class="vhead aero-head" data-aero="home">' : ''}${header}
@@ -1934,15 +1934,6 @@ function VSavedScreen(body, setTitle) {
   });
 }
 
-// The home-screen icons Signal can switch to (ios/Signal/make-icons.js; previews are icon-<Name>.png).
-const SIGNAL_ICONS = [['AppIcon', 'Header wedge'], ['TrackBeacon', 'Track beacon'], ['PassThrough', 'Pass through'], ['Afterglow', 'Afterglow'], ['Volt', 'Signal 2'], ['Classic', 'Beacon 05'], ['Beacon', 'Beacon'], ['Bars', 'Bars'], ['Wave', 'Wave'], ['CutPlay', 'Cut play'], ['Tower', 'Tower'], ['Eye', 'Eye'], ['Pulse', 'Pulse'], ['Blocks', 'Blocks'], ['Static', 'Static']];
-// iOS answers after it asks you to confirm the change.
-window.signalIconSet = async (name, ok) => {
-  if (!ok) return toast("Couldn't change the icon.");
-  await call('setVIcon', name);
-  document.querySelectorAll('[data-vicon]').forEach(b => b.classList.toggle('on', b.dataset.vicon === name));
-  document.querySelectorAll('.vicon-now').forEach(i => { i.src = `icon-${name}.png`; });
-};
 // The build on this phone, from the app itself (WebShell.swift sets window.APP_INFO): the same numbers as the
 // SIGNALbuilds/Signal-<version>.ipa file name, so you can tell whether you're up to date.
 const installedVersion = () => {
@@ -2170,6 +2161,21 @@ function aeroTitleBar(body, cls = 'vset-screen') {
 }
 // 2.45: how many Customisation styles differ from the defaults (Nozza's picks)
 const fxCount = () => { if (!window.SFX) return 'Defaults'; const n = Object.keys(SFX.DEFAULTS).filter(k => SFX.prefs[k] !== SFX.DEFAULTS[k]).length; return n ? `${n} changed` : 'Defaults'; };
+// The separate Signal app copies its library (Settings there, version 3.22.1); this reads the copy and adds it to what is here
+function bringPanel(done) {
+  const panel = openPanel('Bring in the old Signal', `<div class="vbring"><ol><li>Open the old Signal app and go to its Settings.</li><li>Tap <b>Copy my library for Magneto</b>.</li><li>Come back here and tap the button. If iOS asks, allow the paste.</li></ol>
+    <p class="hint">Downloaded videos and your YouTube sign-in don't come along. Nothing already here is removed, and the old app keeps its own copy.</p><button class="btn" data-vpaste>Bring it in</button><p class="vbring-say" role="status"></p></div>`);
+  const say = t => { $('.vbring-say', panel).textContent = t; }, n = (k, one, many) => (k ? `${k} ${k === 1 ? one : many}` : '');
+  window.signalPasted = async s => {
+    if (!s) return say('No Signal library on the clipboard yet. Copy it in the old Signal first.');
+    try {
+      const r = await call('vBringIn', await Bring.unpack(s)), got = [n(r.saved, 'saved video', 'saved videos'), n(r.lists, 'playlist', 'playlists'), n(r.subs, 'channel', 'channels'), n(r.watched, 'video in history', 'videos in history')].filter(Boolean);
+      say(got.length ? `Added ${got.join(', ')}.` : 'Everything in that copy is already here.');
+      setNoShorts((await call('vSettings')).hideShorts); if (videoHomeRedraw) videoHomeRedraw(); refreshVideoProfile(); done();
+    } catch { say("That copy couldn't be read. Copy it again in the old Signal."); }
+  };
+  $('[data-vpaste]', panel).onclick = () => { buzz(); if (NATIVE) send('pasteLibrary'); };
+}
 function VSettingsScreen(body, setTitle) {
   setTitle('Settings');
   // 2.41 (Nozza's approved design C): the page's own bar is the aerospace header (stars and streaks the whole way,
@@ -2188,8 +2194,9 @@ function VSettingsScreen(body, setTitle) {
         ${sw('data-vhideshorts', S.hideShorts, 'shorts', 'Hide Shorts')}
         ${sw('data-vsetlearn', S.learn !== false, 'bulb', 'Learn from what I watch')}</section>
       <section class="signal-settings-page vset-group"><h2>Look</h2>
-        ${NATIVE || PREVIEW ? `<button class="vlink" data-vicons>${icon('grid')}<span>App icon</span><img class="vicon-now" src="icon-${esc(S.icon || 'AppIcon')}.png" alt="">${icon('back')}</button>` : ''}
-        <button class="vlink" data-go="vcustom"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" fill="currentColor"/><path d="M19 15l.7 2.3L22 18l-2.3.7L19 21l-.7-2.3L16 18l2.3-.7z" fill="currentColor"/></svg><span>Customisation</span><small class="vcount">${fxCount()}</small>${icon('back')}</button></section>`;   // 2.45: the motion pack's styles (custom.js)   // 2.42 (Nozza): About is gone (the version is at the foot of Profile), so the page fits without scrolling
+        <button class="vlink" data-go="vcustom"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" fill="currentColor"/><path d="M19 15l.7 2.3L22 18l-2.3.7L19 21l-.7-2.3L16 18l2.3-.7z" fill="currentColor"/></svg><span>Customisation</span><small class="vcount">${fxCount()}</small>${icon('back')}</button></section>
+      <section class="signal-settings-page vset-group"><h2>Library</h2>
+        <button class="vlink" data-vbring>${icon('bookmark')}<span>Bring in the old Signal<small>Saved videos, playlists, channels and history</small></span>${icon('back')}</button></section>`;   // 2.45: the motion pack's styles (custom.js)   // 2.42 (Nozza): About is gone (the version is at the foot of Profile), so the page fits without scrolling
     body.querySelectorAll('[data-ext]').forEach(b => { b.onclick = () => send('open', { url: b.dataset.ext }); });
     const flip = b => { const on = !b.classList.contains('on'); b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); buzz(); return on; };
     $('[data-vplayer]', body).onclick = () => playerPanel(draw);
@@ -2211,12 +2218,7 @@ function VSettingsScreen(body, setTitle) {
       if (videoHomeRedraw) videoHomeRedraw();
     };
     $('[data-vsetlearn]', body).onclick = e => { call('setVLearn', flip(e.currentTarget)).catch(err => toast(err.message)); };
-    const icons = $('[data-vicons]', body);
-    if (icons) icons.onclick = async () => {
-      const cur = (await call('vSettings').catch(() => ({}))).icon || 'AppIcon';
-      const panel = openPanel('App icon', `<div class="signal-icon-grid">${SIGNAL_ICONS.map(([k, label]) => `<button class="${k === cur ? 'on' : ''}" data-vicon="${k}"><img src="icon-${k}.png" alt=""><span>${label}</span></button>`).join('')}</div>`);
-      panel.querySelectorAll('[data-vicon]').forEach(b => { b.onclick = () => { if (NATIVE) send('setIcon', { name: b.dataset.vicon }); else window.signalIconSet(b.dataset.vicon, true); }; });
-    };
+    $('[data-vbring]', body).onclick = () => bringPanel(draw);
   });
   draw();
 }
@@ -2284,10 +2286,6 @@ window.signalAccountChanged = () => {
   switchTab(tab);
   if (tab !== 'vyou') push(ROOTS.vyou, 'vyou');
 };
-
-window.signalCreate = () => sheet('<div class="sheet-title">Create</div>', [
-  ['Upload video', 'upload'], ['Create a Short', 'short'], ['Go live', 'live']],
-  act => { if (act) send('open', { url: act === 'live' ? 'https://www.youtube.com/live_dashboard' : 'https://www.youtube.com/upload' }); });
 
 function VResultsScreen(q) {
   return (body, setTitle) => {

@@ -640,7 +640,7 @@ function HomeScreen(body) {
   const hour = new Date().getHours();
   const greeting = hour < 5 ? 'good night' : hour < 12 ? 'good morning' : hour < 18 ? 'good afternoon' : hour < 22 ? 'good evening' : 'good night';
   body.classList.add('tm', 'tm-home');
-  body.innerHTML = `<div class="mhead home-mhead"><div class="th"><h1 aria-label="Orbit, ${greeting}"><img class="th-mark" src="orbit-mark.svg" alt=""></h1>
+  body.innerHTML = `<div class="mhead home-mhead"><div class="th">${sidesRow() || `<h1 aria-label="Orbit, ${greeting}"><img class="th-mark" src="orbit-mark.svg" alt=""></h1>`}
       <div class="tchips" id="home-chips">${[['all', 'All'], ['mixes', 'Mixes'], ['new', 'New']].map(([k, l]) => `<button class="chip ${homeFilter === k ? 'on' : ''}" data-filter="${k}">${l}</button>`).join('')}</div><button class="sq" data-go="settings" aria-label="Settings">${OrbitTerm.px('gear')}</button></div></div>
     <div class="home-feed"></div><div class="home-offline" hidden></div>`;
   const feedEl = $('.home-feed', body), offEl = $('.home-offline', body);
@@ -1582,7 +1582,7 @@ async function importSpotifyPlaylist(p, step = '') {
 // Settings (the gear in Library): Spotify, Now playing, your PC, about.
 // Orbit 3.0 Settings (Riot A, grouped): PLAYER, LIBRARY, DOWNLOADS, YOUR PC, ABOUT. Lime group labels over rounded
 // cards; lime switches. (No app icon picker: alternate icons don't ship in this release.)
-const APP_VERSION = (window.APP_INFO && window.APP_INFO.version) || '6.5.1';
+const APP_VERSION = (window.APP_INFO && window.APP_INFO.version) || '1.0.0';
 // Orbit 4.4: Settings, rebuilt. One card per subject, each row a coloured icon, a short name and its value on the right
 // (no paragraphs); switches where it is on/off. Everything that was experimental is gone or folded in.
 function SettingsScreen(body, setTitle) {
@@ -1611,7 +1611,7 @@ function SettingsScreen(body, setTitle) {
           + (sp ? row('data-sp="link"', 'Import a Spotify link', 'Any public playlist or album', 'Paste') : '')
           + row('data-manage', 'Downloads', `${plural(off.ids.length, 'song')} on this phone, ${mb(off.bytes || 0)}`, 'Manage') + `<div class="st-store" role="img" aria-label="${mb(off.bytes || 0)} of 4 GB"><i style="--n:${off.bytes ? Math.max(1, Math.round(used / 100 * 30)) : 0}"></i></div>`)}
       ${sec('pc', 'Your PC', `<div class="st-link"></div>${pcPanel(pc)}`)}
-      ${sec('app', 'App', `<div class="st-row static"><span><b>Version</b></span><i>${esc(APP_VERSION)}</i></div><div class="st-row static"><span><b>Hears the music</b><small>${(window.OrbitEar && OrbitEar.progress()) || 'So the pictures can move with it'}</small></span><i>${window.OrbitEar ? OrbitEar.says() : 'No'}</i></div>${NATIVE ? installRow() + row('data-copy-all', 'Copy everything for Claude', 'What happened on this phone. No logins, and nothing is sent', 'Copy') + (window.SPUTNIK ? '' : row('data-backup', 'Back up', 'Playlists, covers, likes and plays, as one file', 'Save')) + row('data-bring', 'Use a backup', window.SPUTNIK ? 'Bring your library over from Orbit' : 'Replaces what is here; a copy is kept', 'Choose') : ''}${row('data-lab-reset', 'Reset appearance', 'Your library is not touched', 'Reset', 'danger')}`)}
+      ${sec('app', 'App', `<div class="st-row static"><span><b>Version</b></span><i>${window.appSides ? 'Magneto ' : ''}${esc(APP_VERSION)}</i></div><div class="st-row static"><span><b>Hears the music</b><small>${(window.OrbitEar && OrbitEar.progress()) || 'So the pictures can move with it'}</small></span><i>${window.OrbitEar ? OrbitEar.says() : 'No'}</i></div>${NATIVE ? installRow() + row('data-copy-all', 'Copy everything for Claude', 'What happened on this phone. No logins, and nothing is sent', 'Copy') + (window.SPUTNIK ? '' : row('data-backup', 'Back up', 'Playlists, covers, likes and plays, as one file', 'Save')) + row('data-bring', 'Use a backup', window.SPUTNIK ? 'Bring your library over from Orbit' : 'Replaces what is here; a copy is kept', 'Choose') : ''}${row('data-lab-reset', 'Reset appearance', 'Your library is not touched', 'Reset', 'danger')}`)}
 `;
     for (const [a, c] of [['copy-all', 'copyAll'], ['backup', 'backup'], ['bring', 'bringBackup']]) { const b = $(`[data-${a}]`, body); if (b) b.onclick = () => { buzz('light'); send(c); }; }
     { const b = $('[data-remind]', body); if (b) b.onclick = () => { buzz('selection'); send('remind', { on: b.getAttribute('aria-checked') !== 'true' }); }; window.orbitReminding = on => { if (b && b.isConnected) { b.setAttribute('aria-checked', on); $('em', b).textContent = on ? 'On' : 'Off'; $('em', b).classList.toggle('on', on); } if (on) toast('Orbit reminds you a day before'); }; }
@@ -2531,7 +2531,7 @@ function start() {
   $('#tabs').innerHTML = [['home', 'Home'], ['search', 'Search'], ['library', 'Library']].map(([k, l]) => `<button data-tab="${k}" aria-label="${l}"><i>${OrbitTerm.px(k)}</i><span>${l}</span></button>`).join('');
   refreshLibrary().then(() => switchTab('home'), () => switchTab('home'));
   if (NATIVE) send('ready');
-  { const left = window.orbitInstall && orbitInstall.ends ? (orbitInstall.ends - Date.now()) / 3600e3 : 99; if (left > 0 && left < 30) setTimeout(() => toast(`${window.SPUTNIK ? 'Sputnik' : 'Orbit'} stops opening in ${Math.max(1, Math.round(left))} hours. Install it again with Sideloadly.`), 3000); }
+  { const left = window.orbitInstall && orbitInstall.ends ? (orbitInstall.ends - Date.now()) / 3600e3 : 99; if (left > 0 && left < 30) setTimeout(() => toast(`${window.SPUTNIK ? 'Sputnik' : window.appSides ? 'Magneto' : 'Orbit'} stops opening in ${Math.max(1, Math.round(left))} hours. Install it again with Sideloadly.`), 3000); }
   // Orbit 4.3: iOS stopped the page (usually for memory) and Orbit reloaded it: back to where you were, and say so
   if (window.orbitRecovered) setTimeout(() => { restoreRoute(); toast('Orbit reloaded after iOS freed memory. Your place is kept.'); }, 400);
 }

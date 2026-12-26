@@ -352,7 +352,7 @@ function selectSignalTab(next, selector) {
   buttons.forEach(el => {
     const selected = el === next;
     el.classList.toggle('on', selected);
-    if (el.dataset.tab && el.dataset.tab !== 'create') {
+    if (el.dataset.tab) {
       if (selected) el.setAttribute('aria-current', 'page');
       else el.removeAttribute('aria-current');
     }
@@ -403,6 +403,7 @@ function hideHeaderOnScroll(screen, header) {
   // back by as much as you scroll up (however hard or slowly), never further than its own height, and at the top of the
   // page it simply scrolls with the page. When the scrolling stops halfway, it settles to fully shown or fully hidden.
   // (Before: a hard switch, hidden the moment you moved down and shown the moment you moved up, so it jumped.)
+  if (window.appSides) return;   // Magneto: the banner melts away instead (Web/sides.js)
   if (window.VIDEO_ONLY) {
     let lastY = 0, offset = 0, settle = 0;
     const el = () => (typeof header === 'string' ? $(header, screen) : header);
@@ -478,7 +479,6 @@ function back(animated = false) {
   show();
 }
 function switchTab(t) {
-  if (t === 'create') { window.signalCreate && window.signalCreate(); return; }
   if (t === tab) { while (stacks[t].length > 1) stacks[t].pop().el.remove(); const top = stacks[t][0]; if (top) top.el.scrollTo({ top: 0, behavior: 'smooth' }); }
   document.querySelectorAll('[data-departing]').forEach(el => el.remove());
   tab = t;
@@ -1118,7 +1118,7 @@ function start() {
   // The standalone video app (Signal: ios/sync-web.js adds mode.js, which sets window.VIDEO_ONLY) shows only the Video tab.
   if (window.VIDEO_ONLY) {
     document.documentElement.classList.add('video-only');
-    $('#tabs').innerHTML = [['video', 'Home', 'home'], ['vshorts', 'Shorts', 'shorts'], ['create', 'Create', 'plus'], ['vyou', 'You', 'person']]
+    $('#tabs').innerHTML = [['video', 'Home', 'home'], ['vshorts', 'Shorts', 'shorts'], ['vyou', 'You', 'person']]
       .map(([k, label, glyph]) => `<button data-tab="${k}" aria-label="${label}">${icon(glyph)}</button>`).join('');
     switchTab('video');
     push(ROOTS.vyou, 'vyou');

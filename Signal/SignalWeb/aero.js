@@ -146,13 +146,14 @@
       svg += `<polygon points="${f(lt + i * p)},0 ${f(lt + (i + 1) * p)},0 ${f(lb + (i + 1) * p)},${h} ${f(lb + i * p)},${h}" fill="${c}" stroke="none"/>`;
     });
     for (let i = 0; i <= 4; i++) svg += `<line x1="${f(lt + i * p)}" y1="-1" x2="${f(lb + i * p)}" y2="${h + 1}" stroke="${SEPARATOR}" stroke-width="${f(g.line)}"/>`;
-    deco.innerHTML = `${svg}</svg>`;
+    deco.innerHTML = (window.bannerArt && window.bannerArt(kind, w, h, el)) || `${svg}</svg>`;
     markBands(el, kind, w, h);
   }
 
   // Header icons and category labels over the bright streaks turn ink (#101010); on the dark field they stay yellow.
   // (Profile's Accounts pill and account buttons are opaque, so they keep their own colours.)
   function markBands(el, kind, w, h) {
+    if (window.bannerArt) return;   // no bright streaks to stay clear of
     const g = GEOMETRY[kind](w, h), box = el.getBoundingClientRect();
     if (kind === 'home') { fitMore(el, g, box, h); fitInside(el.querySelector('.vsr-chips button[data-vsr="unwatched"]'), g, box, h); }
     el.querySelectorAll('.head-btns button, .vtopics button').forEach(b => {

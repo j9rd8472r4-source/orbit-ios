@@ -1,0 +1,5 @@
+/* Orbit's banners with the melt (sides.js): Home's stays with the page as you scroll, and the top of the screen stays clear */
+.screen:not(.enter)::before, .screen.home-top::before { background:none !important; }
+.home-mhead { position:sticky !important; top:0; z-index:6 !important; } .home-mhead .th { padding:var(--sat) 12px 0 var(--g) !important; height:calc(var(--sat) + 46px); box-sizing:border-box; } .th .side-marks { margin:0 0 0 -4px; }
+html .meltable:is(.mhead,.topbar)::before { content:'' !important; display:block !important; position:absolute !important; z-index:-1; left:0; right:0; top:0; bottom:-38px; height:auto !important; background:linear-gradient(#0d0d0c,#0d0d0cf2 72%,#0d0d0c00) !important; opacity:0; transition:opacity .2s; pointer-events:none; } html .meltable.float:is(.mhead,.topbar)::before { opacity:1; }
+html .meltable:is(.mhead,.topbar) { background:none !important; border-color:#0000 !important; } html .meltable .sky-strip { visibility:hidden !important; }

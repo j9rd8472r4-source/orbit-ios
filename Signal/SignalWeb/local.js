@@ -129,7 +129,7 @@
     const counted = kind !== 'status' ? countRequest('signed', kind === 'next' ? (extra?.continuation ? 'Comments / next page' : 'Watch page') : kind === 'page' ? ({ FEplaylist_aggregation: 'Playlists', FEhistory: 'History', FEwhat_to_watch: 'Home', FEsubscriptions: 'Subscriptions' }[id] || 'Browse') : kind === 'subs' ? 'Subscriptions' : 'Other account activity') : null, key = `signed|${kind}|${id}|${extra ? JSON.stringify(extra).slice(0, 4000) : ''}`;
     requestSeen(key, counted);
     let r;
-    try { r = await fetch(`orbit://app/signed?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}${extra ? `&data=${encodeURIComponent(JSON.stringify(extra))}` : ""}`); }
+    try { r = await fetch(`/signed?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}${extra ? `&data=${encodeURIComponent(JSON.stringify(extra))}` : ""}`); }
     catch (e) { requestFinished(key, counted, false); throw e; }
     requestFinished(key, counted, r.ok);
     const data = await r.json().catch(() => ({}));
@@ -678,6 +678,8 @@
   // 3.22: your playlists (D.vLists) and the videos the app has downloaded for them (the app says which: vOfflineState)
   let offlineIds = new Set();
   const vLists = () => (Array.isArray(D.vLists) ? D.vLists : (D.vLists = []));
+  // what moves when the library does (calls vCarryOut, vBringIn)
+  const CARRY = ['subs', 'watched', 'savedVideos', 'vsearches', 'vLists', 'vHideShorts', 'vAutoplay', 'vSponsors', 'vLearn', 'vFx', 'vAppearance', 'vWatch', 'taste'];
   const vListOf = id => vLists().find(l => l.id === id) || null;
   const listName = n => String(n || '').replace(/\s+/g, ' ').trim().slice(0, 100);
   const listSummary = l => ({ id: l.id, name: l.name, count: l.videos.length, art: (l.videos[0] && l.videos[0].art) || null, firstId: (l.videos[0] && l.videos[0].id) || null,
@@ -1479,7 +1481,7 @@
       const j = await r.json(), num = x => (Number.isFinite(+x) && x !== null ? +x : null);
       return { likes: num(j.likes), dislikes: num(j.dislikes) };
     }),
-    vSettings: () => ({ learn: D.vLearn !== false, autoplay: D.vAutoplay !== false, icon: D.vIcon || 'AppIcon', hideShorts: !!D.vHideShorts, player: playerMode() }),
+    vSettings: () => ({ learn: D.vLearn !== false, autoplay: D.vAutoplay !== false, hideShorts: !!D.vHideShorts, player: playerMode() }),
     setVPlayer(mode) { if (PLAYERS.includes(mode)) { D.vPlayer = mode; save(); } return playerMode(); },
     vCount(name) { if (name === 'youtube' && D.vEmbedFail) D.vEmbedFail = null; bump(String(name)); return null; },   // it played: it works again
     vMembersKnown: () => Object.keys(D.vMembers || {}),
@@ -1520,7 +1522,7 @@
         refusals: (D.vRefusals || []).slice(),
         networks: D.vNet || {},
         recentRequests: [1, 5, 60].map(minutes => (D.vRequestTimes || []).filter(t => t > Date.now() - minutes * 60000).length),
-        settings: { autoplay: D.vAutoplay !== false, sponsors: D.vSponsors !== false, hideShorts: !!D.vHideShorts, learn: D.vLearn !== false, icon: D.vIcon || 'AppIcon' },
+        settings: { autoplay: D.vAutoplay !== false, sponsors: D.vSponsors !== false, hideShorts: !!D.vHideShorts, learn: D.vLearn !== false },
         account: D.vAcct ? { signedIn: !!D.vAcct.name, checkedAt: D.vAcct.at } : null,
         caches: { kept: Object.keys(D.cache || {}).length, memo: memo.size, streams: [...streams.keys()].filter(k => k.startsWith('v:')).length, titles: Object.keys(D.vTitles || {}).length,
           titleLookups10m: (D.vTitleQ || []).filter(t => Date.now() - t < 10 * 60e3).length, home: (cacheGet('signal:home') || cacheGet('vHome') || {}).at || 0, members: Object.keys(D.vMembers || {}).length },
@@ -1549,7 +1551,23 @@
       return { ...out, net: netKind, mode: playerMode(), heldUntil: pausedUntil(), heldFor: refusalHold() ? holdMs() : Math.max(0, pausedUntil() - Date.now()), heldNet: holding() ? netKind : '' };
     },
     setVHideShorts(on) { D.vHideShorts = !!on; save(); return D.vHideShorts; },
-    setVIcon(name) { if (/^[A-Za-z]{2,20}$/.test(name || '')) { D.vIcon = name; save(); } return D.vIcon; },
+    // The separate Signal app's library, to and from text on the clipboard (bring.js). What YouTube said about this phone's requests
+    // (waits, refusals, sign-in) stays behind: it belongs to the app that asked.
+    vCarryOut: () => Object.fromEntries(CARRY.filter(k => D[k] !== undefined).map(k => [k, D[k]])),
+    vBringIn(from) {
+      if (!from || typeof from !== 'object') throw new Error('That is not a Signal library.');
+      const list = k => (Array.isArray(from[k]) ? from[k].filter(x => x && typeof x === 'object') : []), id = x => /^[A-Za-z0-9_-]{11}$/.test((x && x.id) || '');
+      const add = (mine, theirs, key, max) => { const had = new Set(mine.map(key)), more = theirs.filter(x => !had.has(key(x))); return { all: [...mine, ...more].slice(0, max), n: more.length }; };
+      const watched = add(D.watched, list('watched').filter(w => id(w.v)), w => w.v.id, 500), saved = add(D.savedVideos, list('savedVideos').filter(id), v => v.id, 500);
+      const subs = add(D.subs, list('subs').filter(s => typeof s.id === 'string'), s => s.id, 2000), lists = add(vLists(), list('vLists').filter(l => l.id), l => l.id, 200);
+      watched.all.sort((a, b) => (b.at || 0) - (a.at || 0));
+      Object.assign(D, { watched: watched.all, savedVideos: saved.all, subs: subs.all, vLists: lists.all });
+      D.vsearches = [...new Set([...D.vsearches, ...(Array.isArray(from.vsearches) ? from.vsearches : []).filter(s => typeof s === 'string').map(s => s.slice(0, 200))])].slice(0, 30);
+      for (const k of ['vHideShorts', 'vAutoplay', 'vSponsors', 'vLearn']) if (typeof from[k] === 'boolean') D[k] = from[k];
+      for (const k of ['vFx', 'vAppearance', 'vWatch', 'taste']) if (from[k] && typeof from[k] === 'object' && !Array.isArray(from[k]) && (k === 'vFx' || k === 'vAppearance' || !D[k] || watched.n > watched.all.length / 2)) D[k] = from[k];
+      delete D.cache.vHome; clearRecommendations(); save();
+      return { watched: watched.n, saved: saved.n, subs: subs.n, lists: lists.n };
+    },
     setVLearn(on) { D.vLearn = !!on; save(); return D.vLearn; },
     setVAutoplay(on) { D.vAutoplay = !!on; save(); return D.vAutoplay; },
     // 2.45: Settings › Look › Customisation, the motion style picked for each control (motion.js has the defaults)

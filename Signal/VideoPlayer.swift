@@ -55,9 +55,8 @@ final class VideoPlayer: NSObject, AVPictureInPictureControllerDelegate {
     }()
     private var lastMini: CGRect = .zero
     // How far the mini player's bottom sits above the safe area's bottom: the tab bar's top edge (2.22; was 92)
-    // 2.41 (Nozza, YouTube's height): the bar's top is ~38 pt above the safe area's bottom on a phone; the card now sits
-    // just clear of it (6 pt), not 30 pt up (68 was measured for an older, taller bar)
-    static let miniLift: CGFloat = 44
+    // The wheel bar's top is 51 pt above the safe area's bottom on a phone (SignalWeb/sides-signal.css); the card sits 6 pt clear of it
+    static let miniLift: CGFloat = 57
     // 2.41, like YouTube's: pushed into the side of the screen, the mini player tucks away there (it keeps playing) and a
     // small tab with a chevron stays on that edge; tap the tab, or pull it out, to bring the video back
     private var stashedRight: Bool?
