@@ -21,7 +21,7 @@ const file = name => {
 // Signal's pages (https://signal.test): its own files first, then the shared sides.* from Web/, as the app does (Signal/WebShell.swift)
 const video = id => { let n = 7; for (const c of id) n = (n * 31 + c.charCodeAt(0)) >>> 0; const r = () => (n = (n * 1103515245 + 12345) >>> 0) / 4294967296; return `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="hsl(${n % 360} 24% 24%)"/>${Array.from({ length: 9 }, () => `<rect x="${Math.floor(r() * 16) * 20}" y="${Math.floor(r() * 9) * 20}" width="${40 + Math.floor(r() * 6) * 20}" height="${20 + Math.floor(r() * 5) * 20}" fill="hsl(${Math.floor(r() * 360)} 30% ${20 + Math.floor(r() * 45)}%)"/>`).join('')}</svg>`; };
 const signalFile = name => {
-  const f = [SIGNAL, WEB].map(d => path.join(d, name || 'index.html')).find((f, i) => !name.includes('..') && (!i || name.startsWith('sides')) && fs.existsSync(f)); if (!f) return { status: 404, body: '' };
+  const f = [SIGNAL, WEB].map(d => path.join(d, name || 'index.html')).find((f, i) => !name.includes('..') && (!i || name.startsWith('sides') || name === 'CascadiaMono.woff2') && fs.existsSync(f)); if (!f) return { status: 404, body: '' };
   const body = fs.readFileSync(f); return { body: name === 'local.js' ? Buffer.concat([body, fs.readFileSync(path.join(__dirname, 'demo-signal.js'))]) : body, contentType: TYPE[path.extname(f)] || 'application/octet-stream' };
 };
 // The same pages over http on this computer only, for another browser engine (tests/webkit.py).

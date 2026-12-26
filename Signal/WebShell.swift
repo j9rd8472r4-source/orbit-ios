@@ -147,7 +147,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     func sendSong() {
         var json = "null"
         if let s = SideHub.shared.song,
-           let data = try? JSONSerialization.data(withJSONObject: ["title": s.title, "artist": s.artist, "art": s.art, "playing": s.playing] as [String: Any]),
+           let data = try? JSONSerialization.data(withJSONObject: ["title": s.title, "artist": s.artist, "art": s.art, "playing": s.playing, "at": s.now, "length": s.length] as [String: Any]),
            let text = String(data: data, encoding: .utf8) { json = text }
         web?.evaluateJavaScript("window.signalSong && window.signalSong(\(json))", completionHandler: nil)
     }
@@ -588,15 +588,15 @@ final class AppScheme: NSObject, WKURLSchemeHandler {
         if url.path == "/net" { return relay(task, url) }
         if url.path == "/signed" { return signed(task, url) }
         let name = url.path == "/" || url.path.isEmpty ? "index.html" : String(url.path.dropFirst())
-        guard name.range(of: #"^[A-Za-z0-9_-]+\.[a-z]+$"#, options: .regularExpression) != nil,
+        guard name.range(of: #"^[A-Za-z0-9_-]+\.[a-z0-9]+$"#, options: .regularExpression) != nil,
               let file = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "SignalWeb") ?? shared(name),
               let data = try? Data(contentsOf: file) else { return reply(task, 404, "text/plain", Data("Not found".utf8)) }
         reply(task, 200, Self.types[file.pathExtension] ?? "application/octet-stream", data)
     }
 
-    // The icons row and the fading banner are Orbit's files (Web/sides.js and its pictures): one copy for both pages.
+    // The icons row, the fading banner and the bar's wheel are Orbit's files (Web/sides.js, its pictures and the pixel font): one copy for both pages.
     private func shared(_ name: String) -> URL? {
-        name.hasPrefix("sides") ? Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "Web") : nil
+        name.hasPrefix("sides") || name == "CascadiaMono.woff2" ? Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "Web") : nil
     }
 
     private func signed(_ task: WKURLSchemeTask, _ url: URL) {

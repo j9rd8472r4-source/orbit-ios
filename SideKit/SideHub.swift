@@ -47,13 +47,31 @@ public final class SideHub {
 
     // MARK: The song, for the strip in Signal's and Splashdown's bottom bar
 
-    public struct Song: Equatable {
+    public struct Song {
         public let title: String, artist: String, art: String, playing: Bool
-        public init(title: String, artist: String, art: String, playing: Bool) {
-            self.title = title; self.artist = artist; self.art = art; self.playing = playing
+        public let at: Double, length: Double           // seconds; the length is 0 while unknown
+        private let since = Date()
+        public init(title: String, artist: String, art: String, playing: Bool, at: Double, length: Double) {
+            self.title = title; self.artist = artist; self.art = art; self.playing = playing; self.at = at; self.length = length
+        }
+        // Where the song is by now, without asking the player
+        public var now: Double { playing ? at + Date().timeIntervalSince(since) : at }
+        // The strips move their line by themselves, so only a real change is news: another song, play or pause, a jump
+        func same(_ o: Song) -> Bool {
+            title == o.title && artist == o.artist && art == o.art && playing == o.playing && abs(length - o.length) < 1 && abs(now - o.now) < 2
         }
     }
-    public var song: Song? { didSet { if song != oldValue { songChanged.values.forEach { $0() } } } }
+    // Orbit sets it with every state it sends to its page
+    public var song: Song? {
+        get { current }
+        set {
+            if let new = newValue, let old = current, new.same(old) { return }
+            if newValue == nil, current == nil { return }
+            current = newValue
+            songChanged.values.forEach { $0() }
+        }
+    }
+    private var current: Song?
     public var songChanged: [SideID: () -> Void] = [:]
     public var toggleSong: (() -> Void)?
     public var showSong: (() -> Void)?                  // Orbit, with its player open

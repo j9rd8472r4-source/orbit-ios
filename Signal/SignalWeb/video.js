@@ -1271,7 +1271,7 @@ function setGlow(screenEl, id) {
 // ---------------------------------------------------------------- screens
 function VideoScreen(body) {
   const header = window.VIDEO_ONLY
-    ? `<div class="vtop">${sidesRow()}<img class="signal-home-wordmark"><span class="head-btns"><button data-go="vnotifications" aria-label="Notifications">${icon('bell')}</button><button data-vsearch aria-label="Search">${icon('search')}</button></span></div>`
+    ? `<div class="vtop">${sidesRow()}<img class="signal-home-wordmark"><span class="head-btns"><button data-go="vnotifications" aria-label="Notifications">${sidesPx('bell')}</button><button data-vsearch aria-label="Search">${sidesPx('search')}</button></span></div>`
     : `<div class="head"><div><small class="kicker">From YouTube</small><h1 class="big">Video</h1></div>
       <div class="head-btns"><button class="icon-btn" data-go="vhistory" aria-label="History">${icon('clock')}</button><button class="icon-btn" data-vrefresh aria-label="Refresh">${icon('refresh')}</button></div></div>`;
   body.innerHTML = `${window.VIDEO_ONLY ? '<div class="vhead aero-head" data-aero="home">' : ''}${header}
@@ -2214,7 +2214,7 @@ function VYouScreen(body) {
     // 3.22: Playlists is always here (your own, kept on this phone; your YouTube ones inside it when signed in)
     const myLists = (await call('vLists').catch(() => [])).length;
     const historyContent = list => list.length ? `<div class="row-scroll">${vlist(list.slice(0, 12), vsmall, false)}</div>` : '<p class="hint">Videos you watch will appear here.</p>';
-    body.innerHTML = `<div class="aero-ext" data-aero="profile"><div class="vhead"><div class="vtop signal-you-top"><button data-vaccount>${acct ? 'Accounts' : 'Sign in'} ${icon('back')}</button><span class="head-btns"><button data-go="vnotifications" aria-label="Notifications">${icon('bell')}</button><button data-vsearch aria-label="Search">${icon('search')}</button><button data-go="vsettings" aria-label="Settings">${icon('cog')}</button></span></div></div>
+    body.innerHTML = `<div class="aero-ext" data-aero="profile"><div class="vhead"><div class="vtop signal-you-top"><button data-vaccount>${acct ? 'Accounts' : 'Sign in'} ${icon('back')}</button><span class="head-btns"><button data-go="vnotifications" aria-label="Notifications">${sidesPx('bell')}</button><button data-vsearch aria-label="Search">${sidesPx('search')}</button><button data-go="vsettings" aria-label="Settings">${sidesPx('gear')}</button></span></div></div>
       <div class="signal-you-profile">${avatarImg(null, acct?.name || 'You')}<div><h1>${esc(acct?.name || 'You')}</h1><small>${acct ? 'YouTube account' : 'Watch as a guest'}</small></div></div>
       <div class="signal-you-links"><button class="btn" data-vaccount>${acct ? 'Manage account' : 'Sign in to YouTube'}</button></div></div>
       <section class="signal-you-history"><div class="signal-section-title"><button data-go="vhistory">History ${icon('back')}</button></div><div data-profile-history>${historyContent(history)}</div></section>

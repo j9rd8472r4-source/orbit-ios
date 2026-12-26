@@ -576,7 +576,8 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         guard let data = try? JSONEncoder().encode(state), let json = String(data: data, encoding: .utf8) else { return }
         sentQueue = ids
         #if SIDES
-        SideHub.shared.song = player.current.map { SideHub.Song(title: $0.title, artist: $0.artistLine, art: Player.artURL($0) ?? "", playing: player.isPlaying) }
+        SideHub.shared.song = player.current.map { SideHub.Song(title: $0.title, artist: $0.artistLine, art: Player.artURL($0) ?? "", playing: player.isPlaying,
+                                                                     at: player.position, length: player.duration.isFinite ? player.duration : 0) }
         #endif
         web.evaluateJavaScript("window.orbitState && window.orbitState(\(json))", completionHandler: nil)
     }

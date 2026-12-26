@@ -16,6 +16,7 @@ One app for one person, sideloaded, with three sides: **Orbit** (music), **Signa
 - **One sound at a time:** whoever starts calls `SideHub.shared.claim`; Signal gives it back when its video closes or you leave. Splashdown never touches the Lock Screen.
 - **Nothing may hold back a scroll:** touch listeners on a page that scrolls are passive (pull to refresh uses iOS's own bounce), no `content-visibility` on feed cards.
 - **Banners** fade by one class when the direction changes (`Web/sides.js`), never moved per scroll frame, and the notch stays clear.
+- **One size on all three sides:** banner rows of 46 and 42 points starting at the notch, the bar 65 plus the home line, slots of 43 beside a song or three thirds, 22-point pixel icons, yellow light. Home is always first, Library or You last; Signal's middle slot stays empty while Shorts is hidden. Change it on every side or not at all.
 
 ## Test
 `node tests/run.js` runs everything (about 3 minutes). `node tests/run.js quick` takes 8 seconds, `node tests/run.js touch words` only those.
@@ -65,11 +66,11 @@ Each side is its own static Swift module, so equal names never clash; they meet 
 
 | File | Does |
 |---|---|
-| `SideKit/SideHub.swift` | who has the sound, the song for Signal's strip, asking for another side |
+| `SideKit/SideHub.swift` | who has the sound, the song for the other sides' strips, asking for another side |
 | `Orbit/Sides.swift` | the views on top of Orbit's page, the spread between them, Splashdown's tray |
-| `Web/sides.js`, `sides.css`, `sides-*.png` | icons row, melting banner, resting while covered (Orbit and Signal load them); `sides-orbit.css` is Orbit's part |
+| `Web/sides.js`, `sides.css`, `sides-*.png` | icons row, melting banner, the bottom bar's wheel and its pixel icons, resting while covered (Orbit and Signal load them); `sides-orbit.css` is Orbit's part |
 | `Signal/*.swift` | Signal's page host, video player, Google sign-in; its files are in Application Support/Signal |
-| `Signal/SignalWeb/` | its pages: `video.js` screens, `local.js` backend, `sides-signal.js` and `.css` the Trace, the wheel, the song strip; `bring.js` the old app's library as text |
+| `Signal/SignalWeb/` | its pages: `video.js` screens, `local.js` backend, `sides-signal.js` and `.css` the Trace, the song strip; `bring.js` the old app's library as text |
 | `Signal/MoveBox.swift`, `tools/old-signal/` | "Move to Magneto": the old Signal (3.22.1 = its 3.22 commit plus this patch and file) leaves its library and YouTube sign-in in the keychain, Magneto picks them up; build it with `-f 'inputs[job]=old-signal'` |
 | `Splashdown/` | Reddit: `SplashdownSide.swift` is what the shell calls, pages in `SplashdownWeb/` |
 

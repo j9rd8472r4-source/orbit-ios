@@ -1119,7 +1119,7 @@ function start() {
   if (window.VIDEO_ONLY) {
     document.documentElement.classList.add('video-only');
     $('#tabs').innerHTML = [['video', 'Home', 'home'], ['vshorts', 'Shorts', 'shorts'], ['vyou', 'You', 'person']]
-      .map(([k, label, glyph]) => `<button data-tab="${k}" aria-label="${label}">${icon(glyph)}</button>`).join('');
+      .map(([k, label, glyph]) => `<button data-tab="${k}" aria-label="${label}">${sidesPx(glyph)}</button>`).join('');
     switchTab('video');
     push(ROOTS.vyou, 'vyou');
   }

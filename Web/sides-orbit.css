@@ -1,5 +1,15 @@
 /* Orbit's banners with the melt (sides.js): Home's stays with the page as you scroll, and the top of the screen stays clear */
 .screen:not(.enter)::before, .screen.home-top::before { background:none !important; }
-.home-mhead { position:sticky !important; top:0; z-index:6 !important; } .home-mhead .th { padding:var(--sat) 12px 0 var(--g) !important; height:calc(var(--sat) + 46px); box-sizing:border-box; } .th .side-marks { margin:0 0 0 -4px; }
+.home-mhead { position:sticky !important; top:0; z-index:6 !important; } .home-mhead .th { padding:var(--sat) 2px 0 var(--g) !important; height:calc(var(--sat) + 46px); box-sizing:border-box; } .th .side-marks { margin:0 0 0 -4px; }
 html .meltable:is(.mhead,.topbar)::before { content:'' !important; display:block !important; position:absolute !important; z-index:-1; left:0; right:0; top:0; bottom:-38px; height:auto !important; background:linear-gradient(#0d0d0c,#0d0d0cf2 72%,#0d0d0c00) !important; opacity:0; transition:opacity .2s; pointer-events:none; } html .meltable.float:is(.mhead,.topbar)::before { opacity:1; }
 html .meltable:is(.mhead,.topbar) { background:none !important; border-color:#0000 !important; } html .meltable .sky-strip { visibility:hidden !important; }
+.home-mhead .th .sq { height:46px; color:var(--red); }
+/* the bottom bar: the tuning wheel (sides.js), the same size and slots as on the other sides */
+html:root:root:root, html:root:root:root:not(:has(#dock.has-song)) { --barh:65px; }
+html body #dock #pill, html body #dock.has-song #pill { position:relative; display:block; height:calc(65px + var(--safe)); padding:0; border:0; } #wheel { position:absolute; inset:0; overflow:hidden; } #wheel canvas { image-rendering:pixelated; }
+html #dock.has-song #pill::before { right:131px; height:4px; z-index:1; }
+html #dock #pill #tabs, html #dock:not(.has-song) #pill #tabs { position:absolute; left:0; right:0; top:0; width:auto; height:65px; padding:0; border:0; } html #dock.has-song #pill #tabs { left:auto; right:1px; width:129px; height:65px; padding:0; }
+html body #dock #pill #tabs button, html #dock:not(.has-song) #pill #tabs button { flex:1 1 0; width:auto; height:65px; padding:6px 0 0; color:#c9c5ba; justify-content:flex-start; padding-left:calc((100vw / 3 - 86px) / 2); } html body #dock.has-song #pill #tabs button { flex:1 1 0; width:43px; height:65px; padding:6px 0 0; justify-content:center; } html body #dock #pill #tabs button.on { background:none; color:#ffff00; }
+html body #dock.has-song #pill #mini { position:absolute; left:0; top:0; width:calc(100% - 131px); height:65px; box-sizing:border-box; grid-template-columns:44px minmax(0,1fr) 44px; gap:10px; padding:4px 0 0 14px; } html #dock.has-song #mini .mini-play { width:44px; }
+/* Library's title row stands where Home's does */
+html .tm-lib .mhead { padding-top:var(--sat) !important; }
