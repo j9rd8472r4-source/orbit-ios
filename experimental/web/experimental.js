@@ -11,6 +11,15 @@ window.signalAdopt = v => {
   return generation;
 };
 
+// What YouTube's app knows about the video it plays, read the way Signal reads YouTube's own answers: the little pictures
+// for dragging along the bar, and the caption tracks. The app checks them again before using them.
+window.signalExtras = e => {
+  if (!e || !VS || VS.v.id !== e.id) return;
+  const read = window.OrbitYT._test, board = read.storyboardOf(e.answer), captions = read.captionsOf(e.answer);
+  if (board) send('videoStoryboard', { id: e.id, ...board });
+  if (captions) send('videoCaptions', { id: e.id, ...captions });
+};
+
 let layerReport = null, layerReportDraw = null;
 window.signalLayerReport = r => { layerReport = r; if (layerReportDraw) layerReportDraw(); };
 

@@ -32,24 +32,28 @@
 @end
 @interface YTPlayerView : UIView
 @property (nonatomic) MLHAMSBDLSampleBufferRenderingView *renderingView;
-@property (nonatomic) UILabel *label; @property (nonatomic) int taps;
+@property (nonatomic) UILabel *label, *buttons; @property (nonatomic) int taps;
 @end
 @implementation YTPlayerView
 - (instancetype)initWithFrame:(CGRect)f {
     self = [super initWithFrame:f];
-    self.backgroundColor = [UIColor colorWithRed:0.1 green:0.45 blue:0.9 alpha:1];
+    self.backgroundColor = UIColor.blackColor;
+    _buttons = [UILabel new]; _buttons.text = @"YOUTUBE'S BUTTONS (must never show)"; _buttons.numberOfLines = 0; _buttons.textColor = UIColor.redColor; _buttons.userInteractionEnabled = YES; [self addSubview:_buttons];
     _label = [UILabel new]; _label.textColor = UIColor.whiteColor; _label.numberOfLines = 0; _label.textAlignment = NSTextAlignmentCenter;
-    _label.font = [UIFont boldSystemFontOfSize:22]; [self addSubview:_label];
+    _label.font = [UIFont boldSystemFontOfSize:22];
     [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tap)]];
     return self;
 }
 - (void)tap { self.taps++; NSLog(@"FAKE tapped %d", self.taps); }
-- (void)layoutSubviews { [super layoutSubviews]; _label.frame = self.bounds; _renderingView.frame = self.bounds; }
-- (void)draw { [_renderingView removeFromSuperview]; _renderingView = [[MLHAMSBDLSampleBufferRenderingView alloc] initWithFrame:self.bounds]; [self insertSubview:_renderingView atIndex:0]; [_renderingView layoutIfNeeded]; }
+- (void)layoutSubviews { [super layoutSubviews]; _buttons.frame = CGRectInset(self.bounds, 20, 20); _renderingView.frame = self.bounds; }
+- (void)draw { [_renderingView removeFromSuperview]; _renderingView = [[MLHAMSBDLSampleBufferRenderingView alloc] initWithFrame:self.bounds]; _renderingView.backgroundColor = [UIColor colorWithRed:0.1 green:0.45 blue:0.9 alpha:1];
+    _label.frame = _renderingView.bounds; _label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight; [_renderingView addSubview:_label];
+    [self insertSubview:_renderingView atIndex:0]; [_renderingView layoutIfNeeded]; }
+- (BOOL)readyForDisplay { return _renderingView != nil; }
 @end
 
 @interface YTPlayerViewController : UIViewController
-@property (nonatomic, copy) NSString *videoID; @property (nonatomic) double t, total; @property (nonatomic) NSInteger st; @property (nonatomic) YTPlayerView *pv; @property (nonatomic) BOOL done;
+@property (nonatomic, copy) NSString *videoID; @property (nonatomic) double t, total; @property (nonatomic) NSInteger st; @property (nonatomic) YTPlayerView *pv; @property (nonatomic) BOOL done; @property (nonatomic) float speed;
 @end
 @implementation YTPlayerViewController
 - (void)loadView { self.view = self.pv = [[YTPlayerView alloc] initWithFrame:CGRectZero]; }
@@ -77,8 +81,10 @@
 - (YTPlayerView *)playerView { return self.pv; }
 - (void)play { self.st = 3; }
 - (void)pause { self.st = 2; }
-- (void)seekToTime:(double)s { NSLog(@"FAKE moved %@ from %.1f to %.1f", self.videoID, self.t, s); self.t = s; if (s < self.total) self.done = NO; }
+- (void)seekToTime:(double)s { if (s < 0) s = 0; NSLog(@"FAKE moved %@ from %.1f to %.1f", self.videoID, self.t, s); self.t = s; if (s < self.total) self.done = NO; }
 - (id)contentPlayerResponse { return nil; }
+- (float)currentPlaybackRate { return self.speed; }
+- (void)setPlaybackRate:(float)r { self.speed = r; NSLog(@"FAKE speed %.2f", r); }
 - (void)playbackController:(id)c didFailWithError:(NSError *)e {}
 @end
 
@@ -93,7 +99,7 @@
 - (void)setPlayerView:(UIView *)v { NSLog(@"FAKE picture handed back%@", self.refuses ? @", ignored" : @""); if (!self.refuses) [self addSubview:v]; }
 @end
 @interface YTWatchLayerViewController : UIViewController
-@property (nonatomic) YTPlayerViewController *pvc; @property (nonatomic) BOOL small, gone, full, lost; @property (nonatomic) YTWatchController *wc; @property (nonatomic) YTWatchView *page;
+@property (nonatomic) YTPlayerViewController *pvc; @property (nonatomic) int taken, turned; @property (nonatomic) BOOL small, gone, full, lost; @property (nonatomic) YTWatchController *wc; @property (nonatomic) YTWatchView *page;
 @end
 @implementation YTWatchController
 - (void)showSmallScreen { [self.watch setFull:NO]; [[self.watch view] setNeedsLayout]; }
@@ -113,7 +119,7 @@
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGFloat w = self.view.bounds.size.width, top = self.view.safeAreaInsets.top;
-    if (self.pvc.view.superview == self.view) self.pvc.view.frame = self.full ? self.view.bounds : self.small ? CGRectMake(w - 190, self.view.bounds.size.height - 200, 180, 101) : CGRectMake(0, top, w, w * 9 / 16);
+    self.pvc.view.frame = self.full ? self.view.bounds : self.small ? CGRectMake(w - 190, self.view.bounds.size.height - 200, 180, 101) : CGRectMake(0, top, w, w * 9 / 16);
     self.view.hidden = self.gone;
 }
 - (void)open:(NSString *)v at:(double)s {
@@ -121,9 +127,20 @@
     self.gone = NO; self.small = NO; self.view.hidden = NO; [self.pvc load:v at:s]; [self.view setNeedsLayout];
     // YouTube sometimes plays without its picture on the watch page
     self.lost = [v hasPrefix:@"lost"]; self.page.refuses = [v hasPrefix:@"lostfor"];
-    if (self.lost) [self.pvc.view removeFromSuperview];
-    else if (!self.pvc.view.superview) [self.view addSubview:self.pvc.view];
+    if (self.lost) [self.pvc.view removeFromSuperview]; else [self takeBack];
 }
+- (void)takeBack {
+    self.taken++;
+    if (self.pvc.parentViewController != self) [self addChildViewController:self.pvc];
+    [self.view addSubview:self.pvc.view]; [self.view setNeedsLayout]; [self.view layoutIfNeeded];
+}
+// the phone turned: YouTube goes full screen by itself
+- (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)c {
+    [super viewWillTransitionToSize:size withTransitionCoordinator:c];
+    self.turned++; NSLog(@"FAKE turned to %.0fx%.0f", size.width, size.height);
+    self.full = size.width > size.height && self.canPresentFullScreen; if (self.pvc) [self takeBack];
+}
+- (BOOL)canPresentFullScreen { return YES; }
 - (BOOL)isWatchExpanded { return !self.gone && !self.small; }
 - (BOOL)isCollapsed { return !self.gone && self.small; }
 - (BOOL)isWatchHidden { return self.gone; }
@@ -222,15 +239,15 @@ static YTAppViewController *App;
 - (CGPoint)translationInView:(UIView *)v { return self.by; }
 - (CGPoint)velocityInView:(UIView *)v { return self.speed; }
 @end
-static UIView *Card(UIView *v) {
-    if ([NSStringFromClass(v.class) hasSuffix:@"MiniCard"]) return v;
-    for (UIView *x in v.subviews) { UIView *c = Card(x); if (c) return c; }
+static UIView *Named(UIView *v, NSString *end) {
+    if ([NSStringFromClass(v.class) hasSuffix:end]) return v;
+    for (UIView *x in v.subviews) { UIView *c = Named(x, end); if (c) return c; }
     return nil;
 }
-// where a view of YouTube's window ends up on the screen once that window is moved and scaled
-static CGRect OnScreen(UIView *v, UIWindow *w) {
-    CGRect r = [v convertRect:v.bounds toView:w]; CGAffineTransform t = w.transform; CGPoint c = CGPointMake(CGRectGetMidX(w.bounds), CGRectGetMidY(w.bounds));
-    return CGRectMake(c.x + t.tx + t.a * (r.origin.x - c.x), c.y + t.ty + t.a * (r.origin.y - c.y), r.size.width * t.a, r.size.height * t.a);
+static UIButton *Button(UIView *v, NSString *label) {
+    if ([v isKindOfClass:UIButton.class] && [v.accessibilityLabel isEqual:label]) return (UIButton *)v;
+    for (UIView *x in v.subviews) { UIButton *b = Button(x, label); if (b) return b; }
+    return nil;
 }
 static BOOL Near(CGRect a, CGRect b) { return fabs(a.origin.x - b.origin.x) < 2 && fabs(a.origin.y - b.origin.y) < 2 && fabs(a.size.width - b.size.width) < 2; }
 @implementation YTAppDelegate
@@ -307,112 +324,132 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
         until(60, [@"the picture " stringByAppendingString:name], ^BOOL { return [NSFileManager.defaultManager fileExistsAtPath:taken]; });
     };
     void (^run)(double, NSString *) = ^(double wait, NSString *code) { step(wait, ^{ double asked = CACurrentMediaTime(); [self js:[NSString stringWithFormat:@"(%@, 1)", code] then:^(NSString *r) { if (CACurrentMediaTime() - asked > 1) Note([NSString stringWithFormat:@"     the page took %.1f s to answer", CACurrentMediaTime() - asked]); if (![r isEqual:@"1"]) Check([@"page code: " stringByAppendingString:r], NO); }]; }); };
-    CGPoint (^slot)(void) = ^{ CGFloat w = layer.bounds.size.width; return CGPointMake(w / 2, layer.safeAreaInsets.top + w * 9 / 32); };
+    // Signal's player, and where the video really is on the screen: the drawing view inside every view and scale around it
+    UIView *(^player)(void) = ^{ return Named(layer, @"VideoView"); };
+    CGRect (^onScreen)(UIView *) = ^(UIView *v) { return v.window ? [v.window convertRect:[v convertRect:v.bounds toView:nil] toCoordinateSpace:v.window.screen.coordinateSpace] : CGRectNull; };
+    CGRect (^video)(void) = ^{ return onScreen(App.watch.pvc.pv.renderingView); };
+    CGRect (^slot)(void) = ^{ CGFloat w = layer.bounds.size.width; return CGRectMake(0, layer.safeAreaInsets.top, w, w * 9 / 16); };
+    BOOL (^seen)(void) = ^BOOL { UIView *v = App.watch.pvc.pv.renderingView; if (v.window != layer) return NO; for (UIView *up = v; up; up = up.superview) if (up.hidden || up.alpha < 0.5 || up.layer.mask) return NO; return YES; };
+    BOOL (^bare)(void) = ^BOOL { return App.watch.pvc.pv.buttons.layer.mask != nil; };
+    // Signal owns it all: the picture is seen in this place, nothing of YouTube around it, and YouTube's window was never touched
+    void (^whole)(NSString *, CGRect) = ^(NSString *what, CGRect place) {
+        CGRect r = video();
+        Check([NSString stringWithFormat:@"%@: the picture is exactly there (%@)", what, NSStringFromCGRect(r)], seen() && Near(r, place) && fabs(r.size.height - place.size.height) < 2);
+        Check([what stringByAppendingString:@": none of YouTube's buttons, YouTube's window untouched"], bare() && CGAffineTransformIsIdentity(under.transform) && !layer.hidden && [layer hitTest:CGPointMake(200, 200) withEvent:nil]);
+    };
+    BOOL (^inBox)(void) = ^BOOL { return seen() && Near(video(), slot()); };
+    BOOL (^isMini)(void) = ^BOOL { UIView *p = player(); return !p.hidden && p.frame.size.width < 260 && seen() && fabs(video().size.width - p.frame.size.width) < 2; };
+    void (^plays)(NSString *) = ^(NSString *v) { until(40, [v stringByAppendingString:@" to play"], ^BOOL { return [App.watch.pvc.videoID isEqual:v] && App.watch.pvc.t > 3; }); };
+    void (^press)(double, NSString *) = ^(double wait, NSString *label) { step(wait, ^{ UIButton *b = Button(player(), label); if (!b) Check([@"there is a button " stringByAppendingString:label], NO); [b sendActionsForControlEvents:UIControlEventTouchUpInside]; }); };
 
     step(1, ^{ layer = Find(@"LayerWindow"); under = Find(@"YTMainWindow"); Check(@"Signal's window is there and has the keyboard focus", layer && !layer.hidden && layer.isKeyWindow); });
     step(1, ^{ [self js:@"[typeof playVideo, window.SIGNAL_LAYER, NATIVE, APP_INFO.version].join()" then:^(NSString *r) { Check([@"Signal's page runs: " stringByAppendingString:r], [r hasPrefix:@"function,true,true"]); }]; });
     step(1, ^{ Check(@"YouTube's welcome page doesn't open at the start", SignIn && !SignIn.opened); });
     shot(@"1-home");
-    run(8, @"playVideo({ id: 'aaaaaaaaaaa', title: 'First video', channel: 'Channel', art: null, duration: 600 }, { queue: [{ id: 'bbbbbbbbbbb', title: 'Second video', channel: 'Channel', art: null, duration: 600 }] })");
-    void (^plays)(NSString *) = ^(NSString *v) { until(40, [v stringByAppendingString:@" to play"], ^BOOL { return [App.watch.pvc.videoID isEqual:v] && App.watch.pvc.t > 3; }); };
+    run(0.3, @"playVideo({ id: 'aaaaaaaaaaa', title: 'First video', channel: 'Channel', art: null, duration: 600 }, { queue: [{ id: 'bbbbbbbbbbb', title: 'Second video', channel: 'Channel', art: null, duration: 600 }] })");
+    until(20, @"Signal's player", ^BOOL { return player() && !player().hidden; });
+    step(1, ^{ Check(@"the player is there before the video is, in its box", Near(player().frame, slot())); });
     plays(@"aaaaaaaaaaa");
+    until(20, @"the picture", inBox);
     step(1, ^{
         Check([NSString stringWithFormat:@"YouTube plays it (%@, state %ld)", App.watch.pvc.videoID, (long)App.watch.pvc.st], [App.watch.pvc.videoID isEqual:@"aaaaaaaaaaa"] && App.watch.pvc.st == 3);
-        Check(@"touches in the video box go to YouTube", [layer hitTest:slot() withEvent:nil] == nil && [[under hitTest:[under convertPoint:slot() fromWindow:nil] withEvent:nil] isKindOfClass:YTPlayerView.class]);
-        Check(@"touches below it go to Signal", [layer hitTest:CGPointMake(100, 600) withEvent:nil] != nil);
+        whole(@"watch page", slot());
+        UIView *hit = [layer hitTest:CGPointMake(120, CGRectGetMidY(slot())) withEvent:nil];
+        Check([@"touches on the video are Signal's: " stringByAppendingString:NSStringFromClass(hit.class)], [hit isDescendantOfView:player()] && ![hit isDescendantOfView:App.watch.pvc.pv]);
         [self js:@"[VS.v.id, VS.started, VS.playing].join()" then:^(NSString *r) { Check([@"the page knows it started: " stringByAppendingString:r], [r isEqual:@"aaaaaaaaaaa,true,true"]); }];
     });
     shot(@"2-watch");
-    run(3, @"orbitVideo({ event: 'minimise' })");
-    until(40, @"the small player", ^BOOL { UIView *c = Card(layer); return c && !c.hidden && c.frame.size.width > 100; });
-    step(1, ^{ });
-    step(1, ^{ CGFloat k = under.transform.a; Check([NSString stringWithFormat:@"small player: scaled to %.2f, still playing", k], k > 0.3 && k < 0.7 && App.watch.pvc.st == 3); });
-    shot(@"3-small");
-    __block FakePan *pan; __block UIView *card; __block CGRect home;
+    // YouTube lays out its own page again, takes its picture back, shrinks and hides it: nothing of that may show
+    step(0.1, ^{ [App.watch takeBack]; App.watch.pvc.view.frame = CGRectMake(150, 500, 100, 50); App.watch.pvc.view.transform = CGAffineTransformMakeScale(0.4, 0.4); });
+    step(1, ^{ App.watch.pvc.view.frame = CGRectMake(150, 500, 100, 50); App.watch.pvc.view.alpha = 0; App.watch.pvc.view.hidden = YES; whole(@"YouTube took its picture back", slot()); });
+    press(2, @"Play or pause");
+    step(1, ^{ Check([NSString stringWithFormat:@"Signal's pause button pauses it (state %ld)", (long)App.watch.pvc.st], App.watch.pvc.st == 2); });
+    shot(@"2-paused");
+    press(2, @"Play or pause");
+    step(1, ^{ Check(@"and plays it again", App.watch.pvc.st == 3); });
+
+    // full screen: Signal's own, on its side, and back into the box
+    press(1, @"Full screen");
+    until(20, @"full screen", ^BOOL { CGRect r = layer.windowScene.coordinateSpace.bounds; return r.size.width > r.size.height && player().bounds.size.width > 700; });
+    step(2, ^{ });
+    step(1, ^{
+        CGRect b = layer.windowScene.coordinateSpace.bounds; CGFloat w = b.size.height * 16 / 9;
+        whole(@"full screen", CGRectMake((b.size.width - w) / 2, 0, w, b.size.height));
+        Check([NSString stringWithFormat:@"YouTube's page stayed upright (turned %d times, window %@)", App.watch.turned, NSStringFromCGRect(under.bounds)], under.bounds.size.height > under.bounds.size.width);
+        Check(@"and may not go full screen itself", !App.watch.canPresentFullScreen && !App.watch.full);
+    });
+    shot(@"3-full-screen");
+    press(0, @"Full screen");
+    until(20, @"upright again", ^BOOL { CGRect r = layer.windowScene.coordinateSpace.bounds; return r.size.width < r.size.height && inBox(); });
+    step(1, ^{ whole(@"back from full screen", slot()); });
+    shot(@"3-back");
+
+    // the small player
+    run(0, @"orbitVideo({ event: 'minimise' })");
+    until(40, @"the small player", isMini);
+    __block FakePan *pan; __block CGRect home;
+    step(1, ^{ home = player().frame; whole(@"small player", home); Check(@"still playing", App.watch.pvc.st == 3); });
+    shot(@"4-small");
     void (^move)(UIGestureRecognizerState, CGPoint, CGPoint) = ^(UIGestureRecognizerState st, CGPoint by, CGPoint speed) {
         pan.now = st; pan.by = by; pan.speed = speed;
-        [card performSelector:NSSelectorFromString(@"pan:") withObject:pan];
+        [player() performSelector:NSSelectorFromString(@"drag:") withObject:pan];
     };
-    step(2, ^{
-        pan = [FakePan new]; card = Card(layer); home = card.frame;
+    step(1, ^{
+        pan = [FakePan new];
         move(UIGestureRecognizerStateBegan, CGPointZero, CGPointZero);
         move(UIGestureRecognizerStateChanged, CGPointMake(-90, -210), CGPointZero);
-        CGRect f = card.frame, p = OnScreen(App.watch.pvc.view, under);
-        Check([NSString stringWithFormat:@"the small player follows the finger at once (%@)", NSStringFromCGRect(f)], Near(f, CGRectOffset(home, -90, -210)));
-        Check([NSString stringWithFormat:@"and the picture with it (%@)", NSStringFromCGRect(p)], Near(p, f));
+        whole(@"it follows the finger at once, picture and all", CGRectOffset(home, -90, -210));
         move(UIGestureRecognizerStateEnded, CGPointMake(-90, -210), CGPointMake(-900, -2400));
     });
-    step(1, ^{ CGRect f = card.frame; Check([NSString stringWithFormat:@"a flick up and left puts it in that corner (%@)", NSStringFromCGRect(f)], f.origin.x < 20 && f.origin.y < 120 && f.origin.y > 20 && Near(OnScreen(App.watch.pvc.view, under), f)); });
-    shot(@"3-small-moved");
-    step(2, ^{ move(UIGestureRecognizerStateBegan, CGPointZero, CGPointZero); move(UIGestureRecognizerStateChanged, CGPointMake(15, 12), CGPointZero); move(UIGestureRecognizerStateEnded, CGPointMake(15, 12), CGPointZero); });
-    step(1, ^{ CGRect f = card.frame; Check(@"a small nudge goes back to its corner", f.size.width > 100 && f.origin.x < 20 && f.origin.y < 120); });
-    run(3, @"orbitVideo({ event: 'expand' })");
-    until(40, @"full size", ^BOOL { return Card(layer).hidden && fabs(under.transform.a - 1) < 0.02; });
-    step(4, ^{ Check(@"opened again at full size", fabs(under.transform.a - 1) < 0.02); App.watch.small = YES; [App.watch.view setNeedsLayout]; });
-    until(40, @"the small player instead of YouTube's", ^BOOL { return !App.watch.small && !Card(layer).hidden; });
-    step(1, ^{ Check(@"YouTube's own shrinking is undone", !App.watch.small); [self js:@"document.documentElement.classList.contains('vmini-on')" then:^(NSString *r) { Check(@"and Signal's small player shows instead", [r isEqual:@"true"]); }]; });
-    run(3, @"orbitVideo({ event: 'expand' })");
-    step(2, ^{ App.watch.full = YES; [App.watch.view setNeedsLayout]; });
-    until(40, @"Signal to step aside", ^BOOL { return layer.hidden; });
-    step(1, ^{ Check(@"full screen: Signal steps aside", layer.hidden && CGAffineTransformIsIdentity(under.transform)); });
-    shot(@"4-full-screen");
-    step(2, ^{ App.watch.full = NO; [App.watch.view setNeedsLayout]; });
-    until(40, @"Signal to come back", ^BOOL { return !layer.hidden; });
-    step(1, ^{ Check(@"and comes back", !layer.hidden && layer.isKeyWindow); });
-    step(1, ^{ Check([@"still the first video: " stringByAppendingString:App.watch.pvc.videoID ?: @"none"], [App.watch.pvc.videoID isEqual:@"aaaaaaaaaaa"]); [App.watch.pvc seekToTime:App.watch.pvc.total - 2]; });
+    step(1, ^{ CGRect f = player().frame; Check([NSString stringWithFormat:@"a flick up and left puts it in that corner (%@)", NSStringFromCGRect(f)], f.origin.x < 20 && f.origin.y < 120 && f.origin.y > 20 && Near(video(), f)); });
+    shot(@"4-small-moved");
+    step(0, ^{ App.watch.small = YES; [App.watch.view setNeedsLayout]; });
+    until(20, @"YouTube's own shrinking to be undone", ^BOOL { return !App.watch.small; });
+    step(1, ^{ Check(@"YouTube shrinking its page changes nothing here", isMini() && player().frame.origin.y < 120); });
+    run(0, @"orbitVideo({ event: 'expand' })");
+    until(40, @"full size", inBox);
+    step(1, ^{ whole(@"opened again", slot()); });
+
+    // the next videos: by itself, and one YouTube chose
+    step(1, ^{ [App.watch.pvc seekToTime:App.watch.pvc.total - 2]; });
     until(30, @"the next video", ^BOOL { return [App.watch.pvc.videoID isEqual:@"bbbbbbbbbbb"] && App.watch.pvc.st == 3 && App.watch.pvc.t > 3; });
-    step(8, ^{ Check([@"the next in the list started by itself: " stringByAppendingString:App.watch.pvc.videoID ?: @"none"], [App.watch.pvc.videoID isEqual:@"bbbbbbbbbbb"] && App.watch.pvc.st == 3); [App.watch open:@"ccccccccccc" at:0]; });
+    step(6, ^{ whole(@"the next in the list started by itself", slot()); [App.watch open:@"ccccccccccc" at:0]; });
     plays(@"ccccccccccc");
-    step(1, ^{ Check(@"a video YouTube chose isn't started again", App.watch.pvc.t > 4); [self js:@"[VS.v.id, VS.started].join()" then:^(NSString *r) { Check([@"and the page follows it: " stringByAppendingString:r], [r isEqual:@"ccccccccccc,true"]); }]; });
-    run(6, @"playVideo({ id: 'lostonce123', title: 'Put back', channel: 'Channel', art: null, duration: 600 }, { queue: [] })");
-    plays(@"lostonce123");
-    until(20, @"the picture to be back", ^BOOL { return App.watch.pvc.view.superview == App.watch.page && [layer hitTest:slot() withEvent:nil] == nil; });
-    step(1, ^{ UIView *v = App.watch.pvc.view; Check(@"a picture that was nowhere is put back on YouTube's page", v.superview == App.watch.page && [layer hitTest:slot() withEvent:nil] == nil); });
-    run(8, @"playVideo({ id: 'lostforgood', title: 'Held', channel: 'Channel', art: null, duration: 600 }, { queue: [] })");
+    until(20, @"the picture", inBox);
+    step(1, ^{ Check(@"a video YouTube chose isn't started again", App.watch.pvc.t > 3); whole(@"and it shows", slot()); [self js:@"[VS.v.id, VS.started].join()" then:^(NSString *r) { Check([@"and the page follows it: " stringByAppendingString:r], [r isEqual:@"ccccccccccc,true"]); }]; });
+    run(1, @"playVideo({ id: 'lostforgood', title: 'Lost', channel: 'Channel', art: null, duration: 600 }, { queue: [] })");
     plays(@"lostforgood");
-    until(40, @"Signal to hold the picture", ^BOOL { return App.watch.pvc.view.window == layer; });
-    step(1, ^{
-        UIView *v = App.watch.pvc.view; CGRect r = [v convertRect:v.bounds toView:nil];
-        Check([NSString stringWithFormat:@"or Signal shows it itself, in the box (%@)", NSStringFromCGRect(r)], v.window == layer && fabs(r.size.width - layer.bounds.size.width) < 1 && CGRectContainsPoint(r, slot()));
-        Check(@"and touches there still reach the player", [layer hitTest:slot() withEvent:nil] == v);
-    });
-    shot(@"5-held");
-    run(3, @"orbitVideo({ event: 'minimise' })");
-    until(40, @"the small player", ^BOOL { UIView *c = Card(layer); return c && !c.hidden && c.frame.size.width > 100; });
-    step(1, ^{ });
-    step(1, ^{ UIView *v = App.watch.pvc.view; CGRect r = [v convertRect:v.bounds toView:nil]; Check([NSString stringWithFormat:@"small too (%@)", NSStringFromCGRect(r)], v.window == layer && r.size.width < 230 && r.size.width > 100); });
-    shot(@"5-held-small");
-    run(3, @"orbitVideo({ event: 'expand' })");
+    until(20, @"the picture", inBox);
+    step(1, ^{ whole(@"a picture YouTube has nowhere on its page", slot()); });
+
     // the welcome page opens anyway, and a video is chosen while it is there
     step(2, ^{ [SignIn presentFirstTimeSignInViewController]; });
     step(1, ^{ Check(@"when YouTube wants to open its welcome page, signed out is chosen instead", !SignIn.opened && SignIn.guest == 1); SignIn.deaf = YES; [SignIn open]; });
-    BOOL (^drawn)(void) = ^BOOL { return App.watch.pvc.pv.renderingView.picture.frame.size.width > 90; };
     until(20, @"the welcome page", ^BOOL { return App.presentedViewController && !App.view.window; });
     run(2, @"playVideo({ id: 'welcome0001', title: 'Welcome', channel: 'Channel', art: null, duration: 600 }, { queue: [] })");
     plays(@"welcome0001");
-    until(20, @"Signal to hold the picture", ^BOOL { [layer hitTest:slot() withEvent:nil]; return App.watch.pvc.view.window == layer; });
-    step(1, ^{ Check(@"under a welcome page that is open Signal shows the picture itself", App.watch.pvc.view.window == layer && App.watch.pvc.view.bounds.size.width > 300); Check(@"and it is really drawn, not 0x0", drawn()); [layer hitTest:slot() withEvent:nil]; });
-    step(1, ^{ Check(@"and touching the video doesn't bring that page up", !layer.hidden); SignIn.deaf = NO; });
-    until(20, @"the welcome page to go", ^BOOL { return !App.presentedViewController && App.watch.pvc.view.window == under; });
-    step(1, ^{ Check(@"the welcome page is closed and YouTube has its picture back", !App.presentedViewController && App.watch.pvc.view.window == under && !layer.hidden && [layer hitTest:slot() withEvent:nil] == nil); Check(@"drawn there too", drawn()); });
-    step(6, ^{ [App.watch open:@"ccccccccccc" at:0]; });
+    until(20, @"the picture", inBox);
+    step(1, ^{ whole(@"under a welcome page that is open", slot()); Check(@"and it is really drawn, not 0x0", App.watch.pvc.pv.renderingView.picture.frame.size.width > 90); SignIn.deaf = NO; });
+    until(20, @"the welcome page to go", ^BOOL { return !App.presentedViewController; });
+    step(1, ^{ whole(@"after it closed", slot()); });
+
+    // YouTube's app by hand, and back
     run(3, @"send('showYouTube')");
     shot(@"5-youtube-by-hand");
-    until(40, @"Back to Signal", ^BOOL { return layer.hidden && Find(@"BackWindow") && App.watch.pvc.view.window == under; });
+    until(40, @"YouTube's app", ^BOOL { return layer.hidden && Find(@"BackWindow") && App.watch.pvc.view.window == under; });
     step(1, ^{
+        Check(@"YouTube has its picture and its buttons back", App.watch.pvc.view.window == under && App.watch.pvc.parentViewController == App.watch && !bare());
         UIButton *b = Below(Find(@"BackWindow"), UIButton.class);
         Check(@"Back to Signal is there, Signal is not", b && layer.hidden);
-        Check(@"YouTube has its picture back", App.watch.pvc.view.window == under && App.watch.pvc.parentViewController == App.watch);
         [b sendActionsForControlEvents:UIControlEventTouchUpInside];
     });
-    until(40, @"Signal again", ^BOOL { return !layer.hidden; });
-    step(1, ^{ Check(@"Back to Signal works", !layer.hidden); });
+    until(40, @"Signal again", ^BOOL { return !layer.hidden && inBox(); });
+    step(1, ^{ whole(@"back to Signal", slot()); });
     run(3, @"closeWatch(), VS = null, videoLayout(), send('videoClose'), go('vexp')");
     until(40, @"YouTube's watch page to go", ^BOOL { return App.watch.gone; });
     step(1, ^{
-        Check(@"closing puts YouTube's watch page away", App.watch.gone && CGAffineTransformIsIdentity(under.transform));
-        Check(@"nothing shows through any more", [layer hitTest:slot() withEvent:nil] != nil);
-        [self js:@"JSON.stringify(layerReport)" then:^(NSString *r) { Note([@"     report " stringByAppendingString:r]); Check(@"all seven videos in the checks, each with a start time", [r componentsSeparatedByString:@"\"startMs\""].count == 8); }];
+        Check(@"closing puts YouTube's watch page away, and the player", App.watch.gone && player().hidden && CGAffineTransformIsIdentity(under.transform));
+        [self js:@"JSON.stringify(layerReport)" then:^(NSString *r) { Note([@"     report " stringByAppendingString:r]); Check(@"all five videos in the checks, each with a start time", [r componentsSeparatedByString:@"\"startMs\""].count == 6); }];
     });
     shot(@"6-checks");
     [self whenReady:^{ [self steps:all]; } tries:120];

@@ -18,9 +18,8 @@ final class Playback {
         var firstTime: Double?                   // the position it began from
         var started = false, ended = false, warned = false
         var lastTime = -1.0, lastMove = CACurrentMediaTime(), lastProgress = 0.0
-        var stopping = false
+        var stopping = false, told = true
         var state = Int.min, offPage = 0
-        var skipped = Set<Int>()
     }
 
     private unowned let host: LayerController
@@ -28,12 +27,14 @@ final class Playback {
     private(set) var current: Video?
     private(set) var playing = false
     private var tappedAt: (id: String, at: Double)?
-    private var segments: (id: String, list: [Segment]) = ("", [])
-    private var nextUp: (forId: String, id: String, title: String, generation: Int?, start: Double, live: Bool)?
+    private var nextUp: (forId: String, id: String, title: String, channel: String, generation: Int?, start: Double, live: Bool)?
     private var askedNext = ""
     private var toggledAt = 0.0
     private var armedAt = 0.0
-    private var timer: Timer?
+    private var timer: Timer?, fast: Timer?
+    // YouTube's player as it was a tenth of a second ago at most
+    private(set) var position = 0.0, duration = 0.0, stalled = false, pip = false, adPlaying = false, startedAt = 0.0
+    private var movedAt = 0.0, sampled = -1.0
     private let path = NWPathMonitor()
     private(set) var network = ""
 
@@ -44,6 +45,10 @@ final class Playback {
         t.tolerance = 0.03
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        let f = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.sample() }
+        f.tolerance = 0.01
+        RunLoop.main.add(f, forMode: .common)
+        fast = f
         path.pathUpdateHandler = { [weak self] p in
             guard p.status == .satisfied else { return }
             let kind = p.usesInterfaceType(.wifi) ? "wifi" : p.usesInterfaceType(.cellular) ? "cell" : "other"
@@ -53,20 +58,32 @@ final class Playback {
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.leaving() }
     }
 
-    // The hole is cut once YouTube really has the video, so you never see the one before it.
-    var showsVideo: Bool { current?.there == true }
-    var waiting: Bool { current != nil && current?.there == false }
+    // What the player on the screen shows: only ever this video, never the one before it.
+    private func sample() {
+        let now = CACurrentMediaTime()
+        if let v = current, v.there {
+            let s = engine.state()
+            if s.videoID == v.id {
+                position = s.time; duration = s.total; pip = s.pip; adPlaying = s.ad
+                if abs(s.time - sampled) > 0.01 { sampled = s.time; movedAt = now }
+                playing = s.playerState == 3 && !s.ad
+                stalled = s.playerState != 2 && !s.finished && !s.ad && now - movedAt > 0.6
+            }
+        }
+        host.player.look(now)
+    }
 
     // MARK: from the page
 
     func preparing(_ id: String) { tappedAt = (id, CACurrentMediaTime()) }
 
     func play(id: String, title: String, generation: Int?, start: Double, live: Bool) {
+        if let old = current, old.id != id { report(old, "progress") }   // the one being replaced keeps its resume point
         finishLog()
         var v = Video(id: id, title: title, generation: generation, start: live ? 0 : start, live: live, tapped: tappedAt?.id == id ? tappedAt!.at : CACurrentMediaTime())
         tappedAt = nil
         nextUp = nil; askedNext = ""
-        playing = false
+        playing = false; reset()
         Log.shared.begin(id: id, title: title, net: network, away: UIApplication.shared.applicationState == .background)
         let same = engine.state().videoID == id && !engine.state().hiddenWatch
         v.there = same
@@ -75,23 +92,30 @@ final class Playback {
         if !engine.open(id, start: v.start) { current?.linkTried = true; _ = engine.open(byLink: id, start: v.start) }
     }
 
-    func toggle() { toggledAt = CACurrentMediaTime(); playing ? engine.pause() : engine.play() }
-    func seek(_ s: Double, undo: Bool) {
-        if undo, let v = current, let i = segments.list.firstIndex(where: { abs($0.from - s) < 0.5 }), v.id == segments.id { current?.skipped.insert(i) }
-        toggledAt = CACurrentMediaTime()
+    func resume() { toggledAt = CACurrentMediaTime(); engine.play() }
+    func pause() { toggledAt = CACurrentMediaTime(); engine.pause() }
+    func seek(_ s: Double) {
+        toggledAt = CACurrentMediaTime(); movedAt = toggledAt
+        position = s
         engine.seek(s)
+    }
+    private func reset() { position = 0; duration = 0; stalled = false; pip = false; adPlaying = false; sampled = -1; movedAt = CACurrentMediaTime() }
+    // stops it without a word to the page
+    func drop() {
+        guard current != nil else { return }
+        finishLog()
+        current = nil; playing = false; nextUp = nil; reset()
+        engine.closeWatch()
     }
     func close(tellPage: Bool) {
         guard let v = current else { return }
         report(v, "progress")
-        finishLog()
-        current = nil; playing = false; nextUp = nil
-        engine.closeWatch()
+        drop()
         if tellPage { host.bridge.video(event(v, "closed")) }
+        host.player.end()
     }
-    func setSegments(_ id: String, _ list: [Segment]) { segments = (id, list) }
-    func setNextUp(forId: String, id: String, title: String, generation: Int?, start: Double, live: Bool) {
-        if current?.id == forId { nextUp = (forId, id, title, generation, start, live) }
+    func setNextUp(forId: String, id: String, title: String, channel: String, generation: Int?, start: Double, live: Bool) {
+        if current?.id == forId { nextUp = (forId, id, title, channel, generation, start, live) }
     }
 
     // MARK: to the page
@@ -136,7 +160,7 @@ final class Playback {
             // the watch page is gone (closed from inside YouTube's app)
             v.offPage += 1
             current = v
-            if v.offPage > 8 { finishLog(); current = nil; playing = false; host.bridge.video(event(v, "closed")) }
+            if v.offPage > 8 { finishLog(); current = nil; playing = false; host.bridge.video(event(v, "closed")); host.player.end() }
             return
         }
 
@@ -150,7 +174,7 @@ final class Playback {
             if advanced, let f = v.firstTime, s.time > f {
                 v.started = true
                 Log.shared.started(now - v.tapped)
-                playing = true
+                playing = true; startedAt = now
                 host.bridge.video(event(v, "started", ["position": s.time, "duration": s.total, "playing": true]))
                 v.lastProgress = now
             } else if Int(now * 4) % 12 == 0 {
@@ -162,7 +186,7 @@ final class Playback {
             // stopped by itself: it says it's playing (or left "playing" without you touching anything) but time stands still
             if advanced { v.lastMove = now; if v.stopping { v.stopping = false; Log.shared.stopEnded() } }
             else if !v.stopping, !s.finished, now - v.lastMove > 1.5, now - v.lastMove < 2.5, s.time < s.total - 2 || v.live,
-                    now - toggledAt > 3, host.playerTouchedAgo > 3, UIApplication.shared.applicationState == .active, s.playerState != 2 {
+                    now - toggledAt > 3, UIApplication.shared.applicationState == .active, s.playerState != 2 {
                 v.stopping = true; Log.shared.stopBegan(1.5)
             }
         }
@@ -170,9 +194,8 @@ final class Playback {
 
         if v.started, isPlaying, UIApplication.shared.applicationState == .active, now - armedAt > 2 { armedAt = now; _ = engine.armPictureInPicture() }
         if v.started {
-            if isPlaying != playing { playing = isPlaying; current = v; report(v, "progress"); v.lastProgress = now }
+            if isPlaying != v.told { v.told = isPlaying; current = v; report(v, "progress"); v.lastProgress = now }
             else if now - v.lastProgress > 5, isPlaying { v.lastProgress = now; current = v; report(v, "progress"); Log.shared.drawing(engine.drawingStory()) }
-            skipSegment(&v, s)
             let atEnd = !v.live && s.total > 5 && s.time >= s.total - 0.6 && !isPlaying
             if v.ended, s.time < s.total - 5, isPlaying { v.ended = false }
             if !v.ended, s.finished || atEnd { v.ended = true; current = v; return ended(v, s) }
@@ -182,29 +205,17 @@ final class Playback {
         stayOpen(v, s)
     }
 
-    // YouTube shrank its own player (its arrow, or a gesture that got through): Signal's page goes small instead, and
-    // YouTube's opens again underneath.
+    // YouTube's own page, underneath and out of sight, stays open: it only keeps playing properly that way.
     private func stayOpen(_ v: Video, _ s: SLState) {
-        guard v.there, host.mode != .hidden, host.view.window?.isHidden == false, UIApplication.shared.applicationState == .active else { return }
+        guard v.there, host.view.window?.isHidden == false, UIApplication.shared.applicationState == .active else { return }
         if s.expanded || s.fullscreen || !s.collapsed { current?.offPage = 0; return }
         current?.offPage += 1
         let n = current?.offPage ?? 0
-        if n == 2, host.mode == .watch, CACurrentMediaTime() - v.opened > 2 { host.bridge.video(event(v, "minimise")) }
         if n == 2 || n % 12 == 0 { engine.expandWatch() }
     }
 
-    private func skipSegment(_ v: inout Video, _ s: SLState) {
-        guard segments.id == v.id, playing else { return }
-        for (i, g) in segments.list.enumerated() where !v.skipped.contains(i) && s.time >= g.from && s.time < g.to - 0.5 {
-            v.skipped.insert(i)
-            toggledAt = CACurrentMediaTime()
-            engine.seek(g.to)
-            host.bridge.video(event(v, "skipped", ["from": g.from, "to": g.to, "category": g.category]))
-            return
-        }
-    }
-
     private func ended(_ v: Video, _ s: SLState) {
+        if host.player.mode == .short { current?.ended = false; engine.seek(0); engine.play(); return }   // Shorts loop
         playing = false
         // The page chooses what's next. When it's asleep (screen off, another app) the video it chose earlier starts here.
         if UIApplication.shared.applicationState == .background, let n = nextUp, n.forId == v.id {
@@ -212,6 +223,7 @@ final class Playback {
             var e: [String: Any] = ["event": "autoNext", "from": v.id, "id": n.id]
             if let g = n.generation { e["generation"] = g }
             host.bridge.video(e)
+            host.player.begin(VideoPlayer.Info(id: n.id, title: n.title, channel: n.channel, art: nil, generation: n.generation), live: n.live)
             host.bridge.prepareNext(n.id, prepare: false)
             return
         }
@@ -227,7 +239,7 @@ final class Playback {
         guard let v = current, v.started else { return }
         report(v, "progress"); askNext(v.id)
         guard playing else { return }
-        let ready = engine.armPictureInPicture(), small = host.mode == .mini
+        let ready = engine.armPictureInPicture(), small = host.player.mode == .mini
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             guard let self, self.current?.id == v.id, UIApplication.shared.applicationState == .background else { return }
             Log.shared.floating("\(self.engine.state().pip ? "floated" : "didn't float") (\(small ? "small player" : "video page"), \(ready); \(self.engine.drawingStory())")
@@ -242,11 +254,12 @@ final class Playback {
         var n = Video(id: id, title: d["title"] as? String ?? "", generation: nil, start: 0, live: false, tapped: CACurrentMediaTime())
         n.there = true
         current = n
-        playing = false; nextUp = nil; askedNext = ""
+        playing = false; nextUp = nil; askedNext = ""; reset()
+        host.player.begin(VideoPlayer.Info(id: id, title: n.title, channel: d["channel"] as? String ?? "", art: nil, generation: nil))
         Log.shared.begin(id: id, title: n.title, net: network, away: UIApplication.shared.applicationState == .background)
         Log.shared.mark("byYouTube", 0)
         host.bridge.adopt(d.merging(["id": id]) { _, new in new }) { [weak self] generation in
-            if self?.current?.id == id { self?.current?.generation = generation }
+            if self?.current?.id == id { self?.current?.generation = generation; self?.host.player.number(id, generation) }
         }
     }
 

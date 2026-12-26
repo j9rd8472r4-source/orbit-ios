@@ -22,10 +22,20 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, copy) NSString *youtubeVersion;
 
 - (SLState *)state;
-- (CGRect)playerRect;      // the player in YouTube's window, before any scaling; empty when it can't be seen there
-- (void)returnPicture;    // puts the player back on YouTube's own watch page
-- (BOOL)holdPicture:(UIView *)place;      // shows the player inside `place`, a view of Signal's
-- (void)releasePicture:(UIView *)place;   // and gives it back
+// Signal's place for YouTube's picture. While it is set, YouTube's player view is there and nowhere else, at that place's size,
+// without YouTube's own controls. nil gives it back.
+@property (nonatomic, weak, nullable) UIView *place;
+- (void)keepPicture;                    // puts it back if YouTube took it
+- (void)lendPicture:(BOOL)on;           // YouTube has it for a while (you are in its app)
+@property (nonatomic) BOOL showsOwnControls;     // YouTube's own buttons on the picture (an ad's Skip)
+@property (nonatomic) BOOL landscape;            // Signal's full screen may turn the phone's screen
+@property (nonatomic, readonly) BOOL pictureReady;       // there is a frame to see
+@property (nonatomic, readonly) CGSize pictureSize;      // the video's own width and height; zero when not known
+- (void)setSpeed:(float)rate;
+- (NSArray<NSNumber *> *)qualities;              // the heights this video comes in, best first
+- (void)setQuality:(NSInteger)height;            // 0: YouTube decides
+@property (nonatomic, readonly) double playingHeight;
+- (nullable NSDictionary<NSString *, id> *)videoExtras;  // storyboard and caption tracks, in the shape YouTube's web answers have
 - (NSString *)pictureStory;
 - (BOOL)open:(NSString *)videoID start:(double)seconds;        // as if you tapped it in YouTube
 - (BOOL)openByLink:(NSString *)videoID start:(double)seconds;  // the second way, if the first did nothing
@@ -38,9 +48,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)leaveFullscreen;
 - (nullable id)sheet;      // the YouTube menu, dialog or page that is open over its app
 - (void)closeWelcome;      // answers YouTube's "Welcome to YouTube" page with "signed out", if it is open
-- (void)freshenPicture;    // has YouTube measure its picture again when it got a new view or window
 - (NSString *)drawingStory;
-- (BOOL)pageShows;         // YouTube's watch page is really in its window, not taken away by a full-screen page
 - (nullable NSDictionary<NSString *, id> *)videoDetails;       // title, channel, channelId, duration of the current video
 - (NSArray<NSDictionary<NSString *, id> *> *)checks;           // [{ name, ok }]
 @end

@@ -36,7 +36,13 @@ enum Library {
     }
 }
 
-final class PageView: WKWebView {}
+// The page. Views laid over it (the player, its tab) stay on top: WebKit can put its own page view back over everything.
+final class PageView: WKWebView {
+    static let floatTag = 0x5167_6e61
+    private func raiseFloats() { for v in subviews where v.tag == Self.floatTag { bringSubviewToFront(v) } }
+    override func didAddSubview(_ subview: UIView) { super.didAddSubview(subview); if subview.tag != Self.floatTag { raiseFloats() } }
+    override func layoutSubviews() { super.layoutSubviews(); raiseFloats() }
+}
 
 final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     static let bundle = Bundle(url: Bundle.main.bundleURL.appendingPathComponent("SignalLayer.bundle"))
@@ -116,6 +122,17 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         web?.evaluateJavaScript("window.signalAdopt ? window.signalAdopt(\(json(video))) : 0") { value, _ in done((value as? NSNumber)?.intValue) }
     }
 
+    // What YouTube's app knows about the video it is playing (storyboard, caption tracks): the page reads it the way it
+    // reads YouTube's own answers, and sends back what the player can use.
+    func extras(_ id: String, _ extras: [String: Any]) { run("window.signalExtras && window.signalExtras(\(json(["id": id, "answer": extras])))") }
+    func share(_ link: String) {
+        guard let url = URL(string: link) else { return }
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil), top = host.top
+        sheet.popoverPresentationController?.sourceView = top.view   // iPad needs a place to point at
+        sheet.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
+        presentOnTop(sheet)
+    }
+
     // MARK: page -> app
 
     private static func isVideo(_ id: String) -> Bool { id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil }
@@ -123,30 +140,82 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let cmd = body["cmd"] as? String else { return }
         let num = { (k: String) -> Double? in (body[k] as? NSNumber).map { $0.doubleValue }.flatMap { $0.isFinite ? $0 : nil } }
-        let video = { () -> (id: String, title: String)? in
-            guard let v = body["video"] as? [String: Any], let id = v["id"] as? String, Self.isVideo(id) else { return nil }
-            return (id, v["title"] as? String ?? "")
-        }
         let generation = (body["generation"] as? NSNumber)?.intValue, live = body["live"] as? Bool ?? false
+        let video = { () -> VideoPlayer.Info? in
+            guard let v = body["video"] as? [String: Any], let id = v["id"] as? String, Self.isVideo(id) else { return nil }
+            return VideoPlayer.Info(id: id, title: v["title"] as? String ?? "", channel: v["channel"] as? String ?? "", art: (v["art"] as? String).flatMap { URL(string: $0) }, generation: generation)
+        }
+        let about = (body["id"] as? String).flatMap { Self.isVideo($0) ? $0 : nil }   // the video a message is about
+        let list = { (k: String) in body[k] as? [[String: Any]] ?? [] }
+        let player = host.player
         switch cmd {
         case "ready": sendNet()
         case "save": if let data = body["data"] as? String { Library.save(data) }
         case "saveVolatile": if let data = body["data"] as? String { Library.saveVolatile(data) }
-        case "videoPreparing": if let v = video() { playback.preparing(v.id) }
-        case "playVideo": if let v = video() { playback.play(id: v.id, title: v.title, generation: generation, start: num("start") ?? 0, live: live) }
+        case "videoPreparing": if let v = video() { playback.preparing(v.id); player.begin(v) }
+        case "playVideo":
+            guard let v = video() else { break }
+            if let on = body["autoplay"] as? Bool { player.autoplay = on }
+            player.begin(v, live: live)
+            playback.play(id: v.id, title: v.title, generation: generation, start: num("start") ?? 0, live: live)
         case "videoNextUp":
-            if let v = video(), let forId = body["forId"] as? String { playback.setNextUp(forId: forId, id: v.id, title: v.title, generation: generation, start: num("start") ?? 0, live: live) }
+            if let v = video(), let forId = body["forId"] as? String { playback.setNextUp(forId: forId, id: v.id, title: v.title, channel: v.channel, generation: generation, start: num("start") ?? 0, live: live) }
         case "videoLayout":
             let n = { (k: String) -> CGFloat in CGFloat(num(k) ?? 0) }
-            host.layout(LayerController.Mode(rawValue: body["mode"] as? String ?? "") ?? .hidden, CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h")))
-        case "videoClose", "videoUnavailable": playback.close(tellPage: false)
-        case "videoToggle": playback.toggle()
-        case "videoSeek": if let s = num("seconds"), s >= 0 { playback.seek(s, undo: body["undo"] as? Bool ?? false) }
+            player.setLayout(VideoPlayer.Mode(rawValue: body["mode"] as? String ?? "") ?? .hidden, rect: CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h")))
+        case "videoClose": playback.close(tellPage: false); player.end()
+        case "videoUnavailable": if let v = video() { player.showUnavailable(v, message: String((body["message"] as? String ?? "This video can't play.").prefix(200))) }
+        case "videoHomeDrawn": player.view.warmPlayerEffects()
+        case "videoToggle": player.toggle()
+        case "videoHold": player.hold(body["on"] as? Bool ?? false)
+        case "videoSeek": if let s = num("seconds"), s >= 0 { player.seek(s) }
+        case "videoAutoplay": player.autoplay = body["on"] as? Bool ?? true
+        case "playerFx":
+            PlayerFXPrefs.chosen = (body["prefs"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }.filter { $0.key.count <= 6 && $0.value.count <= 12 }
         case "videoSegments":
-            guard let id = body["id"] as? String, Self.isVideo(id) else { break }
-            playback.setSegments(id, (body["segments"] as? [[String: Any]] ?? []).prefix(40).compactMap { m in
+            guard let about else { break }
+            player.setSegments(about, list("segments").prefix(40).compactMap { m in
                 guard let from = (m["from"] as? NSNumber)?.doubleValue, let to = (m["to"] as? NSNumber)?.doubleValue, from >= 0, to - from >= 1 else { return nil }
                 return Playback.Segment(from: from, to: to, category: String((m["category"] as? String ?? "sponsor").prefix(20)))
+            })
+        case "videoUpNext":
+            if let about, let art = body["art"] as? String, art.hasPrefix("https://i.ytimg.com/") || art.hasPrefix("https://i9.ytimg.com/") { player.setUpNextArt(about, URL(string: art)) }
+        case "videoChapters":
+            guard let about else { break }
+            player.setChapters(about, list("chapters").prefix(100).compactMap { c in
+                guard let start = (c["start"] as? NSNumber)?.doubleValue, start >= 0 else { return nil }
+                return (String((c["title"] as? String ?? "").prefix(120)), start)
+            })
+        case "videoHeat":
+            guard let about else { break }
+            player.setHeat(about, (body["heat"] as? [NSNumber] ?? []).prefix(400).map { max(0, min(1, $0.doubleValue)) }, list("replayed").prefix(10).compactMap { m in
+                let n = { (k: String) in (m[k] as? NSNumber)?.doubleValue }
+                guard let from = n("from"), let to = n("to"), let at = n("at"), to > from else { return nil }
+                return VideoPlayer.Replayed(from: from, to: to, at: at, label: String((m["label"] as? String ?? "Most replayed").prefix(40)))
+            })
+        case "videoCaptions":
+            guard let about else { break }
+            player.setCaptions(about, list("tracks").prefix(40).compactMap { t in
+                guard let s = t["url"] as? String, s.hasPrefix("https://www.youtube.com/api/timedtext?"), let url = URL(string: s) else { return nil }
+                return VideoPlayer.CaptionTrack(url: url, lang: t["lang"] as? String ?? "", name: t["name"] as? String ?? "Captions", asr: t["asr"] as? Bool ?? false, translatable: t["translatable"] as? Bool ?? false)
+            }, list("langs").prefix(200).compactMap { l in
+                guard let code = l["code"] as? String, code.range(of: #"^[A-Za-z-]{2,12}$"#, options: .regularExpression) != nil, let name = l["name"] as? String, !name.isEmpty else { return nil }
+                return VideoPlayer.CaptionLang(code: code, name: name)
+            })
+        case "videoStoryboard":
+            let urls = (body["urls"] as? [String] ?? []).prefix(80).filter { $0.hasPrefix("https://i.ytimg.com/") }.compactMap { URL(string: $0) }
+            let n = { (k: String) in Int(num(k) ?? 0) }
+            guard let about, !urls.isEmpty, n("w") > 0, n("h") > 0, n("count") > 0, n("cols") > 0, n("rows") > 0 else { break }
+            player.setStoryboard(about, VideoPlayer.Storyboard(urls: urls, w: n("w"), h: n("h"), count: n("count"), cols: n("cols"), rows: n("rows"), interval: num("interval") ?? 0))
+        case "videoMore":
+            player.showMore(list("sections").prefix(6).map { s in
+                let items = (s["videos"] as? [[String: Any]] ?? []).prefix(40).compactMap { v -> MoreVideosView.Item? in
+                    guard let id = v["id"] as? String, Self.isVideo(id) else { return nil }
+                    let link = { (k: String) -> URL? in (v[k] as? String).flatMap { URL(string: $0) }.flatMap { $0.scheme == "https" ? $0 : nil } }
+                    let text = { (k: String, most: Int) in String((v[k] as? String ?? "").prefix(most)) }
+                    return MoreVideosView.Item(id: id, title: text("title", 300), channel: text("channel", 100), meta: text("meta", 100), duration: text("duration", 12), art: link("art"), avatar: link("avatar"))
+                }
+                return MoreVideosView.Section(title: String((s["title"] as? String ?? "").prefix(60)), items: Array(items))
             })
         case "showYouTube": host.showYouTube()
         case "layerReport": run("window.signalLayerReport && window.signalLayerReport(\(json(Log.shared.report())))")
@@ -159,13 +228,8 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             var link: String?
             if let id = body["videoId"] as? String, Self.isVideo(id) { link = "https://www.youtube.com/watch?v=\(id)" }
             else if let post = body["postId"] as? String, post.range(of: #"^Ug[A-Za-z0-9_-]{10,60}$"#, options: .regularExpression) != nil { link = "https://www.youtube.com/post/\(post)" }
-            if let url = link.flatMap({ URL(string: $0) }) {
-                let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-                sheet.popoverPresentationController?.sourceView = host.view   // iPad needs a place to point at
-                sheet.popoverPresentationController?.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.midY, width: 1, height: 1)
-                presentOnTop(sheet)
-            }
-        default: break   // things only Signal's own player has (its captions, chapters, storyboard, effects)
+            if let link { share(link) }
+        default: break
         }
     }
 }

@@ -8,7 +8,9 @@ Signal 3.22's pages on top of YouTube's real app, which runs underneath and does
 | `web/build.js` | copies `Signal/Web` and changes only what must differ; stops if a line it changes is no longer there |
 | `web/layer.js`, `experimental.*` | the page's side of the layer, and the "Player checks" page |
 | `layer/Engine.m` | talks to YouTube's own classes: open, play, seek, state |
-| `layer/Layer.swift` | Signal's window, the hole the video shows through, small player, full screen, "Back to Signal" |
+| `layer/Player.swift`, `Surface.swift` | Signal's player with YouTube's picture in it: places, full screen, small player, menus, captions |
+| `layer/views.js` | copies the player's looks and effects from `Orbit/VideoPlayer.swift` and `PlayerFX.swift` while building |
+| `layer/Layer.swift` | Signal's window over YouTube's app, "Back to Signal" |
 | `layer/Playback.swift`, `Bridge.swift` | tells the page what the player does, measures each start; the page's messages and files |
 | `assemble.py` | on your own computer: YTKACE's YouTube IPA + the layer = the IPA to install |
 | `icon/make.py` | every size of the icon, and the header and start screen, from `Signal-yellow-1024.png` |

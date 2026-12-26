@@ -42,6 +42,29 @@ static void (*OldFail)(id, SEL, id, id);
 static void (*OldWelcome)(id, SEL);
 static UIInterfaceOrientationMask (*OldOrientations)(id, SEL, UIApplication *, UIWindow *);
 
+// ---- the picture stays where Signal holds it
+// While Signal holds YouTube's player view, YouTube still lays out its own hidden page and would put the view back there, or
+// give it that page's size. A size or place that isn't Signal's is ignored; a view that was taken comes back before the next
+// frame is drawn (the run loop observer in Start).
+static BOOL Mine, Moved;
+static void (*OldFrame)(id, SEL, CGRect);
+static void (*OldBounds)(id, SEL, CGRect);
+static void (*OldCenter)(id, SEL, CGPoint);
+static void (*OldTransform)(id, SEL, CGAffineTransform);
+static void (*OldHidden)(id, SEL, BOOL);
+static void (*OldAlpha)(id, SEL, CGFloat);
+static void (*OldSuperview)(id, SEL);
+static void (*OldSubview)(id, SEL, UIView *);
+static BOOL Held(UIView *v) { UIView *place = SLEngine.shared.place; return !Mine && place && v.superview == place; }
+static void SetFrame(id self, SEL sel, CGRect r) { if (!Held(self)) OldFrame(self, sel, r); }
+static void SetBounds(id self, SEL sel, CGRect r) { if (!Held(self)) OldBounds(self, sel, r); }
+static void SetCenter(id self, SEL sel, CGPoint p) { if (!Held(self)) OldCenter(self, sel, p); }
+static void SetTransform(id self, SEL sel, CGAffineTransform t) { if (!Held(self)) OldTransform(self, sel, t); }
+static void SetHidden(id self, SEL sel, BOOL on) { if (!Held(self)) OldHidden(self, sel, on); }
+static void SetAlpha(id self, SEL sel, CGFloat a) { if (!Held(self)) OldAlpha(self, sel, a); }
+static void NewSuperview(id self, SEL sel) { if (OldSuperview) OldSuperview(self, sel); if (!Mine) Moved = YES; }
+static void NewSubview(id self, SEL sel, UIView *v) { if (OldSubview) OldSubview(self, sel, v); Moved = YES; }
+
 // YouTube pauses when another window takes the keyboard focus. Signal's window does that all the time.
 static BOOL NoPause(__unused id self, __unused SEL sel) { return NO; }
 static void KeyWindowChanged(id self, SEL sel, id note) {
@@ -53,10 +76,21 @@ static void DidFail(id self, SEL sel, id controller, NSError *error) {
     NSString *said = [error isKindOfClass:NSError.class] ? error.localizedDescription : nil;
     dispatch_async(dispatch_get_main_queue(), ^{ if (SLEngine.shared.onFailure) SLEngine.shared.onFailure(said ?: @"YouTube couldn't play this video."); });
 }
-// Signal's window says itself which ways it turns (its view controller); YouTube's answer is only about YouTube's window.
+// Signal is upright on an iPhone, except its full screen. YouTube's answer only counts while you are in YouTube's app.
 static UIInterfaceOrientationMask Orientations(id self, SEL sel, UIApplication *app, UIWindow *window) {
-    if (window && window == SLEngine.shared.layerWindow) return UIInterfaceOrientationMaskAll;
+    SLEngine *engine = SLEngine.shared;
+    if (engine.layerWindow && UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
+        if (window == engine.layerWindow) return engine.landscape ? UIInterfaceOrientationMaskAllButUpsideDown : UIInterfaceOrientationMaskPortrait;
+        if (!engine.layerWindow.hidden) return UIInterfaceOrientationMaskPortrait;   // YouTube's page, out of sight, stays upright
+    } else if (window && window == engine.layerWindow) return UIInterfaceOrientationMaskAll;
     return OldOrientations ? OldOrientations(self, sel, app, window) : UIInterfaceOrientationMaskAllButUpsideDown;
+}
+
+// Every way into YouTube's own full screen (turning the phone, its button, its gestures) asks this first.
+static BOOL (*OldMayFill)(id, SEL);
+static BOOL MayFill(id self, SEL sel) {
+    UIWindow *layer = SLEngine.shared.layerWindow;
+    return layer && !layer.hidden ? NO : OldMayFill ? OldMayFill(self, sel) : YES;
 }
 
 // Nobody has to be signed in to YouTube's own app here. Without an account it opens a full-screen page ("Welcome to
@@ -73,6 +107,7 @@ static void Welcome(id self, SEL sel) {
     __weak UIViewController *_watch;   // YTWatchLayerViewController: the watch page and its small player
     __weak UIWindow *_window;
     __weak UIViewController *_heldParent;
+    BOOL _lent;
     double _welcomeSince;
     __weak UIView *_drawn;             // the drawing view that was measured last, and the window it was in
     __weak UIWindow *_drawnIn;
@@ -110,6 +145,21 @@ __attribute__((constructor)) static void Start(void) {
         Hook(@"YTSettingsImpl", @"isWelcomeDismissed", (IMP)WelcomeAnswered);
         Hook(@"YTUserDefaults", @"isWelcomeDismissed", (IMP)WelcomeAnswered);
         OldWelcome = (void (*)(id, SEL))Hook(@"YTFirstTimeSignInController", @"presentFirstTimeSignInViewController", (IMP)Welcome);
+        OldMayFill = (BOOL (*)(id, SEL))Hook(@"YTWatchLayerViewController", @"canPresentFullScreen", (IMP)MayFill);
+        NSString *view = @"YTPlayerView";
+        OldFrame = (void (*)(id, SEL, CGRect))Hook(view, @"setFrame:", (IMP)SetFrame);
+        OldBounds = (void (*)(id, SEL, CGRect))Hook(view, @"setBounds:", (IMP)SetBounds);
+        OldCenter = (void (*)(id, SEL, CGPoint))Hook(view, @"setCenter:", (IMP)SetCenter);
+        OldTransform = (void (*)(id, SEL, CGAffineTransform))Hook(view, @"setTransform:", (IMP)SetTransform);
+        OldHidden = (void (*)(id, SEL, BOOL))Hook(view, @"setHidden:", (IMP)SetHidden);
+        OldAlpha = (void (*)(id, SEL, CGFloat))Hook(view, @"setAlpha:", (IMP)SetAlpha);
+        OldSuperview = (void (*)(id, SEL))Hook(view, @"didMoveToSuperview", (IMP)NewSuperview);
+        OldSubview = (void (*)(id, SEL, UIView *))Hook(view, @"didAddSubview:", (IMP)NewSubview);
+        // just before iOS draws (its own observer has order 2000000)
+        CFRunLoopObserverRef eye = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 1000000, ^(__unused CFRunLoopObserverRef o, __unused CFRunLoopActivity a) {
+            if (Moved) { Moved = NO; [SLEngine.shared keepPicture]; }
+        });
+        CFRunLoopAddObserver(CFRunLoopGetMain(), eye, kCFRunLoopCommonModes);
         for (NSNotificationName name in @[UISceneWillEnterForegroundNotification, UISceneDidActivateNotification]) {
             [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n) {
                 Do(NSClassFromString(@"SignalLayer"), @"boot");
@@ -182,15 +232,6 @@ __attribute__((constructor)) static void Start(void) {
     return s;
 }
 
-- (CGRect)playerRect {
-    UIView *v = self.playerView;
-    UIWindow *w = self.window;
-    if (!v || !w || w.hidden || v.window != w) return CGRectZero;
-    for (UIView *up = v; up && up != w; up = up.superview) if (up.hidden || up.alpha < 0.01) return CGRectZero;
-    CGRect r = [v convertRect:v.bounds toView:w];
-    return isfinite(r.origin.x) && isfinite(r.origin.y) && r.size.width > 40 && r.size.height > 20 ? r : CGRectZero;
-}
-
 // YouTube's own place for the picture, on its watch page.
 - (UIView *)picturePlace {
     id v = Obj(Obj(self.watch, @"currentWatchViewController"), @"watchView");
@@ -202,32 +243,70 @@ __attribute__((constructor)) static void Start(void) {
     @try { ((void (*)(id, SEL, id))objc_msgSend)(place, NSSelectorFromString(@"setPlayerView:"), v); }
     @catch (NSException *problem) { NSLog(@"Signal: returning the picture failed: %@", problem.reason); }
 }
-// A view that belongs to a view controller can only move together with it, so the controller leaves its parent first.
-- (BOOL)holdPicture:(UIView *)place {
-    UIView *v = self.playerView;
-    UIViewController *owner = [self.player isKindOfClass:UIViewController.class] ? self.player : nil, *parent = owner.parentViewController;
-    if (!v) return NO;
+- (void)setPlace:(UIView *)place {
+    if (_place == place) return;
+    UIView *old = _place;
+    _place = place;
+    if (old && !place) [self releasePicture:old];
+    [self keepPicture];
+}
+// Called whenever something may have changed; does nothing when everything is as it should be.
+- (void)keepPicture {
+    UIView *place = self.place, *v = self.playerView;
+    if (!place || !v || _lent) return;
+    BOOL was = Mine;
+    Mine = YES;
     @try {
-        if (parent) { [owner willMoveToParentViewController:nil]; [owner removeFromParentViewController]; _heldParent = parent; }
-        v.hidden = NO;
-        [place addSubview:v];
-        v.frame = place.bounds;
+        if (v.superview != place) {
+            // a view that belongs to a view controller can only move together with it, so the controller leaves its parent first
+            UIViewController *owner = [self.player isKindOfClass:UIViewController.class] ? self.player : nil, *parent = owner.parentViewController;
+            if (parent) { [owner willMoveToParentViewController:nil]; [owner removeFromParentViewController]; _heldParent = parent; }
+            for (UIView *old in place.subviews.copy) if (old != v) [old removeFromSuperview];   // the player before this one
+            [UIView performWithoutAnimation:^{ [place addSubview:v]; }];
+            _drawn = nil;
+        }
+        if (v.hidden) v.hidden = NO;
+        if (v.alpha < 1) v.alpha = 1;
+        CGRect whole = place.bounds;
+        if (!CGAffineTransformIsIdentity(v.transform) || !CGRectEqualToRect(v.frame, whole)) [UIView performWithoutAnimation:^{ v.transform = CGAffineTransformIdentity; v.frame = whole; [v setNeedsLayout]; [v layoutIfNeeded]; }];
+        [self coverControls:v];
         [self freshenPicture];
-        return YES;
-    } @catch (NSException *problem) {
-        NSLog(@"Signal: holding the picture failed: %@", problem.reason);
-        [self releasePicture:place];
-        return NO;
+    } @catch (NSException *problem) { NSLog(@"Signal: holding the picture failed: %@", problem.reason); }
+    @finally { Mine = was; }
+}
+// Everything on YouTube's player that isn't the video (its buttons, its bar, its captions) gets an empty mask: YouTube goes on
+// using it, nothing of it is seen, and taking the mask off brings it back exactly as it was.
+static NSString *const Unseen = @"signal.unseen";
+- (void)coverControls:(UIView *)v {
+    UIView *drawing = self.drawingView;
+    for (UIView *part in v.subviews) {
+        BOOL video = !drawing || [drawing isDescendantOfView:part], cover = !video && !_lent && !self.showsOwnControls && self.place;
+        BOOL covered = [part.layer.mask.name isEqual:Unseen];
+        if (cover && !covered) { CALayer *none = [CALayer layer]; none.name = Unseen; part.layer.mask = none; }
+        else if (!cover && covered) part.layer.mask = nil;
     }
 }
+- (void)setShowsOwnControls:(BOOL)on { _showsOwnControls = on; if (self.playerView) [self coverControls:self.playerView]; }
 - (void)releasePicture:(UIView *)place {
+    UIView *view = self.playerView;
     UIViewController *owner = [self.player isKindOfClass:UIViewController.class] ? self.player : nil, *parent = _heldParent;
     _heldParent = nil;
+    BOOL was = Mine;
+    Mine = YES;
     @try {
         for (UIView *v in place.subviews.copy) [v removeFromSuperview];
         if (parent && owner && !owner.parentViewController) { [parent addChildViewController:owner]; [owner didMoveToParentViewController:parent]; }
         [self returnPicture];
+        if (view) [self coverControls:view];
+        _drawn = nil;
+        [self.picturePlace setNeedsLayout];
     } @catch (NSException *problem) { NSLog(@"Signal: giving the picture back failed: %@", problem.reason); }
+    @finally { Mine = was; }
+}
+- (void)lendPicture:(BOOL)on {
+    if (on == _lent) return;
+    _lent = on;
+    if (on && self.place) [self releasePicture:self.place]; else [self keepPicture];
 }
 // The view YouTube draws the video in. YouTube can wrap it (to crop black edges); the inner one does the drawing.
 - (UIView *)drawingView {
@@ -256,7 +335,7 @@ __attribute__((constructor)) static void Start(void) {
     return [NSString stringWithFormat:@"%@ %.0fx%.0f [%@] in %@, ready %d", NSStringFromClass(v.class), v.bounds.size.width, v.bounds.size.height, [sizes componentsJoinedByString:@", "],
             !w ? @"no window" : w == self.window ? @"YouTube's window" : @"Signal's window", Yes(self.playerView, @"readyForDisplay")];
 }
-- (BOOL)pageShows { UIView *place = self.picturePlace; return place && place.window && place.window == self.window; }
+- (BOOL)pictureReady { return Yes(self.playerView, @"readyForDisplay"); }
 // Where the picture is right now, in words, for Player checks: every view above it, and what is on top of it.
 - (NSString *)pictureStory {
     UIView *v = self.playerView;
@@ -346,6 +425,75 @@ static id Part(id o, const char *name) {
     id p = self.player;
     if (Has(p, @"seekToTime:") && isfinite(seconds)) ((void (*)(id, SEL, double))objc_msgSend)(p, NSSelectorFromString(@"seekToTime:"), MAX(0, seconds));
 }
+- (void)setSpeed:(float)rate {
+    id p = self.player;
+    SEL set = NSSelectorFromString(@"setPlaybackRate:");   // YouTube keeps it within what the video allows
+    if ([p respondsToSelector:set]) ((void (*)(id, SEL, float))objc_msgSend)(p, set, rate);
+}
+
+// ---- the video itself
+static int Whole(id o, NSString *name) { return Has(o, name) ? ((int (*)(id, SEL))objc_msgSend)(o, NSSelectorFromString(name)) : 0; }
+static NSArray *List(id o) { return [o isKindOfClass:NSArray.class] ? o : @[]; }
+- (id)video { return Obj(self.player, @"activeVideo"); }
+- (CGSize)pictureSize {
+    id v = self.video;
+    double a = Num(v, @"currentAspectRatio");
+    if (isfinite(a) && a > 0.1) return CGSizeMake(1000 * a, 1000);
+    id f = Obj(v, @"selectedVideoFormat");
+    return CGSizeMake(Whole(f, @"width"), Whole(f, @"height"));
+}
+- (NSArray *)formats { return List(Obj(self.video, @"selectableVideoFormats")); }
+- (double)playingHeight { return Whole(Obj(self.video, @"selectedVideoFormat"), @"singleDimensionResolution"); }
+- (NSArray<NSNumber *> *)qualities {
+    NSMutableSet *all = [NSMutableSet set];
+    for (id f in self.formats) { int h = Whole(f, @"singleDimensionResolution"); if (h > 0) [all addObject:@(h)]; }
+    return [all.allObjects sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"self" ascending:NO]]];
+}
+// The way YouTube's own quality menu does it. A video without this height gets the next one down.
+- (void)setQuality:(NSInteger)height {
+    id p = self.player, limit = nil;
+    SEL set = NSSelectorFromString(@"setVideoFormatConstraint:"), make = NSSelectorFromString(@"initWithVideoQualitySetting:formatSelectionReason:qualityLabel:");
+    if (![p respondsToSelector:set]) return;
+    if (height > 0) {
+        id best = nil;
+        for (id f in self.formats) {
+            int h = Whole(f, @"singleDimensionResolution"), now = Whole(best, @"singleDimensionResolution");
+            if (h <= height && Text(Obj(f, @"qualityLabel")) && (h > now || (h == now && Num(f, @"FPS") > Num(best, @"FPS")))) best = f;
+        }
+        id raw = [NSClassFromString(@"MLQuickMenuVideoQualitySettingFormatConstraint") alloc];
+        if (!best || ![raw respondsToSelector:make]) return;
+        limit = ((id (*)(id, SEL, int, NSInteger, id))objc_msgSend)(raw, make, 3, 2, Obj(best, @"qualityLabel"));
+    }
+    @try { ((void (*)(id, SEL, id))objc_msgSend)(p, set, limit); }
+    @catch (NSException *problem) { NSLog(@"Signal: choosing the quality failed: %@", problem.reason); }
+}
+static NSString *Words(id o) {
+    NSString *simple = Text(Key(o, @"simpleText"));
+    if (simple) return simple;
+    NSMutableString *all = [NSMutableString string];
+    for (id run in List(Key(o, @"runsArray"))) [all appendString:Text(Key(run, @"text")) ?: @""];
+    return all;
+}
+- (NSDictionary<NSString *, id> *)videoExtras {
+    id answer = Obj(Obj(self.player, @"contentPlayerResponse"), @"playerData");
+    if (!answer) return nil;
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    NSString *spec = Text(Key(Key(Key(answer, @"storyboards"), @"playerStoryboardSpecRenderer"), @"spec"));
+    if (spec) out[@"storyboards"] = @{ @"playerStoryboardSpecRenderer": @{ @"spec": spec } };
+    id list = Key(Key(answer, @"captions"), @"playerCaptionsTracklistRenderer");
+    NSMutableArray *tracks = [NSMutableArray array], *langs = [NSMutableArray array];
+    for (id t in List(Key(list, @"captionTracksArray"))) {
+        NSString *url = Text(Key(t, @"baseURL"));
+        if (url) [tracks addObject:@{ @"baseUrl": url, @"languageCode": Text(Key(t, @"languageCode")) ?: @"", @"name": @{ @"simpleText": Words(Key(t, @"name")) }, @"kind": Text(Key(t, @"kind")) ?: @"", @"isTranslatable": @([Key(t, @"isTranslatable") boolValue]) }];
+    }
+    for (id l in List(Key(list, @"translationLanguagesArray"))) {
+        NSString *code = Text(Key(l, @"languageCode"));
+        if (code) [langs addObject:@{ @"languageCode": code, @"languageName": @{ @"simpleText": Words(Key(l, @"languageName")) } }];
+    }
+    if (tracks.count) out[@"captions"] = @{ @"playerCaptionsTracklistRenderer": @{ @"captionTracks": tracks, @"translationLanguages": langs } };
+    return out;
+}
+
 - (void)closeWatch {
     [self pause];
     id w = self.watch;
@@ -403,10 +551,11 @@ static id Part(id o, const char *name) {
     NSMutableArray *out = [NSMutableArray array];
     void (^add)(NSString *, BOOL) = ^(NSString *name, BOOL ok) { [out addObject:@{ @"name": name, @"ok": @(ok) }]; };
     NSDictionary<NSString *, NSArray<NSString *> *> *needs = @{
-        @"YTWatchLayerViewController": @[@"playerViewController", @"currentWatchController", @"isWatchExpanded", @"isCollapsed", @"isWatchHidden", @"isWatchFullScreen", @"collapseAndDismissWatchWithCompletion:", @"minibarViewControllerDidRequestWatchExpansion"],
-        @"YTPlayerViewController": @[@"contentVideoID", @"currentVideoMediaTime", @"currentVideoTotalMediaTime", @"contentVideoMediaTime", @"playerState", @"isPlayingAd", @"isPlaybackFinished", @"isPictureInPictureActive", @"playerView", @"play", @"pause", @"seekToTime:", @"contentPlayerResponse", @"playbackController:didFailWithError:"],
+        @"YTWatchLayerViewController": @[@"playerViewController", @"currentWatchController", @"isWatchExpanded", @"isCollapsed", @"isWatchHidden", @"isWatchFullScreen", @"collapseAndDismissWatchWithCompletion:", @"minibarViewControllerDidRequestWatchExpansion", @"canPresentFullScreen"],
+        @"YTPlayerViewController": @[@"contentVideoID", @"currentVideoMediaTime", @"currentVideoTotalMediaTime", @"contentVideoMediaTime", @"playerState", @"isPlayingAd", @"isPlaybackFinished", @"isPictureInPictureActive", @"playerView", @"play", @"pause", @"seekToTime:", @"contentPlayerResponse", @"activeVideo", @"setPlaybackRate:", @"setVideoFormatConstraint:", @"playbackController:didFailWithError:"],
         @"YTMainAppVideoPlayerOverlayViewController": @[@"shouldPauseOnKeyWindowChange", @"handleKeyWindowChangeNotification:"],
         @"YTWatchController": @[@"showSmallScreen"],
+        @"YTPlayerView": @[@"renderingView", @"overlayView"], @"MLQuickMenuVideoQualitySettingFormatConstraint": @[@"initWithVideoQualitySetting:formatSelectionReason:qualityLabel:"],
         @"YTMainWindow": @[],
         @"YTSettingsImpl": @[@"isWelcomeDismissed"], @"YTFirstTimeSignInController": @[@"presentFirstTimeSignInViewController", @"didSelectContinueAsGuest"], @"YTICommand": @[], @"YTIWatchEndpoint": @[],
         @"YTAppDelegate": @[@"application:supportedInterfaceOrientationsForWindow:"],

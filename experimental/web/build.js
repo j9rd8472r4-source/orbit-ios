@@ -23,7 +23,6 @@ const CHANGES = {
     ["    $('[data-vplayer]', body).onclick = () => playerPanel(draw);", "    $('[data-vshowyt]', body).onclick = () => send('showYouTube');"],
     ["        ${NATIVE || PREVIEW ? `<button class=\"vlink\" data-vicons>", "        ${false ? `<button class=\"vlink\" data-vicons>"],
     ["const SIGNAL_ICONS = [['AppIcon', 'Header wedge'], ", "const SIGNAL_ICONS = [['AppIcon', 'Radar']]; const OTHER_ICONS = ["],
-    ['  if (!embed) return;   // 2.22', "  if (window.SIGNAL_LAYER) return toast(`Skipped ${SEGMENT_NAMES[e.category] || 'sponsor'}`, 'Undo', () => send('videoSeek', { seconds: e.from, undo: true }));\n  if (!embed) return;   // 2.22"],
     ['`Signal ${a.version} (build ${a.build}) installed`', '`Signal Experimental ${a.version} (build ${a.build}) on YouTube ${a.youtube || "?"}`'],
   ],
   'playlists.js': [
