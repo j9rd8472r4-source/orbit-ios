@@ -8,7 +8,7 @@ VERSION="$(cat "$HERE/../VERSION")"
 xcrun -sdk "$SDK" clang -target "$TARGET" -fobjc-arc -O2 -Wall -Wextra -Werror -c "$HERE/Engine.m" -o "$WORK/Engine.o"
 xcrun -sdk "$SDK" swiftc -target "$TARGET" -O -swift-version 5 -D SIGNAL -module-name SignalLayer -emit-library \
   -import-objc-header "$HERE/Engine.h" "$HERE"/*.swift "$ROOT/Orbit/GoogleSignIn.swift" "$ROOT/Orbit/Backend.swift" "$ROOT/Orbit/Models.swift" "$WORK/Engine.o" \
-  -Xlinker -install_name -Xlinker @rpath/SignalLayer.dylib -o "$WORK/SignalLayer.dylib"
+  -framework AVKit -Xlinker -install_name -Xlinker @rpath/SignalLayer.dylib -o "$WORK/SignalLayer.dylib"
 cp "$WORK/SignalLayer.dylib" "$OUT/"
 B="$OUT/SignalLayer.bundle"; mkdir "$B"
 node "$HERE/../web/build.js" "$B/Web"
