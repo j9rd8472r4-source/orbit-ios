@@ -45,7 +45,7 @@ public final class SideHub {
         open?(to, CGPoint(x: n("x"), y: n("y")))
     }
 
-    // MARK: The song, for the strip in Signal's bottom bar
+    // MARK: The song, for the strip in Signal's and Splashdown's bottom bar
 
     public struct Song: Equatable {
         public let title: String, artist: String, art: String, playing: Bool
@@ -53,8 +53,8 @@ public final class SideHub {
             self.title = title; self.artist = artist; self.art = art; self.playing = playing
         }
     }
-    public var song: Song? { didSet { if song != oldValue { songChanged?() } } }
-    public var songChanged: (() -> Void)?
+    public var song: Song? { didSet { if song != oldValue { songChanged.values.forEach { $0() } } } }
+    public var songChanged: [SideID: () -> Void] = [:]
     public var toggleSong: (() -> Void)?
     public var showSong: (() -> Void)?                  // Orbit, with its player open
 }

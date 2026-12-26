@@ -70,6 +70,14 @@ final class SideStageView: UIView {
             s.soundStarted = { SideHub.shared.claim(.splashdown) }
             s.landscape = { OrbitAppDelegate.allowLandscape($0) }
             s.openSwitch = { [weak self] rect in self?.showTray(under: rect) }
+            s.toggleSong = { SideHub.shared.toggleSong?() }
+            s.showSong = { SideHub.shared.showSong?() }
+            let song: () -> Void = {
+                guard let song = SideHub.shared.song else { return SplashdownSide.shared.noSong() }
+                SplashdownSide.shared.song(title: song.title, artist: song.artist, art: song.art, playing: song.playing)
+            }
+            SideHub.shared.songChanged[.splashdown] = song
+            song()
         }
         v.frame = bounds
         v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -81,7 +89,9 @@ final class SideStageView: UIView {
 
     private func tell(_ side: SideID, shown: Bool) {
         switch side {
-        case .orbit: backend?.web?.evaluateJavaScript("window.orbitCovered && window.orbitCovered(\(!shown))", completionHandler: nil)
+        case .orbit:
+            backend?.web?.scrollView.scrollsToTop = shown   // iOS goes to the top on a tap on the clock only if one view on screen asks for it
+            backend?.web?.evaluateJavaScript("window.orbitCovered && window.orbitCovered(\(!shown))", completionHandler: nil)
         case .signal: SignalSide.shared.shown(shown)
         case .splashdown: SplashdownSide.shared.shown(shown)
         }

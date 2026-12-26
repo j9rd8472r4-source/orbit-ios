@@ -124,6 +124,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     private var waiting: (() -> Void)?   // a video whose address came after you left: it starts when you are back
     func page(_ on: Bool) {
         onScreen = on
+        web?.scrollView.scrollsToTop = on
         if on { sendSong(); waiting?(); waiting = nil }
         else { silence(); SideHub.shared.release(.signal) }   // the headphones and Lock Screen are the song's again
     }
@@ -194,7 +195,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         CellRoute.shared.onChange = { [weak self] in self?.sendNet(); self?.probeVideoRouteWhenIdle() }
         CellRoute.shared.start()
         DispatchQueue.main.async { [weak self] in self?.video.warmPlayerEffects() }
-        SideHub.shared.songChanged = { [weak self] in self?.sendSong() }
+        SideHub.shared.songChanged[.signal] = { [weak self] in self?.sendSong() }
     }
 
     // MARK: page -> app
