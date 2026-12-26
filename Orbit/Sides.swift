@@ -27,7 +27,6 @@ final class SideStageView: UIView {
     private(set) var side: SideID = .orbit
     private var made: [SideID: UIView] = [:]
     private var turning = false
-    private weak var tray: UIView?
     private weak var page: WKWebView?          // Orbit's
     private weak var backend: Backend?
     private let tap = UIImpactFeedbackGenerator(style: .light)
@@ -69,12 +68,12 @@ final class SideStageView: UIView {
             SideHub.shared.silence[.splashdown] = { SplashdownSide.shared.stopSound() }
             s.soundStarted = { SideHub.shared.claim(.splashdown) }
             s.landscape = { OrbitAppDelegate.allowLandscape($0) }
-            s.openSwitch = { [weak self] rect in self?.showTray(under: rect) }
+            s.openSide = { [weak self] to, point in if let to = SideID(rawValue: to) { self?.turn(to: to, from: point) } }
             s.toggleSong = { SideHub.shared.toggleSong?() }
             s.showSong = { SideHub.shared.showSong?() }
             let song: () -> Void = {
                 guard let song = SideHub.shared.song else { return SplashdownSide.shared.noSong() }
-                SplashdownSide.shared.song(title: song.title, artist: song.artist, art: song.art, playing: song.playing)
+                SplashdownSide.shared.song(title: song.title, artist: song.artist, art: song.art, playing: song.playing, at: song.now, length: song.length)
             }
             SideHub.shared.songChanged[.splashdown] = song
             song()
@@ -100,7 +99,6 @@ final class SideStageView: UIView {
     // MARK: Turning
 
     func turn(to next: SideID, from point: CGPoint) {
-        hideTray()
         guard next != side, !turning, bounds.width > 0 else { return }
         tap.impactOccurred()
         let old = side, leaving = made[old], coming = view(of: next)
@@ -178,58 +176,6 @@ final class SideStageView: UIView {
         mask.add(play(masks), forKey: "spread")
         edge.add(play(edges), forKey: "spread")
         CATransaction.commit()
-    }
-
-    // MARK: The tray under Splashdown's icon (its page has no room for a row of three)
-
-    private func showTray(under rect: CGRect) {
-        guard tray == nil else { return hideTray() }
-        let size: CGFloat = 56, pad: CGFloat = 6
-        let back = UIControl(frame: bounds)
-        back.addAction(UIAction { [weak self] _ in self?.hideTray() }, for: .touchUpInside)
-        back.accessibilityLabel = "Close"
-        let box = UIView(frame: CGRect(x: max(8, min(rect.minX - pad, bounds.width - size * 3 - pad * 2 - 8)), y: rect.maxY + 8, width: size * 3 + pad * 2, height: size + pad * 2))
-        box.backgroundColor = UIColor(red: 0x24 / 255, green: 0x18 / 255, blue: 0x0c / 255, alpha: 1)
-        for (i, side) in SideID.allCases.enumerated() {
-            let b = UIButton(type: .custom)
-            b.frame = CGRect(x: pad + CGFloat(i) * size, y: pad, width: size, height: size)
-            b.setImage(Self.mark(side), for: .normal)
-            b.accessibilityLabel = side.rawValue.capitalized
-            b.isSelected = side == self.side
-            if side == self.side {
-                let line = UIView(frame: CGRect(x: 8, y: size - 4, width: size - 16, height: 4))
-                line.backgroundColor = UIColor(red: 0xf3 / 255, green: 0xef / 255, blue: 0xe6 / 255, alpha: 1)
-                line.isUserInteractionEnabled = false
-                b.addSubview(line)
-            }
-            b.addAction(UIAction { [weak self, weak b] _ in
-                guard let self, let b else { return }
-                self.turn(to: side, from: b.convert(CGPoint(x: b.bounds.midX, y: b.bounds.midY), to: self))
-            }, for: .touchUpInside)
-            box.addSubview(b)
-        }
-        back.addSubview(box)
-        back.alpha = 0
-        addSubview(back)
-        tray = back
-        UIView.animate(withDuration: 0.12) { back.alpha = 1 }
-    }
-    private func hideTray() {
-        guard let old = tray else { return }
-        tray = nil
-        old.isUserInteractionEnabled = false
-        UIView.animate(withDuration: 0.12, animations: { old.alpha = 0 }, completion: { _ in old.removeFromSuperview() })
-    }
-    // The same pictures as the pages' icons row (Web/sides-*.png), drawn at 40 points.
-    private static func mark(_ side: SideID) -> UIImage? {
-        guard let url = Bundle.main.url(forResource: "sides-\(side.rawValue)", withExtension: "png", subdirectory: "Web"),
-              let image = UIImage(contentsOfFile: url.path) else { return nil }
-        let size = CGSize(width: 40, height: 40)
-        return UIGraphicsImageRenderer(size: size).image { _ in
-            let r = CGRect(origin: .zero, size: size)
-            UIBezierPath(roundedRect: r, cornerRadius: 9).addClip()
-            image.draw(in: r)
-        }
     }
 }
 #endif

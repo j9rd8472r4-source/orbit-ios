@@ -67,8 +67,8 @@ Each side is its own static Swift module, so equal names never clash; they meet 
 | File | Does |
 |---|---|
 | `SideKit/SideHub.swift` | who has the sound, the song for the other sides' strips, asking for another side |
-| `Orbit/Sides.swift` | the views on top of Orbit's page, the spread between them, Splashdown's tray |
-| `Web/sides.js`, `sides.css`, `sides-*.png` | icons row, melting banner, the bottom bar's wheel and its pixel icons, resting while covered (Orbit and Signal load them); `sides-orbit.css` is Orbit's part |
+| `Orbit/Sides.swift` | the views on top of Orbit's page, the spread between them |
+| `Web/sides.js`, `sides.css`, `sides-*.png` | icons row, melting banner, the bottom bar's wheel and its pixel icons, resting while covered (Orbit and Signal load them); `sides-orbit.css` is Orbit's part; Splashdown has its own copies in `SplashdownWeb/` |
 | `Signal/*.swift` | Signal's page host, video player, Google sign-in; its files are in Application Support/Signal |
 | `Signal/SignalWeb/` | its pages: `video.js` screens, `local.js` backend, `sides-signal.js` and `.css` the Trace, the song strip; `bring.js` the old app's library as text |
 | `Signal/MoveBox.swift`, `tools/old-signal/` | "Move to Magneto": the old Signal (3.22.1 = its 3.22 commit plus this patch and file) leaves its library and YouTube sign-in in the keychain, Magneto picks them up; build it with `-f 'inputs[job]=old-signal'` |

@@ -13,8 +13,6 @@ public final class SplashdownSide {
     public var soundStarted: (() -> Void)?
     /// One of the side icons at the top left of Home was tapped: "orbit" or "signal", and the icon's middle in `view`.
     public var openSide: ((String, CGPoint) -> Void)?
-    /// Not used by the pages any more (the tray under the old icon); goes when the shell drops it.
-    public var openSwitch: ((CGRect) -> Void)?
     /// A video goes full screen sideways (true) or comes back (false).
     public var landscape: ((Bool) -> Void)?
     /// A YouTube link was tapped (video id, start second). Answer true when another side plays it; otherwise YouTube opens.

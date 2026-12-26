@@ -150,7 +150,7 @@ import Splashdown
         hub.open?(.splashdown, CGPoint(x: 120, y: 80)); await rest(0.2); await shot("sides-turning"); await rest(8)
         ok(web(splash) != nil, "Splashdown opens"); await shot("sides-splashdown")
         say("splashdown " + (await js("return innerWidth + 'x' + innerHeight + ' ' + document.body.innerText.slice(0, 200)", splash)))
-        SplashdownSide.shared.openSwitch?(CGRect(x: 60, y: 60, width: 44, height: 44)); await rest(1); await shot("sides-tray")
+        SplashdownSide.shared.openSide?("signal", CGPoint(x: 78, y: 82)); await rest(3); await shot("sides-icons")
         hub.open?(.orbit, CGPoint(x: 80, y: 120)); await rest(3); await shot("sides-back")
         ok(hub.sound == .orbit, "Orbit has the sound again"); say("orbit " + (await js("return JSON.stringify({ hidden: document.hidden, covered: document.documentElement.classList.contains('covered'), song: current() && current().title })")))
         for _ in 0..<3 { for s in SideID.allCases { hub.open?(s, CGPoint(x: 80, y: 80)); await rest(0.9) } }
