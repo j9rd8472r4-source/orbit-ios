@@ -194,6 +194,19 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
 }
 - (void)script {
     Began = CACurrentMediaTime();
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{   // says when the app stops answering
+        while (YES) {
+            dispatch_semaphore_t back = dispatch_semaphore_create(0);
+            double at = CACurrentMediaTime();
+            dispatch_async(dispatch_get_main_queue(), ^{ dispatch_semaphore_signal(back); });
+            if (dispatch_semaphore_wait(back, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC))) {
+                [@"" writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"stuck"] atomically:YES encoding:4 error:nil];
+                dispatch_semaphore_wait(back, DISPATCH_TIME_FOREVER);
+                NSLog(@"FAKE didn't answer for %.1f s, until %.1f s", CACurrentMediaTime() - at, CACurrentMediaTime() - Began);
+            }
+            [NSThread sleepForTimeInterval:0.25];
+        }
+    });
     NSMutableArray *all = [NSMutableArray array];
     __block UIWindow *layer, *under;
     void (^step)(double, void (^)(void)) = ^(double wait, void (^what)(void)) { [all addObject:@[@(wait), [what copy]]]; };

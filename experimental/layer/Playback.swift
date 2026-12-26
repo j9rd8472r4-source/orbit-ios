@@ -11,7 +11,8 @@ final class Playback {
         var start: Double
         var live: Bool
         let tapped: Double                       // when you chose it
-        var opened = CACurrentMediaTime()        // when YouTube was asked
+        let opened = CACurrentMediaTime()        // when YouTube was asked
+        var waited = 0.0, lookedAt = CACurrentMediaTime()   // seconds this app was really running since then
         var linkTried = false
         var there = false                        // YouTube has this video on its watch page
         var firstTime: Double?                   // the position it began from
@@ -117,13 +118,15 @@ final class Playback {
     private func look() {
         guard var v = current else { return }
         let s = engine.state(), now = CACurrentMediaTime()
+        v.waited += min(0.5, now - v.lookedAt)   // a locked phone or a busy moment doesn't count against YouTube
+        v.lookedAt = now
         if s.videoID == v.id, !s.hiddenWatch {
             if !v.there { v.there = true; v.offPage = 0; Log.shared.mark("onPage", now - v.tapped) }
         } else if !v.there {
             // YouTube hasn't taken it: ask the second way after 2.5 s, give up after 25
-            if !v.linkTried, now - v.opened > 2.5 { v.linkTried = true; Log.shared.mark("byLink", now - v.tapped); _ = engine.open(byLink: v.id, start: v.start) }
+            if !v.linkTried, v.waited > 2.5 { v.linkTried = true; Log.shared.mark("byLink", now - v.tapped); _ = engine.open(byLink: v.id, start: v.start) }
             current = v
-            if now - v.opened > 25 { failed("YouTube's app didn't open this video.") }
+            if v.waited > 25 { failed("YouTube's app didn't open this video.") }
             return
         } else if let other = s.videoID, !s.hiddenWatch {
             current = v
@@ -152,7 +155,7 @@ final class Playback {
             } else if Int(now * 4) % 12 == 0 {
                 host.bridge.video(event(v, "bufferProgress"))   // still coming: the page waits instead of giving up
             }
-            if now - v.opened > 25, !v.started { v.lastTime = s.time; current = v; return failed("YouTube's player opened this video but it didn't start.") }
+            if v.waited > 25, !v.started { v.lastTime = s.time; current = v; return failed("YouTube's player opened this video but it didn't start.") }
         } else {
             if advanced, step < 2 { Log.shared.watched(step) }
             // stopped by itself: it says it's playing (or left "playing" without you touching anything) but time stands still
