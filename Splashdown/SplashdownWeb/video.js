@@ -30,12 +30,12 @@ const Clips = (() => {
     const pic = box.querySelector('img.main'); if (pic) pic.after(v); else box.prepend(v);
     live = { box, v, stop: playFrom(v, p.media, { at: +box.dataset.at || 0, onFail: () => { if (live && live.v === v) off(); } }) }; mark(box);
   }
-  const choose = () => { if (quiet) return off(); let best = null, r = .55; for (const [b, x] of ratio) if (b.isConnected && x > r) { r = x; best = b; } if (!best) return off(); if (Keep.d.set.autoplay || (live && live.box === best)) on(best); else off(); };
+  const choose = () => { if (quiet) return off(); let best = null, r = .55; for (const [b, x] of ratio) if (b.isConnected && x > r && !b.querySelector('.veil')) { r = x; best = b; } if (!best) return off(); if (Keep.d.set.autoplay || (live && live.box === best)) on(best); else off(); };
   const eye = new IntersectionObserver(es => { for (const e of es) { if (e.isIntersecting) ratio.set(e.target, e.intersectionRatio); else ratio.delete(e.target); } choose(); }, { threshold: [0, .3, .56, .8, 1] });
   return {
     add(box, post) { boxes.set(box, post); eye.observe(box); }, drop(root) { for (const b of [...boxes.keys()]) if (root.contains(b)) { eye.unobserve(b); boxes.delete(b); ratio.delete(b); if (live && live.box === b) off(); } },
     sound(box) { if (!live || live.box !== box) { loud = true; on(box); } else { loud = live.v.muted; live.v.muted = !loud; if (loud) live.v.play().catch(() => {}); App.sound(loud); } mark(box); },
-    at: box => live && live.box === box ? live.v.currentTime : +box.dataset.at || 0, hold(q) { quiet = q; choose(); }, hush() { loud = false; if (live) { live.v.muted = true; mark(live.box); } }, get live() { return live; } };
+    at: box => live && live.box === box ? live.v.currentTime : +box.dataset.at || 0, hold(q) { quiet = q; choose(); }, look: () => choose(), hush() { loud = false; if (live) { live.v.muted = true; mark(live.box); } }, get live() { return live; } };
 })();
 
 // ---- full screen ----
@@ -43,7 +43,7 @@ const Player = (() => {
   let cur = null;
   const speeds = [.5, .75, 1, 1.25, 1.5, 2];
   function open(posts, i, { at = 0, close, menu } = {}) {
-    const el = document.createElement('section'); el.className = 'pg up vp'; let v = null, stop = null, speed = 1, idle = 0, dead = false, wasLoud = false;
+    const el = document.createElement('section'); el.className = 'pg vp'; let v = null, stop = null, speed = 1, idle = 0, dead = false, wasLoud = false;
     const post = () => posts[i], q = s => el.querySelector(s);
     const tell = on => { if (on !== wasLoud) { wasLoud = on; App.sound(on); } };
     const bare = on => { el.classList.toggle('bare', on); clearTimeout(idle); if (!on && v && !v.paused) idle = setTimeout(() => bare(true), 3200); };
@@ -96,7 +96,7 @@ const Player = (() => {
 })();
 
 function Photos(post, items, start, close) {
-  const { esc } = Shape, el = document.createElement('section'); el.className = 'pg up vp'; let i = start;
+  const { esc } = Shape, el = document.createElement('section'); el.className = 'pg vp'; let i = start;
   el.innerHTML = `<div class="row-x" style="touch-action:pan-x">${items.map(p => `<div>${p.mp4 ? `<video playsinline loop muted src="${esc(p.mp4)}" poster="${esc(p.u)}" style="width:100%;height:100%;object-fit:contain"></video>` : `<div class="ph"><img src="${esc(p.full || p.u)}" data-spare="${esc(p.u)}" alt=""></div>`}</div>`).join('')}</div>
 <div class="topb chrome"><button class="rd" data-a="close" aria-label="Close">${Ic.x}</button><button class="hit" data-a="sub" data-n="${esc(post.sub)}">${avatar(post.icon, post.sub)}${esc(post.who)}</button><button class="rd" data-a="pmenu" aria-label="More">${Ic.dots}</button></div>
 <div class="low chrome">${items.length > 1 ? `<div class="dotsr">${items.length < 16 ? items.map(() => '<i></i>').join('') : ''}</div>` : ''}<div class="who"><button class="hit" data-a="user" data-n="${esc(post.author)}"><b>u/${esc(post.author)}</b></button><span class="s cn" style="margin-left:auto"></span></div><div class="capt"></div><div class="act">${voteBar(post)}<button class="pl" data-a="talk">${Ic.chat}${Shape.num(post.comments)}</button><button class="pl sq end" data-a="vshare" aria-label="Share">${Ic.share}</button></div></div>`;

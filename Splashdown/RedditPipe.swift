@@ -6,8 +6,9 @@ import WebKit
 // request has several ways to go and the one that worked last is tried first:
 //   app + www, app + old    the app asks, with your sign-in
 //   page + old, page + www  a hidden page of Reddit's asks, exactly like the site itself
-// What was open in October 2026: reading on www, "more replies" and the key for writing on old (see reddit-app.md in the
-// project's notes). Settings > Connection check shows it for today. Cookies never reach the pages, logs or messages.
+// Seen on the phone on 26 December 2026: Home, inbox and "who are you" answer as data. Every community's list and post search
+// refuse to (403), whichever community it is; there the site's own old pages are read instead (want: "html"), and the posts
+// on them asked for by name. Settings > Connection check shows it for today. Cookies never reach the pages, logs or messages.
 @MainActor
 final class RedditPipe: NSObject {
     static let shared = RedditPipe()
@@ -22,9 +23,11 @@ final class RedditPipe: NSObject {
         var host: String { self == .appWww || self == .pageWww ? "www.reddit.com" : "old.reddit.com" }
         var inPage: Bool { self == .pageOld || self == .pageWww }
     }
-    struct Answer { var status = 0; var body = ""; var url = ""; var type = ""
+    struct Answer { var status = 0; var body = ""; var url = ""; var type = ""; var wait = 0
         // Reddit itself answered (even if it said no), not the wall in front of it
         var real: Bool { let c = body.first { !$0.isWhitespace }; return c == "{" || c == "[" }
+        // One of Reddit's own pages (a list, or its note about a private or 18+ community), not the wall in front of it
+        var page: Bool { body.contains("id=\"siteTable\"") || body.contains("search-result") || body.contains("class=\"interstitial") || body.contains("<feed ") || url.contains("/over18") || url.contains("/quarantine") }
         var toLogin: Bool { URL(string: url)?.path.hasPrefix("/login") == true || URL(string: url)?.path.hasPrefix("/account/login") == true }
     }
 
@@ -38,6 +41,8 @@ final class RedditPipe: NSObject {
     }()
     private static let noNetwork: Set<URLError.Code> = [.notConnectedToInternet, .dataNotAllowed, .cannotFindHost, .networkConnectionLost, .internationalRoamingOff]
     private var worked = [String: Way]()          // kind of address -> the way that last worked
+    private var shut = [String: Date]()           // kind of address + way -> refused then: left alone for ten minutes
+    private var slow = Date.distantPast           // Reddit asked for a pause until then
     private var hidden = [String: WKWebView]()    // host -> Reddit's own page, made only when it is needed
     private var opening = [String: CheckedContinuation<Bool, Never>]()
 
@@ -45,30 +50,46 @@ final class RedditPipe: NSObject {
 
     private static func family(_ method: String, _ path: String) -> String {
         if method == "POST" { return "write" }
-        return path.hasPrefix("/api/") ? "api" : path.contains("/api/") ? "subapi" : path.hasPrefix("/message") ? "inbox" : path.hasPrefix("/user/") ? "user" : path.contains("/search") ? "search" : "read"
+        return path.hasPrefix("/api/") ? "api" : path.contains("/api/") ? "subapi" : path.hasPrefix("/message") ? "inbox" : path.contains("/search") ? "search" : path.hasPrefix("/user/") ? "user" : "read"
     }
     private func ways(_ family: String) -> [Way] {
-        let usual: [Way] = family == "write" || family == "api" ? [.appOld, .pageOld, .appWww, .pageWww] : [.appWww, .appOld, .pageWww, .pageOld]
-        guard let first = worked[family] else { return usual }
-        return [first] + usual.filter { $0 != first }
+        var usual: [Way] = ["write", "api", "search"].contains(family) ? [.appOld, .pageOld, .appWww, .pageWww] : [.appWww, .appOld, .pageWww, .pageOld]
+        if family == "html" { usual = [.appOld, .pageOld] }
+        if let first = worked[family] { usual = [first] + usual.filter { $0 != first } }
+        // asking again at a closed door only uses up the number of requests Reddit allows
+        let open = usual.filter { way in (shut[family + way.rawValue].map { $0.timeIntervalSinceNow < -600 }) ?? true }
+        return open.isEmpty ? [usual[0]] : open
     }
 
-    func ask(method: String, path: String, form: String) async -> [String: Any] {
+    // want "html": one of Reddit's old pages instead of data. The answer's `wait` is how many seconds Reddit wants before the next try.
+    func ask(method: String, path: String, form: String, want: String = "") async -> [String: Any] {
         guard path.hasPrefix("/"), !path.hasPrefix("//"), method == "GET" || method == "POST" else { return ["status": 400, "body": "", "url": ""] }
         guard await signedIn() else { return ["why": "signedOut"] }
-        let family = Self.family(method, path)
+        let html = want == "html", family = html ? "html" : Self.family(method, path)
+        let pause = slow.timeIntervalSinceNow
+        if pause > 0, method == "GET" { return ["status": 429, "body": "", "url": "", "wait": Int(pause.rounded(.up))] }
         var last = Answer(), tried = [String]()
         for way in ways(family) {
             do {
                 let a = try await go(way, method, path, form)
                 tried.append("\(way.rawValue) \(a.status)")
                 if a.toLogin { last = a; continue }
-                // A no that names its reason (a private community) is Reddit's answer; a bare 403 is the wall, so the next way gets a turn
-                let said = a.real && (a.status != 403 || a.body.contains("\"reason\""))
-                if said || a.status == 429 {
+                if a.status == 429 {
+                    slow = Date().addingTimeInterval(Double(min(max(a.wait, 5), 600)))
+                    return ["status": 429, "body": "", "url": a.url, "wait": min(max(a.wait, 5), 600), "detail": tried.joined(separator: ", ")]
+                }
+                // "Taken" without a word (reading all messages answers 202 like this)
+                if method == "POST", a.status == 202 || ((200..<300).contains(a.status) && a.body.allSatisfy(\.isWhitespace)) {
                     worked[family] = way
+                    return ["status": a.status, "body": "{}", "url": a.url]
+                }
+                // A no that names its reason (a private community) is Reddit's answer; a bare 403 is the wall, so the next way gets a turn
+                if html ? a.page || a.status == 404 : a.real && (a.status != 403 || a.body.contains("\"reason\"")) {
+                    worked[family] = way
+                    shut[family + way.rawValue] = nil
                     return ["status": a.status, "body": a.body, "url": a.url, "detail": tried.joined(separator: ", ")]
                 }
+                if a.status == 403 { shut[family + way.rawValue] = Date() }
                 last = a
                 // something may have been written: never send it a second time after an unclear answer
                 if method == "POST", a.status != 403, a.status != 404, !(300..<400).contains(a.status) { break }
@@ -104,7 +125,8 @@ final class RedditPipe: NSObject {
         let (data, response) = try await session.data(for: r, delegate: RedditRedirects(cookie: r.value(forHTTPHeaderField: "Cookie") ?? "", follow: method == "GET"))
         guard let http = response as? HTTPURLResponse else { return Answer() }
         await keep(http)
-        return Answer(status: http.statusCode, body: String(decoding: data, as: UTF8.self), url: http.url?.absoluteString ?? "", type: http.mimeType ?? "")
+        let rest = http.value(forHTTPHeaderField: "Retry-After") ?? http.value(forHTTPHeaderField: "X-Ratelimit-Reset") ?? ""
+        return Answer(status: http.statusCode, body: String(decoding: data, as: UTF8.self), url: http.url?.absoluteString ?? "", type: http.mimeType ?? "", wait: Int(Double(rest) ?? 0))
     }
 
     private func pageGo(_ way: Way, _ method: String, _ url: URL, _ form: String) async -> Answer {
@@ -172,6 +194,7 @@ final class RedditPipe: NSObject {
         for c in await all() where Self.isReddit(c.domain) { await Self.store.httpCookieStore.deleteCookie(c) }
         hidden.removeAll()
         worked.removeAll()
+        shut.removeAll()
         let records = await Self.store.dataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()).filter { $0.displayName.contains("reddit") }
         await Self.store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), for: records)
     }
@@ -196,14 +219,23 @@ final class RedditPipe: NSObject {
         return ["status": (response as? HTTPURLResponse)?.statusCode ?? 0, "body": String(decoding: data, as: UTF8.self)]
     }
 
-    // Every way, for each kind of request: only answers' numbers and kinds, nothing about you
+    // What each part of the app relies on, one request at a time with a breath in between: only answers' numbers and kinds, nothing about you
     func check() async -> String {
         var out = ["Splashdown on iOS \(UIDevice.current.systemVersion)", "signed in: \(await signedIn() ? "yes" : "no")"]
-        for (title, path) in [("who you are", "/api/me.json"), ("home", "/best.json?limit=1"), ("community", "/r/popular/hot.json?limit=1"), ("inbox", "/message/inbox.json?limit=1&mark=false"), ("search", "/search.json?q=moon&limit=1"), ("suggestions", "/api/subreddit_autocomplete_v2.json?query=moon&limit=1")] {
+        let parts: [(String, String, [Way], Bool)] = [
+            ("who you are", "/api/me.json", [.appOld], false), ("home", "/best.json?limit=1", [.appWww, .appOld], false), ("inbox", "/message/inbox.json?limit=1&mark=false", [.appWww, .appOld], false),
+            ("community page", "/r/popular/hot/?limit=5", [.appOld, .pageOld], true), ("community feed", "/r/popular/hot/.rss?limit=5", [.appOld, .appWww], true), ("community data", "/r/popular/hot.json?limit=1", [.appWww, .appOld], false), ("posts by name", "/api/info.json?id=t3_15bfi0", [.appOld, .appWww], false),
+            ("search page", "/search/?q=moon&limit=5", [.appOld, .pageOld], true), ("find communities", "/subreddits/search.json?q=moon&limit=1", [.appOld, .appWww], false), ("suggestions", "/api/subreddit_autocomplete_v2.json?query=moon&limit=1", [.appOld, .appWww], false),
+        ]
+        for (title, path, ways, html) in parts {
             var line = [String]()
-            for way in Way.allCases {
-                let a = try? await go(way, "GET", path, "")
-                line.append("\(way.rawValue) \(a.map { $0.toLogin ? "asks to sign in" : $0.real ? "\($0.status) ok" : "\($0.status) no data" } ?? "failed")")
+            for way in ways {
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                guard let a = try? await go(way, "GET", path, "") else { line.append("\(way.rawValue) failed"); continue }
+                let posts = a.body.components(separatedBy: "data-fullname=\"t3_").count - 1 + a.body.components(separatedBy: "<id>t3_").count - 1
+                let good = html ? a.page : a.real
+                line.append("\(way.rawValue) " + (a.toLogin ? "asks to sign in" : a.status == 429 ? "429 wait \(a.wait) s" : good ? "\(a.status) ok" + (html ? ", \(posts) posts" : "") : "\(a.status) no data"))
+                if good, a.status == 200 { break }
             }
             out.append("\(title): \(line.joined(separator: " · "))")
         }
@@ -239,10 +271,16 @@ final class RedditBrowser: UIViewController, WKNavigationDelegate, WKUIDelegate,
     private var popups = [WKWebView]()   // "Continue with Google" opens one
     private let start: URL, name: String
     private var done: ((Bool) -> Void)?
+    private var closed: (() -> Void)?
     private var checking = false
     private let spinner = UIActivityIndicatorView(style: .medium)
 
-    static func show(_ url: URL, title: String) { SplashPage.top()?.present(RedditBrowser(url, title, nil), animated: true) }
+    static func show(_ url: URL, title: String, closed: (() -> Void)? = nil) {
+        guard let top = SplashPage.top() else { closed?(); return }
+        let page = RedditBrowser(url, title, nil)
+        page.closed = closed
+        top.present(page, animated: true)
+    }
     static func signIn(_ done: @escaping (Bool) -> Void) {
         guard let top = SplashPage.top() else { return done(false) }
         let page = RedditBrowser(URL(string: "https://www.reddit.com/login/")!, "Sign in to Reddit", done)
@@ -303,9 +341,10 @@ final class RedditBrowser: UIViewController, WKNavigationDelegate, WKUIDelegate,
     private func finish(_ ok: Bool) {
         guard presentingViewController != nil else { return }
         RedditPipe.store.httpCookieStore.remove(self)
-        let tell = done
+        let tell = done, after = closed
         done = nil
-        dismiss(animated: true) { tell?(ok) }
+        closed = nil
+        dismiss(animated: true) { tell?(ok); after?() }
     }
 
     // Signed in as soon as Reddit's sign-in cookie is there and Reddit knows who it belongs to

@@ -12,7 +12,7 @@ um = W.UserContentManager(); um.add_script(W.UserScript.new(catch, W.UserContent
 v = W.WebView.new_with_user_content_manager(um); s = v.get_settings(); s.set_enable_webgl(True); s.set_hardware_acceleration_policy(W.HardwareAccelerationPolicy.ALWAYS)
 w = Gtk.Window(); w.set_default_size(390, 844); w.add(v); w.show_all()
 # name, wait (ms), what to do, what must be true afterwards
-HERE = "[...document.querySelectorAll('section.pg:not([hidden])')].pop()"
+HERE = "[...document.querySelectorAll('section.pg:not([hidden]):not(.under)')].pop()"
 STEPS = [('sd-home', 500, '', HERE + '.querySelectorAll(".card").length>=5'),
          ('sd-post', 1200, 'document.querySelector("[data-id=v1] .ti").click()', HERE + '.querySelectorAll(".cm").length===6'),
          ('sd-player', 1500, 'splash.back();watch([...Posts.values()].filter(p=>p.media.kind==="video"),0)', '!!document.querySelector(".vp .track")'),
