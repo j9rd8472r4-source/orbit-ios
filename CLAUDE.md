@@ -1,17 +1,20 @@
-# Orbit for iPhone: the map
+# Magneto for iPhone: the map
 
-Music app for one person, sideloaded. The screens are web pages in `Web/`; the sound, Lock Screen and files are Swift in `Orbit/`.
+One app for one person, sideloaded, with three sides: **Orbit** (music), **Signal** (YouTube) and **Splashdown** (Reddit). The icons at the top left of Home turn the app into another side. Each side is web pages plus Swift; Orbit's are `Web/` and `Orbit/`.
 `main` is the newest finished version: start every job from it. Keep this file short and true: change it in the same pull request as the code.
 
 ## Rules
 - **Usage matters.** Decide first, build once. No cloud build without a clear yes. Test only what you changed while working, everything once at the end.
 - **This repository is public.** Nothing secret or personal in code, logs, tests or pull requests.
-- **Always an update, never a new app:** bundle id `app.orbit.test`. Bump both version lines of the Orbit target in `project.yml` for each IPA. The one exception is Sputnik, below.
+- **Always an update, never a new app:** bundle id `app.orbit.test`, target and product still named `Orbit`. Bump both version lines of the Orbit target in `project.yml` for each IPA. The one exception is Sputnik, below.
 - **Never lose data:** likes, playlists, covers, history and downloads survive every change (`Library.json`, key `orbitLibrary`).
 - **Sound first.** Nothing may make songs stutter: no Lock Screen clips while the app is open, moving pictures 20 fps (15 when late), no transitions on `text-shadow`.
 - Artist names in lists, playlists and the queue are not links; in the player and page headers they are. Touch targets at least 44 points.
 - Haptics for taps and actions only, never for the music. Downloads are removed only in Settings > Library > Downloads > Manage.
 - **Design work:** read the rules and guide in `/mnt/project-files/design-kit/` first (project sessions). Show ideas before building a new look.
+
+- **One sound at a time:** whoever starts calls `SideHub.shared.claim`; Signal gives it back when its video closes or you leave. Splashdown never touches the Lock Screen.
+- **Banners** fade by one class when the direction changes (`Web/sides.js`), never moved per scroll frame, and the notch stays clear.
 
 ## Test
 `node tests/run.js` runs everything (about 90 seconds). `node tests/run.js quick` takes 8 seconds, `node tests/run.js touch words` only those.
@@ -22,6 +25,8 @@ Music app for one person, sideloaded. The screens are web pages in `Web/`; the s
 | screens | every page opens, fits 390 and 375 wide, no script errors |
 | touch | gestures, taps, the player folding away |
 | words, artist, reading | lyrics never cover the readouts; the ring of covers; readings of downloaded songs |
+| sides | Orbit's icons row, the melting banner, resting while covered |
+| signal, signalparts, signalcore | every Signal page and pop-up; its bar, banner and old-library copy; its logic (`tests/signal/`) |
 | webkit | the main pages in Safari's engine; run it before a build (needs a few apt packages, it says which) |
 
 `SHOTS=/tmp/shots node tests/run.js screens` also saves pictures. Page tests use made-up songs (`tests/pages/demo*.js`). New page test: add a file to `tests/pages/`, it is picked up by itself.
@@ -34,8 +39,8 @@ gh api -X POST repos/j9rd8472r4-source/orbit-ios/actions/workflows/build-ipa.yml
 python3 tools/ipa.py get <run id> <folder>       # fetches and checks it
 python3 tools/ipa.py repack <old.ipa> <folder>   # only Web/ changed since that IPA: no cloud Mac
 ```
-Each run builds both apps, Orbit and Sputnik. 3 to 12 minutes; if `macos-15` queues, use `macos-15-intel`. `-f 'inputs[job]=simulator'` (or `both`) with `-f 'inputs[which]=Sputnik'` runs an app in an iPhone simulator instead (up to 45 minutes).
-Finished files go in `/mnt/project-files/orbit/Orbit-<version>.ipa`.
+Each run builds both apps, Magneto and Sputnik. 3 to 12 minutes; if `macos-15` queues, use `macos-15-intel`. `-f 'inputs[job]=simulator'` (or `both`) with `-f 'inputs[which]=Sputnik'` runs an app in an iPhone simulator instead (up to 45 minutes).
+Finished files go in `/mnt/project-files/orbit/Magneto-<version>.ipa`.
 
 ## Sputnik, the test app
 `app.orbit.sputnik` installs beside Orbit: the same app inside a lime frame, with designs that arrive online. A new look or gesture goes there first, without an IPA; new Swift still needs one.
@@ -51,6 +56,18 @@ A design is a flat folder: `design.json` (`id, rev, name, note, needs, css, js`)
 | `Orbit/Backup.swift`, `LibraryFile.swift` | backup file, copies before changes, the 7-day reminder (both apps) |
 
 `tests/sputnik/run.sh` tests the store, the log cleaner and the backup file with Swift on Linux.
+
+## The sides
+Each side is its own static Swift module, so equal names never clash; they meet only in `SideKit`. Only the Orbit target has the `SIDES` switch (Sputnik is Orbit alone).
+
+| File | Does |
+|---|---|
+| `SideKit/SideHub.swift` | who has the sound, the song for Signal's strip, asking for another side |
+| `Orbit/Sides.swift` | the views on top of Orbit's page, the spread between them, Splashdown's tray |
+| `Web/sides.js`, `sides.css`, `sides-*.png` | icons row, melting banner, resting while covered (Orbit and Signal load them); `sides-orbit.css` is Orbit's part |
+| `Signal/*.swift` | Signal's page host, video player, Google sign-in; its files are in Application Support/Signal |
+| `Signal/SignalWeb/` | its pages: `video.js` screens, `local.js` backend, `sides-signal.js` and `.css` the Trace, the wheel, the song strip; `bring.js` the old app's library as text |
+| `Splashdown/` | Reddit: `SplashdownSide.swift` is what the shell calls, pages in `SplashdownWeb/` |
 
 ## Where things are: Web/
 Load order is `index.html`; later CSS wins. Plain scripts with globals, no bundler. `*-term` files are the current pixel look.
@@ -88,10 +105,10 @@ In the folder but not loaded: `mars.js`, `mars-figure.js`, `mars.css` (the AI DJ
 | `Orbit/OrbitApp.swift`, `LaunchSplash.swift`, `Backend.swift`, `Models.swift`, `Theme.swift` | app start, launch screen, the player's calls into `local.js`, song shape, colours |
 | `Orbit/VibeAnalyzer.swift` | measures a downloaded song's vibe |
 | `Orbit/PhoneTest.swift` | simulator run only, never in the installed app |
-| `Orbit/VideoPlayer.swift`, `GoogleSignIn.swift` | used by Signal, not by Orbit |
+| `Orbit/VideoPlayer.swift`, `GoogleSignIn.swift` | old copies, used by nothing here (Signal has its own) |
 
 ## Other apps and old versions
 - **Desktop Orbit (Windows):** `Desktop/` on branch `claude/project-thread-cipxzw`. Its `web/` has gone its own way: never copy `Web/` over it. When that branch changes, update `DESKTOP` in `tests/run.js`.
-- **Signal:** newest on `claude/project-thread-zwud1t`. The `Signal/` and `Videos/` folders here are old copies.
+- **Signal alone:** the old separate app is on `claude/project-thread-zwud1t` (3.22; 3.22.1 only adds Copy my library for Magneto). `Videos/` is an old copy.
 - **Before the tidy-up:** branch `old-main-1.9` is the main version from before 6.5. Other branches are history; don't start from them.
 - `sync-web.js` is from before Orbit 6 and would overwrite `Web/`: don't run it.
