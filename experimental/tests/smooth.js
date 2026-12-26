@@ -91,14 +91,36 @@ check("chat: a channel's own emoji are pictures, removed messages are gone", cha
   await run(() => { document.querySelector('.vhome-screen').scrollTop = 0; }); await wait(300);
 
   // opening a video
-  await felt(); await run(() => { window.sent = []; });
+  await felt(); await run(() => { window.sent = []; window.NET = 1500; });
   await page.locator('.vhome-screen .vcard .vthumb').first().click();
   const opened = await run(() => ({ prep: window.sent.find(m => m.cmd === 'videoPreparing'), play: document.querySelectorAll('.vplay').length, poster: document.querySelector('.wposter').querySelectorAll('img').length, under: getComputedStyle(stacks.video[0].el).display }));
   check('opening: the app gets the place of the picture you tapped', opened.prep && opened.prep.from && opened.prep.from.w > 300 && opened.prep.from.h > 150, opened.prep);
   check('opening: no yellow play circle and no second picture, ever', !opened.play && !opened.poster, opened);
   check('opening: Home stays in sight under it while it arrives', opened.under === 'block', opened.under);
-  await wait(60); await shot('video-opening'); await wait(600); await shot('video');
+  await wait(60); await shot('video-opening'); await wait(500);
   check('opened: Home is out of the way', await run(() => getComputedStyle(stacks.video[0].el).display) === 'none');
+
+  // while its details are on their way: whose video it is and the page's own shape, never an empty page
+  await shot('video-waiting');
+  await run(() => { window.under = (s, sel) => { const r = s.querySelector(sel)?.getBoundingClientRect(); return r && [r.top - s.querySelector('.whead').getBoundingClientRect().bottom, r.height]; }; });
+  const early = await run(() => { const s = document.querySelector('.screen:not([hidden])'), sk = s.querySelector('.sk-watch'); return { face: !!s.querySelector('.sk-watch .wrow-ch img'), icons: s.querySelectorAll('.wsoon svg').length, seen: sk && +getComputedStyle(sk).opacity, row: under(s, '.sk-wrow') }; });
+  check('opening: the channel and the buttons are there before the answer is', early.face && early.icons === 5 && early.seen === 1, early);
+  await run(() => { window.NET = 40; }); await wait(1200); await shot('video');
+  const late = await run(() => under(document.querySelector('.screen:not([hidden])'), '.wrow'));
+  check('and nothing jumps when it comes', late.every((n, i) => Math.abs(n - early.row[i]) < 1.5), [early.row, late]);
+
+  // the box takes the video's shape and the page follows it
+  const box = async (shape, open) => { await run(s => signalShape({ id: VS.v.id, shape: s }), shape); if (open) await run(() => openPanel('Comments', 'x')); await wait(500);
+    const r = await run(() => ({ slot: document.querySelector('#vwatch-slot').getBoundingClientRect().height, poster: document.querySelector('.screen:not([hidden]) .wposter').getBoundingClientRect().height, gap: document.querySelector('.screen:not([hidden]) .whead').getBoundingClientRect().top - document.querySelector('#vwatch-slot').getBoundingClientRect().bottom, panel: document.querySelector('#vpanel.open')?.getBoundingClientRect().top, told: window.sent.filter(m => m.cmd === 'videoLayout').pop() }));
+    if (open) { await run(() => closePanel()); await wait(400); } return r; };
+  const near = (a, b) => Math.abs(a - b) < 1.5;
+  for (const [name, shape, height] of [['4:3', 4 / 3, 292.5], ['square', 1, 390], ['upright, 4:5 at most', 9 / 16, 487.5], ['very wide, 16:9 at least', 2.4, 219.4]]) {
+    const r = await box(shape); await shot(`shape-${name.slice(0, 3).replace(':', '')}`);
+    check(`a video that is ${name}: its box, the page under it, and the app told`, near(r.slot, height) && near(r.poster, height) && near(r.told.h, height) && r.gap >= 0 && r.gap < 30, r);
+  }
+  const read = await box(9 / 16, true);
+  check('with the comments open an upright one leaves room to read', near(read.slot, 292.5) && near(read.panel, 292.5), read);
+  await box(16 / 9);
 
   // like and comments answer the tap, whatever the network does
   await run(() => { window.NET = 1500; }); await felt();
@@ -108,6 +130,14 @@ check("chat: a channel's own emoji are pictures, removed messages are gone", cha
   check('comments: the panel opens with the tap', await run(() => document.querySelector('#vpanel').classList.contains('open')));
   await run(() => { window.NET = 40; }); await wait(1700);
   check('like: felt', (await felt()).includes('medium'));
+  await run(() => { window.NET = 300; });
+  const comments = await run(() => new Promise(done => { const l = document.querySelector('.vc-list'), b = document.querySelector('[data-csort="Newest"]'), was = l.querySelector('.vc').dataset.cid; b.click();
+    requestAnimationFrame(() => { const now = { on: b.classList.contains('on'), stays: l.querySelector('.vc')?.dataset.cid === was }; setTimeout(() => done({ ...now, dim: l.classList.contains('waiting') }), 150); }); }));
+  await wait(500);
+  check('comments in another order: the button at once, the old ones stay until the new ones are in', comments.on && comments.stays && comments.dim && await run(() => document.querySelector('.vc-list .vc').dataset.cid.startsWith('n') && !document.querySelector('.vc-list').classList.contains('waiting')), comments);
+  await run(() => { document.querySelector('[data-csort="Top"]').click(); document.querySelector('[data-csort="Newest"]').click(); }); await wait(500);
+  check('quick taps between orders: the last one counts', await run(() => document.querySelector('.vc-list .vc').dataset.cid.startsWith('n') && document.querySelectorAll('.vc-list .vc').length === 20 && document.querySelectorAll('[data-csort].on').length === 1));
+  await run(() => { window.NET = 40; });
   await swipe(200); await wait(400);
   check('back with the comments open closes only them', await run(() => document.querySelector('#vpanel').hidden && !!document.querySelector('.screen:not([hidden]) .watch')));
 
@@ -150,11 +180,33 @@ check("chat: a channel's own emoji are pictures, removed messages are gone", cha
   await tap('[data-chtab="Videos"]'); await wait(400);
   check('Videos: every sort is there', await run(() => [...document.querySelectorAll('.screen:not([hidden]) [data-chsort]')].map(b => b.textContent).join()) === 'Latest,Popular,Oldest,Members only,Public');
   await shot('channel-videos');
-  await run(() => { window.NET = 300; }); await felt(); await tap('[data-chsort="Popular"]'); await wait(80);
-  check('another sort: the list stays until the new one is in', await run(() => { const l = document.querySelector('.screen:not([hidden]) .ch-list'); return l.classList.contains('waiting') && l.querySelectorAll('.vrow').length > 5; }));
-  await wait(700);
-  check('then the new one is in, whole', await run(() => { const l = document.querySelector('.screen:not([hidden]) .ch-list'); return !l.classList.contains('waiting') && l.querySelectorAll('.vrow').length === 30 && l.textContent.includes('So'); }));
+  // every choice shows with the tap: what the very next picture on the screen looks like, and every one after it
+  const film = (sel, watch, ms = 450) => run(([sel, watch, ms]) => new Promise(done => {
+    const b = [...document.querySelectorAll(sel)].find(x => x.offsetWidth), root = document.querySelector(watch.root || '.screen:not([hidden])'), frames = [], t0 = performance.now();
+    const seen = el => { let o = 1; for (let e = el; e && e !== document.body; e = e.parentElement) o *= +getComputedStyle(e).opacity; return o; };
+    b.click();
+    const look = () => {
+      const c = getComputedStyle(b), row = root.querySelector(watch.row);
+      frames.push({ on: b.classList.contains('on'), bg: c.backgroundColor, color: c.color, others: [...b.parentElement.children].filter(x => x !== b && x.classList.contains('on')).length, row: row ? +seen(row).toFixed(2) : 0, text: row ? row.dataset.vid || row.dataset.cid || 'x' : '' });
+      if (performance.now() - t0 < ms) requestAnimationFrame(look); else done(frames);
+    };
+    requestAnimationFrame(look);
+  }), [sel, watch, ms]);
+  const instant = f => f[0].on && !f[0].others && f.every(x => x.on && x.bg === f[f.length - 1].bg && x.color === f[f.length - 1].color);
+  const never = (f, least) => f.every(x => x.row >= least), low = f => Math.min(...f.map(x => x.row));
+  await wait(1200);   // Popular and Oldest are fetched ahead, one after the other
+  check('Popular and Oldest are ready before you ask, nothing else is', await run(() => window.asked.filter(n => n === 'vChannelSorted').length) === 2, await run(() => window.asked.slice(-8)));
+  await run(() => { window.NET = 900; }); await felt();
+  const quick = await film('.screen:not([hidden]) [data-chsort="Popular"]', { row: '.ch-list .vrow' });
+  check('a sort that is ready: its button and its list change with the tap', instant(quick) && quick[1].text.startsWith('Sop') && never(quick, .55), { ...quick[0], low: low(quick) });
   check('a sort feels like a choice', (await felt()).join() === 'select');
+  const slow = await film('.screen:not([hidden]) [data-chsort="Public"]', { row: '.ch-list .vrow' }, 1300);
+  check('one that has to be fetched: its button changes with the tap, the list stays until then and never goes dark', instant(slow) && slow[3].text.startsWith('Sop') && slow[slow.length - 1].text.startsWith('Sou') && never(slow, .3), { ...slow[0], low: low(slow) });
+  await run(() => { for (const s of ['Oldest', 'Members only', 'Popular', 'Latest', 'Oldest']) document.querySelector(`.screen:not([hidden]) [data-chsort="${s}"]`).click(); }); await wait(1300);
+  check('five quick taps: the last one counts, once', await run(() => { const s = document.querySelector('.screen:not([hidden])'), l = s.querySelector('.ch-list'); return l.querySelectorAll('.vrow').length === 30 && l.querySelector('.vrow').dataset.vid.startsWith('Soo') && s.querySelectorAll('[data-chsort].on').length === 1 && !l.classList.contains('waiting') && !s.querySelector('.signal-selection'); }));
+  await run(() => { window.row = document.querySelector('.screen:not([hidden]) .ch-list .vrow'); }); await tap('[data-chtab="Home"]'); await wait(300); await shot('channel-tab');
+  const tabBack = await film('.screen:not([hidden]) .ch-tabs [data-chtab="Videos"]', { row: '.ch-list .vrow' });
+  check('back on a tab: as you left it, at once', instant(tabBack) && tabBack[0].row >= .45 && await run(() => window.row.isConnected && document.querySelector('.screen:not([hidden]) [data-chsort].on').textContent === 'Oldest'), tabBack[0]);
   await run(() => { window.NET = 40; }); await tap('[data-chtab="Shows"]'); await wait(400); await shot('channel-shows');
   await tap('.show-tile'); await wait(700); await shot('show');
   check('a show opens with its first season', await run(() => document.querySelectorAll('.show-list .vrow').length === 40 && document.querySelector('[data-seasons]').textContent.includes('Season 1')));

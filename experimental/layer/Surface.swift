@@ -21,6 +21,7 @@ final class PlayerSurface: UIView {
         super.init(frame: frame)
         playerLayer.surface = self
         clipsToBounds = false
+        backgroundColor = .black             // beside or above a picture of another shape: black, never the thumbnail behind
         isUserInteractionEnabled = false     // every touch is Signal's; an ad is the one exception (VideoPlayer)
         stage.backgroundColor = .black
         stage.accessibilityElementsHidden = true

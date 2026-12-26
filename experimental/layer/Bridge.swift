@@ -111,6 +111,7 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         return s
     }
     func video(_ event: [String: Any]) { run("window.orbitVideo && window.orbitVideo(\(json(event)))") }
+    func shape(_ id: String, _ shape: Double) { run("window.signalShape && window.signalShape(\(json(["id": id, "shape": shape])))") }
     func sendNet() {
         guard !playback.network.isEmpty else { return }
         run("window.orbitNet && window.orbitNet({ kind: '\(playback.network)', split: false, lookup: '\(playback.network)' })")

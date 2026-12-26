@@ -37,6 +37,10 @@ static IMP Hook(NSString *className, NSString *name, IMP with) {
     return old;
 }
 
+@interface SLEngine ()
+- (id)player;
+@end
+
 static void (*OldKeyWindow)(id, SEL, id);
 static void (*OldFail)(id, SEL, id, id);
 static void (*OldWelcome)(id, SEL);
@@ -106,10 +110,18 @@ static void KeyWindowChanged(id self, SEL sel, id note) {
     UIWindow *layer = SLEngine.shared.layerWindow;
     if (OldKeyWindow && (!layer || layer.hidden)) OldKeyWindow(self, sel, note);
 }
+// An error and the ones it came from, by kind and number only: their texts can hold a video's address.
+static NSString *Numbers(NSError *error) {
+    NSMutableArray *parts = [NSMutableArray array];
+    for (id e = error; [e isKindOfClass:NSError.class] && parts.count < 4; e = ((NSError *)e).userInfo[NSUnderlyingErrorKey]) [parts addObject:[NSString stringWithFormat:@"%@ %ld", ((NSError *)e).domain, (long)((NSError *)e).code]];
+    return [parts componentsJoinedByString:@" < "];
+}
 static void DidFail(id self, SEL sel, id controller, NSError *error) {
     if (OldFail) OldFail(self, sel, controller, error);
-    NSString *said = [error isKindOfClass:NSError.class] ? error.localizedDescription : nil;
-    dispatch_async(dispatch_get_main_queue(), ^{ if (SLEngine.shared.onFailure) SLEngine.shared.onFailure(said ?: @"YouTube couldn't play this video."); });
+    id shown = SLEngine.shared.player;
+    if (shown && self != shown) { NSLog(@"Signal: another player of YouTube's failed: %@", Numbers(error)); return; }   // a preview, not the video Signal shows
+    NSString *said = [error isKindOfClass:NSError.class] ? error.localizedDescription : nil, *detail = Numbers(error);
+    dispatch_async(dispatch_get_main_queue(), ^{ if (SLEngine.shared.onFailure) SLEngine.shared.onFailure(said ?: @"YouTube couldn't play this video.", detail); });
 }
 // Signal is upright on an iPhone, except its full screen. YouTube's answer only counts while you are in YouTube's app.
 static UIInterfaceOrientationMask Orientations(id self, SEL sel, UIApplication *app, UIWindow *window) {
@@ -146,6 +158,8 @@ static void Welcome(id self, SEL sel) {
     double _welcomeSince;
     __weak UIView *_drawn;             // the drawing view that was measured last, and the window it was in
     __weak UIWindow *_drawnIn;
+    __weak id _armed;                  // the picture-in-picture maker that was already asked for its controller, and for which video
+    NSString *_armedFor;
 }
 
 + (SLEngine *)shared {
@@ -204,6 +218,12 @@ __attribute__((constructor)) static void Start(void) {
             if (Moved) { Moved = NO; [SLEngine.shared keepPicture]; }
         });
         CFRunLoopAddObserver(CFRunLoopGetMain(), eye, kCFRunLoopCommonModes);
+        // no queue: the answer has to come before the window is drawn, not a moment after
+        [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+            Class layer = NSClassFromString(@"SignalLayer");
+            SEL covers = NSSelectorFromString(@"covers:");
+            if (NSThread.isMainThread && [n.object isKindOfClass:UIWindow.class] && [layer respondsToSelector:covers]) ((void (*)(id, SEL, id))objc_msgSend)(layer, covers, n.object);
+        }];
         for (NSNotificationName name in @[UISceneWillEnterForegroundNotification, UISceneDidActivateNotification]) {
             [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *n) {
                 Do(NSClassFromString(@"SignalLayer"), @"boot");
@@ -449,12 +469,14 @@ static id Part(id o, const char *name) {
 }
 // YouTube makes its picture-in-picture controller when the player changes state, and only if it thinks this account may
 // have one. This makes sure it is there and may start by itself; YTKACE's "only with the button" setting still wins.
-- (NSString *)armPictureInPicture {
+- (NSString *)armPictureInPicture:(BOOL)leaving {
     id keeper = Part(Part(self.player, "_playbackController"), "_playerPIPController"), maker = Part(keeper, "_pipController");
     if (!keeper || !maker) return @"no controller";
     if (!Yes(keeper, @"canEnablePictureInPicture")) return @"YouTube says no";
+    NSString *video = Text(Obj(self.player, @"contentVideoID")) ?: @"";
     AVPictureInPictureController *c = Part(maker, "_pictureInPictureController");
-    if (![c isKindOfClass:AVPictureInPictureController.class] || Yes(maker, @"contentSourceNeedsRefresh")) {
+    if ((![c isKindOfClass:AVPictureInPictureController.class] || Yes(maker, @"contentSourceNeedsRefresh")) && (leaving || _armed != maker || ![video isEqual:_armedFor])) {
+        _armed = maker; _armedFor = video;
         @try { Do(maker, @"activatePiPController"); } @catch (NSException *problem) { return problem.reason ?: @"failed"; }
         c = Part(maker, "_pictureInPictureController");
     }

@@ -27,6 +27,26 @@ window.signalExtras = e => {
   if (captions) send('videoCaptions', { id: e.id, ...captions });
 };
 
+// The player's box has the video's own shape, like YouTube's: a 4:3 or square video fills the width and the page starts lower.
+// An upright one gets a box of 4:5 at most (black beside it), a very wide one keeps 16:9 (black above and under it). With
+// comments or the description open the box is 4:3 at most, so there is room to read.
+const videoShapes = new Map();
+function fitVideoBox() {
+  const html = document.documentElement, panel = $('#vpanel'), wide = innerWidth >= 1100;   // there the panel opens beside the video
+  const slot = $('#vwatch-slot'), width = slot && slot.offsetWidth || innerWidth;
+  const most = Math.max(.5625, Math.min(panel && panel.panelOpening && !wide ? .75 : 1.25, innerHeight * .6 / width));
+  const tall = String(+Math.min(most, Math.max(.5625, 1 / (VS && videoShapes.get(VS.v.id) || 16 / 9))).toFixed(4));
+  if (html.style.getPropertyValue('--vbox') !== tall) html.style.setProperty('--vbox', tall);
+}
+window.signalShape = e => {
+  if (!e || !(e.shape > .2 && e.shape < 5)) return;
+  videoShapes.set(e.id, e.shape);
+  if (VS && VS.v.id === e.id) videoLayout();
+};
+videoLayout = (place => function () { fitVideoBox(); place(); })(videoLayout);
+openPanel = (open => function (...a) { const r = open(...a); videoLayout(); return r; })(openPanel);
+closePanel = (close => function (...a) { const r = close(...a); videoLayout(); return r; })(closePanel);
+
 let layerReport = null, layerReportDraw = null;
 window.signalLayerReport = r => { layerReport = r; if (layerReportDraw) layerReportDraw(); };
 
@@ -40,7 +60,7 @@ window.VExpScreen = (body, setTitle) => {
     const r = layerReport;
     if (!r) { body.innerHTML = '<h1 class="big">Player checks</h1><p class="hint">Reading…</p>'; return; }
     const plays = r.plays || [], done = plays.filter(p => p.startMs != null), missing = (r.checks || []).filter(c => !c.ok);
-    const how = p => [netName(p.net), p.ad ? 'an ad played' : '', p.stops ? `stopped ${p.stops}× (${s(p.stopMs)})` : '', p.watched ? `${Math.round(p.watched)} s played` : '', p.picture && p.picture !== "YouTube's window" ? `picture: ${p.picture}` : '', p.left ? `left the app: ${p.left}` : '', p.error || ''].filter(Boolean).join(' · ');
+    const how = p => [netName(p.net), p.ad ? 'an ad played' : '', p.stops ? `stopped ${p.stops}× (${s(p.stopMs)})` : '', p.watched ? `${Math.round(p.watched)} s played` : '', ...(p.broke || []).map(b => `broke at ${b.at} s${b.backMs != null ? `, back after ${s(b.backMs)}` : ''}: ${b.why}`), p.picture && p.picture !== "YouTube's window" ? `picture: ${p.picture}` : '', p.left ? `left the app: ${p.left}` : '', p.error || ''].filter(Boolean).join(' · ');
     body.innerHTML = `<h1 class="big">Player checks</h1>
       <div class="vrate-tiles"><div><b>${s(median(done.map(p => p.startMs)))}</b><span>usual start</span></div><div><b>${done.length} of ${plays.length}</b><span>started</span></div><div><b>${plays.reduce((n, p) => n + (p.stops || 0), 0)}</b><span>stops while playing</span></div></div>
       <div class="vexp-buttons"><button class="vbtn" data-exp-copy>Copy all</button><button class="vbtn ghost" data-exp-clear>Clear</button><button class="vbtn ghost" data-exp-yt>Show YouTube’s app</button></div>

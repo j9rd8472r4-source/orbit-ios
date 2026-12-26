@@ -70,13 +70,14 @@ function listInParts(el, videos, kind = vcard, first = 10) {
   drawInParts(el, videos.length, i => { const was = vrowOwn; vrowOwn = own; const html = kind(videos[i], `${k}:${i}`, i); vrowOwn = was; return html; }, first);
 }
 // A card fades in once: not again each time its page is shown.
-document.addEventListener('animationend', e => { if (e.animationName === 'vfadein') e.target.signalIn = true, e.target.classList.add('fi'); }, true);
+document.addEventListener('animationend', e => { if (e.animationName === 'vfadein' || e.animationName === 'vsoften') e.target.signalIn = true, e.target.classList.add('fi'); }, true);
 
 // Loading, hidden like YouTube does (placeholder until the redesign): pictures fade in over a softly pulsing box once
 // they've loaded, and at launch a wordmark with a red line covers the first load until Home has videos (6 s at most).
 const fadeSel = '.vthumb img, .vshort-tile img, .ch-post-img img, .vshort-poster img';
 const loaded = img => { img.classList.add('in'); const box = img.parentElement; if (box) box.classList.add('loaded'); };
 document.addEventListener('load', e => {
+  if (e.target.tagName === 'IMG' && e.target.naturalWidth) pictureSeen(e.target.getAttribute('src'));
   if (e.target.tagName === 'IMG' && e.target.matches(fadeSel) && e.target.complete && e.target.naturalWidth) loaded(e.target);
 }, true);
 function markLoaded(root = document) { root.querySelectorAll(fadeSel).forEach(img => { if (!img.classList.contains('in') && img.complete && img.naturalWidth) loaded(img); }); }
@@ -166,7 +167,7 @@ const badge = v => (noteMembers(v), isMembers(v) ? membersMark() : '')
   + (v.soon ? `<span class="vsoon">${icon('clock')}${esc(v.soon)}</span>` : v.live ? '<span class="vbadge live">LIVE</span>' : v.duration ? `<span class="vbadge">${vtime(v.duration)}</span>` : '');
 const bar = v => (v.pos && v.dur ? `<i class="vbar" style="--p:${Math.min(100, Math.round(v.pos / v.dur * 100))}%"></i>` : '');
 // The channel's initial under its picture: if the picture can't load (app.js removes it), the initial is still there.
-const avatarImg = (u, name) => `<span class="vav">${esc((typeof name === 'string' ? name : '?').trim().charAt(0).toUpperCase())}${safeImg(u) ? `<img src="${esc(safeImg(u))}" alt="" loading="lazy">` : ''}</span>`;
+const avatarImg = (u, name) => `<span class="vav">${esc((typeof name === 'string' ? name : '?').trim().charAt(0).toUpperCase())}${safeImg(u) ? `<img src="${esc(safeImg(u))}" alt="" loading="${seenPictures.has(safeImg(u)) ? 'eager" decoding="sync' : 'lazy'}">` : ''}</span>`;
 const videoArt = v => window.VIDEO_ONLY ? window.OrbitYT.upgradeVideoThumbnail(v.id, v.art) : v.art;
 // Like YouTube's feed: "422K views" -> "422K", "7 years ago" -> "7 yr ago" (short enough to sit beside the avatar).
 const shortViews = s => String(s || '').replace(/^([\d.,]+\s*[KMB]?)\s*views?$/i, '$1');
@@ -504,28 +505,33 @@ async function showVideoComments(v, opts = {}) {
      <form class="vc-compose" autocomplete="off"><input placeholder="Add a comment…" maxlength="10000" enterkeyhint="send"><button>Post</button></form>`);
   const panel = $('#vpanel'), list = $('.vc-list', body), input = $('.vc-compose input', panel), replying = $('.vc-replying', panel);
   let more = null, start = null, busy = false, sorts = {}, createParams = null, replyTo = null, timed = false;
+  let turn = 0, dim = 0, wanted = null;   // which order the answers are for: a late one of an order you left is dropped
+  const settled = () => { clearTimeout(dim); list.classList.remove('waiting'); };
   const seenComments = [];   // everything loaded so far, for Timed
   const stampOf = c => { const m = /(?:^|[\s(])((?:\d{1,2}:)?\d{1,2}:\d{2})(?=[\s).,]|$)/m.exec(c.body); return m ? m[1].split(':').reduce((n, p) => n * 60 + +p, 0) : null; };
   const drawTimed = () => {
     const list = seenComments.filter(c => stampOf(c) != null).sort((a, b) => stampOf(a) - stampOf(b));
+    settled();
     $('.vc-list', body).innerHTML = list.map(c => commentHtml(c)).join('') || '<p class="hint">No comments point at a moment in this video yet.</p>';
   };
   const page = async () => {
     busy = true;
-    const first = !more;
+    const first = !more, mine = turn;
     try {
       const r = await fetchC(more || start);
+      if (mine !== turn) return;
       if (first) {
         $('.vpanel-head b', panel).innerHTML = `${esc(opts.title || 'Comments')} <small>${esc((r.count || '').replace(/\s*Comments?$/i, ''))}</small>`;
         sorts = r.sorts || sorts; createParams = r.createParams || createParams;
-        list.innerHTML = '';
+        if (wanted && sorts[wanted]) { start = sorts[wanted]; wanted = null; return page(); }   // tapped before the first ones were in
+        settled(); list.innerHTML = '';
       }
       seenComments.push(...r.comments);
       if (timed) drawTimed();
       else list.insertAdjacentHTML('beforeend', r.comments.map(c => commentHtml(c)).join('') || (r.off ? '<p class="hint">Comments are turned off.</p>' : first ? '<p class="hint">No comments yet.</p>' : ''));
       more = r.more;
       // (2.27) a thread's replies load when you open it (they used to load for up to 10 threads per page, in the background)
-    } catch (e) { if (first) list.innerHTML = `<p class="hint">${esc(e.message)}</p>`; }
+    } catch (e) { if (mine !== turn) return; if (first) { settled(); list.innerHTML = `<p class="hint">${esc(e.message)}</p>`; } }
     busy = false;
   };
   body.onscroll = () => { if (more && !busy && body.scrollTop + body.clientHeight > body.scrollHeight - 600) page(); };   // more as you scroll
@@ -553,16 +559,21 @@ async function showVideoComments(v, opts = {}) {
     }
     const sort = e.target.closest('[data-csort]');
     if (sort && sort.dataset.csort === 'Timed') {
-      panel.querySelectorAll('[data-csort]').forEach(b => b.classList.toggle('on', b === sort));
+      selectSignalTab(sort, '[data-csort]'); wanted = null;
       timed = true; body.scrollTop = 0; drawTimed();
       for (let i = 0; i < 3 && more; i++) await page();   // a few more pages, for more moments
       return null;
     }
     if (sort) timed = false;
     if (sort && sorts[sort.dataset.csort]) {
-      panel.querySelectorAll('[data-csort]').forEach(b => b.classList.toggle('on', b === sort));
-      start = sorts[sort.dataset.csort]; more = null; list.innerHTML = skeleton('comments'); body.scrollTop = 0; return page();
+      if (sort.classList.contains('on')) { body.scrollTo({ top: 0, behavior: stillMotion() ? 'auto' : 'smooth' }); return null; }
+      selectSignalTab(sort, '[data-csort]');
+      // the comments you see stay until the others are in, and dim if that takes a moment
+      turn++; start = sorts[sort.dataset.csort]; more = null; body.scrollTop = 0;
+      clearTimeout(dim); dim = setTimeout(() => list.classList.add('waiting'), 90);
+      return page();
     }
+    if (sort) { selectSignalTab(sort, '[data-csort]'); wanted = sort.dataset.csort; return null; }
     if (e.target.closest('[data-cnoreply]')) return setReply(null);
     const el = e.target.closest('[data-cid]'); if (!el) return null;
     const c = commentStore.get(el.dataset.cid); if (!c) return null;
@@ -842,12 +853,12 @@ async function playVideo(v, { replace = false, queue = null, fromBack = false, a
 // 2.25: a video that can't play (members only, YouTube won't play it, an age gate) behaves like any other: Signal's player
 // takes it with its picture and title, so it minimises, goes full screen and takes the usual gestures; the video box says
 // why, with Open on YouTube. (Until 2.24 the page kept a bare picture, a pull down closed it and a message stayed up.)
-function showUnplayable(playback, message, diag = null, kind = '') {
+function showUnplayable(playback, message, diag = null, kind = '', detail = '') {
   const v = playback.v;
   playback.unplayable = true;
   // 2.29: what happened, under the video (and in Settings › Diagnostics): built here when the app's player said it
   playback.diag = diag;
-  if (!diag) call('vDiagFor', v.id, { kind: kind || 'player', message }).then(d => { if (VS === playback) { playback.diag = d; placeDiag(playback); } }).catch(() => {});
+  if (!diag) call('vDiagFor', v.id, { kind: kind || 'player', message, raw: detail && `${message} (${detail})` }).then(d => { if (VS === playback) { playback.diag = d; placeDiag(playback); } }).catch(() => {});
   call('vLogEvent', 'failed', { id: v.id, kind: kind || (diag && diag.kind) || 'player', msg: String(message || '').slice(0, 200) }).catch(() => {});
   placeDiag(playback);
   if (!NATIVE || playback.short) return showProblem(message, 'youtube', v.id);
@@ -1145,10 +1156,10 @@ window.orbitVideo = e => {
     VS.failed = true;
     if (e.id) call('forgetStream', e.id).catch(() => {});   // its address may be the problem: the next try asks again
     call('vCount', (e.afterStart ?? VS.started) ? 'nativeInterrupted' : 'nativeStartFailed').catch(() => {});
-    call('vLogEvent', 'playerError', { id: e.id, afterStart: !!(e.afterStart ?? VS.started), forbidden: !!e.mediaForbidden, msg: String(e.message || '').slice(0, 200) }).catch(() => {});
+    call('vLogEvent', 'playerError', { id: e.id, afterStart: !!(e.afterStart ?? VS.started), forbidden: !!e.mediaForbidden, msg: `${e.message || ''}${e.detail ? ` (${e.detail})` : ''}`.slice(0, 400) }).catch(() => {});
     if (e.mediaForbidden) call('vCount', 'mediaForbidden').catch(() => {});
     // 2.25: it stays in Signal's player, saying why (it can still go small, full screen, etc.); Try again where that may help
-    showUnplayable(VS, e.message || "This video couldn't play.");
+    showUnplayable(VS, e.message || "This video couldn't play.", null, '', e.detail || '');
     if (!e.mediaForbidden) showProblem(e.message || "This video couldn't play.", 'retry', e.id);
   }
   if (e.event === 'started' && VS && !VS.short && VS.v.id === e.id && !VS.timingRecorded && VS.tapped != null) {
@@ -1558,16 +1569,16 @@ function VideoScreen(body) {
   };
   // How each card was drawn, so a refresh can tell which ones are really the same (loaded pictures and filled buttons
   // change a card's markup, which used to make every one of them look new and be drawn again).
-  const plain = node => node.outerHTML.replace(/ data-(?:video|vref|vshort)="[^"]*"/g, '');
+  const plain = node => node.outerHTML.replace(/ (?:data-(?:video|vref|vshort)|loading|decoding)="[^"]*"/g, '').replace(/ class="(?:in)?"/g, '');
   const drawnAs = root => { for (const node of root.children) if (!node.signalPlain) node.signalPlain = plain(node); };
-  // 3.19: the new cards' first pictures are fetched and decoded before the feed changes (at most 1.2 s), so a refresh
+  // 3.19: the new cards' first pictures are fetched and decoded before the feed changes (at most 0.8 s), so a refresh
   // swaps finished cards in place instead of flashing grey boxes that fill in one by one. Same pictures, fetched sooner.
   const warmPictures = (root, have) => {
-    const urls = [...root.querySelectorAll('.vcard[data-vid]')].filter(c => !have.has(c.dataset.vid)).slice(0, 6)
+    const urls = [...root.querySelectorAll('.vcard[data-vid]')].filter(c => !have.has(c.dataset.vid)).slice(0, 4)
       .map(c => c.querySelector('.vthumb img')?.getAttribute('src')).filter(Boolean);
     if (!urls.length) return Promise.resolve();
-    const one = u => new Promise(res => { const im = new Image(); im.decoding = 'async'; im.onload = () => (im.decode ? im.decode().catch(() => {}) : Promise.resolve()).then(res); im.onerror = res; im.src = u; });
-    return Promise.race([Promise.all(urls.map(one)), new Promise(res => setTimeout(res, 1200))]);
+    const one = u => new Promise(res => { const im = new Image(); im.decoding = 'async'; im.onload = () => (pictureSeen(u), im.decode ? im.decode().catch(() => {}) : Promise.resolve()).then(res); im.onerror = res; im.src = u; });
+    return Promise.race([Promise.all(urls.map(one)), new Promise(res => setTimeout(res, 800))]);
   };
   // INTENTIONAL (Nozza, 2026-12-26), not a bug: refreshing Home ends at the top of the page. You pull down to refresh, so
   // the new videos are up there. 3.14 "fixed" it to keep the card you were on in place; don't bring that back for a refresh
@@ -1595,7 +1606,13 @@ function VideoScreen(body) {
         [el.dataset.video, el.dataset.vref, el.dataset.vshort].filter(Boolean).map(ref => ref.split(':')[0]));
       const priorRefs = new Set(refs(out));
       drawnAs(draft.content);
-      let cursor = out.firstElementChild;
+      // finished cards take the old ones' place in one soft step, not each out of black with its picture after it
+      for (const node of draft.content.children) node.classList.add('fi');
+      draft.content.querySelectorAll('.vthumb img').forEach(im => {
+        if (!seenPictures.has(im.getAttribute('src'))) return;
+        im.loading = 'eager'; im.decoding = 'sync'; loaded(im);
+      });
+      let cursor = out.firstElementChild, changed = false;
       for (const fresh of [...draft.content.children]) {
         const kept = fresh.dataset.vid && prior.get(fresh.dataset.vid);
         const node = kept && kept.signalPlain && kept.signalPlain === fresh.signalPlain ? kept : fresh;
@@ -1604,10 +1621,12 @@ function VideoScreen(body) {
           const freshActions = fresh.querySelectorAll('[data-vref]');
           kept.querySelectorAll('[data-vref]').forEach((el, i) => { el.dataset.vref = freshActions[i].dataset.vref; });
         }
+        if (node !== kept) changed = true;
         if (node !== cursor) out.insertBefore(node, cursor);
         cursor = node.nextElementSibling;
       }
       while (cursor) { const next = cursor.nextElementSibling; cursor.remove(); cursor = next; }
+      if (changed && !stillMotion() && out.animate) out.animate([{ opacity: .6 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
       const currentRefs = new Set(refs(out));
       for (const key of priorRefs) if (!currentRefs.has(key)) lists.delete(key);
     } else {
@@ -2637,7 +2656,7 @@ function WatchScreen(v) {
     const head = (t, meta) => `<button class="whead" data-wdesc><h1 class="wtitle" data-vt="${esc(v.id)}">${esc(ORIG.get(v.id) || t)}</h1><span class="wmeta">${esc(meta)} <b>...more</b></span></button>`;
     // What the tapped card already knows shows at once; the rest fills in.
     const fill = async () => {
-      body.innerHTML = `<div class="watch" data-vid="${esc(v.id)}">${poster}${head(v.title, [v.views, v.ago].filter(Boolean).join('  '))}${skeleton(window.VIDEO_ONLY ? 'watch' : undefined)}</div>`;
+      body.innerHTML = `<div class="watch" data-vid="${esc(v.id)}">${poster}${head(v.title, [v.views, v.ago].filter(Boolean).join('  '))}${skeleton(window.VIDEO_ONLY ? 'watch' : undefined, v.channelId && safeImg(v.channelArt) ? `<button class="wrow-ch" data-go="vchannel" data-arg="${esc(v.channelId)}" aria-label="${esc(v.channel)}">${avatarImg(v.channelArt, v.channel)}</button>` : '')}</div>`;
       let w;
       try { w = await call('vWatch', v.id); } catch (e) { if (isCurrent()) { body.innerHTML = `<div class="watch" data-vid="${esc(v.id)}">${poster}${head(v.title, '')}${errBox(e.message)}</div>`; $('[data-retry]', body).onclick = fill; } return; }
       if (!isCurrent()) return;
@@ -2811,26 +2830,37 @@ function VChannelScreen(id) {
     const scroller = body.closest('.screen') || body;
     const listTab = async (latest, sorts, order = 'Latest', what = 'videos', latestMore = null, target = out) => {
       const again = sortCtx && sortCtx.target === target && $('.ch-sorts', target);
-      sortCtx = { latest, sorts, what, latestMore, target };
+      const mine = sortCtx = { latest, sorts, what, latestMore, target, busy: true };
+      let dim = 0;
       if (stopPager) { stopPager(); stopPager = null; }
-      // another order: the chips stay, and the list you see dims until the new one is in
-      if (again) { selectSignalTab($(`[data-chsort="${order}"]`, target), '[data-chsort]'); const next = document.createElement('div'); next.className = 'ch-list waiting'; const old = $('.ch-list', target); finishParts(old); next.append(...old.childNodes); old.replaceWith(next); }
+      // another order: its chip is on with the tap; the list you see stays until the new one is in, and dims if that takes a moment
+      if (again) {
+        const chip = $(`[data-chsort="${order}"]`, target), old = $('.ch-list', target);
+        selectSignalTab(chip, '[data-chsort]');
+        chip.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: stillMotion() ? 'auto' : 'smooth' });
+        finishParts(old); old.classList.add('fi');
+        dim = setTimeout(() => { if (sortCtx === mine) old.classList.add('waiting'); }, 90);
+      }
       // Experimental 0.6: also YouTube's two filters on a channel with members-only videos
       else target.innerHTML = `<div class="ch-sorts">${['Latest', 'Popular', 'Oldest', 'Members only', 'Public'].filter(s => s === 'Latest' || sorts[s]).map(s => `<button class="${s === order ? 'on' : ''}" data-chsort="${s}">${s}</button>`).join('')}</div><div class="ch-list">${skeleton(window.VIDEO_ONLY ? 'vrows' : undefined)}</div>`;
-      const requestedList = $('.ch-list', target);
+      const box = $('.ch-list', target);
       try {
         let list = latest, more = latestMore;
         if (order !== 'Latest') { const r = await call('vChannelSorted', id, sorts[order]); list = r.videos; more = r.more; }
         if (order === 'Members only') list = list.map(v => ({ ...v, members: true }));
-        const box = $('.ch-list', target);
-        if (!box?.isConnected || target !== out || box !== requestedList) return;
+        clearTimeout(dim);
+        if (!box.isConnected || target !== out || sortCtx !== mine) return;   // you've moved on: only the last tap counts
+        const dimmed = box.classList.contains('waiting');
         box.classList.remove('waiting');
         vrowOwn = true;
         if (list.length) listInParts(box, list, vrow); else box.innerHTML = `<p class="hint">No ${what}.</p>`;
         vrowOwn = false;
+        mine.busy = false;
+        if (again && !dimmed && !stillMotion() && box.animate) box.animate([{ opacity: .6 }, { opacity: 1 }], { duration: 120, easing: 'ease-out' });
+        if (order === 'Latest') sortsAhead(mine);
         // 3.1: Latest, Popular and Oldest keep going as you scroll, a page per request (a failed page stops it)
         const seen = new Set(list.map(v => v.id));
-        if (more) stopPager = scrollPager(scroller, 900, async () => {
+        mine.page = () => { if (more) stopPager = scrollPager(scroller, 900, async () => {
           if (!more || !box.isConnected) return;
           const r = await call('vChannelSorted', id, more).catch(() => null);
           more = r ? r.more : null;
@@ -2839,8 +2869,25 @@ function VChannelScreen(id) {
           if (order === 'Members only') fresh.forEach(v => { v.members = true; });
           finishParts(box);
           vrowOwn = true; box.insertAdjacentHTML('beforeend', vlist(fresh, vrow)); vrowOwn = false;
-        });
-      } catch (e) { if (requestedList?.isConnected) { requestedList.classList.remove('waiting'); requestedList.innerHTML = `<p class="hint">${esc(e.message)}</p>`; } }
+        }); };
+        mine.page();
+      } catch (e) { clearTimeout(dim); if (box.isConnected && sortCtx === mine) { box.classList.remove('waiting'); box.innerHTML = `<p class="hint">${esc(e.message)}</p>`; } }
+    };
+    // Popular and Oldest are what you tap next on a channel: fetched one after the other once its videos are in, while you're
+    // still on them. The rest starts when your finger lands on it. (These are Signal's own requests, which YouTube can
+    // refuse: at most these two ahead per channel, each kept half an hour, and none after a refusal.)
+    const sortsAhead = ctx => setTimeout(async () => {
+      for (const name of ['Popular', 'Oldest']) {
+        if (!window.VIDEO_ONLY || !ctx.sorts[name] || sortCtx !== ctx || !body.isConnected || scroller.hidden) return;
+        try { await call('vChannelSorted', id, ctx.sorts[name]); } catch { return; }
+      }
+    }, 500);
+    const tabAhead = t => (t === 'Playlists' ? call('vChannelPlaylists', id) : t === 'Posts' ? call('vChannelPosts', id) : t === 'Shows' ? call('vChannelShows', id, paramsOf(t)) : ['Shorts', 'Live'].includes(t) ? call('vChannelTab', id, paramsOf(t)) : null);
+    if (window.VIDEO_ONLY) body.ontouchstart = e => {
+      const s = e.target.closest('[data-chsort]:not(.on)'), t = e.target.closest('.ch-tabs [data-chtab]:not(.on)');
+      const token = s && sortCtx && sortCtx.sorts[s.dataset.chsort];
+      const early = token ? call('vChannelSorted', id, token) : t && !pages.has(t.dataset.chtab) ? tabAhead(t.dataset.chtab) : null;
+      if (early) early.catch(() => {});   // the tap itself says what went wrong
     };
     const shelfRow = (title, html) => `<section class="ch-shelf"><h2 class="sh">${esc(title)}</h2><div class="row-scroll">${html}</div></section>`;
     const render = {
@@ -2908,14 +2955,32 @@ function VChannelScreen(id) {
           <div class="ch-post-acts"><span>${icon('thumbup')}${esc(p.likes)}</span><span>${icon('thumbdown')}</span><i></i><button data-postshare aria-label="Share">${icon('share')}</button>${p.detail ? `<button data-postcomments aria-label="Comments">${icon('comment')}<b>${esc(p.comments)}</b></button>` : ''}</div></article>`).join('') : '<p class="hint">No posts.</p>';
       },
     };
+    // A tab you've been on is kept as you left it: coming back to it is instant.
+    const pages = new Map();
+    let shown = null;
     const showTab = async t => {
       if (stopPager) { stopPager(); stopPager = null; }
+      const ctx = sortCtx && sortCtx.target === out ? sortCtx : null;
+      if (shown && !out.failed && !out.classList.contains('pending') && !$('.sk', out) && !(ctx && ctx.busy)) {
+        finishParts($('.ch-list', out));
+        out.classList.remove('content-ready');
+        pages.set(shown, { el: out, ctx });
+      }
+      shown = t; sortCtx = null;
+      const kept = pages.get(t);
+      if (kept) {
+        out.replaceWith(kept.el);
+        out = kept.el; sortCtx = kept.ctx;
+        if (sortCtx) sortCtx.page();
+        refreshBars();
+        return;
+      }
       const target = document.createElement('div');
       target.className = 'ch-body pending';
       target.innerHTML = skeleton();
       out.replaceWith(target);
       out = target;
-      try { await render[t](target); } catch (err) { target.innerHTML = `<p class="hint">${esc(err.message)}</p>`; }
+      try { await render[t](target); } catch (err) { target.failed = true; target.innerHTML = `<p class="hint">${esc(err.message)}</p>`; }
       if (target === out) { target.classList.remove('pending'); target.classList.add('content-ready'); }
     };
     body.onclick = async e => {
@@ -3097,7 +3162,7 @@ function VHistoryScreen(body, setTitle) {
       drawList();
       $('.vh-search input', body).oninput = e => { q = e.target.value.trim().toLowerCase(); drawList(); };
       $('.vh-search', body).onsubmit = e => { e.preventDefault(); $('input', e.target).blur(); };
-      body.querySelectorAll('[data-vhkind]').forEach(b => { b.onclick = () => { kind = b.dataset.vhkind; body.querySelectorAll('[data-vhkind]').forEach(x => x.classList.toggle('on', x === b)); drawList(); }; });
+      body.querySelectorAll('[data-vhkind]').forEach(b => { b.onclick = () => { kind = b.dataset.vhkind; const side = window.signalMoves ? signalMoves.side(b, '[data-vhkind]') : 0; selectSignalTab(b, '[data-vhkind]'); drawList(); if (window.signalMoves) signalMoves.content($('.vh-list', body), side); }; });
     }
     $('[data-vlearn]', body).onclick = async e => {
       const btn = e.currentTarget, on = btn.getAttribute('aria-pressed') === 'true';   // pressed = paused; clicking resumes

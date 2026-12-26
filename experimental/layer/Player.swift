@@ -93,7 +93,10 @@ final class VideoPlayer: NSObject {
         if captions.id != new.id { captions = ("", [], []) }
         captionsOff(remember: false)
         if captions.id == new.id, captionsWanted, let t = defaultTrack() { useTrack(t, translate: nil, announce: false) }
-        if mode == .hidden || grows { mode = .watch; rect = watchRect }
+        if mode == .hidden || grows {
+            if watchRect.width > 10 { watchRect.size.height = boxHeights[new.id] ?? (watchRect.width * 9 / 16).rounded() }
+            mode = .watch; rect = watchRect
+        }
         view.surface.aspect = mode == .short ? 9 / 16 : 16 / 9
         engine.place = view.surface.stage
         view.update(position: 0, duration: 0, playing: true, buffering: true)
@@ -153,7 +156,7 @@ final class VideoPlayer: NSObject {
         let s = playback
         if !showing, let v = s.current, v.id == info?.id, v.there, v.started || s.position > 0 && s.playing, engine.pictureReady || now - s.startedAt > 1.5 && v.started { show() }
         let size = engine.pictureSize
-        if showing, size.width > 10, size.height > 10 { view.surface.aspect = min(4, max(0.25, size.width / size.height)) }
+        if showing, size.width > 10, size.height > 10 { view.surface.aspect = min(4, max(0.25, size.width / size.height)); tellShape() }
         // YouTube's own ad has YouTube's own buttons (Skip): they show and work while it plays
         if ad != s.adPlaying {
             ad = s.adPlaying
@@ -175,6 +178,17 @@ final class VideoPlayer: NSObject {
         engine.keepPicture()
     }
 
+    // The page makes the player's box the video's own shape, like YouTube's, and moves what's under it (experimental.js).
+    private var told: (id: String, shape: CGFloat) = ("", 0)
+    private var boxHeights: [String: CGFloat] = [:]   // how high the box was for each video, for opening it again
+    private func tellShape() {
+        guard let info, !ad, mode != .short, mode != .hidden else { return }
+        let shape = view.surface.aspect
+        if told.id == info.id, abs(told.shape - shape) < 0.01 { return }
+        told = (info.id, shape)
+        host.bridge.shape(info.id, Double(shape))
+    }
+
     // what a tap asked for shows at once, YouTube follows a moment later
     private var wished: (playing: Bool, until: Double)?
     private var playing: Bool { wished?.playing ?? (showing ? playback.playing : true) }
@@ -191,7 +205,7 @@ final class VideoPlayer: NSObject {
         mode = new
         expandTry += 1   // the page has answered
         if new != .watch { padFull = false; if fullController != nil { finishFull() } }
-        if rect.width > 10, rect.height > 10 { self.rect = rect; if new == .watch { watchRect = rect } }
+        if rect.width > 10, rect.height > 10 { self.rect = rect; if new == .watch { watchRect = rect; if let info { boxHeights[info.id] = rect.height } } }
         layout(animated: true)
     }
 
@@ -327,7 +341,7 @@ final class VideoPlayer: NSObject {
             frame = f
         } else {
             style = .inline
-            let fits = rect.width > 100 && rect.width <= b.width + 1 && abs(rect.height - rect.width * 9 / 16) < 3 && rect.minY < b.height / 2
+            let fits = rect.width > 100 && rect.width <= b.width + 1 && rect.height > rect.width * 9 / 16 - 3 && rect.height < rect.width * 1.25 + 3 && rect.minY < b.height / 2
             let w = b.width >= 1100 ? b.width - 418 : b.width   // the page's video column (app.css --wcol)
             frame = fits ? rect : CGRect(x: 0, y: web.safeAreaInsets.top, width: w, height: (w * 9 / 16).rounded())
         }
@@ -341,6 +355,9 @@ final class VideoPlayer: NSObject {
         if style == view.style, frame == view.frame, view.transform == .identity { view.layoutIfNeeded(); return }   // already there, or on its way
         guard animated, !view.frame.isEmpty, !UIAccessibility.isReduceMotionEnabled else { return UIView.performWithoutAnimation(apply) }
         if view.style != style, view.style == .inline || view.style == .mini, style != .full {
+            UIView.animate(withDuration: 0.32, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut], animations: apply)
+        } else if style == .inline, view.style == .inline, view.frame.minX == frame.minX, view.frame.width == frame.width {
+            // only its height changes, with the video's shape: together with the page under it (experimental.css)
             UIView.animate(withDuration: 0.32, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut], animations: apply)
         } else if style == .mini, view.style == .mini {
             // from where you let go it carries on at your finger's speed and eases into place, without a bounce
@@ -538,10 +555,23 @@ final class VideoPlayer: NSObject {
         let now = CACurrentMediaTime()
         if now - lastChase > 0.35 { lastChase = now; seek(s) }
     }
+    // YouTube's player broke and the video is being opened again: the storyboard frame of that moment covers the gap
+    func lost(at s: Double) {
+        guard showing, !scrubbing else { return }
+        storyboardPosition = s
+        if let frame = storyboardFrame(at: s) { view.showPreview(frame) }
+        showTime()
+    }
+    // it plays again: a new player of YouTube's, which knows nothing of your speed and quality
+    func found() {
+        if speed != 1 { engine.setSpeed(speed) }
+        if quality > 0 { engine.setQuality(quality) }
+        hidePreviewSoon()
+    }
     // the storyboard frame stays until the video itself has got there
     private func hidePreviewSoon(_ tries: Int = 12) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            guard let self, !self.scrubbing else { return }
+            guard let self, !self.scrubbing, !self.playback.recovering else { return }   // found() comes back here
             if tries > 0, self.playback.stalled { self.hidePreviewSoon(tries - 1) } else { self.view.showPreview(nil) }
         }
     }
@@ -641,7 +671,7 @@ final class VideoPlayer: NSObject {
                         guard let self, self.board.id == id, self.requestedSheet == index else { return }
                         self.storyboardTask = nil
                         self.board.sheets[index] = image
-                        if self.scrubbing, let frame = self.storyboardFrame(at: self.storyboardPosition) { self.view.showPreview(frame) }
+                        if self.scrubbing || self.playback.recovering, let frame = self.storyboardFrame(at: self.storyboardPosition) { self.view.showPreview(frame) }
                     }
                 }
                 storyboardTask = task

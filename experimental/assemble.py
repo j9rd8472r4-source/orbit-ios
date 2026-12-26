@@ -81,6 +81,7 @@ def info(p):
     p.pop('UILaunchStoryboardName', None)
     p.pop('UILaunchStoryboardName~ipad', None)
     p['UILaunchScreen'] = {}
+    p['UIUserInterfaceStyle'] = 'Dark'   # without it that screen is white on a phone in light mode
     modes = list(p.get('UIBackgroundModes', []))
     p['UIBackgroundModes'] = modes if 'audio' in modes else modes + ['audio']
     # links meant for the real YouTube app keep opening that one

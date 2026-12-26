@@ -15,7 +15,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface SLEngine : NSObject
 @property (class, readonly) SLEngine *shared;
-@property (nonatomic, copy, nullable) void (^onFailure)(NSString *message);   // YouTube's player gave up on a video
+@property (nonatomic, copy, nullable) void (^onFailure)(NSString *message, NSString *detail);   // YouTube's player gave up on a video; detail: the error's kind and number
 @property (nonatomic, weak, nullable) UIWindow *layerWindow;                   // Signal's window, left alone by everything here
 @property (nonatomic, readonly, nullable) UIWindow *window;                    // YouTube's
 @property (nonatomic, readonly, nullable) UIView *playerView;
@@ -40,7 +40,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)open:(NSString *)videoID start:(double)seconds;        // as if you tapped it in YouTube
 - (BOOL)openByLink:(NSString *)videoID start:(double)seconds;  // the second way, if the first did nothing
 - (void)play;
-- (NSString *)armPictureInPicture;    // so iOS keeps the video in a floating window when you leave; says how things stand
+// so iOS keeps the video in a floating window when you leave; says how things stand. YouTube's controller is made anew at most
+// once for each video, unless you are leaving right now.
+- (NSString *)armPictureInPicture:(BOOL)leaving NS_SWIFT_NAME(armPictureInPicture(_:));
 - (void)pause;
 - (void)seek:(double)seconds;
 - (void)closeWatch;        // stop, and put YouTube's watch page away

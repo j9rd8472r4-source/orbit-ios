@@ -56,10 +56,27 @@
 - (BOOL)readyForDisplay { return _renderingView != nil; }
 @end
 
-@interface YTPlayerViewController : UIViewController
-@property (nonatomic, copy) NSString *videoID; @property (nonatomic) double t, total; @property (nonatomic) NSInteger st; @property (nonatomic) YTPlayerView *pv; @property (nonatomic) BOOL done, ad, floating; @property (nonatomic) float speed;
+@class YTPlayerViewController;
+@interface FakeVideo : NSObject
+@property (nonatomic) double currentAspectRatio;
 @end
+@implementation FakeVideo
+@end
+@interface YTPlayerViewController : UIViewController
+@property (nonatomic, copy) NSString *videoID; @property (nonatomic) double t, total; @property (nonatomic) NSInteger st; @property (nonatomic) YTPlayerView *pv; @property (nonatomic) BOOL done, ad, floating, dead; @property (nonatomic) float speed;
+@end
+// A player that breaks: after every jump (ids that begin with "break"), or also by itself soon after each start
+static BOOL Stubborn;
+static int Broke;
 @implementation YTPlayerViewController
+- (void)fail {
+    if (self.dead || !self.videoID) return;
+    self.dead = YES; self.st = 5; self.t = 0; Broke++;
+    NSError *under = [NSError errorWithDomain:@"CoreMediaErrorDomain" code:-12927 userInfo:nil];
+    NSLog(@"FAKE broke %@", self.videoID);
+    [self playbackController:nil didFailWithError:[NSError errorWithDomain:@"com.youtube.ios.player.ErrorDomain" code:7 userInfo:@{ NSLocalizedDescriptionKey: @"Something went wrong", NSUnderlyingErrorKey: under }]];
+}
+- (void)failAfter:(double)s { NSString *v = self.videoID; dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(s * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if ([self.videoID isEqual:v]) [self fail]; }); }
 - (void)loadView { self.view = self.pv = [[YTPlayerView alloc] initWithFrame:CGRectZero]; }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -69,10 +86,16 @@
     }];
 }
 - (void)load:(NSString *)v at:(double)s {
-    self.videoID = v; self.t = s; self.total = 600; self.done = NO; self.st = 1;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 700 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ if ([self.videoID isEqual:v]) { self.st = 3; [self.pv draw]; } });
+    self.videoID = v; self.t = s; self.total = 600; self.done = NO; self.dead = NO; self.st = 1;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 700 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ if ([self.videoID isEqual:v]) { self.st = 3; [self.pv draw]; if (Stubborn) [self failAfter:1.5]; } });
 }
 - (NSString *)contentVideoID { return self.videoID; }
+// the shape is in the id: 4:3, square, upright, very wide
+- (FakeVideo *)activeVideo {
+    FakeVideo *v = [FakeVideo new]; NSString *n = self.videoID;
+    v.currentAspectRatio = [n hasPrefix:@"four"] ? 4.0 / 3 : [n hasPrefix:@"square"] ? 1 : [n hasPrefix:@"upright"] || [n hasPrefix:@"short"] ? 9.0 / 16 : [n hasPrefix:@"wide"] ? 2.4 : 16.0 / 9;
+    return v;
+}
 - (NSString *)currentVideoID { return self.videoID; }
 - (double)currentVideoMediaTime { return self.t; }
 - (double)contentVideoMediaTime { return self.t; }
@@ -83,9 +106,9 @@
 - (BOOL)isVideoFinished { return self.done; }
 - (BOOL)isPictureInPictureActive { return self.floating; }
 - (YTPlayerView *)playerView { return self.pv; }
-- (void)play { self.st = 3; }
-- (void)pause { self.st = 2; }
-- (void)seekToTime:(double)s { if (s < 0) s = 0; NSLog(@"FAKE moved %@ from %.1f to %.1f", self.videoID, self.t, s); self.t = s; if (s < self.total) self.done = NO; }
+- (void)play { if (!self.dead) self.st = 3; }
+- (void)pause { if (!self.dead) self.st = 2; }
+- (void)seekToTime:(double)s { if (s < 0) s = 0; NSLog(@"FAKE moved %@ from %.1f to %.1f", self.videoID, self.t, s); if (self.dead) return; self.t = s; if (s < self.total) self.done = NO; if ([self.videoID hasPrefix:@"break"]) [self failAfter:0.3]; }
 - (id)contentPlayerResponse { return nil; }
 - (float)currentPlaybackRate { return self.speed; }
 - (void)setPlaybackRate:(float)r { self.speed = r; NSLog(@"FAKE speed %.2f", r); }
@@ -234,15 +257,42 @@ static YTAppViewController *App;
 - (void)handleKeyWindowChangeNotification:(id)n {}
 @end
 
+// YouTube's own start screen: over its page from the first moment, and a second one in a window above everything. Each frame of
+// the first seconds, the window in front has to be Signal's.
+@interface YTStartupWindow : UIWindow
+@end
+@implementation YTStartupWindow
+@end
+static BOOL CoveredAtOnce;
+static int StartFrames, StartSeen;
+static UIWindow *Front(UIWindowScene *scene) {
+    UIWindow *front = nil;
+    for (UIWindow *w in scene.windows) if (!w.hidden && (!front || w.windowLevel >= front.windowLevel)) front = w;
+    return front;
+}
+static BOOL IsSignals(UIWindow *w) { return [NSStringFromClass(w.class) hasSuffix:@"LayerWindow"]; }
+
 @interface YTSceneDelegate : UIResponder <UIWindowSceneDelegate>
-@property (nonatomic) UIWindow *window;
+@property (nonatomic) UIWindow *window, *startup;
+@property (nonatomic) CADisplayLink *eye;
 @end
 @implementation YTSceneDelegate
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)s options:(UISceneConnectionOptions *)o {
     self.window = [[YTMainWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     self.window.rootViewController = App = [YTAppViewController new];
     [self.window makeKeyAndVisible];
+    CoveredAtOnce = IsSignals(Front((UIWindowScene *)scene));
+    self.eye = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
+    [self.eye addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+        self.startup = [[YTStartupWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+        self.startup.windowLevel = UIWindowLevelAlert;
+        self.startup.backgroundColor = UIColor.redColor;
+        self.startup.hidden = NO;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ self.startup.hidden = YES; self.startup = nil; [self.eye invalidate]; });
+    });
 }
+- (void)frame:(__unused CADisplayLink *)l { StartFrames++; if (!IsSignals(Front(self.window.windowScene))) StartSeen++; }
 @end
 @interface YTAppDelegate : UIResponder <UIApplicationDelegate>
 @end
@@ -363,6 +413,9 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
 
     step(1, ^{ layer = Find(@"LayerWindow"); under = Find(@"YTMainWindow"); Check(@"Signal's window is there and has the keyboard focus", layer && !layer.hidden && layer.isKeyWindow); });
     step(1, ^{ [self js:@"[typeof playVideo, window.SIGNAL_LAYER, NATIVE, APP_INFO.version].join()" then:^(NSString *r) { Check([@"Signal's page runs: " stringByAppendingString:r], [r hasPrefix:@"function,true,true"]); }]; });
+    step(0, ^{ Check(@"at the start Signal's window is there with YouTube's, before anything is drawn", CoveredAtOnce); });
+    step(0, ^{ Check([NSString stringWithFormat:@"YouTube's start screens are never in front (%d of %d frames)", StartSeen, StartFrames], StartFrames > 5 && !StartSeen); });
+    step(5, ^{ Check(@"afterwards Signal's window is back at its own height", layer.windowLevel == UIWindowLevelNormal + 1); });
     step(1, ^{ Check(@"YouTube's welcome page doesn't open at the start", SignIn && !SignIn.opened); });
     shot(@"1-home");
     run(0.3, @"playVideo({ id: 'aaaaaaaaaaa', title: 'First video', channel: 'Channel', art: null, duration: 600 }, { queue: [{ id: 'bbbbbbbbbbb', title: 'Second video', channel: 'Channel', art: null, duration: 600 }] })");
@@ -492,6 +545,73 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     until(20, @"the picture", inBox);
     step(1, ^{ whole(@"a picture YouTube has nowhere on its page", slot()); });
 
+    // videos of other shapes: the box takes theirs, the page starts under it, and beside the picture is black, never the thumbnail
+    void (^shaped)(NSString *, double, double) = ^(NSString *v, double box, double shape) {
+        run(1, [NSString stringWithFormat:@"playVideo({ id: '%@', title: 'Shape', channel: 'Channel', art: null, duration: 600 }, { queue: [] })", v]);
+        plays(v);
+        CGRect (^frame)(void) = ^{ CGRect r = slot(); r.size.height = r.size.width * box; return r; };
+        until(20, @"its shape", ^BOOL { return Near(player().frame, frame()) && fabs(player().frame.size.height - frame().size.height) < 2; });
+        step(1, ^{
+            CGRect b = frame(), r = video(); CGFloat w = MIN(b.size.width, b.size.height * shape), h = MIN(b.size.height, b.size.width / shape);
+            Check([NSString stringWithFormat:@"%@: the box is %@, the picture %@", v, NSStringFromCGRect(player().frame), NSStringFromCGRect(r)],
+                  fabs(player().frame.size.height - b.size.height) < 2 && fabs(r.size.width - w) < 2 && fabs(r.size.height - h) < 2 && fabs(CGRectGetMidX(r) - CGRectGetMidX(b)) < 2 && fabs(CGRectGetMidY(r) - CGRectGetMidY(b)) < 2);
+            UIView *surface = Named(player(), @"PlayerSurface");
+            Check(@"black beside the picture", [surface.backgroundColor isEqual:UIColor.blackColor] && surface.alpha > 0.99);
+            [self js:@"Math.round($('.screen:not([hidden]) .whead').getBoundingClientRect().top - $('#vwatch-slot').getBoundingClientRect().bottom)" then:^(NSString *said) { Check([@"the title is right under it: " stringByAppendingString:said], said.intValue >= 0 && said.intValue < 30); }];
+        });
+        shot([@"7-" stringByAppendingString:[v substringToIndex:4]]);
+    };
+    shaped(@"fourthree01", 0.75, 4.0 / 3);
+    press(1, @"Full screen");
+    until(20, @"full screen", ^BOOL { CGRect r = layer.windowScene.coordinateSpace.bounds; return r.size.width > r.size.height && player().bounds.size.width > 700; });
+    step(3, ^{ });
+    step(1, ^{
+        CGRect b = layer.windowScene.coordinateSpace.bounds; CGFloat w = b.size.height * 4 / 3;
+        whole(@"4:3 in full screen", CGRectMake((b.size.width - w) / 2, 0, w, b.size.height));
+        UIView *surface = Named(player(), @"PlayerSurface");
+        Check(@"black on both sides, over the thumbnail", [surface.backgroundColor isEqual:UIColor.blackColor] && surface.alpha > 0.99 && surface.bounds.size.width > w + 50);
+    });
+    shot(@"7-four-full");
+    press(0, @"Full screen");
+    until(20, @"upright again", ^BOOL { CGRect r = layer.windowScene.coordinateSpace.bounds; return r.size.width < r.size.height && fabs(player().frame.size.height - layer.bounds.size.width * 0.75) < 2; });
+    run(1, @"orbitVideo({ event: 'minimise' })");
+    until(20, @"the small player", ^BOOL { UIView *p = player(); return p.frame.size.width < 260; });
+    run(1, @"orbitVideo({ event: 'expand' })");
+    until(20, @"full size", ^BOOL { return fabs(player().frame.size.height - layer.bounds.size.width * 0.75) < 2; });
+    step(1, ^{ Check(@"4:3 again after the small player", fabs(player().frame.size.height - layer.bounds.size.width * 0.75) < 2); });
+    shaped(@"square00001", 1, 1);
+    shaped(@"upright0001", 1.25, 9.0 / 16);
+    shaped(@"wide0000001", 9.0 / 16, 2.4);
+
+    // YouTube's player breaks after a jump: the video comes back by itself at that spot, without an error
+    run(1, @"playVideo({ id: 'breakskip01', title: 'Breaks', channel: 'Channel', art: null, duration: 600 }, { queue: [] })");
+    plays(@"breakskip01");
+    run(0, @"send('videoSeek', { seconds: 300 })");
+    until(20, @"the video to come back after a jump", ^BOOL { return Broke == 1 && !App.watch.pvc.dead && App.watch.pvc.st == 3 && App.watch.pvc.t > 301; });
+    step(1, ^{ Check([NSString stringWithFormat:@"it plays on from where you jumped to (%.1f, broke %d time)", App.watch.pvc.t, Broke], Broke == 1 && App.watch.pvc.t > 300 && App.watch.pvc.t < 312); whole(@"and it shows", slot()); });
+    page(@"the page heard of no error", @"[VS.v.id, !!VS.failed, VS.playing].join()", @"breakskip01,false,true");
+    // the error of another player (a preview on YouTube's own page) is none of this video's business
+    step(2, ^{ YTPlayerViewController *other = [YTPlayerViewController new]; other.videoID = @"otherplayer"; Broke = 0; [other fail]; });
+    page(@"another player breaking changes nothing", @"[!!VS.failed, VS.playing].join()", @"false,true");
+    step(0, ^{ Check(@"and the video simply plays on", Broke == 1 && !App.watch.pvc.dead && App.watch.pvc.st == 3); });
+    // paused: it waits for you
+    press(2, @"Play or pause");
+    run(3, @"send('videoSeek', { seconds: 100 })");
+    step(0, ^{ Check([NSString stringWithFormat:@"broken while paused, it stays quiet (state %ld)", (long)App.watch.pvc.st], Broke == 2 && App.watch.pvc.st != 3); });
+    press(0, @"Play or pause");
+    until(20, @"it to play again", ^BOOL { return App.watch.pvc.st == 3 && App.watch.pvc.t > 101; });
+    step(1, ^{ Check([NSString stringWithFormat:@"play brings it back at the new spot (%.1f)", App.watch.pvc.t], App.watch.pvc.t > 100 && App.watch.pvc.t < 112); });
+    // a player that keeps breaking: one try, then it says so, with the error's numbers; Try again really opens it again
+    step(0, ^{ Broke = 0; Stubborn = YES; });
+    run(0, @"send('videoSeek', { seconds: 200 })");
+    page(@"a player that keeps breaking ends in an error", @"!!VS.failed", @"true");
+    step(1, ^{ Check([NSString stringWithFormat:@"after one try (broke %d times)", Broke], Broke == 2); Stubborn = NO; });
+    page(@"Details has the error's numbers", @"VS.diag && String(VS.diag.raw).split(';')[0]", @"Something went wrong (com.youtube.ios.player.ErrorDomain 7 < CoreMediaErrorDomain -12927");
+    shot(@"8-error");
+    run(1, @"playVideo(VS.v, { replace: true, queue: [] })");
+    until(20, @"Try again to play it", ^BOOL { return [App.watch.pvc.videoID isEqual:@"breakskip01"] && App.watch.pvc.st == 3 && inBox(); });
+    step(1, ^{ whole(@"Try again brings it back", slot()); });
+
     // the welcome page opens anyway, and a video is chosen while it is there
     step(2, ^{ [SignIn presentFirstTimeSignInViewController]; });
     step(1, ^{ Check(@"when YouTube wants to open its welcome page, signed out is chosen instead", !SignIn.opened && SignIn.guest == 1); SignIn.deaf = YES; [SignIn open]; });
@@ -535,7 +655,7 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     until(40, @"YouTube's watch page to go", ^BOOL { return App.watch.gone; });
     step(1, ^{
         Check(@"closing puts YouTube's watch page away, and the player", App.watch.gone && player().hidden && CGAffineTransformIsIdentity(under.transform));
-        [self js:@"JSON.stringify(layerReport)" then:^(NSString *r) { Note([@"     report " stringByAppendingString:r]); Check(@"all six videos in the checks, each with a start time", [r componentsSeparatedByString:@"\"startMs\""].count == 7); }];
+        [self js:@"JSON.stringify(layerReport)" then:^(NSString *r) { Note([@"     report " stringByAppendingString:r]); Check(@"all twelve videos in the checks, each with a start time", [r componentsSeparatedByString:@"\"startMs\""].count == 13); }];
     });
     shot(@"6-checks");
     // a tapped thumbnail grows into the player (no such video: only the opening itself)
