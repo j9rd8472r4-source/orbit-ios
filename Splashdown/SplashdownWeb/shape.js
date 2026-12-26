@@ -52,10 +52,12 @@
     return { kind: 'link', url, domain: host(url) || from.domain, poster };
   }
 
+  // Reddit's own blurred copy of an 18+ or spoiler picture, small enough to stretch without a live blur
+  const cover = d => { const from = d.crosspost_parent_list && d.crosspost_parent_list[0] ? d.crosspost_parent_list[0] : d, v = (((from.preview || {}).images || [])[0] || {}).variants || {}, b = v.obfuscated || v.nsfw; return b ? https((pick(b, 200) || {}).url) : ''; };
   const likes = v => v === true ? 1 : v === false ? -1 : 0;
   function post(d) {
     return { id: d.id, name: d.name || `t3_${d.id}`, sub: d.subreddit, who: d.subreddit_name_prefixed || `r/${d.subreddit}`, icon: icon(d.sr_detail), author: d.author, title: d.title || '', html: d.selftext_html || '', text: d.selftext || '', score: d.score || 0, hideScore: !!d.hide_score, my: likes(d.likes), comments: d.num_comments || 0, at: d.created_utc || 0,
-      adult: !!d.over_18, spoiler: !!d.spoiler, saved: !!d.saved, hidden: !!d.hidden, pinned: !!d.stickied, locked: !!d.locked, flair: d.link_flair_text || '', link: d.permalink || `/comments/${d.id}/`, media: media(d), from: d.crosspost_parent_list && d.crosspost_parent_list[0] ? d.crosspost_parent_list[0].subreddit_name_prefixed : '', thumb: (d.preview && d.preview.images && d.preview.images[0] ? https((pick(d.preview.images[0], 200) || {}).url) : '') || (/^https?:/.test(d.thumbnail || '') ? https(d.thumbnail) : '') };
+      adult: !!d.over_18, spoiler: !!d.spoiler, saved: !!d.saved, hidden: !!d.hidden, pinned: !!d.stickied, locked: !!d.locked, cover: cover(d), flair: d.link_flair_text || '', link: d.permalink || `/comments/${d.id}/`, media: media(d), from: d.crosspost_parent_list && d.crosspost_parent_list[0] ? d.crosspost_parent_list[0].subreddit_name_prefixed : '', thumb: (d.preview && d.preview.images && d.preview.images[0] ? https((pick(d.preview.images[0], 200) || {}).url) : '') || (/^https?:/.test(d.thumbnail || '') ? https(d.thumbnail) : '') };
   }
   const comment = (d, depth = 0) => ({ id: d.id, name: d.name || `t1_${d.id}`, parent: d.parent_id, author: d.author || '[deleted]', html: d.body_html || '', text: d.body || '', score: d.score || 0, hideScore: !!d.score_hidden, my: likes(d.likes), at: d.created_utc || 0, edited: !!d.edited, op: !!d.is_submitter, mod: d.distinguished === 'moderator', pinned: !!d.stickied, saved: !!d.saved, depth: d.depth == null ? depth : d.depth, folded: !!d.collapsed, sub: d.subreddit, link: d.permalink || '', on: d.link_title || '', post: d.link_id || '' });
   const more = (d, depth) => ({ more: true, id: d.id, name: d.name, parent: d.parent_id, ids: d.children || [], count: d.count || 0, depth: d.depth == null ? depth : d.depth });
@@ -112,12 +114,19 @@
     return list.map((p, i) => { const m = match(q, `${p.title} ${p.sub} ${p.flair}`), phrase = joined && words(p.title).join(' ').includes(joined) ? 1 : 0, years = Math.max(0, now - p.at) / 31536000;
       return { p, s: m * 5 + phrase * 1.5 + Math.log10(Math.max(1, p.score) + 1) * .45 + Math.log10(p.comments + 1) * .25 - Math.min(1, years * .12) - i * .035 }; }).sort((a, b) => b.s - a.s).map(x => x.p);
   }
+  // Communities while you type, without asking anybody: the ones you joined or came across, then well-known ones
+  function suggest(q, subs, joined, popular = [], more = [], max = 7) {
+    const k = String(q).toLowerCase().replace(/^\/?r\//, '').replace(/[^\w]/g, ''); if (!k) return []; const got = new Map();
+    const put = (n, i, m, plus) => { const l = n.toLowerCase(), flat = l.replace(/_/g, ''), s = l === k || flat === k ? 100 : l.startsWith(k) || flat.startsWith(k) ? 60 : k.length > 1 && flat.includes(k) ? 25 : k.length > 4 && near(k, flat.slice(0, k.length), 1) <= 1 ? 12 : 0; if (!s) return; const o = got.get(l) || { n, i: '', m: 0, s: 0 }; got.set(l, { n: o.n, i: i || o.i, m: m || o.m, joined: joined.has(l), s: Math.max(o.s, s + plus + (joined.has(l) ? 30 : 0) + Math.log10((m || o.m || 0) + 1) * 3) }); };
+    for (const l in subs) put(subs[l].n, subs[l].i, subs[l].m, 4); popular.forEach((n, i) => put(n, '', 0, 14 - i / 40)); more.forEach((s, i) => put(s.name, s.icon, s.members, 6 - i * .5));
+    return [...got.values()].sort((a, b) => b.s - a.s || (a.n < b.n ? -1 : 1)).slice(0, max);
+  }
   // A word nobody here has ever used, one or two letters from one they have: probably a slip
   function mend(q, known) {
     let changed = false;
     const out = String(q).split(/(\s+)/).map(w => { const k = w.toLowerCase(); if (k.length < 4 || !/^[a-z]+$/.test(k) || known[k]) return w; const max = k.length > 7 ? 2 : 1; let best = null, bs = 0; for (const c in known) { if (c.length < 4 || Math.abs(c.length - k.length) > max) continue; const d = near(k, c, max); if (d <= max) { const s = known[c] / (d * d * 4) * (c[0] === k[0] ? 2 : 1); if (s > bs) { bs = s; best = c; } } } if (!best) return w; changed = true; return best; }).join('');
     return changed ? out : '';
   }
-  root.Shape = { esc, num, age, clock, https, icon, host, outside, media, post, comment, comments, fill, under, route, words, near, match, rank, mend };
+  root.Shape = { esc, num, age, clock, https, icon, host, outside, media, post, comment, comments, fill, under, route, words, near, match, rank, mend, suggest };
   if (typeof module !== 'undefined') module.exports = root.Shape;
 })(typeof window === 'undefined' ? globalThis : window);

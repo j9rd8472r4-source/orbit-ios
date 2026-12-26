@@ -17,13 +17,20 @@ public final class SplashdownSide {
     public var landscape: ((Bool) -> Void)?
     /// A YouTube link was tapped (video id, start second). Answer true when another side plays it; otherwise YouTube opens.
     public var openYouTube: ((String, Int) -> Bool)?
+    /// The song's strip in the bottom bar, as in Signal: play or pause it, and open its player in Orbit.
+    public var toggleSong: (() -> Void)?
+    public var showSong: (() -> Void)?
     public private(set) lazy var view: UIView = page.web
     private lazy var page = SplashPage(side: self)
     private var made = false
+    fileprivate var current: [String: Any]?
     private init() {}
 
     public func shown(_ on: Bool) { made = made || on; if made { page.shown(on) } }
     public func stopSound() { if made { page.run("window.splash && splash.stopSound()") } }
+    /// Orbit's song for that strip; nil takes it away. `art` is a web address or a data: picture.
+    public func song(title: String, artist: String, art: String, playing: Bool) { current = ["title": title, "artist": artist, "art": art, "playing": playing]; if made { page.sendSong() } }
+    public func noSong() { current = nil; if made { page.sendSong() } }
     public func setBottomInset(_ points: Double) { page.run("window.splash && splash.inset(\(points))") }
 }
 
@@ -58,11 +65,31 @@ final class SplashPage: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
         web.scrollView.showsHorizontalScrollIndicator = false
         web.allowsLinkPreview = false
         web.navigationDelegate = self
+        web.scrollView.delegate = self
         web.load(URLRequest(url: URL(string: "splash://app/index.html")!))
     }
 
     func run(_ js: String) { web.evaluateJavaScript(js, completionHandler: nil) }
-    func shown(_ on: Bool) { self.on = on; run("window.splash && splash.shown(\(on))") }
+    func sendSong() {
+        guard let song = side?.current, let data = try? JSONSerialization.data(withJSONObject: song) else { return run("window.splash && splash.song(null)") }
+        run("window.splash && splash.song(\(String(decoding: data, as: UTF8.self)))")
+    }
+    func shown(_ on: Bool) { self.on = on; web.scrollView.scrollsToTop = on; run("window.splash && splash.shown(\(on))") }
+
+    // Typing shows iOS's own keyboard, without the web page's "previous / next / done" bar on top (as in Orbit's PageView)
+    private func hideKeyboardBar() {
+        guard let content = web.scrollView.subviews.first(where: { String(describing: type(of: $0)).hasPrefix("WKContent") }), let base = object_getClass(content) else { return }
+        let name = "\(NSStringFromClass(base))_SplashNoBar"
+        guard !NSStringFromClass(base).hasSuffix("_SplashNoBar") else { return }
+        var cls: AnyClass? = NSClassFromString(name)
+        if cls == nil, let made = objc_allocateClassPair(base, name, 0) {
+            let none: @convention(block) (AnyObject) -> AnyObject? = { _ in nil }
+            class_addMethod(made, #selector(getter: UIResponder.inputAccessoryView), imp_implementationWithBlock(none), "@@:")
+            objc_registerClassPair(made)
+            cls = made
+        }
+        if let cls { object_setClass(content, cls) }
+    }
 
     private func addSaved(to scripts: WKUserContentController) {
         scripts.removeAllUserScripts()
@@ -75,7 +102,7 @@ final class SplashPage: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         decisionHandler(action.request.url?.scheme == "splash" ? .allow : .cancel)
     }
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { if !on { shown(false) } }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { if !on { shown(false) }; sendSong(); hideKeyboardBar() }
     // iOS took the page's memory back: start it again with what is saved now
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         addSaved(to: webView.configuration.userContentController)
@@ -90,7 +117,7 @@ final class SplashPage: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
         let link = { (key: String) -> URL? in URL(string: text(key)).flatMap { ["https", "http"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil } }
         switch kind {
         case "ask":
-            Task { replyHandler(await self.reddit.ask(method: text("method"), path: text("path"), form: text("form")), nil) }
+            Task { replyHandler(await self.reddit.ask(method: text("method"), path: text("path"), form: text("form"), want: text("want")), nil) }
             return
         case "net":
             Task { replyHandler(await self.reddit.outside(text("url"), headers: m["headers"] as? [String: String] ?? [:]), nil) }
@@ -117,6 +144,10 @@ final class SplashPage: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
                 replyHandler(["ok": !files.isEmpty], nil)
             }
             return
+        case "gate":   // Reddit's own question (18+, quarantined): answered on its page, then the list is asked for again
+            guard let url = link("url") else { break }
+            RedditBrowser.show(url, title: text("title")) { replyHandler(["ok": true], nil) }
+            return
         case "page": if let url = link("url") { RedditBrowser.show(url, title: text("title")) }
         case "open": if let url = link("url") { Self.top()?.present(SFSafariViewController(url: url), animated: true) }
         case "youtube":
@@ -131,6 +162,8 @@ final class SplashPage: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
             side?.soundStarted?()
             try? AVAudioSession.sharedInstance().setCategory(.playback)
             try? AVAudioSession.sharedInstance().setActive(true)
+        case "songToggle": side?.toggleSong?()
+        case "songOpen": side?.showSong?()
         case "switch": side?.openSwitch?(CGRect(x: number("x"), y: number("y"), width: number("w"), height: number("h")))
         case "landscape":
             side?.landscape?(flag("on"))
@@ -159,6 +192,11 @@ final class SplashPage: NSObject, WKScriptMessageHandlerWithReply, WKNavigationD
         while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
         return top
     }
+}
+
+// A tap on the clock goes to the top of the list
+extension SplashPage: UIScrollViewDelegate {
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool { run("window.splash && splash.top()"); return false }
 }
 
 // What the page keeps on the phone (settings, history, drafts): one JSON file. A damaged one is set aside, not thrown away.
