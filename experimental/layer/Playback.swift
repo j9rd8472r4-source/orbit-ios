@@ -171,7 +171,7 @@ final class Playback {
         if v.started, isPlaying, UIApplication.shared.applicationState == .active, now - armedAt > 2 { armedAt = now; _ = engine.armPictureInPicture() }
         if v.started {
             if isPlaying != playing { playing = isPlaying; current = v; report(v, "progress"); v.lastProgress = now }
-            else if now - v.lastProgress > 5, isPlaying { v.lastProgress = now; current = v; report(v, "progress") }
+            else if now - v.lastProgress > 5, isPlaying { v.lastProgress = now; current = v; report(v, "progress"); Log.shared.drawing(engine.drawingStory()) }
             skipSegment(&v, s)
             let atEnd = !v.live && s.total > 5 && s.time >= s.total - 0.6 && !isPlaying
             if v.ended, s.time < s.total - 5, isPlaying { v.ended = false }
@@ -230,7 +230,7 @@ final class Playback {
         let ready = engine.armPictureInPicture(), small = host.mode == .mini
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             guard let self, self.current?.id == v.id, UIApplication.shared.applicationState == .background else { return }
-            Log.shared.floating("\(self.engine.state().pip ? "floated" : "didn't float") (\(small ? "small player" : "video page"), \(ready))")
+            Log.shared.floating("\(self.engine.state().pip ? "floated" : "didn't float") (\(small ? "small player" : "video page"), \(ready); \(self.engine.drawingStory())")
         }
     }
 
@@ -279,6 +279,7 @@ final class Log {
     func started(_ seconds: Double) { edit { $0["startMs"] = Int(seconds * 1000) }; save() }
     // how the picture got on the screen, and where it was if it wasn't there by itself
     func picture(_ how: String, _ story: String?) { edit { $0["picture"] = how; if let story { $0["pictureStory"] = String(story.prefix(1200)) } }; save() }
+    func drawing(_ how: String) { edit { $0["drawing"] = how } }
     func floating(_ how: String) { edit { $0["left"] = how }; save() }
     func ad() { edit { $0["ad"] = true } }
     func watched(_ seconds: Double) { edit { $0["watched"] = ($0["watched"] as? Double ?? 0) + seconds } }

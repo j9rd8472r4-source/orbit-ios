@@ -22,7 +22,16 @@
 @end
 @implementation YTMainWindow
 @end
+// Where the video is drawn, like YouTube's: the picture is measured by the window, and only when the view is laid out
+@interface MLHAMSBDLSampleBufferRenderingView : UIView
+@property (nonatomic) UIView *picture; @property (nonatomic) CGFloat side;
+@end
+@implementation MLHAMSBDLSampleBufferRenderingView
+- (instancetype)initWithFrame:(CGRect)f { self = [super initWithFrame:f]; self.userInteractionEnabled = NO; self.picture = [UIView new]; self.picture.backgroundColor = UIColor.orangeColor; [self addSubview:self.picture]; return self; }
+- (void)layoutSubviews { [super layoutSubviews]; if (self.window) self.side = MAX(self.window.frame.size.width, self.window.frame.size.height); self.picture.frame = CGRectMake(0, 0, self.side ? self.bounds.size.width / 4 : 0, self.side ? 20 : 0); }
+@end
 @interface YTPlayerView : UIView
+@property (nonatomic) MLHAMSBDLSampleBufferRenderingView *renderingView;
 @property (nonatomic) UILabel *label; @property (nonatomic) int taps;
 @end
 @implementation YTPlayerView
@@ -35,7 +44,8 @@
     return self;
 }
 - (void)tap { self.taps++; NSLog(@"FAKE tapped %d", self.taps); }
-- (void)layoutSubviews { [super layoutSubviews]; _label.frame = self.bounds; }
+- (void)layoutSubviews { [super layoutSubviews]; _label.frame = self.bounds; _renderingView.frame = self.bounds; }
+- (void)draw { [_renderingView removeFromSuperview]; _renderingView = [[MLHAMSBDLSampleBufferRenderingView alloc] initWithFrame:self.bounds]; [self insertSubview:_renderingView atIndex:0]; [_renderingView layoutIfNeeded]; }
 @end
 
 @interface YTPlayerViewController : UIViewController
@@ -52,7 +62,7 @@
 }
 - (void)load:(NSString *)v at:(double)s {
     self.videoID = v; self.t = s; self.total = 600; self.done = NO; self.st = 1;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 700 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ if ([self.videoID isEqual:v]) self.st = 3; });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 700 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ if ([self.videoID isEqual:v]) { self.st = 3; [self.pv draw]; } });
 }
 - (NSString *)contentVideoID { return self.videoID; }
 - (NSString *)currentVideoID { return self.videoID; }
@@ -166,6 +176,7 @@ static YTFirstTimeSignInController *SignIn;
     SignIn = [YTFirstTimeSignInController new]; SignIn.root = self;
     if (![YTSettingsImpl new].isWelcomeDismissed) dispatch_async(dispatch_get_main_queue(), ^{ [SignIn open]; });
 }
+- (void)dismissViewControllerAnimated:(BOOL)a completion:(void (^)(void))d { if (!SignIn.deaf) [super dismissViewControllerAnimated:a completion:d]; }
 @end
 
 @interface YTCommandResponderEvent : NSObject
@@ -372,16 +383,18 @@ static void Check(NSString *what, BOOL ok) { if (!ok) Failed++; Note([NSString s
     step(1, ^{ UIView *v = App.watch.pvc.view; CGRect r = [v convertRect:v.bounds toView:nil]; Check([NSString stringWithFormat:@"small too (%@)", NSStringFromCGRect(r)], v.window == layer && r.size.width < 230 && r.size.width > 100); });
     shot(@"5-held-small");
     run(3, @"orbitVideo({ event: 'expand' })");
-    // the welcome page opens anyway, over a playing video
-    run(3, @"playVideo({ id: 'welcome0001', title: 'Welcome', channel: 'Channel', art: null, duration: 600 }, { queue: [] })");
-    plays(@"welcome0001");
+    // the welcome page opens anyway, and a video is chosen while it is there
     step(2, ^{ [SignIn presentFirstTimeSignInViewController]; });
     step(1, ^{ Check(@"when YouTube wants to open its welcome page, signed out is chosen instead", !SignIn.opened && SignIn.guest == 1); SignIn.deaf = YES; [SignIn open]; });
+    BOOL (^drawn)(void) = ^BOOL { return App.watch.pvc.pv.renderingView.picture.frame.size.width > 90; };
+    until(20, @"the welcome page", ^BOOL { return App.presentedViewController && !App.view.window; });
+    run(2, @"playVideo({ id: 'welcome0001', title: 'Welcome', channel: 'Channel', art: null, duration: 600 }, { queue: [] })");
+    plays(@"welcome0001");
     until(20, @"Signal to hold the picture", ^BOOL { [layer hitTest:slot() withEvent:nil]; return App.watch.pvc.view.window == layer; });
-    step(1, ^{ Check(@"under a welcome page that is open Signal shows the picture itself", App.watch.pvc.view.window == layer && App.watch.pvc.view.bounds.size.width > 300); [layer hitTest:slot() withEvent:nil]; });
+    step(1, ^{ Check(@"under a welcome page that is open Signal shows the picture itself", App.watch.pvc.view.window == layer && App.watch.pvc.view.bounds.size.width > 300); Check(@"and it is really drawn, not 0x0", drawn()); [layer hitTest:slot() withEvent:nil]; });
     step(1, ^{ Check(@"and touching the video doesn't bring that page up", !layer.hidden); SignIn.deaf = NO; });
     until(20, @"the welcome page to go", ^BOOL { return !App.presentedViewController && App.watch.pvc.view.window == under; });
-    step(1, ^{ Check(@"the welcome page is closed and YouTube has its picture back", !App.presentedViewController && App.watch.pvc.view.window == under && !layer.hidden && [layer hitTest:slot() withEvent:nil] == nil); });
+    step(1, ^{ Check(@"the welcome page is closed and YouTube has its picture back", !App.presentedViewController && App.watch.pvc.view.window == under && !layer.hidden && [layer hitTest:slot() withEvent:nil] == nil); Check(@"drawn there too", drawn()); });
     step(6, ^{ [App.watch open:@"ccccccccccc" at:0]; });
     run(3, @"send('showYouTube')");
     shot(@"5-youtube-by-hand");

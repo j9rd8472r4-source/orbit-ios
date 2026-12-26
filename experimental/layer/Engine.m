@@ -74,6 +74,8 @@ static void Welcome(id self, SEL sel) {
     __weak UIWindow *_window;
     __weak UIViewController *_heldParent;
     double _welcomeSince;
+    __weak UIView *_drawn;             // the drawing view that was measured last, and the window it was in
+    __weak UIWindow *_drawnIn;
 }
 
 + (SLEngine *)shared {
@@ -210,8 +212,7 @@ __attribute__((constructor)) static void Start(void) {
         v.hidden = NO;
         [place addSubview:v];
         v.frame = place.bounds;
-        // opened while it was in no window, its drawing view can still be 0x0
-        [v setNeedsLayout]; [v layoutIfNeeded];
+        [self freshenPicture];
         return YES;
     } @catch (NSException *problem) {
         NSLog(@"Signal: holding the picture failed: %@", problem.reason);
@@ -227,6 +228,33 @@ __attribute__((constructor)) static void Start(void) {
         if (parent && owner && !owner.parentViewController) { [parent addChildViewController:owner]; [owner didMoveToParentViewController:parent]; }
         [self returnPicture];
     } @catch (NSException *problem) { NSLog(@"Signal: giving the picture back failed: %@", problem.reason); }
+}
+// The view YouTube draws the video in. YouTube can wrap it (to crop black edges); the inner one does the drawing.
+- (UIView *)drawingView {
+    UIView *v = Obj(self.playerView, @"renderingView"), *inner = Obj(v, @"SBDLSampleBufferRenderingView");
+    if ([inner isKindOfClass:UIView.class]) return inner;
+    return [v isKindOfClass:UIView.class] ? v : nil;
+}
+// That view measures its picture by the window it is in, once. Measured in no window the picture is 0x0, and nothing makes
+// it measure again: sound, but black until the phone is turned. So it measures again for each new view and each new window.
+- (void)freshenPicture {
+    UIView *v = self.drawingView, *player = self.playerView;
+    if (!v.window || (v == _drawn && v.window == _drawnIn)) return;
+    if (player.bounds.size.width < 1) return;
+    [player setNeedsLayout]; [player layoutIfNeeded];
+    for (UIView *up = v; up && up != player; up = up.superview) [up setNeedsLayout];
+    [player layoutIfNeeded]; [v layoutIfNeeded];
+    if (v.bounds.size.width < 1) return;
+    _drawn = v; _drawnIn = v.window;
+}
+- (NSString *)drawingStory {
+    UIView *v = self.drawingView;
+    if (!v) return @"no drawing view";
+    NSMutableArray *sizes = [NSMutableArray array];
+    for (CALayer *l in v.layer.sublayers) if (sizes.count < 3) [sizes addObject:[NSString stringWithFormat:@"%@ %.0fx%.0f", NSStringFromClass(l.class), l.frame.size.width, l.frame.size.height]];
+    UIWindow *w = v.window;
+    return [NSString stringWithFormat:@"%@ %.0fx%.0f [%@] in %@, ready %d", NSStringFromClass(v.class), v.bounds.size.width, v.bounds.size.height, [sizes componentsJoinedByString:@", "],
+            !w ? @"no window" : w == self.window ? @"YouTube's window" : @"Signal's window", Yes(self.playerView, @"readyForDisplay")];
 }
 - (BOOL)pageShows { UIView *place = self.picturePlace; return place && place.window && place.window == self.window; }
 // Where the picture is right now, in words, for Player checks: every view above it, and what is on top of it.

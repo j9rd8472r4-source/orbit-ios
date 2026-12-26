@@ -201,6 +201,7 @@ final class LayerController: UIViewController, UIGestureRecognizerDelegate {
         if live {
             let r = holding ? CGRect.zero : engine.playerRect()
             findPicture(seen: !r.isEmpty, now)
+            engine.freshenPicture()
             if holding { newHole = shown }
             else if !r.isEmpty, !shown.isEmpty {
                 scale = min(shown.width / r.width, shown.height / r.height)

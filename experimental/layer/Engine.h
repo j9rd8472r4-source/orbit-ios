@@ -38,6 +38,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)leaveFullscreen;
 - (nullable id)sheet;      // the YouTube menu, dialog or page that is open over its app
 - (void)closeWelcome;      // answers YouTube's "Welcome to YouTube" page with "signed out", if it is open
+- (void)freshenPicture;    // has YouTube measure its picture again when it got a new view or window
+- (NSString *)drawingStory;
 - (BOOL)pageShows;         // YouTube's watch page is really in its window, not taken away by a full-screen page
 - (nullable NSDictionary<NSString *, id> *)videoDetails;       // title, channel, channelId, duration of the current video
 - (NSArray<NSDictionary<NSString *, id> *> *)checks;           // [{ name, ok }]
