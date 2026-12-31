@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('orbitDesktop', {
   // the miniplayer (preload-pip.js, web/pip.html): open or close it, send it the song, hear its buttons
   pip: open => ipcRenderer.send('orbit:pip', !!open),
   pipState: s => ipcRenderer.send('orbit:pipState', s),
+  nowPlaying: s => ipcRenderer.send('orbit:nowPlaying', s),   // for the buttons on Orbit's taskbar picture (taskbar.js), which answer as onPipCmd
   onPipCmd: cb => ipcRenderer.on('orbit:pipCmd', (_e, c) => cb(String(c))),
   onPipClosed: cb => ipcRenderer.on('orbit:pipClosed', () => cb()),
 });

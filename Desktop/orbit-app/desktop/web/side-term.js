@@ -9,7 +9,7 @@
     const art = $('.studio-visual-art', el); if (!art || $('.sd-bars', el)) return;
     const X = window.OrbitPixels, cv = document.createElement('canvas'), low = document.createElement('div'); cv.className = 'sd-bars'; cv.setAttribute('aria-hidden', 'true'); low.className = 'sd-low'; art.after(cv, low);
     const S = X.sparks(el, cv, C), cover = X.bits(art, last !== track.id && !!last, () => {}), off = () => low.offsetTop; last = track.id;
-    const words = X.pop(low, { art: null }, { burst: (x, y, n, c, v) => S.burst(x, y + off(), n >> 1, c, v), crumble: r => S.crumble({ ...r, top: r.top + off() }), tint: c => { S.tint(c); RED = c; drawn = ''; } }, safeImg(track.art)), g = cv.getContext('2d');
+    const words = X.pop(low, { art: null }, { burst: (x, y, n, c, v) => S.burst(x, y + off(), n >> 1, c, v), crumble: r => S.crumble({ ...r, top: r.top + off() }), tint: c => { S.tint(c); RED = c; drawn = ''; } }, safeImg(track.art)), g = cv.getContext('2d', { willReadFrequently: true });   // written dot by dot, and read by egg-term.js
     let RED = [255, 98, 64], W = 0, H = 0, im = null, bars = null, mt = -1, dark = 0, past = [], beat = 0, lift = 0, drawn = '', M = null, asked = false, was = 0;
     const size = () => { W = Math.ceil(el.clientWidth / C); H = Math.ceil(el.clientHeight / C); if (!W || !H) return; cv.width = W; cv.height = H; im = g.createImageData(W, H); bars = new Float32Array(W); past = Array.from({ length: 10 }, () => bars); drawn = ''; };
     new ResizeObserver(size).observe(el); size();

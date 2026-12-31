@@ -172,7 +172,8 @@ function skip(s) {
   } s.skipped = true;
 }
 let pace = null, job = null; const soon = () => !!job && job.s.id === now.id && !job.sung;
-function hurry(on) { if (pace !== on) try { os.setPriority(0, on ? -7 : 0); pace = on; } catch { /* as it is */ } }   // Windows slows a hidden app's helper about ten times on battery, so the playing song asks for more; the rest can wait
+// Plugged in, the second, longer listen lets everything else on the PC go first.
+function hurry(on) { const p = on ? -7 : plain ? 0 : 10; if (pace !== p) try { os.setPriority(0, p); pace = p; } catch { /* as it is */ } }   // Windows slows a hidden app's helper about ten times on battery, so the playing song asks for more; the rest can wait
 function next() {
   const order = [...songs.values()].filter(s => s.L && !s.finished).sort((a, b) => (b.id === now.id) - (a.id === now.id));
   for (const s of order) {

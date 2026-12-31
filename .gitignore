@@ -3,3 +3,6 @@ Config/
 build/
 .DS_Store
 *.ipa
+
+# The easter egg's drawing is private: it is on the laptop and in the project files, not here
+Desktop/orbit-app/desktop/web/egg-*.png

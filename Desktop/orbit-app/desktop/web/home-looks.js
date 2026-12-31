@@ -24,9 +24,11 @@
   function fit(root) {
     root.querySelectorAll('[data-fit]').forEach(b => {
       const t = b.firstElementChild, w = b.clientWidth, h = b.clientHeight; if (!w || !h) return;
+      // the box keeps its size while the letters are tried, so only the letters are laid out again and not the whole page each time
+      const c = getComputedStyle(b), px = k => parseFloat(c[k]) || 0; b.style.containIntrinsicSize = `${w - px('paddingLeft') - px('paddingRight')}px ${h - px('paddingTop') - px('paddingBottom')}px`; b.style.contain = 'size layout';
       let lo = 12, hi = Math.min(+b.dataset.fit || 170, h * 1.1); t.style.overflowWrap = 'normal'; t.style.wordBreak = 'normal';
       for (let i = 0; i < 9; i++) { const m = (lo + hi) / 2; t.style.fontSize = m + 'px'; if (t.scrollWidth <= w && t.offsetHeight <= h) lo = m; else hi = m; }
-      t.style.fontSize = Math.floor(lo) + 'px'; t.style.overflowWrap = t.style.wordBreak = '';
+      t.style.fontSize = Math.floor(lo) + 'px'; t.style.overflowWrap = t.style.wordBreak = b.style.contain = b.style.containIntrinsicSize = '';
     });
     root.querySelectorAll('[data-whole]').forEach(whole);
   }

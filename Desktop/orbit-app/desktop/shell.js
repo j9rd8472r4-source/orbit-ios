@@ -8,7 +8,8 @@
 //  - orbit://app/spotify answers "iPhone only" (Spotify import is not part of the desktop app)
 //  - window.orbitDesktop (preload-app.js): the library file, the hidden YouTube Music player, files, clipboard, pairing
 // Sound comes from a hidden YouTube Music window (ytm.js), driven by web/desktop.js (a port of Player.swift).
-const { app, BrowserWindow, ipcMain, protocol, net, shell, clipboard, dialog, nativeImage, powerMonitor, utilityProcess } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, net, shell, clipboard, dialog, nativeImage, powerMonitor, utilityProcess, screen, nativeTheme } = require('electron');
+const { createTaskbar } = require('./taskbar');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -20,9 +21,10 @@ const HERE = __dirname;
 // The files of desktop/web that make up the page, in the order they load. The look (5.0) is one file per part of the app:
 // home-* Home and the side panels, album-term the moving pictures, pages-term playlists, albums and artists, player-* the full
 // player, find-term search, Browse and the library, rest-term stats, settings, menus and the empty and error screens.
-const PAGE_CSS = ['desktop', 'studio', 'home-next', 'home-looks', 'home-term', 'pages-term', 'lists-term', 'player-term', 'vibes-term', 'find-term', 'rest-term'];
-const PAGE_JS = ['studio', 'home-next', 'home-looks', 'cover-load', 'home-term', 'vibes-term', 'album-term', 'pages-term', 'beat-grid', 'song-ear', 'music-ear', 'retro-term', 'player-fx', 'player-term', 'side-term', 'find-term', 'rest-term'];
+const PAGE_CSS = ['desktop', 'studio', 'home-next', 'home-looks', 'home-term', 'pages-term', 'lists-term', 'player-term', 'vibes-term', 'find-term', 'rest-term', 'egg-term'];
+const PAGE_JS = ['studio', 'home-next', 'home-looks', 'cover-load', 'home-term', 'vibes-term', 'album-term', 'pages-term', 'beat-grid', 'song-ear', 'music-ear', 'retro-term', 'player-fx', 'player-term', 'side-term', 'find-term', 'rest-term', 'egg-term'];
 const OWN = new Set(['desktop.js', 'lyrics-term.js', 'mini-term.js', 'mini-term.css', 'pip.html', 'pip.js', 'orbit-mark.svg', 'CascadiaMono.woff2', 'CascadiaSym.woff2', 'DelaJP.woff2', 'VT323.woff2', 'VT323ext.woff2', 
+  'egg-motion.js', 'egg-puppet.js', ...['head', 'body', 'fist', 'shoe', 'arm', 'arm-in', 'leg', 'leg-in', 'limp', 'head-dead', 'head-ooh'].map(n => `egg-${n}.png`),
   ...PAGE_CSS.map(n => `${n}.css`), ...PAGE_JS.map(n => `${n}.js`)]);
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', png: 'image/png', woff2: 'font/woff2', jpg: 'image/jpeg' };
 const PRIVATE_HTTP = /^http:\/\/(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.|[\w-]+\.ts\.net)/i;
@@ -178,14 +180,30 @@ function createShell({ config, db, getPairing, linkPort, phoneServer, onLog = ()
     if (ok(color) && ok(symbol)) win.setTitleBarOverlay({ color, symbolColor: symbol, height: 48 });
   });
 
-  // ---- the miniplayer (4.5): a small always-on-top window with the cover; buttons on hover; dragged by its picture
+  // ---- the miniplayer (4.5): a small always-on-top window with the cover; buttons on hover; dragged by its picture, resized by its
+  // edges or its corner. Its place and size are kept for the next time.
+  // On a screen scaled by 125 or 175 %, reading a window's size and setting it again rounds it up a little. setPosition does that inside
+  // Electron, many times a second in a drag, so the window grew while it was moved (until 5.8). The size here is ours: it only changes when
+  // the person resizes, and every move sets the same one.
+  const PIP = { w: 300, h: 379, minW: 220, minH: 112, max: 900 };
+  let pipSize = null, pipDrag = null, pipKeep = 0;
+  const pipPlace = () => {
+    const b = db.prefs().pipBounds, n = v => Number.isFinite(v), lim = (v, a, z) => Math.round(Math.min(z, Math.max(a, v)));
+    if (!b || !n(b.width) || !n(b.height)) return { width: PIP.w, height: PIP.h };
+    const size = { width: lim(b.width, PIP.minW, PIP.max), height: lim(b.height, PIP.minH, PIP.max) };
+    // the screen it was on may be gone: only a place where enough of it can still be seen and grabbed
+    const seen = n(b.x) && n(b.y) && screen.getAllDisplays().some(({ workArea: a }) => Math.min(a.x + a.width, b.x + size.width) - Math.max(a.x, b.x) >= 80 && Math.min(a.y + a.height, b.y + size.height) - Math.max(a.y, b.y) >= 60);
+    return seen ? { ...size, x: Math.round(b.x), y: Math.round(b.y) } : size;
+  };
+  const keepPip = () => { clearTimeout(pipKeep); pipKeep = setTimeout(() => { if (!pipUp()) return; const [x, y] = pip.getPosition(); db.setPref('pipBounds', { x, y, ...pipSize }); }, 300); };
   const toMain = (ch, m) => { if (win && !win.isDestroyed()) win.webContents.send(ch, m); };
   const pipUp = () => pip && !pip.isDestroyed();
   const fromPip = e => pipUp() && e.sender === pip.webContents;
   function openPip() {
     if (pipUp()) { pip.show(); return; }
+    const place = pipPlace(); pipSize = { width: place.width, height: place.height }; pipDrag = null;
     pip = new BrowserWindow({
-      width: 300, height: 300, resizable: false, maximizable: false, minimizable: false, fullscreenable: false, frame: false,
+      ...place, minWidth: PIP.minW, minHeight: PIP.minH, maxWidth: PIP.max, maxHeight: PIP.max, resizable: true, maximizable: false, minimizable: false, fullscreenable: false, frame: false,
       alwaysOnTop: true, skipTaskbar: true, backgroundColor: '#0d0d0c', title: `${config.brand.name} miniplayer`, show: false,
       icon: path.join(__dirname, '..', config.brand.icon),
       webPreferences: { preload: path.join(HERE, 'preload-pip.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
@@ -194,7 +212,8 @@ function createShell({ config, db, getPairing, linkPort, phoneServer, onLog = ()
     pip.webContents.on('will-navigate', e => e.preventDefault());
     pip.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     pip.once('ready-to-show', () => pip.show());
-    pip.on('closed', () => { pip = null; toMain('orbit:pipClosed'); });
+    pip.on('resized', () => { const [width, height] = pip.getSize(); pipSize = { width, height }; keepPip(); });   // by the window's own edges
+    pip.on('closed', () => { pip = null; pipDrag = null; clearTimeout(pipKeep); toMain('orbit:pipClosed'); });
     pip.loadURL('orbit://app/pip.html');
   }
   ipcMain.on('orbit:pip', (e, open) => { if (!fromApp(e)) return; if (open) openPip(); else if (pipUp()) pip.close(); });
@@ -205,7 +224,20 @@ function createShell({ config, db, getPairing, linkPort, phoneServer, onLog = ()
     else if (cmd === 'show') { if (win && !win.isDestroyed()) { win.show(); win.focus(); } }
     else if (/^(toggle|next|previous|ready)$/.test(cmd)) toMain('orbit:pipCmd', cmd);
   });
-  ipcMain.on('orbit:pipMove', (e, x, y) => { if (fromPip(e) && Number.isFinite(x) && Number.isFinite(y)) pip.setPosition(Math.round(x), Math.round(y)); });
+  // a drag of the picture ('move') or of the corner ('size'): start, then moves, then end. Measured from where the pointer was at the start
+  ipcMain.on('orbit:pipDrag', (e, what) => {
+    if (!fromPip(e)) return;
+    if (what === 'end') { if (pipDrag) keepPip(); pipDrag = null; return; }
+    const p = screen.getCursorScreenPoint();
+    if (what === 'move' || what === 'size') { const [x, y] = pip.getPosition(); pipDrag = { what, p, x, y, ...pipSize }; return; }
+    if (what !== 'go' || !pipDrag) return;
+    const d = pipDrag, dx = p.x - d.p.x, dy = p.y - d.p.y, lim = (v, a) => Math.round(Math.min(PIP.max, Math.max(a, v)));
+    if (d.what === 'size') pipSize = { width: lim(d.width + dx, PIP.minW), height: lim(d.height + dy, PIP.minH) };
+    pip.setBounds({ x: d.what === 'size' ? d.x : d.x + dx, y: d.what === 'size' ? d.y : d.y + dy, ...pipSize });
+  });
+
+  const taskbar = createTaskbar({ nativeImage, nativeTheme, getWindow: () => win, onCommand: cmd => toMain('orbit:pipCmd', cmd) });
+  ipcMain.on('orbit:nowPlaying', (e, s) => { if (fromApp(e)) taskbar.set(s); });
 
   function createWindow({ show = true, onClose } = {}) {
     const ink = '#050505';   // the look's darkest ground (home-term.css --studio-ground)
@@ -225,6 +257,7 @@ function createShell({ config, db, getPairing, linkPort, phoneServer, onLog = ()
     const awake = () => { if (win && !win.isDestroyed()) win.webContents.send('orbit:awake', win.isVisible() && !win.isMinimized()); };
     // A maximised window comes back with 'maximize', not 'restore', so every way back is listened for.
     for (const ev of ['minimize', 'restore', 'hide', 'show', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen', 'focus']) win.on(ev, awake);
+    win.on('show', () => taskbar.draw());   // Windows forgets the buttons when the window was hidden
     if (!ytm) ytm = createYTM({ partition: 'persist:ytm', lyrics, send: toWin, onLog });
     win.loadURL('orbit://app/index.html');
     if (process.env.APP_DEV_SCRIPT) win.webContents.once('did-finish-load', async () => {

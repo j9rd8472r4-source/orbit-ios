@@ -151,7 +151,8 @@
   }
 
   const jobs = [['.stat-chips:not(.rt-done)', stats], ['.set-title:not(.rt-done)', settings], ['#app .err', error], ['#app .body .hint:not(.rt-seen,.pc-note)', empty], ['#app [class^=sk-]:not(.rt-done)', loading]];
-  const dress = () => { if (!on()) return; for (const [s, f] of jobs) $$(s).forEach(e => { if (e.isConnected) try { const r = f(e); if (r?.catch) r.catch(x => console.error('rest', x)); } catch (x) { console.error('rest', x); } }); };
+  const any = jobs.map(j => j[0]).join();   // most changes have nothing for these, so one look instead of five
+  const dress = () => { if (!on() || !$(any)) return; for (const [s, f] of jobs) $$(s).forEach(e => { if (e.isConnected) try { const r = f(e); if (r?.catch) r.catch(x => console.error('rest', x)); } catch (x) { console.error('rest', x); } }); };
   new MutationObserver(dress).observe($('#app') || document.body, { childList: true, subtree: true }); bar();
   window.OrbitRest = { bar };
 })();

@@ -4,7 +4,7 @@
 (() => {
   const still = matchMedia('(prefers-reduced-motion: reduce)'), B8 = window.OrbitHomeNext.looks.B8, WAIT = 120, root = document.documentElement;
   // the patterns, drawn once: a drift of coral dots, and three stages of a dissolve
-  const tile = (w, h, cell, on) => { const c = document.createElement('canvas'); c.width = w * cell; c.height = h * cell; const g = c.getContext('2d'); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const f = on(x, y); if (f) { g.fillStyle = f; g.fillRect(x * cell, y * cell, cell, cell); } } return `url(${c.toDataURL()})`; };
+  const tile = (w, h, cell, on) => { const c = document.createElement('canvas'); c.width = w * cell; c.height = h * cell; const g = c.getContext('2d', { willReadFrequently: true }); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const f = on(x, y); if (f) { g.fillStyle = f; g.fillRect(x * cell, y * cell, cell, cell); } } return `url(${c.toDataURL()})`; };
   root.style.setProperty('--px-wait', tile(8, 32, 4, (x, y) => (.5 - .42 * Math.cos(y / 32 * Math.PI * 2) > B8[y & 7][x] + .28 ? '#7a2f1f' : '#171614')));
   [.34, .6, .84].forEach((k, i) => root.style.setProperty(`--px-m${i + 1}`, tile(8, 8, 4, (x, y) => (B8[y][x] < k ? '#000' : ''))));
   // the smallest version its server has
