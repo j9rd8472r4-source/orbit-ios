@@ -44,7 +44,7 @@ const Puppet = (() => {
   // the face slides round when the head turns or nods; each one is drawn once and kept
   const FACE = ['head-dead', 'head-ooh', 'head']
   function warp(im, w, h, k, reach, from, to, across) {   // moves the middle by k and leaves the edges where they are
-    const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'), mid = (from + to) / 2, R = (to - from) / 2, at = x => { const u = (x - mid) / R; return x + k * reach * max(0, 1 - u * u) }
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d', { willReadFrequently: true }), mid = (from + to) / 2, R = (to - from) / 2, at = x => { const u = (x - mid) / R; return x + k * reach * max(0, 1 - u * u) }
     let x = 0; for (let d = 0; d < (across ? w : h); d++) { while (x < (across ? w : h) - 1 && at(x) < d) x += .25; across ? g.drawImage(im, x, 0, 1, h, d, 0, 1, h) : g.drawImage(im, 0, x, w, 1, 0, d, w, 1) }
     return c
   }
@@ -53,9 +53,10 @@ const Puppet = (() => {
     const im = img[FACE[which]]; return faces[id] = warp(warp(im, im.width, im.height, y / 8, 58, 14, 462, true), im.width, im.height, p / 8, 62, 30, 512, false)
   }
 
+  // Every canvas he is put together from is kept out of the graphics chip: the finished picture is read back on each drawing, and one part on the chip makes that wait (5.8.1)
   let cloth
   function torso(bend) {                               // whole rows on their own canvas, so no seams show
-    const im = img.body; cloth ||= Object.assign(document.createElement('canvas'), { width: im.width + 80, height: im.height }); const c = cloth.getContext('2d'); c.clearRect(0, 0, cloth.width, cloth.height)
+    const im = img.body; cloth ||= Object.assign(document.createElement('canvas'), { width: im.width + 80, height: im.height }); const c = cloth.getContext('2d', { willReadFrequently: true }); c.clearRect(0, 0, cloth.width, cloth.height)
     for (let y = 0; y < im.height; y += 6) { const h = min(6, im.height - y), t = min(1, max(0, (y - 87) / 388)); c.drawImage(im, 0, y, im.width, h, 40 - bend * 4 * t * (1 - t), y, im.width, h) }
     return cloth
   }

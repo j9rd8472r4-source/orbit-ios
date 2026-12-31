@@ -75,7 +75,7 @@
     const t0 = current(); if (!secret(t0)) { S.on = false; clear(); return; } requestAnimationFrame(frame); const dt = Math.min(.1, (now - last) / 1000); last = now;
     const t = songClock(), end = (P.duration || t0.duration || 1e6) - t, p = still.matches ? 1 : Math.min(clamp((now - S.at) / 900), clamp(end / 1.2)), go = !still.matches;
     if (go && P.playing && !P.loading) { const off = beatAt(t) - S.beat; S.beat += Math.abs(off) > 1.5 ? off : Math.max(0, dt * BPM / 60 + off * Math.min(1, dt * 3)); S.run = true; } else if (go && S.run) { const n = Math.ceil(S.beat); S.beat = Math.min(n, S.beat + dt * BPM / 60); if (S.beat >= n) S.run = false; }   // paused in the air: he lands first
-    if (now - drawn < 31) return; drawn = now; ripples = ripples.filter(r => now - r < 1000); const f = fp(), v = !f && $('.studio-inspector .studio-visual'), at = f ? panel(f, spring(p)) : v?.offsetParent && $('.sd-low', v) ? side(v, spring(p)) : null;
+    if (now - drawn < 31 || window.OrbitScrolling()) return; drawn = now; ripples = ripples.filter(r => now - r < 1000); const f = fp(), v = !f && $('.studio-inspector .studio-visual'), at = f ? panel(f, spring(p)) : v?.offsetParent && $('.sd-low', v) ? side(v, spring(p)) : null;
     const n = Math.floor(S.beat); if (at && n !== hopped && p >= 1 && go && S.run) { hopped = n; const r = at[2].getBoundingClientRect(); wave(at[0] + r.left, at[1] + r.top, f ? 1 : .7); ripples.push(now); } S.ms = performance.now() - now;
   }
   window.OrbitEgg = Object.assign(S, { secret, beatAt });
