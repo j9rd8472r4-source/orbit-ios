@@ -33,6 +33,21 @@ function inject() {
       try { return JSON.stringify(prune(parse(t), 0)); } catch (e) { return t; }
     });
   };
+  // Orbit doesn't let the site's log requests out (ytm.js). The site kept each one that failed and tried them all again, for ever: 3,667 of
+  // them had piled up, read over and over. They are answered here instead, and what had piled up is thrown away.
+  const LOG = /^(https:\/\/[\w.]+)?\/youtubei\/v1\/log_event/, send = window.fetch;
+  window.fetch = function (r) { return LOG.test(String((r && r.url) || r).replace('https://music.youtube.com', '')) ? Promise.resolve(new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } })) : send.apply(this, arguments); };
+  setTimeout(async () => {
+    try {
+      for (const d of await indexedDB.databases()) {
+        if (!/^(LogsDatabaseV2|ServiceWorkerLogsDatabase)/.test(d.name)) continue;
+        const q = indexedDB.open(d.name, d.version);
+        q.onupgradeneeded = () => q.transaction.abort();   // it went away meanwhile: leave it to the site
+        q.onsuccess = () => { const db = q.result; db.onversionchange = () => db.close(); try { const names = [...db.objectStoreNames], t = names.length && db.transaction(names, 'readwrite'); if (t) { for (const n of names) t.objectStore(n).clear(); t.oncomplete = t.onabort = () => db.close(); } else db.close(); } catch (e) { db.close(); } };
+      }
+    } catch (e) { /* only tidying */ }
+  }, 6000);
+
   let initial;
   try { Object.defineProperty(window, 'ytInitialPlayerResponse', { configurable: true, get: () => initial, set: v => { initial = prune(v, 0); } }); } catch (e) { /* ignore */ }
 

@@ -34,6 +34,13 @@ function createYTM({ partition, send, lyrics = null, onLog = () => {} }) {
   let pendingId = null, pendingStart = 0, apiReady = false, navigating = false, sentId = null, fallbackFor = null, wantPlaying = false;
   let readyWait = null, prepared = false, meta = null, muted = false, lineUp = null, ready = null, lineUpTimer = 0;   // lineUp: the song being lined up; ready: the one that is
 
+  // Nobody sees this page, but its endless animations (a loading circle that never goes away) were drawn at the screen's full rate, all
+  // day. While it is hidden every animation plays once and stops. Those that end still end, in case the site waits for one.
+  let calm = null;
+  const settle = async () => {
+    if (!web || web.isDestroyed()) return; const wc = web.webContents, key = calm; calm = null;
+    try { if (key) await wc.removeInsertedCSS(key); if (!shown) calm = await wc.insertCSS('*,*::before,*::after{animation-iteration-count:1!important}', { cssOrigin: 'user' }); } catch { /* the page went away */ }
+  };
   const run = js => { if (web && !web.isDestroyed()) web.webContents.executeJavaScript(js, true).catch(() => {}); };
   const state = s => { if (lineUp || ready) return lined(s); on(self, 'state', s); };
 
@@ -47,6 +54,7 @@ function createYTM({ partition, send, lyrics = null, onLog = () => {} }) {
     web.webContents.setAudioMuted(muted);
     web.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     web.webContents.on('will-navigate', (e, url) => { try { const h = new URL(url).hostname; if (!ALLOWED.some(d => h === d || h.endsWith(`.${d}`))) e.preventDefault(); } catch { e.preventDefault(); } });
+    web.webContents.on('dom-ready', () => { calm = null; settle(); });
     web.webContents.on('did-finish-load', () => {
       navigating = false;
       const id = pendingId;
@@ -93,7 +101,7 @@ function createYTM({ partition, send, lyrics = null, onLog = () => {} }) {
     if (!wantPlaying) run('window.__orbit && window.__orbit.pause()');
   }
   function show() {
-    shown = true;
+    shown = true; settle();
     const w = ensureWeb();
     w.setSkipTaskbar(false); w.show(); w.focus();
     if (!w.webContents.getURL()) w.loadURL('https://music.youtube.com/').catch(() => {});
