@@ -145,7 +145,7 @@
     // The full player opens and closes from the shared screens too (its own close button), so watch it for the bar's state.
     new MutationObserver(() => { utilityState(); navChanged(); }).observe($('#player'), { attributes: true, attributeFilter: ['class'] });
     document.addEventListener('fullscreenchange', utilityState);
-    D.onPipCmd?.(c => { if (c === 'ready') { pipKey = ''; pipSend(); } else if (/^(toggle|next|previous)$/.test(c)) send(c); });
+    D.onPipCmd?.(c => { if (c === 'ready') { pipKey = ''; pipSend(); } else if (/^(toggle|next|previous)$/.test(c)) send(c); else if (c === 'like' && track) toggleLike(track).finally(() => paintLike()); });
     D.onPipClosed?.(() => { pipOpen = false; utilityState(); });
     // Capture desktop shortcuts without changing the playback bridge's existing keys.
     document.addEventListener('keydown', shortcut, true);
@@ -443,10 +443,15 @@
     if (String(volume) !== $('.studio-volume input').value) $('.studio-volume input').value = volume;
     if (prefs.panel === 'queue' && prior && (prior.queue !== state.queue || prior.index !== state.index)) renderKey = '';
     utilityState();
-    pipSend();
+    pipSend(); taskbarSend();
     if (shown()) renderPanel();
   }
   // The miniplayer (desktop/web/pip.js) gets the song and the play state; the position only once a second.
+  let barKey = '';
+  function taskbarSend(want) {   // the buttons on Orbit's picture in the Windows taskbar
+    const s = { title: track?.title || '', playing: !!lastState?.playing, liked: !!track && (want ?? liked.has(track.id)) }, k = JSON.stringify(s);
+    if (k !== barKey) { barKey = k; D.nowPlaying?.(s); }
+  }
   function pipSend() {
     if (!pipOpen || !D.pipState) return;
     const s = { t: track?.title || '', a: track ? artistLine(track) : '', art: track ? safeImg(track.art) || '' : '',
@@ -515,7 +520,7 @@
   }
   function paintLike(want) {
     if (!track) return;
-    const on = want ?? liked.has(track.id), label = likeTip(on);
+    const on = want ?? liked.has(track.id), label = likeTip(on); taskbarSend(on);
     for (const b of frame.querySelectorAll('.studio-like')) {
       b.hidden = false;
       if (b.title === label) continue;

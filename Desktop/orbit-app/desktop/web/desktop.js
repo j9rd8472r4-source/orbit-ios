@@ -50,7 +50,7 @@
     attempt: 0, endCycle: 0, endedKey: '', wantPlay: true, queueSession: 0, radioBusy: '', radioSeeds: new Set(),
     recovered: false, terminal: false, progressAt: 0, attemptStart: 0, ids: new Map(), quietUntil: 0, ytmId: '',
     historyId: null, historyPending: null, listened: 0, lastTick: null, loadStarted: 0, watch: 0, warmTimer: 0,
-    stopAfterSong: false, sleepTimer: 0, skipTo: null, timings: [], timingAttempt: -1, timingStart: 0,
+    stopAfterSong: false, sleepTimer: 0, skipTo: null, parked: null, startAt: 0, timings: [], timingAttempt: -1, timingStart: 0,
   };
   try { P.timings = JSON.parse(localStorage.getItem('orbit.desk.timings') || '[]'); } catch { P.timings = []; }
   const ytm = (cmd, a, b) => D.ytm(cmd, a, b);
@@ -71,7 +71,7 @@
       if (ids !== sentQueue) s.queue = js(P.queue);
       sentQueue = ids;
       if (window.orbitState) window.orbitState(s);
-      nowPlaying();
+      nowPlaying(); keep();
     }, 60);
   }
   // The song in Windows' media flyout and on the keyboard's media keys (the hidden page's media session).
@@ -80,9 +80,38 @@
     const t = current();
     if (!t || metaFor === t.id) return;
     metaFor = t.id;
-    ytm('meta', { title: t.title, artist: (t.artists || []).map(a => a && a.name).filter(Boolean).join(', '), album: t.album || '', art: String(t.art || '').split('#')[0] });
-    document.title = `${t.title} · Orbit`;
+    const artist = (t.artists || []).map(a => a && a.name).filter(Boolean).join(', ');
+    ytm('meta', { title: t.title, artist, album: t.album || '', art: String(t.art || '').split('#')[0] });
+    document.title = artist ? `${artist} - ${t.title}` : t.title;   // the window's name in the taskbar and Alt+Tab
   }
+
+  // ---- where you were, for the next time Orbit opens (5.8, like Spotify): the queue and the song, paused at its second. Space or Play carries on.
+  const QUEUE = 'orbit.desk.queue', SPOT = 'orbit.desk.spot', isSong = t => !!t && typeof t.title === 'string' && /^[A-Za-z0-9_-]{11}$/.test(t.id);
+  let keptQueue = '', keptAt = 0, keptPlaying = null;
+  function keep(now_) {
+    const t = current(); if (!t) return;
+    const near = Math.max(0, P.index - 200), key = `${near}:${P.queue.length}:${sentQueue}`, changed = key !== keptQueue;
+    if (!now_ && !changed && keptPlaying === P.playing && now() - keptAt < 3000) return;
+    try {
+      if (changed) { localStorage.setItem(QUEUE, JSON.stringify(P.queue.slice(near, near + 1000))); keptQueue = key; }   // a very long queue: the part around the song
+      localStorage.setItem(SPOT, JSON.stringify({ id: t.id, index: P.index - near, at: Math.round(place() * 10) / 10, duration: P.duration || 0, shuffle: P.shuffle, repeat: P.repeat }));
+      keptAt = now(); keptPlaying = P.playing;
+    } catch { /* full or private: Orbit just opens without a song */ }
+  }
+  function unpark() {
+    try {
+      const q = JSON.parse(localStorage.getItem(QUEUE) || '[]').filter(isSong), s = JSON.parse(localStorage.getItem(SPOT) || 'null');
+      if (!s || !q.length) return;
+      const i = q[s.index]?.id === s.id ? s.index : q.findIndex(t => t.id === s.id); if (i < 0) return;
+      const d = +s.duration || +q[i].duration || 0, at = Math.max(0, +s.at || 0);
+      P.queue = q; P.index = i; P.duration = d; P.position = d && at > d - 3 ? 0 : at; P.wantPlay = false; P.parked = { at: P.position };
+      P.shuffle = !!s.shuffle; P.repeat = ['all', 'one'].includes(s.repeat) ? s.repeat : 'off';
+    } catch { /* nothing usable was kept */ }
+  }
+  unpark();
+  for (const ev of ['pagehide', 'beforeunload']) window.addEventListener(ev, () => keep(true));
+  // its recording waits in the silent page, so Play starts at once
+  async function warmParked() { const t = current(), p = P.parked; if (!t || !p) return; await findRecording(t); if (P.parked === p && current() === t) ytm('cue', P.ids.get(t.id) || t.id); }
 
   const shuffled = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   // The queue is what you put in it, then the similar songs Orbit adds ("autoplay"). Yours always come first.
@@ -128,6 +157,7 @@
   function resume() {
     if (!current()) return;
     P.wantPlay = true;
+    if (P.parked) return load(P.parked.at);
     if (P.drop && P.drop.my === P.attempt) return pickUp(P.attempt);
     if (P.terminal && !P.loading) return load();   // the song failed for good: Play tries it afresh
     P.playing = true;
@@ -146,6 +176,7 @@
   }
   function seek(s) {
     s = Math.max(0, +s || 0);
+    if (P.parked) { P.parked.at = P.position = s; return push(); }   // not started yet: only the spot moves
     if (P.drop) P.drop.at = s;
     ytm('seek', s); P.quietUntil = now() + 1500;
     P.position = s; P.heardAt = 0; P.lastTick = null; P.skipTo = s; if (P.playing && !P.loading) watchSlow(P.attempt, s); push();
@@ -232,7 +263,7 @@
     if (ly) window.OrbitLyrics?.prepare(t, ly);
   }
   async function warmNext() {
-    if (!current() || P.loading) return;
+    if (!current() || P.loading || P.parked) return;
     prepareRadio(); wordsFor(current());
     const n = nextUp();
     if (!n) return ytm('uncue');
@@ -260,26 +291,26 @@
   document.addEventListener('pointerover', e => aimAt(e, 150), { passive: true });
   document.addEventListener('pointerdown', e => aimAt(e, 0), { passive: true });
 
-  function load() {
+  function load(at = 0) {
     const t = current();
     if (!t) return;
-    const my = ++P.attempt;
+    const my = ++P.attempt; P.parked = null; P.startAt = at;
     P.endCycle = 0; if (P.drop) { clearTimeout(P.drop.timer); P.drop = null; }
     finishTiming('replaced'); finishHistory(); P.historyPending = null;
-    P.wantPlay = true; P.loading = true; P.playing = true; P.error = ''; P.position = 0; P.heardAt = 0; P.duration = t.duration || 0; P.loadStarted = now();
+    P.wantPlay = true; P.loading = true; P.playing = true; P.error = ''; P.position = at; P.heardAt = 0; P.duration = t.duration || 0; P.loadStarted = now();
     push();
     beginTiming(my, t, 'ytm');
     P.recovered = false; P.terminal = false; P.skipTo = null; P.attemptStart = now(); P.progressAt = now(); P.quietUntil = now() + 1500;
     watchdog(my);
     const known = P.ids.get(t.id);
-    if (known) { P.ytmId = known; ytm('load', known); return watchSlow(my, 0); }
+    if (known) { P.ytmId = known; ytm('load', known, at); return watchSlow(my, at); }
     P.ytmId = t.id;
     Promise.race([call('recordingFor', [t]).catch(() => null), new Promise(r => setTimeout(() => r(null), 1500))]).then(found => {
       if (P.attempt !== my || P.terminal) return;
       const ok = typeof found === 'string' && /^[A-Za-z0-9_-]{11}$/.test(found) ? found : null;
       if (ok) P.ids.set(t.id, ok);
       P.ytmId = ok || t.id; P.progressAt = now();
-      ytm('load', P.ytmId); watchSlow(my, 0);
+      ytm('load', P.ytmId, at); watchSlow(my, at);
     });
   }
   // Every 2 s while starting: 10 s with no sign of progress = the one recovery, or the end; 25 s after the tap = the end.
@@ -300,7 +331,7 @@
       P.recovered = true;
       finishTiming('retried'); beginTiming(my, t, 'ytm-retry');
       P.ids.delete(t.id); P.ytmId = t.id; P.progressAt = now(); P.quietUntil = now() + 1500;
-      ytm('reload', t.id);
+      ytm('reload', t.id, P.startAt);
       return watchdog(my);
     }
     P.terminal = true; clearTimeout(P.watch); ytm('stop');
@@ -407,7 +438,7 @@
   // ---------------------------------------------------------------- the page's commands (WebShell.swift's switch)
   const handlers = {
     ready() { sentQueue = '\u0000'; push(); if (window.orbitOffline) window.orbitOffline({ ids: [], bytes: 0 }); },
-    shown() { setTimeout(() => ytm('prepare'), 1200); },
+    shown() { setTimeout(() => { ytm('prepare'); warmParked(); }, 1200); },
     save(d) { D.save(d.data); },
     play(d) { play(d.tracks, d.index || 0); window.dispatchEvent(new Event('orbit-play')); },   // studio.js opens Now playing
     toggle, next, previous,

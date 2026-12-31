@@ -1,8 +1,16 @@
 @font-face { font-family:Term; src:url(CascadiaMono.woff2); font-weight:200 700; }
 .mn { position:absolute; inset:0; overflow:hidden; display:grid; grid-template-rows:minmax(0,1fr) auto; background:#0d0d0c; color:#f3efe6; font:400 13px/1.35 Term,"Yu Gothic UI","Segoe UI",monospace; user-select:none; cursor:grab; } .mn.dragging { cursor:grabbing; }
-.mn-art { background:#1b1b19 center/cover no-repeat; min-height:0; } .mn > canvas { position:absolute; left:0; bottom:var(--plate,79px); width:100%; height:44px; image-rendering:pixelated; pointer-events:none; }
+.mn-art { background:#1b1b19 center/contain no-repeat; min-height:0; } .mn > canvas { position:absolute; left:0; bottom:var(--plate,79px); width:100%; height:44px; image-rendering:pixelated; pointer-events:none; }
 .mn-plate { position:relative; z-index:1; height:79px; box-sizing:border-box; padding:9px 12px 0; background:#0d0d0c; border-top:4px solid #ff6240; } .mn-plate b, .mn-a { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .mn-plate b { font-weight:700; font-size:15px; letter-spacing:-.03em; } .mn-a { color:#ff7a5c; }
 .mn-bar { position:absolute; left:12px; right:12px; bottom:9px; height:9px; background:linear-gradient(90deg,#ff6240 calc(var(--k,0) * 100%),#34342f 0); mask-image:repeating-linear-gradient(90deg,#000 0 5px,#0000 5px 7px); }
 .mn button { width:34px; height:34px; display:grid; place-items:center; padding:0; border:0; border-radius:0; background:#0d0d0c; color:#f3efe6; cursor:pointer; } .mn button:hover { background:#f3efe6; color:#0d0d0c; } .mn button:focus-visible { outline:2px solid #f3efe6; outline-offset:2px; } .mn svg { width:18px; height:18px; display:block; }
 .mn-top { position:absolute; inset:0 0 auto; display:flex; justify-content:space-between; padding:8px; opacity:0; } .mn-ctl { display:none; align-items:center; gap:6px; margin-top:8px; } .mn-ctl .mn-play { background:#ff6240; color:#0d0d0c; width:44px; } .mn-ctl time { margin-left:auto; color:#a19d93; }
-.mn:hover .mn-top, .mn:focus-within .mn-top { opacity:1; } .mn:hover .mn-ctl, .mn:focus-within .mn-ctl { display:flex; } .mn:hover .mn-plate, .mn:focus-within .mn-plate { height:121px; } .mn:hover, .mn:focus-within { --plate:121px; }
+.mn:hover .mn-top, .mn:focus-within .mn-top { opacity:1; }
+/* The plate keeps its height: the buttons come over the foot of the cover, so nothing in the window jumps when the pointer arrives. */
+.mn-ctl { position:absolute; left:0; right:0; bottom:100%; margin:0 0 4px; padding:6px 12px; background:#0d0d0c; } .mn:hover .mn-ctl, .mn:focus-within .mn-ctl { display:flex; }
+.mn-grip { position:absolute; z-index:2; right:0; bottom:0; width:22px; height:22px; cursor:nwse-resize; opacity:0; background:linear-gradient(135deg,#0000 50%,#f3efe6 50% 58%,#0000 58% 70%,#f3efe6 70% 78%,#0000 78%); } .mn:hover .mn-grip, .mn.sizing .mn-grip { opacity:1; } .mn:hover .mn-bar { right:26px; } .mn.sizing { cursor:nwse-resize; }
+/* wide and low: the cover on the left, the song and its buttons beside it */
+@media (min-aspect-ratio:3/2) {
+  .mn { grid-template:minmax(0,1fr) / 100vh minmax(0,1fr); } .mn > canvas { display:none; } .mn-plate { height:auto; border-top:0; border-left:4px solid #ff6240; display:flex; flex-direction:column; justify-content:center; padding-bottom:24px; }
+  .mn-ctl { position:static; display:flex; padding:0; margin:6px 0 0; } .mn-top { left:auto; right:0; width:84px; gap:4px; padding:4px; z-index:2; } .mn:hover .mn-plate > b { margin-right:78px; }
+} .mn-ctl time { white-space:nowrap; } @media (max-width:279px), (min-aspect-ratio:3/2) and (max-width:480px) { .mn-ctl time { display:none; } }
