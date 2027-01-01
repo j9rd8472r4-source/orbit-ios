@@ -86,6 +86,30 @@ import WebKit
     }
 }
 
+// Magneto 1.0 had Signal and Splashdown inside this same app. Their files are still on the phone; Orbit only hands out copies and
+// never changes or removes them, so a later Magneto finds everything where it was. Their sign-ins are not in these files.
+@MainActor enum Leftovers {
+    nonisolated private static let places = [("Signal", "Library.json"), ("Splashdown", "Splashdown.json")]
+    nonisolated private static var found: [(name: String, url: URL)] {
+        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return places.map { (name: $0.0, url: root.appendingPathComponent($0.0, isDirectory: true).appendingPathComponent($0.1)) }.filter { FileManager.default.fileExists(atPath: $0.url.path) }
+    }
+    nonisolated static var json: String { "[\(found.map { "'\($0.name)'" }.joined(separator: ","))]" }   // for Settings
+    /// Copies through the share list; what to say when there is nothing to share.
+    static func share() -> String? {
+        let day = Date().formatted(.iso8601.year().month().day()), fm = FileManager.default
+        let files: [URL] = found.compactMap { side in
+            guard let d = try? Data(contentsOf: side.url), (try? JSONSerialization.jsonObject(with: d)) is [String: Any] else { return nil }
+            let f = fm.temporaryDirectory.appendingPathComponent("\(side.name) \(day).json")
+            return (try? d.write(to: f, options: .atomic)) == nil ? nil : f
+        }
+        guard !files.isEmpty else { return "Nothing readable was left." }
+        Diary.note("backup", "Magneto's other sides: \(files.count) files handed out")
+        presentOnTop(UIActivityViewController(activityItems: files, applicationActivities: nil))
+        return nil
+    }
+}
+
 // A free Apple ID signs an app for seven days. The exact end is in the paper the installer puts inside the app.
 enum Install {
     static let expires: Date? = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision").flatMap { try? Data(contentsOf: $0) }.flatMap(Redact.expiry)

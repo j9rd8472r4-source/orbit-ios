@@ -36,6 +36,7 @@ struct WebShell: UIViewRepresentable {
         config.userContentController.addUserScript(WKUserScript(source: "window.orbitSaved = \(Library.load());", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         #if !SIGNAL && !VIDEOS
         config.userContentController.addUserScript(WKUserScript(source: "window.orbitInstall = \(Install.json);", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        config.userContentController.addUserScript(WKUserScript(source: "window.orbitLeftovers = \(Leftovers.json);", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         #if SPUTNIK
         Sputnik.shared.prepare(config, player)
         #endif
@@ -304,6 +305,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "copyAll":
             Task { @MainActor [weak self] in guard let self else { return }; let said = await Diary.shared.share(self.player, self.web); self.say(said) }
         case "backup": Task { @MainActor [weak self] in self?.say(await Backup.shared.save()) }
+        case "leftovers": Task { @MainActor [weak self] in if let s = Leftovers.share() { self?.say(s) } }   // what Magneto's Signal and Splashdown kept
         case "bringBackup": Task { @MainActor in Backup.shared.pick() }
         case "remind":
             Install.remind(body["on"] as? Bool ?? false) { [weak self] on in

@@ -49,7 +49,7 @@ A design is a flat folder: `design.json` (`id, rev, name, note, needs, css, js`)
 | `Sputnik/Ports.swift` | what a design can ask of the phone: `sputnik.call(name, values)` |
 | `Orbit/EngineSwitches.swift` | engine parts Sputnik can switch off; Orbit always uses the normal values |
 | `Orbit/Diary.swift`, `Redact.swift`, `Probe/probe.js` | Copy everything for Claude (both apps) |
-| `Orbit/Backup.swift`, `LibraryFile.swift` | backup file, copies before changes, the 7-day reminder (both apps) |
+| `Orbit/Backup.swift`, `LibraryFile.swift` | backup file, copies before changes, the 7-day reminder (both apps); `Leftovers` hands out copies of what Magneto's Signal and Splashdown kept in Application Support. Never delete those folders |
 
 `tests/sputnik/run.sh` tests the store, the log cleaner and the backup file with Swift on Linux.
 
@@ -94,6 +94,7 @@ In the folder but not loaded: `mars.js`, `mars-figure.js`, `mars.css` (the AI DJ
 
 ## Other apps and old versions
 - **Desktop Orbit (Windows):** `Desktop/` on branch `claude/project-thread-cipxzw`. Its `web/` has gone its own way: never copy `Web/` over it. When that branch changes, update `DESKTOP` in `tests/run.js`.
+- **Magneto** (Orbit, Signal and Splashdown in one app): shelved 1 January 2027, kept on `claude/project-thread-d7km5z`. Version 1.0.0 (build 125) has the same bundle id, so every Orbit build number stays above 125.
 - **Signal:** newest on `claude/project-thread-zwud1t`. The `Signal/` and `Videos/` folders here are old copies.
 - **Before the tidy-up:** branch `old-main-1.9` is the main version from before 6.5. Other branches are history; don't start from them.
 - `sync-web.js` is from before Orbit 6 and would overwrite `Web/`: don't run it.
