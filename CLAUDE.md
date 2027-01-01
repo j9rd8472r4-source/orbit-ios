@@ -22,6 +22,7 @@ Music app for one person, sideloaded. The screens are web pages in `Web/`; the s
 | screens | every page opens, fits 390 and 375 wide, no script errors |
 | touch | gestures, taps, the player folding away |
 | fresh | pages catch up with the library without jumping, Undo, long lists, search without internet |
+| egg | the hidden dancer comes and goes with his song (`EGG_PARTS=<egg-parts.js>` for the real drawing) |
 | words, artist, reading | lyrics never cover the readouts; the ring of covers; readings of downloaded songs |
 | webkit | the main pages in Safari's engine; run it before a build (needs a few apt packages, it says which) |
 
@@ -33,6 +34,7 @@ Pushing never builds. Swift changed: start `build-ipa.yml` by hand, then fetch t
 ```
 gh api -X POST repos/j9rd8472r4-source/orbit-ios/actions/workflows/build-ipa.yml/dispatches -f ref=<branch> -f 'inputs[runner]=macos-15'
 python3 tools/ipa.py get <run id> <folder>       # fetches and checks it
+python3 tools/ipa.py add <that file> <folder>    # the private pages; always, before sending it
 python3 tools/ipa.py repack <old.ipa> <folder>   # only Web/ changed since that IPA: no cloud Mac
 ```
 Each run builds both apps, Orbit and Sputnik. 3 to 12 minutes; if `macos-15` queues, use `macos-15-intel`. `-f 'inputs[job]=simulator'` (or `both`) with `-f 'inputs[which]=Sputnik'` runs an app in an iPhone simulator instead (up to 45 minutes).
@@ -68,6 +70,7 @@ Load order is `index.html`; later CSS wins. Plain scripts with globals, no bundl
 | `artist-term`, `artist-letters` | top of an artist page (WebGL ring, moving picture); their name in a font that suits them |
 | `player-term` | full player, queue, Connect, lyrics view |
 | `land-term`, `dress-term`, `retro-term`, `words-term` | the player's picture: ridges; weather and sky; meters, log and sizes; typed words |
+| `egg.js`, `egg-puppet.js`, `egg-motion.js` | the hidden dancer of Gangnam Style, from the desktop app. His drawing, `egg-parts.js`, is private: it lives in `/mnt/project-files/orbit/private-web/` and only `tools/ipa.py add` or `repack` puts it in the file |
 | `vibes-term.js`, `word-sounds.js` | a song's look (7 kinds); syllables and stress |
 | `music-ear.js`, `song-ear.js`, `beat-grid.js` | what the picture reacts to: readings, hits and notes, beat |
 | `gestures.js` | every swipe, hold and drag |

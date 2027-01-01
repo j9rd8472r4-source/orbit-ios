@@ -15,7 +15,7 @@
   const reach = (r, k) => r * (1.5 + .28 * k);
   const hears = () => !still.matches && !!(window.OrbitEar && window.OrbitEar.now && window.OrbitEar.now());
   // [left, right, top, bottom] of the place for the words
-  window.OrbitZone = box => { const q = measures(box, hears()); return q ? [14, q.W - 14, Math.min(q.under, q.floor - 40), q.floor] : [14, box.clientWidth - 14, box.clientHeight * .5, box.clientHeight - 10]; };
+  window.OrbitZone = box => { const q = measures(box, hears()); return q ? [14, window.OrbitEgg?.up(box) ? q.W * .56 : q.W - 14, Math.min(q.under, q.floor - 40), q.floor] : [14, box.clientWidth - 14, box.clientHeight * .5, box.clientHeight - 10]; };
 
   const mmss = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`, SUB = '#b5b0a5', PLATE = '#0d0d0cf2', NONE = { low: 0, kick: 0, snare: 0, voice: 0 };
   // The log: what is heard, and everything you do to the song. Every song starts a new one, whose first lines say how you

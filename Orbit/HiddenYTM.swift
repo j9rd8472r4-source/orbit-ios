@@ -422,6 +422,24 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if (XD && XD.get) Object.defineProperty(XMLHttpRequest.prototype, 'responseText', { configurable: true, get() { return fix(this, XD.get.call(this)); } });
         if (RD && RD.get) Object.defineProperty(XMLHttpRequest.prototype, 'response', { configurable: true, get() { const r = RD.get.call(this); return typeof r === 'string' ? fix(this, r) : (r && typeof r === 'object' && looksAd(r) ? prune(r, 0) : r); } });
       } catch (e) {}
+      // 6.6 (desktop 5.8.2): the site's log requests are blocked (ruleJSON), and it kept every failed one to try again, for ever. They are
+      // answered here instead, and what had piled up is thrown away.
+      const LOG = /^(https:\/\/[\w.]+)?\/youtubei\/v1\/log_event/, ask = window.fetch;
+      window.fetch = function (r) { return LOG.test(String((r && r.url) || r).replace('https://music.youtube.com', '')) ? Promise.resolve(new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } })) : ask.apply(this, arguments); };
+      setTimeout(async () => {
+        try {
+          for (const d of await indexedDB.databases()) {
+            if (!/^(LogsDatabaseV2|ServiceWorkerLogsDatabase)/.test(d.name)) continue;
+            const q = indexedDB.open(d.name, d.version);
+            q.onupgradeneeded = () => q.transaction.abort();   // it went away meanwhile: leave it to the site
+            q.onsuccess = () => { const db = q.result; db.onversionchange = () => db.close(); try { const names = [...db.objectStoreNames], t = names.length && db.transaction(names, 'readwrite'); if (t) { for (const n of names) t.objectStore(n).clear(); t.oncomplete = t.onabort = () => db.close(); } else db.close(); } catch (e) { db.close(); } };
+          }
+        } catch (e) { /* only tidying */ }
+      }, 6000);
+      // Nobody sees this page, but its endless animations ran all day. Each plays once and stops; those that end still end, in case the
+      // site waits for one.
+      try { const calm = new CSSStyleSheet(); calm.replaceSync('*,*::before,*::after{animation-iteration-count:1!important}'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, calm]; } catch (e) { /* before iOS 16.4: as it was */ }
+
       let initial;
       try {
         Object.defineProperty(window, 'ytInitialPlayerResponse', { configurable: true, get: () => initial, set: (v) => { initial = prune(v, 0); } });

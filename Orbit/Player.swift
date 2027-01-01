@@ -12,7 +12,7 @@ import WidgetKit
 // A -> B -> A, a pause while loading or a late failure can't start, skip or log the wrong song.
 // Per ORBIT_iOS_Playback_Latency_Research (Nov 2026): stall protection stays on, items never move between players.
 final class Player: ObservableObject {
-    enum Repeat { case off, all, one }
+    enum Repeat: String { case off, all, one }
 
     @Published private(set) var queue: [Track] = [] { didSet { saveQueueSoon() } }
     @Published private(set) var index: Int? = nil { didSet { saveQueueSoon() } }
@@ -385,11 +385,17 @@ final class Player: ObservableObject {
         placeSavedAt = Date()
         UserDefaults.standard.set(["id": t.id, "at": position.isFinite ? position : 0, "when": placeSavedAt, "playing": wantPlay] as [String: Any], forKey: "lastPlace")
     }
+    // 6.6, as on the desktop: shuffle and repeat come back with the song
+    private func saveModes() { UserDefaults.standard.set(["shuffle": shuffle ? "on" : "off", "repeat": repeatMode.rawValue], forKey: "lastModes") }
     private func restoreLast() {
         guard queue.isEmpty, let data = try? Data(contentsOf: Player.savedURL), let saved = try? JSONDecoder().decode(Saved.self, from: data),
               saved.tracks.indices.contains(saved.index) else { return }
         queue = saved.tracks
         index = saved.index
+        if let m = UserDefaults.standard.dictionary(forKey: "lastModes") as? [String: String] {
+            shuffle = m["shuffle"] == "on"
+            repeatMode = m["repeat"].flatMap(Repeat.init(rawValue:)) ?? .off
+        }
         let track = saved.tracks[saved.index]
         if let p = UserDefaults.standard.dictionary(forKey: "lastPlace"), let when = p["when"] as? Date {
             let known = saved.tracks.first { $0.id == p["id"] as? String }?.title ?? "a song"
@@ -492,6 +498,7 @@ final class Player: ObservableObject {
     func toggleShuffle() {
         shuffle.toggle()
         if shuffle { shuffleUpcoming() }
+        saveModes()
         scheduleWarm(after: 0.5)
     }
 
@@ -501,6 +508,7 @@ final class Player: ObservableObject {
         case .all: repeatMode = .one
         case .one: repeatMode = .off
         }
+        saveModes()
         scheduleWarm(after: 0.5)   // "repeat all" makes the first song the next one at the end
     }
 

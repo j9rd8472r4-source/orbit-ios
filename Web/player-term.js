@@ -92,7 +92,7 @@
     if (words && L && led !== 'after') words.plan(L, at, Math.round((at - songClock()) * 10) / 10); if (led === 'before') return 0;
     const busy = !!(e.over || e.peek >= 0), drag = e.drag != null, d = P.playing && window.OrbitEar && window.OrbitEar.drive ? window.OrbitEar.drive(songClock()) : null;
     if (words) { words.el.classList.toggle('hush', busy || drag); if (L) words.draw(at, Math.max(head, safeTop())); else words.clear(); }
-    hud.step(words && words.hole, busy || drag, d, head, M);
+    hud.step(words && words.hole, busy || drag, d, head, M); window.OrbitEgg?.step(box, t, busy || drag, Z);
     return P.playing || drag ? 60 : 150;
   }
   setTimeout(sing, 1500);

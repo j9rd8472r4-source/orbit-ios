@@ -2,7 +2,7 @@
    monitor, typed out as they are sung. --a: the cover's colour, --p: how far a syllable has been sung, --g: how hard it glows right now. */
 @font-face { font-family:VT323; src:url(VT323.woff2); }
 @font-face { font-family:VT323; src:url(VT323ext.woff2); unicode-range:U+0100-02BA,U+1E00-1E9F,U+1EF2-1EFF; }
-.pw-pop, .fp-hud { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; transition:opacity .15s; } .pw-pop { z-index:1; } .fp-hud { z-index:2; } :is(.pw-pop,.fp-hud).hush { opacity:0; }
+.pw-pop, .fp-hud { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; transition:opacity .15s; } .pw-pop { z-index:1; } .egg-cv { position:absolute; left:0; top:0; width:100%; height:100%; image-rendering:pixelated; pointer-events:none; transition:opacity .15s; } .egg-cv.hush { opacity:0; } .fp-hud { z-index:2; } :is(.pw-pop,.fp-hud).hush { opacity:0; }
 /* over the sky (and in rap the wall of letters) lie the ridges */
 .fp-sky > :is(.land-top,.pw-wall) { position:absolute; left:0; top:0; image-rendering:pixelated; pointer-events:none; } .fp-sky > .pw-wall { width:100%; height:100%; image-rendering:auto; }
 /* the lyrics view: the same letters, line under line */

@@ -3,3 +3,6 @@ Config/
 build/
 .DS_Store
 *.ipa
+
+# The easter egg's drawing is private: project files, orbit/private-web (tools/ipa.py puts it in the finished file)
+Web/egg-parts.js
