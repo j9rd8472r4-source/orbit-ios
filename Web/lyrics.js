@@ -4,7 +4,7 @@
 //
 // The timing model, honestly labelled:
 //  - lines come from LRCLIB's synced lyrics (line times). Word times are real only when the file has enhanced word stamps
-//    (<mm:ss.xx>); otherwise each line's time is spread over its words by length (labelled "estimated" in Teletype).
+//    (<mm:ss.xx>); otherwise each line's time is spread over its words by syllables, the last word held longer (labelled "estimated" in Teletype).
 //  - text in brackets "(oh, oh)" is treated as a backing vocal: shown under the line, a beat later.
 //  - empty lines and long pauses become instrumental gaps with a three-dot countdown to the next line.
 //  - the clock is the player's position, interpolated between the app's updates while playing, plus a per-song offset
@@ -22,6 +22,9 @@
   function seamHexNow() { const g = document.createElement('canvas').getContext('2d'); g.fillStyle = '#ff3b2a'; g.fillStyle = seamCss(); const v = g.fillStyle; if (v[0] === '#') return v; const m = /(\d+),\s*(\d+),\s*(\d+)/.exec(v); return m ? '#' + [m[1], m[2], m[3]].map(x => (+x).toString(16).padStart(2, '0')).join('') : '#ff3b2a'; }
 
   // ---------------------------------------------------------------- the model
+  // How long a word is sung against its neighbours: its syllables, and a little for its letters. Measured on 79 songs with the real
+  // time of every word (JamendoLyrics): with the last word 1.6 times as long, words come on time on average; by letters they came 0.15 s late.
+  const weight = w => Math.max(1, (w.normalize('NFD').toLowerCase().replace(/\p{M}/gu, '').replace(/e$/, '').match(/[aeiouyœæøı]+|[аеёиоуыэюяіїє]/g) || []).length + (w.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu) || []).length) + .15 * w.length;
   function build(ly, duration) {
     const raw = (ly && ly.synced) || [];
     const lines = [];
@@ -46,8 +49,8 @@
       const span = Math.max(0.4, nextT - t);
       const dur = Math.max(0.4, Math.min(span - 0.15, Math.max(1.2, mainText.length * 0.1 + 0.7), 9));
       if (!stamps.length || !main) {
-        const ws = mainText.split(' ').filter(Boolean), total = ws.reduce((a, w) => a + w.length + 1, 0);
-        let acc = 0; words = ws.map(w => { const d = dur * (w.length + 1) / total, o = { w, t: t + acc, d: Math.max(0.06, d * 0.92) }; acc += d; return o; });
+        const ws = mainText.split(' ').filter(Boolean), share = ws.map((w, k) => weight(w) * (k === ws.length - 1 ? 1.6 : 1)), total = share.reduce((a, b) => a + b, 0);
+        let acc = 0; words = ws.map((w, k) => { const d = dur * share[k] / total, o = { w, t: t + acc, d: Math.max(0.06, d * 0.92) }; acc += d; return o; });
       } else words = words.filter(w => mainText.includes(w.w));
       const end = words.length ? words[words.length - 1].t + words[words.length - 1].d : t + dur;
       let bv = null;

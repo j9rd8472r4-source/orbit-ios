@@ -9,10 +9,15 @@ window.OrbitStill = (m => ({ get matches() { return m.matches || (!!window.Orbit
   const still = window.OrbitStill, $ = (s, e = document) => e.querySelector(s), $$ = (s, e = document) => [...e.querySelectorAll(s)];
   const B8 = (() => { let m = [[0]]; for (let n = 1; n < 8; n *= 2) m = Array.from({ length: n * 2 }, (_, y) => Array.from({ length: n * 2 }, (_, x) => 4 * m[y % n][x % n] + [[0, 2], [3, 1]][+(y >= n)][+(x >= n)])); return m.map(r => r.map(v => (v + .5) / 64)); })();
 
-  // ---- pictures, read through the app's own relay so their pixels may be read. Each one is loaded once.
+  // ---- pictures, read through the app's own relay so their pixels may be read. Each one is loaded once. A sharp picture that
+  // doesn't exist (many uploads have none) falls back to the ones listed after "#orig=" (yt.js, thumb), as the <img>s do (app.js).
   const pics = new Map();
-  function load(url) {
-    url = String(url || '').split('#')[0]; if (!url) return Promise.resolve(null);
+  async function load(url) {
+    for (let u = String(url || ''), n = 0; u && n < 5; n++) { const [now, next] = [u.split('#')[0], /#orig=(.+)$/.exec(u)], im = await one(now); if (im && !(next && im.naturalWidth <= 120)) return im; try { u = next ? decodeURIComponent(next[1]) : ''; } catch { u = ''; } }
+    return null;
+  }
+  function one(url) {
+    if (!url) return Promise.resolve(null);
     if (!pics.has(url)) {
       if (pics.size > 120) pics.delete(pics.keys().next().value);
       pics.set(url, (async () => {

@@ -115,6 +115,7 @@ struct WebShell: UIViewRepresentable {
         Sputnik.shared.page(web) { [weak c = context.coordinator] in c?.reloadPage() }
         #endif
         Downloads.shared.backend = backend
+        Downloads.shared.hold = { [weak player = self.player] in player?.isLoading ?? false }   // a song that is starting gets the connection to itself
         Downloads.shared.onChange = { [weak coordinator = context.coordinator] in coordinator?.sendOffline(); coordinator?.analyzeCachedVibe() }
         web.load(URLRequest(url: URL(string: "orbit://app/index.html")!))
         return web
@@ -198,10 +199,10 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     // (Web/local.js), and a change of network means YouTube can be asked again.
     private let path = NWPathMonitor()
     private var netKind = ""
-    // Which songs are on the phone, and how much space they take: window.orbitOffline({ ids, bytes }).
+    // Which songs are on the phone, and how much space they take: window.orbitOffline({ ids, bytes, failed: { id: why } }).
     func sendOffline() {
         let d = Downloads.shared
-        guard let data = try? JSONSerialization.data(withJSONObject: ["ids": d.ids, "bytes": d.bytes] as [String: Any]),
+        guard let data = try? JSONSerialization.data(withJSONObject: ["ids": d.ids, "bytes": d.bytes, "failed": d.reasons] as [String: Any]),
               let json = String(data: data, encoding: .utf8) else { return }
         web?.evaluateJavaScript("window.orbitOffline && window.orbitOffline(\(json))", completionHandler: nil)
     }

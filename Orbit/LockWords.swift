@@ -17,7 +17,8 @@ enum LockWords {
         guard let (d, res) = try? await URLSession.shared.data(for: r), (res as? HTTPURLResponse)?.statusCode == 200,
               let hits = try? JSONDecoder().decode([Hit].self, from: d) else { return nil }
         let length = t.duration ?? 0
-        let good = hits.first { h in h.syncedLyrics?.isEmpty == false && (length <= 0 || abs((h.duration ?? length) - length) <= 4) }
+        let good = hits.filter { h in h.syncedLyrics?.isEmpty == false && (length <= 0 || abs((h.duration ?? length) - length) <= 4) }
+            .min { a, b in abs((a.duration ?? length + 1) - length) < abs((b.duration ?? length + 1) - length) }
         guard let text = good?.syncedLyrics else { return nil }
         let l = lines(text)
         return l.isEmpty ? nil : l

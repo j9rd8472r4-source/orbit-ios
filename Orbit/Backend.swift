@@ -27,6 +27,26 @@ final class Backend {
         return v is NSNull ? nil : v
     }
 
+    // A call that gives up after `seconds`. The two are raced by hand: a task group waits for every child before it returns, and
+    // a call to the page can't be cancelled, so a limit made with a group never let go (a start waited out a 20 s lookup).
+    @MainActor
+    func call(_ name: String, _ args: [Any], within seconds: Double) async -> Result<Any?, Error> {
+        await withCheckedContinuation { (done: CheckedContinuation<Result<Any?, Error>, Never>) in
+            let once = Once()
+            Task { @MainActor in
+                let answer: Result<Any?, Error>
+                do { answer = .success(try await self.call(name, args)) } catch { answer = .failure(error) }
+                if once.first() { done.resume(returning: answer) }
+            }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
+                if once.first() { done.resume(returning: .failure(BackendError.message("no answer within \(Int(seconds.rounded(.up))) s"))) }
+            }
+        }
+    }
+    // Only ever touched on the main thread.
+    private final class Once { private var used = false; func first() -> Bool { if used { return false }; used = true; return true } }
+
     // For calls whose answer doesn't matter.
     func fire(_ name: String, _ args: [Any] = []) {
         Task { @MainActor in _ = try? await call(name, args) }

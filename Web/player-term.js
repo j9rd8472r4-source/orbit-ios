@@ -40,7 +40,24 @@
 
   // ---- left alone for 7 seconds, or after a tap on the picture: the buttons fold away and the picture takes their room. Then the
   // whole player is one big target: a tap anywhere brings the buttons back and does nothing else.
-  const isQuiet = () => el.classList.contains('quiet'), quiet = on => { if (isQuiet() === on) return; el.classList.toggle('quiet', on); };
+  const isQuiet = () => el.classList.contains('quiet'), quiet = on => {
+    if (isQuiet() === on) return; const was = el.classList.contains('open') && npView === 'art' && !still.matches ? spots() : null;
+    slides.forEach(a => a.cancel()); slides = []; el.classList.toggle('quiet', on); if (was) slide(was, spots(), on);
+  };
+  // Everything takes its new place at once, so the page and the picture are laid out a single time; then the pieces are slid there
+  // from where they were, which the phone does by itself, however busy the page is. A tap halfway carries on from where they are.
+  let slides = []; const PARTS = ['.fp-info', '.fp-prog', '.fp-ctl', '.fp-views', '.fp-art', '.fp-like'];
+  const spots = () => PARTS.map(s => { const x = $(s, el); return x && x.getBoundingClientRect(); });
+  function slide(was, now, on) {
+    const ms = 220, run = (i, from, to = {}, time = ms) => { const x = $(PARTS[i], el); if (x) slides.push(x.animate([from, { ...Object.fromEntries(Object.keys(from).map(k => [k, { transform: 'none', opacity: 1, clipPath: 'inset(0 0 0 0)', boxShadow: '0 0 0 0 #ff6240' }[k]])), ...to }], { duration: time, easing: 'cubic-bezier(.2,.8,.3,1)' })); };
+    const [a, b] = [was[0], now[0]], strip = layout() === 'horizon'; if (!a || !b) return;
+    const less = Math.round(a.height - b.height), dy = a.top - b.top;
+    run(0, { transform: `translateY(${dy}px)`, ...(strip && less > 0 ? { boxShadow: `0 ${less}px 0 0 #ff6240` } : strip && less < 0 ? { clipPath: `inset(0 0 ${-less}px 0)` } : {}) });
+    run(1, { transform: `translateY(${was[1].top - now[1].top}px)` }); if (!on) [2, 3].forEach(i => run(i, { transform: 'translateY(28px)', opacity: 0 }));
+    const A = was[4], B = now[4]; if (A && B && A.width && B.width && layout() !== 'rings') { const inInfo = strip; slides.push($('.fp-art', el).animate([{ transformOrigin: '0 0', transform: `translate(${A.left - B.left}px,${A.top - B.top - (inInfo ? dy : 0)}px) scale(${A.width / B.width})` }, { transformOrigin: '0 0', transform: 'none' }], { duration: ms, easing: 'cubic-bezier(.2,.8,.3,1)' })); }
+    if (was[5] && now[5]) run(5, { transform: `translateY(${was[5].top - now[5].top - dy}px)` });
+    const p = $('.fp-panel', el); if (p) slides.push(p.animate([{ opacity: 0 }, { opacity: 0, offset: .25 }, { opacity: 1 }], { duration: ms }));
+  }
   // the picture always reaches down to the bar: set out again the moment its height changes, whatever changed it (folding, a tap halfway, a new song)
   const follow = b => { if (b._follow) return; let h = b.clientHeight; b._follow = new ResizeObserver(() => { if (b.clientHeight && b.clientHeight !== h) { h = b.clientHeight; clear(b); } }); b._follow.observe(b); };
   const $$ = (s, r) => [...r.querySelectorAll(s)], relay = () => $$('.fp-sky', el).forEach(b => clear(b));
@@ -64,13 +81,13 @@
   window.OrbitVibe.on(() => $$('.fp-sky', el).forEach(b => { if (b.art) clear(b); }));
   // ---- the words in the picture, under the planet, while the song plays (words-term.js). Turned off from the menu or Settings.
   // The readouts of what Orbit hears go over it, and the words keep to the room between them (retro-term.js).
-  let words = null, hud = null, model = null, asked = '';
+  let words = null, hud = null, model = null, asked = null;
   const modelOf = t => {
-    if (model && model.id === t.id) return model.M;
-    if (asked !== t.id) {
-      asked = t.id;
-      Promise.all([ensureLyrics(t), Promise.race([window.OrbitSounds.ready, new Promise(r => setTimeout(r, 1500))])]).then(([ly]) => { const M = ly && ly.synced && ly.synced.length ? window.OrbitVibe.guess(window.OrbitLyrics.model(ly, t.duration || P.duration)) : null; model = { id: t.id, M: M && M.lines.length ? M : null }; },
-        () => { model = { id: t.id, M: null }; setTimeout(() => { if (model && model.id === t.id && !model.M) { model = null; asked = ''; } }, 20000); });
+    const len = P.duration || t.duration || 0; if (model && model.id === t.id && !(model.len && len && Math.abs(model.len - len) > 2)) return model.M;
+    if (!asked || asked.id !== t.id || (asked.len && len && Math.abs(asked.len - len) > 2)) {
+      const mine = asked = { id: t.id, len }, M0 = (M = null) => { if (asked === mine) model = { id: t.id, len, M }; return asked === mine; };
+      Promise.all([ensureLyrics({ ...t, duration: len || t.duration }), Promise.race([window.OrbitSounds.ready, new Promise(r => setTimeout(r, 1500))])]).then(([ly]) => { const M = ly && ly.synced && ly.synced.length ? window.OrbitVibe.guess(window.OrbitLyrics.model(ly, len)) : null; if (M0(M && M.lines.length ? M : null)) lockLyrics(t, ly); },
+        () => { if (M0()) setTimeout(() => { if (model && model.id === t.id && !model.M) { model = null; asked = null; } }, 20000); });
     }
     return null;
   };

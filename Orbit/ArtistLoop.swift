@@ -50,6 +50,7 @@ final class ArtistLoop: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: d.deletingLastPathComponent().appendingPathComponent("artist-loops", isDirectory: true))   // 6.3's own files, in another format
         for f in (try? FileManager.default.contentsOfDirectory(at: d, includingPropertiesForKeys: nil)) ?? [] where f.pathExtension == "none" { try? FileManager.default.removeItem(at: f) }   // 6.4 gave up on these: try again
+        for f in (try? FileManager.default.contentsOfDirectory(at: d, includingPropertiesForKeys: nil)) ?? [] where f.lastPathComponent.hasSuffix(".clip") || f.lastPathComponent.hasSuffix(".clip.no") { try? FileManager.default.removeItem(at: f) }   // before 6.6.1 nothing checked whether a clip makes sense: made again
         var v = URLResourceValues(); v.isExcludedFromBackup = true; try? d.setResourceValues(v)
         return d
     }()
@@ -73,7 +74,7 @@ final class ArtistLoop: @unchecked Sendable {
     /// kind: photo, clip, or kept (the clip if it is already there). busy: a song is loading, or only just started.
     @MainActor func answer(kind: String, id: String, name: String, art: String, more: [String] = [], pose: Int = 0, busy: @escaping @MainActor () -> Bool) async -> Data? {
         guard id.range(of: #"^[A-Za-z0-9_-]{4,64}$"#, options: .regularExpression) != nil else { return nil }
-        let clip = kind != "photo", nth = min(9, max(0, pose)), key = id + (clip ? ".clip" : nth == 0 ? ".photo2" : ".photo2-\(nth)")
+        let clip = kind != "photo", nth = min(9, max(0, pose)), key = id + (clip ? ".clip2" : nth == 0 ? ".photo2" : ".photo2-\(nth)")
         let file = dir.appendingPathComponent(key), none = dir.appendingPathComponent(key + ".no")
         if let d = try? Data(contentsOf: file) { touch(file); return d }
         if kind == "kept" { return nil }
@@ -332,12 +333,12 @@ final class ArtistLoop: @unchecked Sendable {
             return titles.insert(plain(t)).inserted
         }
     }
-    /// The ones with an HD preview, at most four.
+    /// The ones with an HD preview, at most five.
     private func previews(_ name: String) async throws -> [URL] {
         try await videos(name, over: wifi).compactMap { h -> URL? in
             guard let p = h.previewUrl, p.hasPrefix("https://"), let w = p.range(of: #"\d{3,4}w"#, options: .regularExpression), (Int(p[w].dropLast()) ?? 0) >= 1280 else { return nil }
             return URL(string: p)
-        }.prefix(4).map { $0 }
+        }.prefix(5).map { $0 }
     }
 
     func makeClip(_ name: String) async throws -> Data {
@@ -347,7 +348,15 @@ final class ArtistLoop: @unchecked Sendable {
             let src = scratch(); defer { try? FileManager.default.removeItem(at: src) }
             do { try FileManager.default.moveItem(at: tmp, to: src) } catch { throw Stop.later }
             do {
-                return try await onQueue { let asset = AVURLAsset(url: src); return try self.cutOut(asset, try self.findShot(asset)) }
+                return try await onQueue {
+                    let asset = AVURLAsset(url: src)
+                    for shot in try self.findShots(asset) {
+                        let at = String(format: "%@: shot at %.1f s", name, shot.start)
+                        if let why = try self.check(asset, shot) { self.note("\(at): \(why)"); continue }
+                        do { return try self.cutOut(asset, shot) } catch Stop.nothing { self.note("\(at): didn't hold up"); continue }
+                    }
+                    throw Stop.nothing
+                }
             } catch Stop.nothing { continue }   // no good shot in this one: the next video
         }
         throw Stop.nothing
@@ -356,8 +365,38 @@ final class ArtistLoop: @unchecked Sendable {
 
     private struct Shot { let start: Double; let length: Double; let crop: CGRect; let face: CGRect }   // pixels from the top left; crop is 4:3
 
-    /// The best stretch without a cut that has the artist's face in it.
-    private func findShot(_ asset: AVAsset) throws -> Shot {
+    /// A few looks at a shot, cut out as it will be: does it make sense as a picture of them (ClipCheck.swift)? nil when it does.
+    private func check(_ asset: AVAsset, _ shot: Shot) throws -> String? {
+        let gen = AVAssetImageGenerator(asset: asset), near = CMTime(value: 1, timescale: 60); gen.requestedTimeToleranceBefore = near; gen.requestedTimeToleranceAfter = near
+        var looks = [ClipCheck.Look](), t = shot.start
+        while t <= shot.start + shot.length {
+            if stopped || tired { throw Stop.later }
+            autoreleasepool {
+                guard let cg = try? gen.copyCGImage(at: CMTime(seconds: t, preferredTimescale: 600), actualTime: nil) else { return }
+                let pic = crop(CIImage(cgImage: cg, options: [.colorSpace: NSNull()]), shot.crop), find = VNDetectFaceRectanglesRequest(), body = outliner(.balanced); Self.plainCPU(find)
+                guard (try? VNImageRequestHandler(ciImage: pic).perform([find, body])) != nil, let m = body.results?.first?.pixelBuffer else { return }
+                let f = biggest(find.results?.filter { abs($0.roll?.doubleValue ?? 0) < 0.45 })
+                looks.append(ClipCheck.Look(mask: coarse(m), face: f.map { (Double($0.minX), Double($0.minY), Double($0.width), Double($0.height)) }))
+            }
+            t += 0.25; rest(0.01)
+        }
+        return ClipCheck.problem(looks)
+    }
+    /// The outline in a few big squares.
+    private func coarse(_ b: CVPixelBuffer) -> [Bool] {
+        CVPixelBufferLockBaseAddress(b, .readOnly); defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+        var m = [Bool](repeating: false, count: ClipCheck.w * ClipCheck.h)
+        guard let p = CVPixelBufferGetBaseAddress(b)?.assumingMemoryBound(to: UInt8.self) else { return m }
+        let w = CVPixelBufferGetWidth(b), h = CVPixelBufferGetHeight(b), row = CVPixelBufferGetBytesPerRow(b)
+        for y in 0..<ClipCheck.h {
+            let line = (y * 2 + 1) * h / (ClipCheck.h * 2) * row
+            for x in 0..<ClipCheck.w { let at = (x * 2 + 1) * w / (ClipCheck.w * 2); m[y * ClipCheck.w + x] = p[line + at] > 128 }
+        }
+        return m
+    }
+
+    /// The best stretches without a cut that have the artist's face in them, best first, at most six.
+    private func findShots(_ asset: AVAsset) throws -> [Shot] {
         guard let track = asset.tracks(withMediaType: .video).first else { throw Stop.nothing }
         let size = track.naturalSize, total = min(asset.duration.seconds, 40); guard size.width >= 1280, total > 3 else { throw Stop.nothing }
         let gen = AVAssetImageGenerator(asset: asset); gen.maximumSize = CGSize(width: 640, height: 640)
@@ -376,7 +415,7 @@ final class ArtistLoop: @unchecked Sendable {
                 }
                 for i in 0..<px.count { brightest[i] = max(brightest[i], px[i]) }
                 let r = VNDetectFaceRectanglesRequest(); Self.plainCPU(r); try? VNImageRequestHandler(cgImage: cg).perform([r])
-                let faces = (r.results ?? []).filter { abs($0.roll?.doubleValue ?? 0) < 0.6 }.map(\.boundingBox)   // 0 to 1, from the bottom left; nobody lying on their side
+                let faces = (r.results ?? []).filter { abs($0.roll?.doubleValue ?? 0) < 0.35 }.map(\.boundingBox)   // 0 to 1, from the bottom left; nobody lying down or tilted
                 let big = faces.max { $0.height < $1.height }
                 // two people about as large: not clearly the artist
                 let crowd = faces.filter { $0.height > (big?.height ?? 1) * 0.6 }.count > 1
@@ -401,7 +440,7 @@ final class ArtistLoop: @unchecked Sendable {
             var s = 0; for i in 0..<a.small.count { s += abs(Int(a.small[i]) - Int(b.small[i])) }
             return Double(s) / Double(a.small.count) / 255
         }
-        var best: (score: Double, shot: Shot)?
+        var all = [(score: Double, shot: Shot)]()
         var i = 0
         while i < looks.count {
             var j = i; while j + 1 < looks.count, change(looks[j], looks[j + 1]) < 0.13 { j += 1 }
@@ -413,7 +452,9 @@ final class ArtistLoop: @unchecked Sendable {
                 guard Double(faces.count) >= Double(part.count) * 0.55 else { continue }
                 let n = CGFloat(faces.count)
                 let fh = faces.map(\.height).reduce(0, +) / n * size.height, fw = faces.map(\.width).reduce(0, +) / n * size.width, fx = faces.map(\.midX).reduce(0, +) / n * size.width, fy = faces.map(\.midY).reduce(0, +) / n * size.height
-                let roam = Double((faces.map(\.midX).max() ?? 0) - (faces.map(\.midX).min() ?? 0)), tall = Double(fh / area.height)
+                let xs: [CGFloat] = faces.map(\.midX), ys: [CGFloat] = faces.map(\.midY)
+                let aside = Double((xs.max() ?? 0) - (xs.min() ?? 0)), up = Double((ys.max() ?? 0) - (ys.min() ?? 0))
+                let roam = aside + up, tall = Double(fh / area.height)
                 guard tall > 0.1, tall < 0.85 else { continue }
                 let there = CGRect(x: fx - fw / 2, y: fy - fh / 2, width: fw, height: fh)
                 // the face about a third of the picture's height, never enlarged past 1.5 times
@@ -421,11 +462,13 @@ final class ArtistLoop: @unchecked Sendable {
                 guard c.height >= CGFloat(Self.picH) / 1.6 else { continue }
                 let middle = 1 - min(1, abs(Double(fx - (x + w / 2)) / Double(w)) * 2.5)
                 let score = min(tall, 0.4) * 2 + middle - roam * 2 + Double(faces.count) / Double(part.count) + min(3.4, Double(part.count) * step) * 0.1
-                if best == nil || score > best!.score { best = (score, Shot(start: part.first!.t, length: part.last!.t - part.first!.t, crop: c, face: there)) }
+                all.append((score, Shot(start: part.first!.t, length: part.last!.t - part.first!.t, crop: c, face: there)))
             }
         }
-        guard let found = best else { throw Stop.nothing }
-        return found.shot
+        var shots = [Shot]()
+        for (_, s) in all.sorted(by: { $0.score > $1.score }) where shots.count < 6 && !shots.contains(where: { abs($0.start - s.start) < 1.5 }) { shots.append(s) }
+        if shots.isEmpty { throw Stop.nothing }
+        return shots
     }
 
     /// The shot cropped, with an outline per picture, at most 25 a second.
@@ -439,7 +482,8 @@ final class ArtistLoop: @unchecked Sendable {
         reader.add(out); guard reader.startReading() else { throw Stop.later }
         defer { reader.cancelReading() }
         let size = CGSize(width: Self.picW, height: Self.picH), ask = outliner(.balanced), series = VNSequenceRequestHandler()
-        var pages = [Data](), seen = 0, whole = 0.0, top = 0.0
+        var pages = [Data](), seen = 0, whole = 0.0, top = 0.0, masks = [[Bool]]()
+        let every = max(1, Int((rate / Double(skip) / 4).rounded()))
         while let s = out.copyNextSampleBuffer() {
             if stopped || tired { throw Stop.later }
             seen += 1; if skip == 2, seen % 2 == 0 { continue }
@@ -448,13 +492,13 @@ final class ArtistLoop: @unchecked Sendable {
                 let pic = self.crop(CIImage(cvPixelBuffer: px, options: [.colorSpace: NSNull()]), shot.crop)
                 do { try series.perform([ask], on: pic) } catch { throw Stop.later }
                 guard let mask = ask.results?.first?.pixelBuffer else { throw Stop.nothing }
-                whole += self.share(mask); top += self.topEdge(mask)
+                whole += self.share(mask); top += self.topEdge(mask); if pages.count % every == 0 { masks.append(self.coarse(mask)) }
                 guard let j = self.jpeg(self.sheet(pic, mask, size), 0.8) else { throw Stop.later }
                 pages.append(j)
             }
             rest(0.012)   // a rest between pictures, so nothing else on the phone waits
         }
-        let n = Double(max(1, pages.count)); guard pages.count >= 16, whole / n > 0.06, whole / n < 0.93 else { throw Stop.nothing }
+        let n = Double(max(1, pages.count)); guard pages.count >= 16, whole / n > 0.06, whole / n < 0.93, ClipCheck.unsteady(masks) == nil else { throw Stop.nothing }
         return pack(pages, fps: rate / Double(skip), face: part(shot.face, of: shot.crop), top: top / n)
     }
 }

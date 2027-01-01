@@ -333,8 +333,11 @@ function webPlayer(cmd, d) {
 // ---------------------------------------------------------------- library (likes and playlists live on the PC)
 let liked = new Set(), playlists = [], hiddenHome = new Set();
 // Songs kept on the phone (local.js offline, the app's Downloads.swift): rows show a mark; a new list redraws with it.
-let offlineIds = new Set(), offlinePl = [];
-const refreshOffline = () => call('offlineState').then(st => { offlineIds = new Set(st.ids); offlinePl = st.playlists; }).catch(() => {});
+let offlineIds = new Set(), offlinePl = [], offlineFailed = {};
+const refreshOffline = () => call('offlineState').then(st => { offlineIds = new Set(st.ids); offlinePl = st.playlists; offlineFailed = st.failed || {}; }).catch(() => {});
+// How a downloaded playlist is doing, in words: only ever "Downloaded" when every song really is on the phone.
+const downloadState = tracks => { const n = tracks.length, have = tracks.filter(t => offlineIds.has(t.id)).length, stuck = tracks.filter(t => !offlineIds.has(t.id) && offlineFailed[t.id]).length;
+  return { all: have >= n, say: have >= n ? 'Downloaded' : stuck && stuck === n - have ? `${have} of ${n} on this phone. ${stuck} couldn't be downloaded yet` : `Downloading ${have} of ${n}` }; };
 window.addEventListener('orbit-offline', () => {
   refreshOffline().then(() => document.querySelectorAll('.trow[data-id]').forEach(r => {
     const s = r.querySelector('.meta .s'), on = offlineIds.has(r.dataset.id), mark = s && s.querySelector('.dl-mark');
@@ -1486,15 +1489,15 @@ function PlaylistScreen(id) {
       const art = coverOk(p.cover) && !p.cover.startsWith('data:') ? p.cover : (p.arts || [])[0] || (p.tracks.find(t => safeImg(t.art)) || {}).art;
       const redraw = () => load(body, draw);
       drawn = sigOf(p);
-      const down = offlinePl.includes(p.id), have = p.tracks.filter(t => offlineIds.has(t.id)).length;
+      const down = offlinePl.includes(p.id), got = downloadState(p.tracks);
       const secs = p.tracks.reduce((n, t) => n + (+t.duration || 0), 0);
-      const dlLabel = down ? (have < p.tracks.length ? `Downloading: ${have} of ${p.tracks.length}` : 'Downloaded') : 'Download';
+      const dlLabel = down ? got.say : 'Download';
       const k = reg(p.tracks, { from: ['playlist', p.name] });
       const counts = await call('playCounts').catch(() => ({})), plays = p.tracks.reduce((n, t) => n + (counts[t.id] || 0), 0), best = mostPlayed(p.tracks, counts), own = coverOk(p.cover);
       body.innerHTML = `${pageTop({ cls: `pl${own ? ' own' : ''}`, kind: p.spotify ? 'Playlist from Spotify' : 'Playlist', title: p.name, rename: `data-pl-rename aria-label="Rename ${esc(p.name)}"`, picAttrs: 'data-pl-cover aria-label="Playlist cover"', pic: own ? plArt(p) : '<canvas aria-hidden="true"></canvas>',
           facts: fact('Songs', `${p.tracks.length}${secs ? `, ${duration(secs * 1000)}` : ''}`) + fact('Your plays', plays ? plays.toLocaleString() : '') + fact('Most played', best && esc(best.title)),
-          btns: `${p.tracks.length ? `${bk('Play', `data-play="${k}:0"`)}${bk('Shuffle', `data-shuffle="${k}"`)}` : bk('Add songs', 'data-pl-add')}${p.tracks.length ? `<button class="bk dots" data-pl-add aria-label="Add songs">${OrbitTerm.px('plus')}</button>` : ''}<button class="bk dots${down ? ' on' : ''}" data-pl-dl aria-pressed="${down}" aria-label="${dlLabel}">${OrbitTerm.px(down ? 'tick' : 'down')}</button><button class="bk dots" data-pl-menu aria-label="Playlist options">${OrbitTerm.px('more')}</button>` })}
-        ${p.tracks.length ? `${down ? `<div class="tbar"><small>${have < p.tracks.length ? `Downloading ${have} of ${p.tracks.length}` : 'Downloaded'}</small></div>` : ''}
+          btns: `${p.tracks.length ? `${bk('Play', `data-play="${k}:0"`)}${bk('Shuffle', `data-shuffle="${k}"`)}` : bk('Add songs', 'data-pl-add')}${p.tracks.length ? `<button class="bk dots" data-pl-add aria-label="Add songs">${OrbitTerm.px('plus')}</button>` : ''}<button class="bk dots${down ? ' on' : ''}" data-pl-dl aria-pressed="${down}" aria-label="${dlLabel}">${OrbitTerm.px(down && got.all ? 'tick' : 'down')}</button><button class="bk dots" data-pl-menu aria-label="Playlist options">${OrbitTerm.px('more')}</button>` })}
+        ${p.tracks.length ? `${down ? `<div class="tbar"><small>${got.say}</small></div>` : ''}
           ${longList(body, p.tracks, { playlistId: id, from: ['playlist', p.name], refresh: () => load(body, draw), redraw: () => draw().catch(e => toast(e.message)) }, { grip: true })}` : OrbitRest.blank('note', 'Empty so far', 'Tap Add songs to search, or to pick from a few suggestions.')}`;
       restRows(body); paintTop(body, art ? { url: art, zoom: 1.24, songs: p.tracks, key: k, plays: counts } : { sign: 'note', songs: p.tracks, key: k, plays: counts });
       $('[data-pl-cover]', body).onclick = () => playlistCoverMenu(p, redraw);
@@ -1515,8 +1518,8 @@ function PlaylistScreen(id) {
       await refreshOffline(); const dl = $('[data-pl-dl]', body); if (!dl) return;
       const down = offlinePl.includes(+id); if (String(down) !== dl.getAttribute('aria-pressed')) return draw().catch(() => {});
       const say = $('.tbar small', body); if (!down || !say) return;
-      const p = await call('playlist', id), have = p.tracks.filter(t => offlineIds.has(t.id)).length, all = have >= p.tracks.length;
-      say.textContent = all ? 'Downloaded' : `Downloading ${have} of ${p.tracks.length}`; dl.setAttribute('aria-label', all ? 'Downloaded' : `Downloading: ${have} of ${p.tracks.length}`);
+      const p = await call('playlist', id), got = downloadState(p.tracks); if (say.textContent === got.say) return;
+      say.textContent = got.say; dl.setAttribute('aria-label', got.say); dl.innerHTML = OrbitTerm.px(got.all ? 'tick' : 'down');
     };
     addEventListener('orbit-offline', count);
   };
@@ -1660,7 +1663,7 @@ async function importSpotifyPlaylist(p, step = '') {
 // Settings (the gear in Library): Spotify, Now playing, your PC, about.
 // Orbit 3.0 Settings (Riot A, grouped): PLAYER, LIBRARY, DOWNLOADS, YOUR PC, ABOUT. Lime group labels over rounded
 // cards; lime switches. (No app icon picker: alternate icons don't ship in this release.)
-const APP_VERSION = (window.APP_INFO && window.APP_INFO.version) || '6.6.0';
+const APP_VERSION = (window.APP_INFO && window.APP_INFO.version) || '6.6.1';
 // Orbit 4.4: Settings, rebuilt. One card per subject, each row a coloured icon, a short name and its value on the right
 // (no paragraphs); switches where it is on/off. Everything that was experimental is gone or folded in.
 function SettingsScreen(body, setTitle) {
@@ -2201,14 +2204,17 @@ const lyricsCache = new Map();   // track id -> lyrics (or null when there are n
 // next-song prep. It starts when the song does; a failed lookup tries again once after 4 s; when it lands, whatever is
 // showing for that song (the karaoke view's "Finding" state, the pop-up line) updates by itself. Before, each asked on
 // its own and a slow first answer left karaoke and pop-up lyrics empty until the view was opened a second time.
-const lyricsJobs = new Map();
+const lyricsJobs = new Map(), lyricsLen = new Map();
 function ensureLyrics(t) {
   if (!t || !t.id) return Promise.resolve(null);
-  if (lyricsCache.has(t.id)) return Promise.resolve(lyricsCache.get(t.id));
+  // 6.6.1: a song whose real length turns out to be another one (known once it plays) gets the lyrics of that length
+  const len = +t.duration || 0, apart = n => n && len && Math.abs(n - len) > 2;
+  if (lyricsCache.has(t.id) && !apart(lyricsLen.get(t.id))) return Promise.resolve(lyricsCache.get(t.id));
   if (lyricsJobs.has(t.id)) return lyricsJobs.get(t.id);
   const attempt = n => call('lyrics', t).catch(e => n ? new Promise(r => setTimeout(r, 4000)).then(() => attempt(n - 1)) : Promise.reject(e));
   const saved = window.OrbitEar && OrbitEar.lyrics ? OrbitEar.lyrics(t.id).catch(() => null) : Promise.resolve(null);   // kept with a downloaded song
-  const job = saved.then(ly => ly || attempt(1)).then(ly => { lyricsCache.set(t.id, ly); if (!ly) setTimeout(() => { if (lyricsCache.get(t.id) === null) lyricsCache.delete(t.id); }, 10 * 60e3); lyricsLanded(t); return ly; });   // 4.5: "none" is asked again after 10 min
+  const fresh = s => attempt(1).then(ly => { if (ly && window.OrbitEar && OrbitEar.keepLyrics) OrbitEar.keepLyrics(t.id, ly, len).catch(() => {}); return ly || (s ? s.ly : null); }, e => { if (s) return s.ly; throw e; });
+  const job = saved.then(s => (s && !s.old && !apart(s.len) ? s.ly : fresh(s))).then(ly => { lyricsCache.set(t.id, ly); if (lyricsLen.size > 400) lyricsLen.clear(); lyricsLen.set(t.id, len); if (!ly) setTimeout(() => { if (lyricsCache.get(t.id) === null) lyricsCache.delete(t.id); }, 10 * 60e3); lyricsLanded(t); return ly; });   // 4.5: "none" is asked again after 10 min
   lyricsJobs.set(t.id, job); job.finally(() => lyricsJobs.delete(t.id)).catch(() => {});
   return job;
 }
@@ -2421,7 +2427,7 @@ function lockLyrics(t, ly) {
   if (!NATIVE || !t) return;
   const style = window.OrbitLab ? window.OrbitLab.get('lockStyle') : 'cover', on = style !== 'off';
   const lines = on ? lockLinesOf(ly) : [];
-  const key = `${t.id}|${style}|${lines.length}`;
+  const key = `${t.id}|${style}|${lines.length}|${lines.length ? JSON.stringify([lines[0], lines[lines.length - 1]]) : ''}`;
   if (key === lockSentFor) return; lockSentFor = key;
   send('lockLyrics', { id: t.id, lines, style }); lockAhead();
 }

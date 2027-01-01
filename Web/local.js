@@ -45,9 +45,9 @@
   // play is kept automatically (the oldest-played make room once app.config.js offline.autoMB is used), and every song
   // of a playlist you downloaded is kept for as long as it's downloaded. One file per song serves every list, so a song
   // from downloaded playlist A plays offline in playlist C too.
-  let offline = { ids: new Set(), bytes: 0 }, keptSig = null;
+  let offline = { ids: new Set(), bytes: 0, failed: {} }, keptSig = null;
   window.orbitOffline = st => {
-    offline = { ids: new Set(Array.isArray(st && st.ids) ? st.ids : []), bytes: +(st && st.bytes) || 0 };
+    offline = { ids: new Set(Array.isArray(st && st.ids) ? st.ids : []), bytes: +(st && st.bytes) || 0, failed: (st && st.failed) || {} };
     window.dispatchEvent(new Event('orbit-offline'));
   };
   const offlinePlaylists = () => D.playlists.filter(p => (D.offlinePl || []).includes(p.id));
@@ -337,12 +337,21 @@
     } catch { return null; }   // offline: asked again next time
     finally { uncensLookups.delete(id); }
   }
+  // YouTube won't hand out this upload of a song, but the same recording is often there under another id (the single and the
+  // album): same title, artist and wording, the same explicitness, within 2 s. At most two are tried.
+  async function twinOf(t, e) {
+    const M = window.OrbitCore.matcher, names = (t.artists || []).map(a => a && a.name).filter(Boolean).join(' ');
+    const list = (await provider.songs(`${t.title} ${names}`.trim()).catch(() => [])).filter(s => s && t.duration > 0 && s.duration > 0 && Math.abs(s.duration - t.duration) <= 2 && !!s.explicit === !!t.explicit);
+    const not = new Set([t.id]);
+    for (let n = 0; n < 2; n++) { const s = M.pickOfficial(t, list, not); if (!s) break; not.add(s.id); try { return await cachedStream(s.id, () => yt.resolve(s.id)); } catch { /* the next one */ } }
+    throw e;
+  }
   // The length always goes with the address, and it is the audio's own (the stream says how long it is), not the
   // listing's: a listing can run long (the video's 4:59 for a 2:30 song), and the player then kept "playing" after the
   // music had ended. Saved copies of the song take the real length too.
   const streamFor = async t => {
     const o = await officialOf(t), x = o ? null : await uncensoredOf(t).catch(() => null), id = o ? o.id : x ? x.id : t.id;
-    const s = await cachedStream(id, () => yt.resolve(id));
+    const s = await cachedStream(id, () => yt.resolve(id)).catch(async e => { if (e.network || e.bot) throw e; return twinOf(o || x || t, e); });
     const len = +s.duration > 0 ? +s.duration : o && o.duration > 0 ? +o.duration : 0;
     if (len) realLength(t.id, len);
     return len ? `${s.url}#orbit-duration=${len}` : s.url;
@@ -754,7 +763,7 @@
     },
     // plays of an artist's songs (any credited artist with this id), for the artist page's sticker
     artistPlays(id) { let n = 0; for (const h of D.history) if (h.t && (h.listened == null || h.listened >= 30e3) && (h.t.artists || []).some(a => a && a.id === id)) n++; return n; },
-    offlineState: () => { const lib = [...libraryTracks().keys()]; return { ids: [...offline.ids], playlists: D.offlinePl || [], bytes: offline.bytes, native: NATIVE, all: !!D.offlineAll, total: lib.length, have: lib.filter(id => offline.ids.has(id)).length }; },
+    offlineState: () => { const lib = [...libraryTracks().keys()]; return { ids: [...offline.ids], playlists: D.offlinePl || [], bytes: offline.bytes, failed: offline.failed, native: NATIVE, all: !!D.offlineAll, total: lib.length, have: lib.filter(id => offline.ids.has(id)).length }; },
     addToPlaylist(id, t) { const p = playlistById(id); if (p) { p.tracks.push(slim(t)); save(); } },
     // Drag-to-reorder (gestures.js) and Move up/down. Order stays on the phone: the PC sync matches songs, not their order.
     movePlaylistTrack(id, from, to) {
@@ -836,16 +845,17 @@
     // "lyrics" upload when there is one (Orbit 2.1). A catalogue song or a version you chose is itself the recording.
     async recordingFor(t) {
       if (!t || !t.id) return null;
-      // Orbit 3.0.1: uncensored first, then the lyrics upload (of the uncensored version when there is one)
+      // Orbit 3.0.1: uncensored first. 6.6.1: a catalogue recording always plays itself; a lyrics upload, which may start up to
+      // two seconds off and so push the lyrics out of time, only stands in for a video that has no catalogue recording.
       const o = await officialOf(t).catch(() => null), song = o || t;
       const x = await uncensoredOf(song).catch(() => null), base = x || song;
-      const lv = await lyricVideoOf(base, !!x).catch(() => null);
+      const lv = base.kind === 'video' ? await lyricVideoOf(base, !!base.explicit).catch(() => null) : null;
       return lv || base.id;
     },
     // The player couldn't play this address (expired, or tied to another network): the next try fetches a new one.
     // The player found what really plays has another length than the listing: the library takes the real one.
     trackLength(id, secs) { realLength(id, secs); return null; },
-    forgetStream(id) { const o = officialFor.get(String(id)); streams.delete(String(id)); if (o) streams.delete(o.id); keepStreams(); return null; },
+    forgetStream(id) { const o = officialFor.get(String(id)), x = (uncens[String(id)] || {}).x; streams.delete(String(id)); if (o) streams.delete(o.id); if (x) streams.delete(x.id); keepStreams(); return null; },
 
     // ---- the optional PC link
     // error: only when it needs you (a changed code) or nothing has synced for a day; a PC that's off is normal.

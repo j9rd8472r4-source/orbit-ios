@@ -111,7 +111,9 @@
     } finally { making.delete(r.id); }
   }
   // a downloaded song's lyrics, saved with it, so they are there at once and without internet (app.js, ensureLyrics)
-  ear.lyrics = async id => { await listed; if (!ready.has(id)) return null; const r = await ask('readonly', s => s.get(id)); return r && r.ly || null; };
+  // len: the length they were looked up for; old: from before 6.6.1, when the first entry found was taken (only used without internet)
+  ear.lyrics = async id => { await listed; if (!ready.has(id)) return null; const r = await ask('readonly', s => s.get(id)); return r && r.ly ? { ly: r.ly, len: r.lyl || 0, old: r.lyv !== 3 } : null; };
+  ear.keepLyrics = async (id, ly, len) => { await listed; if (!ly || !ready.has(id)) return; const o = await ask('readonly', s => s.get(id)); if (o) await ask('readwrite', s => s.put({ ...o, ly, lyv: 3, lyl: len || 0 })); };
 
   // the app reads the song's file in one go, away from the page (SongEar.swift): about a second for a whole song
   async function read(id) {
@@ -143,7 +145,7 @@
       if (can(t)) next = t; else if (now - last > (busy ? 12000 : 400)) { next = [P.queue[P.index + 1]].find(can) || null; if (!next && (now - quiet > 2500 || (P.playing && t && ids.has(t.id) && songs.has(t.id) && songClock() > 15)) && [...ids].some(id => !ready.has(id))) next = (await call('offlineTracks').catch(() => [])).find(can) || null; }
       if (!next) return; last = now; tried.set(next.id, (tried.get(next.id) || 0) + 1);
       const r = await read(next.id); if (!r) return; ready.add(r.id); if (current() && [current().id, (P.queue[P.index + 1] || {}).id].includes(r.id)) await use(r);
-      await ask('readwrite', s => s.put(r)); call('earDone', r.id).catch(() => {}); tidy(); ensureLyrics(next).then(ly => { if (ly) return ask('readonly', s => s.get(r.id)).then(o => ask('readwrite', s => s.put({ ...(o || r), ly }))); }).catch(() => {});
+      await ask('readwrite', s => s.put(r)); call('earDone', r.id).catch(() => {}); tidy(); ensureLyrics(next).then(ly => ear.keepLyrics(r.id, ly, next.duration)).catch(() => {});
     } finally { going = false; }
   }
   setInterval(() => { work().catch(e => console.error(e)); }, 500); window.addEventListener('orbit-offline', () => { work().catch(() => {}); });

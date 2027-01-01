@@ -17,6 +17,7 @@ const quick = {
     const html = fs.readFileSync(path.join(ROOT, 'Web/index.html'), 'utf8'); for (const [, f] of html.matchAll(/(?:src|href)="([\w-]+\.(?:js|css))"/g)) if (!fs.existsSync(path.join(ROOT, 'Web', f))) bad.push(`index.html asks for ${f}, which isn't there`); return bad.join('\n') || null; },
   search: () => node('tests/search.test.js'),
   downloads: () => node('tests/downloads.test.js'),
+  lyrics: () => node('tests/lyrics.test.js'),
   covers: () => {   // needs the desktop app, which lives on its own branch
     let dir = process.env.ORBIT_DESKTOP, tmp;
     if (!dir) { let ref = `origin/${DESKTOP}`; if (git('rev-parse', '-q', '--verify', ref).status) { if (git('fetch', '-q', '--depth=1', 'origin', DESKTOP).status) return { skip: `can't fetch the desktop branch ${DESKTOP}` }; ref = 'FETCH_HEAD'; }

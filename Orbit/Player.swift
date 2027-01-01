@@ -37,6 +37,8 @@ final class Player: ObservableObject {
     // One recovery budget per attempt: at most one full page load, no sign of progress for 10 s = recover (once) or fail,
     // and a hard ceiling of 25 s from the tap. A failure is final once (ytmTerminal), however many errors the page sends.
     private var ytmRecovered = false
+    private var ytmPatience: Double = 10      // seconds without any sign of a start before the page is opened afresh
+    private var fromFile = false              // this song plays from its download
     private var ytmTerminal = false
     private var ytmProgressAt = Date()
     private var ytmAttemptStart = Date()
@@ -711,6 +713,7 @@ final class Player: ObservableObject {
         historyPending = nil
         wantPlay = true
         cutOff = false
+        fromFile = false
         holdAwake()
         // The old song leaves the player now: play/pause while this one loads can't bring it back.
         if let old = endObserver { NotificationCenter.default.removeObserver(old); endObserver = nil }
@@ -734,6 +737,7 @@ final class Player: ObservableObject {
             // Orbit 6.2: the hidden page lets go of its own song too, so iOS has no second player to pause when the screen locks
             if ytmActive { ytmWatch?.cancel(); ytm?.release() }
             ytmActive = false
+            fromFile = true
             beginTiming(my, track, via: "offline")
             if warm?.id == track.id { dropWarm() }
             start(AVPlayerItem(url: file), track, my, from: from)
@@ -842,6 +846,11 @@ final class Player: ObservableObject {
             }
             return
         }
+        // Its download won't play, twice: the file goes (it is fetched again) and the song streams instead.
+        if fromFile {
+            Downloads.shared.broken(t, message)
+            return load()
+        }
         finishTiming(outcome: "failed")
         isLoading = false
         isPlaying = false
@@ -948,13 +957,8 @@ final class Player: ObservableObject {
     // A call to the page that gives up after `seconds` (nil = no answer in time, or an error).
     @MainActor
     private func callPage(_ name: String, _ args: [Any], within seconds: Double) async -> Any? {
-        await withTaskGroup(of: Any?.self) { group in
-            group.addTask { @MainActor [weak self] in try? await self?.backend.call(name, args) }
-            group.addTask { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)); return nil }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
-        }
+        if case .success(let value) = await backend.call(name, args, within: seconds) { return value }
+        return nil
     }
 
     private func resolveAhead(_ count: Int, done: (() -> Void)? = nil) {
@@ -1073,6 +1077,7 @@ final class Player: ObservableObject {
         try? AVAudioSession.sharedInstance().setActive(true)
         ytmWatchdog(my, track)
         let silent = Date().timeIntervalSince(pageHeard), asleep = inBackground && silent > 5
+        ytmPatience = ytm.ready && !asleep ? 6 : 10   // a page that was ready answers at once, or not at all
         if asleep { tell("the streaming page has been asleep for \(Int(silent)) s: opened again") }
         // The verified recording: already known (asked for while the song before played) = no wait at all. Otherwise
         // local.js recordingFor (the official audio for a music video, then its lyrics upload) gets at most 2.5 s.
@@ -1096,17 +1101,9 @@ final class Player: ObservableObject {
     // A song's catalogue id is already the right recording; a deliberate version choice is the track itself, so kept.
     @MainActor
     private func recording(for track: Track, wait: Double) async -> String? {
-        await withTaskGroup(of: String?.self) { group in
-            group.addTask { @MainActor [weak self] in
-                guard let self, let id = try? await self.backend.call("recordingFor", [Backend.json(track)]) as? String,
-                      id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { return nil }
-                return id
-            }
-            group.addTask { try? await Task.sleep(nanoseconds: UInt64(wait * 1e9)); return nil }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
-        }
+        guard let id = await callPage("recordingFor", [Backend.json(track)], within: wait) as? String,
+              id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { return nil }
+        return id
     }
 
     // Checks every 2 s while the song is starting: 10 s without any sign of progress (ready, accepted, metadata,
@@ -1118,7 +1115,7 @@ final class Player: ObservableObject {
             guard let self, self.attempt == my, self.isLoading, self.ytmActive, !self.ytmTerminal else { return }
             if !self.wantPlay { self.ytmProgressAt = Date(); self.ytmAttemptStart = self.ytmAttemptStart.addingTimeInterval(2); return self.ytmWatchdog(my, track) }
             if Date().timeIntervalSince(self.ytmAttemptStart) > 25 { return self.ytmFail("YouTube Music didn't start this song.", my) }
-            if Date().timeIntervalSince(self.ytmProgressAt) > 10 { return self.ytmFail("YouTube Music didn't start this song.", my) }
+            if Date().timeIntervalSince(self.ytmProgressAt) > self.ytmPatience { return self.ytmFail("YouTube Music didn't start this song.", my) }
             self.ytmWatchdog(my, track)
         }
         ytmWatch = w
@@ -1132,6 +1129,7 @@ final class Player: ObservableObject {
         let failedIndex = index
         if !ytmRecovered, Date().timeIntervalSince(ytmAttemptStart) < 20 {
             ytmRecovered = true
+            ytmPatience = 10
             finishTiming(outcome: "retried")
             beginTiming(my, track, via: "ytm-retry")
             ytmIds[track.id] = nil

@@ -50,6 +50,7 @@ final class HiddenYTM: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     // Orbit 3.0 (audit): readiness is the page's own "ready" message (movie_player.loadVideoById exists in this document),
     // never the document finishing. A song asked for before that waits as pendingId and is sent when the ack arrives.
     private var apiReady = false
+    var ready: Bool { apiReady }
     private var navigating = false
     private var sentId: String?            // the id this document already holds or was told to load
     private var fallbackFor: String?       // one full watch-page load per requested id when the in-page player refuses it

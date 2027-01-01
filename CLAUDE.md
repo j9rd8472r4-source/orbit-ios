@@ -18,9 +18,10 @@ Music app for one person, sideloaded. The screens are web pages in `Web/`; the s
 
 | Name | Checks |
 |---|---|
-| syntax, search, downloads, covers | scripts parse; search ranking; what is kept offline; playlist covers against the desktop app's own server |
+| syntax, search, downloads, lyrics, covers | scripts parse; search ranking; what is kept offline; which lyrics a song gets and when its words come; playlist covers against the desktop app's own server |
 | screens | every page opens, fits 390 and 375 wide, no script errors |
 | touch | gestures, taps, the player folding away |
+| player | the picture is there for every song, whatever its cover does; folding lays it out once |
 | fresh | pages catch up with the library without jumping, Undo, long lists, search without internet |
 | egg | the hidden dancer comes and goes with his song (`EGG_PARTS=<egg-parts.js>` for the real drawing) |
 | words, artist, reading | lyrics never cover the readouts; the ring of covers; readings of downloaded songs |
@@ -86,7 +87,7 @@ In the folder but not loaded: `mars.js`, `mars-figure.js`, `mars.css` (the AI DJ
 | `Orbit/WebShell.swift` | the web view, `orbit://` files and network relay, every message between page and app |
 | `Orbit/Player.swift`, `HiddenYTM.swift` | queue, playback, Lock Screen controls; the hidden YouTube Music page that streams |
 | `Orbit/Downloads.swift`, `SongEar.swift` | songs kept on the phone; reading them for the moving pictures |
-| `Orbit/ArtistLoop.swift` | makes the artist's moving picture |
+| `Orbit/ArtistLoop.swift`, `ClipCheck.swift` | makes the artist's moving picture; which shots make sense (`tests/clip-check.swift`, runs with Swift on Linux) |
 | `Orbit/LockMotion.swift`, `LockArt.swift`, `LockWords.swift` | Lock Screen lyrics ("Print"), older styles, words while the page sleeps |
 | `Orbit/BackgroundSync.swift`, `Spotify.swift`, `Siri.swift`, `Tars.swift` | PC sync in the background; Spotify import; Siri; MARS |
 | `Orbit/LiveActivity.swift`, `OrbitWidget/`, `Shared/` | Live Activity, widgets, what they share with the app |
