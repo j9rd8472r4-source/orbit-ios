@@ -36,7 +36,7 @@ function files(text, base) {
   return out.length && out.length < 80 && out.every(u => apple(u) && /\.(mp4|m4s|m4v|cmfv)$/i.test(new URL(u).pathname)) ? out : null;
 }
 
-function createReady({ fetch }) {
+function createReady({ fetch, lists = false }) {   // lists: Apple's playlist covers too. Off: only their title band moves, the picture below it is a still photo
   const get = async (url, wait = 15) => { const r = await fetch(url, { signal: AbortSignal.timeout(wait * 1000) }); if (r.status === 404) return null; if (!r.ok) throw new Error(`${new URL(url).hostname} said ${r.status}`); return r; };
   const page = async url => { if (!url) return ''; const r = await get(url); return r ? r.text() : ''; }, bytes = async (url, wait) => { const r = await get(url, wait); if (!r) throw new Error('gone'); if (+r.headers.get('content-length') > BIG) throw new Error('too big'); return Buffer.from(await r.arrayBuffer()); };
   const video = async (list, most) => { const s = stream(await page(list), list, most), f = s && files(await page(s.url), s.url); return f ? { files: f, w: s.w, h: s.h } : null; };
@@ -55,7 +55,7 @@ function createReady({ fetch }) {
       const both = /^(\S+ \S.*?) (?:&|und|and) /i.exec(name)?.[1], own = await page(await whose(name) || (both && await whose(both))); if (!own) return null; let m = ofArtist(own), band = false; const wide = !!m;   // a singer and their band, when only the singer has a page
       // the albums are asked for side by side, and the first of them in the order of their page wins
       const through = async l => { for (; l.length; l = l.slice(8)) { const all = l.slice(0, 8).map(u => page(u)); for (const p of all) p.catch(() => {}); for (const p of all) { const x = ofAlbum(await p); if (x) return x; } } return null; }, l = m ? [] : albumsOf(own);
-      if (!m) m = await through(l.slice(0, FIRST)); if (!m && essentials(own)) { m = ofList(await page(essentials(own))); band = !!m; } if (!m) m = await through(l.slice(FIRST));
+      if (!m) m = await through(l.slice(0, FIRST)); if (!m && lists && essentials(own)) { m = ofList(await page(essentials(own))); band = !!m; } if (!m) m = await through(l.slice(FIRST));
       if (!m) return null; const [w, h] = wide ? [1600, 900] : [1100, 1100], meta = { kind: 'ready', wide, ...(band ? { band } : {}), w, h, list: m.list }; found(meta);
       const webp = await bytes(m.still.replace('{w}', w).replace('{h}', h).replace('{c}', wide ? 'sr' : 'bb').replace('{f}', 'webp')); if (webp.toString('latin1', 8, 12) !== 'WEBP') throw new Error('no picture'); return { meta, webp };
     },
