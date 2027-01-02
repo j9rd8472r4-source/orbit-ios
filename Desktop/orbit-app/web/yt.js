@@ -165,7 +165,7 @@
         const albums = all(j, 'musicCarouselShelfRenderer').filter(c => /album|single|ep/i.test(text(all(c.header, 'title')[0])))
           .flatMap(c => (c.contents || []).map(x => x.musicTwoRowItemRenderer && twoRow(x.musicTwoRowItemRenderer)))
           .filter(a => a && /ALBUM/.test(a.type)).map(a => ({ id: a.id, title: a.title, year: a.year, art: a.art }));
-        return { id, name: text(h.title), art: thumb(h.thumbnail, 1200), songs: shelf ? rows(shelf).map(r => songOf(r)).filter(Boolean) : [], albums };
+        return { id, name: text(h.title), art: thumb(h.thumbnail, 1200), about: text(h.description).slice(0, 3000), songs: shelf ? rows(shelf).map(r => songOf(r)).filter(Boolean) : [], albums };
       },
       async album(id) {
         if (!BROWSE_ID.test(id)) throw new Error('bad id');

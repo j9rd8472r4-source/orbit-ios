@@ -1043,7 +1043,7 @@ function ArtistScreen(id) {
       <button class="ax-disco" data-ax-disco><span><b>Discography</b><small>Every album, EP and single, newest first</small></span><i class="chev">${icon('back')}</i></button>
       ${shelf('Albums and singles', (a.albums || []).map(x => card(x.title, x.year || '', x.art, `data-go="album" data-arg="${esc(x.id)}"`)).join(''))}`;
     const hero = $('.ax-hero', body);
-    hero.orbitArtist = { id, name: a.name || '', art: a.art || '', songs: songs.slice(0, 10), years: [...(a.albums || []), ...songs].map(x => +String(x.year || '').slice(0, 4)) };   // for desktop/web/artist-stage.js
+    hero.orbitArtist = { id, name: a.name || '', art: a.art || '', about: a.about || '', songs: songs.slice(0, 10), years: [...(a.albums || []), ...songs].map(x => +String(x.year || '').slice(0, 4)) };   // for desktop/web/artist-stage.js
     colourOf(hero, (songs[0] && songs[0].art) || a.art);
     fitAxName(hero);
     axScroll(body, hero);

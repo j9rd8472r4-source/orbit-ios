@@ -53,7 +53,7 @@ window.ArtistStage = (() => {
   // ---- Orbit's dots in two colours of their cover, thicker round the artist. Drawn once for each size
   async function inks(url) {
     const [, q] = sheet(16, 16), [c] = [q.canvas]; try { q.drawImage(await load(url), 0, 0, 16, 16); } catch { return { two: [[255, 98, 64], [243, 239, 230]], mood: null }; }
-    const d = q.getImageData(0, 0, c.width, 16).data, l = []; let v = 0, s = 0; for (let i = 0; i < 256; i++) { const r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2], m = Math.max(r, g, b), k = m - Math.min(r, g, b); v += m / 255 / 256; s += k / 255 / 256; l.push([r, g, b, k * 1.4 + m * .25]); } l.sort((a, b) => b[3] - a[3]);
+    const d = q.getImageData(0, 0, c.width, 16).data, l = []; let v = 0, s = 0; for (let i = 0; i < 256; i++) { const r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2], m = Math.max(r, g, b), k = m - Math.min(r, g, b); v += m / 255 / 256; s += k / 255 / 256; const skin = r > g && g > b && k > 25 && k < 140 && (g - b) / k > .15 && (g - b) / k < .7; l.push([r, g, b, (k * 1.4 + m * .25) * (skin ? .45 : 1) /* skin says little about a cover */]); } l.sort((a, b) => b[3] - a[3]);
     const far = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]), up = k => { const m = Math.max(k[0], k[1], k[2], 1), f = Math.min(3.4, 205 / m); return [k[0] * f | 0, k[1] * f | 0, k[2] * f | 0]; }; return { two: [up(l[0]), up(l.slice(0, 120).reduce((a, b) => (far(b, l[0]) > far(a, l[0]) ? b : a)))], mood: [v, s] };
   }
   function dots(cv, two, w, h) {
@@ -71,17 +71,21 @@ window.ArtistStage = (() => {
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x, out = Math.hypot((x - w / 2) / (w / 2), (y - h * .5) / (h * .62)), l = clamp((v[i] - a) / (z - a), 0, 1) ** .85, th = B(x, y), on = l > th; d[i * 4] = on ? 243 : 13; d[i * 4 + 1] = on ? 239 : 13; d[i * 4 + 2] = on ? 230 : 12; d[i * 4 + 3] = Math.min(1, (1 - out) * 3.2) > th * .95 ? 255 : 0; } g.putImageData(im2, 0, 0); return c;
   }
 
-  // ---- their name in a font that suits them: by hand for some, else by the kind of music, their covers and their years. Kept, so it never changes
+  // ---- their name in a font and a look that suit them, chosen from the text about them, their kind of music, covers and years. Kept, so it never changes
+  const LOOKS = 'orbit.desk.artistLooks'; try { localStorage.removeItem('orbit.desk.artistFonts'); } catch { /* the fonts of 5.11 and before */ }
   async function fontOf(a, mood) {
-    let kept = {}; try { kept = JSON.parse(localStorage.getItem('orbit.desk.artistFonts')) || {}; } catch { /* none yet */ } const A = window.ArtistLetters, name = a.name; if (A.F[kept[a.id]]) return A.F[kept[a.id]];
-    const byHand = A.HAND[name.toLowerCase()], M = window.OrbitMeta, kind = byHand || !M || !a.songs[0] ? '' : await Promise.race([M.genre(a.songs[0]).catch(() => ''), new Promise(r => setTimeout(r, 500, ''))]), y = a.years.filter(x => x > 1900).sort((p, q) => p - q), used = {}; for (const k of Object.values(kept)) used[k] = (used[k] || 0) + 1;
-    const f = A.pick(name, kind, [...(mood || [.5, .5]), y[y.length >> 1] || 2012], used); if (kind || byHand) { kept[a.id] = f.k; try { localStorage.setItem('orbit.desk.artistFonts', JSON.stringify(kept)); } catch { /* full */ } } return f;
+    let kept = {}; try { kept = JSON.parse(localStorage.getItem(LOOKS)) || {}; } catch { /* none yet */ } const A = window.ArtistLetters, had = A.find(kept[a.id]); if (had) return had;
+    const M = window.OrbitMeta, said = window.ArtistPick.said(a.about), kind = said || (M && a.songs[0] ? await Promise.race([M.genre(a.songs[0]).catch(() => ''), new Promise(r => setTimeout(r, 500, ''))]) : ''), y = a.years.filter(x => x > 1900).sort((p, q) => p - q);
+    const f = await A.choose({ name: a.name, bio: a.about, genres: kind ? [kind] : [], mood, year: y[y.length >> 1] }); if (kind && mood) { kept[a.id] = A.id(f); try { localStorage.setItem(LOOKS, JSON.stringify(kept)); } catch { /* full */ } } return f;
   }
   const square = (w, h) => Math.min(h, w * .56);   // how large a whole cover stands on the right
-  function edge(c, g) { const [d, q] = sheet(c.width, c.height); q.drawImage(c, 0, 0); q.globalCompositeOperation = 'source-in'; q.fillStyle = '#0d0d0c'; q.fillRect(0, 0, d.width, d.height); g.globalCompositeOperation = 'destination-over'; for (const [x, y] of [[-8, 0], [8, 0], [0, -8], [0, 8], [8, 8]]) g.drawImage(d, x, y); }   // dark round the letters, so that they read on any picture
+  // the colour behind the name on a picture, so that the letters get one that stands out
+  function behind(t, b) { const im = $('img', t.man || t.back); if (t.scene !== 'wide' || !im?.naturalWidth) return null; try { const [, q] = sheet(8, 4), k = im.naturalWidth / t.w, up = t.m?.band ? .325 * t.w : 0; q.drawImage(im, b.x * k, (b.y + up) * k, b.w * k * .6, b.h * k, 0, 0, 8, 4); const d = q.getImageData(0, 0, 8, 4).data, c = [0, 0, 0]; for (let i = 0; i < d.length; i++) if (i % 4 < 3) c[i % 4] += d[i] / 32; return c; } catch { return null; } }
   async function letters(t, w, h) {
-    if (!t.font) return; const font = [...t.font], n = (t.turn = (t.turn || 0) + 1); font[2] = t.scene === 'cover' ? 7 : t.scene === 'wide' ? 18 : 12; const o = { name: t.a.name, font }; await window.ArtistLetters.ready(o); if (n !== t.turn) return; const [c, g] = sheet(w * 2, h * 2);
-    const deep = Math.round(h * (t.a.name.length > 7 ? .53 : .5)), low = Math.round(h * .2), S = square(w, h); window.ArtistLetters.draw(g, { ...o, ...(t.scene === 'wide' ? { x: 20, y: h - 56 - low, w: w - 40, h: low } : t.scene === 'cover' ? { x: 20, y: 18, w: Math.max(80, Math.round(w - S - 40)), h: Math.max(90, h - 196) } : { x: 20, y: 18, w: w - 40, h: deep }), side: 0 }); if (t.scene === 'wide') edge(c, g); t.name.width = c.width; t.name.height = c.height; t.name.getContext('2d').drawImage(c, 0, 0);
+    if (!t.font || !t.a.name) return; const A = window.ArtistLetters, font = t.font, n = (t.turn = (t.turn || 0) + 1); await A.load(font, t.a.name); if (n !== t.turn) return; const deep = Math.round(h * (t.a.name.length > 7 ? .53 : .5)), low = Math.round(h * .2), S = square(w, h), short = !t.scene && [...t.a.name].length < 4;
+    const b = t.scene === 'wide' ? { x: 20, y: h - 56 - low, w: w - 40, h: low } : t.scene === 'cover' ? { x: 20, y: 18, w: Math.max(80, Math.round(w - S - 40)), h: Math.max(90, h - 196) } : short ? { x: 20, y: 18, w: Math.round(w * .34), h: deep } : { x: 20, y: 18, w: w - 40, h: deep };   // a very short name stands beside them, or they would hide it
+    const K = Math.min(2, devicePixelRatio || 1, Math.sqrt(2.6e5 / (b.w * b.h)));   // letters this large need no more dots, and it has to be quick
+    t.name.width = Math.round(w * K); t.name.height = Math.round(h * K); A.draw(t.name.getContext('2d'), { name: t.a.name, font, ink: A.inks(t.two || [[255, 98, 64], [243, 239, 230]], behind(t, b)), x: b.x * K, y: b.y * K, w: b.w * K, h: b.h * K, dpr: K, align: t.scene || short ? 0 : 1, fill: !t.scene && !short });
   }
 
   // ---- the page
@@ -119,7 +123,7 @@ window.ArtistStage = (() => {
   /** While the page is still being asked for: their picture, and their name when it was here before. The page then takes it over as it is. */
   async function early(body, id) {
     const had = tops()[id], found = await ask('kept', { id }), kept = found?.unsure ? null : found; if (!(kept || had) || !body.isConnected || $('.ax-hero', body)) return; const A = window.ArtistLetters, hero = document.createElement('div');
-    hero.className = 'ax-hero pg-done'; body.classList.add('pg', 'pg-artist'); body.prepend(hero); const t = body.orbitEarly = top(hero, body, { id, name: had?.n || kept?.name || '' }); if (had && A.F[had.f]) paint(t, had.two, A.F[had.f]); if (kept) t.first = show(t, kept);
+    hero.className = 'ax-hero pg-done'; body.classList.add('pg', 'pg-artist'); body.prepend(hero); const t = body.orbitEarly = top(hero, body, { id, name: had?.n || kept?.name || '' }); const f = A.find(had?.f); if (f) paint(t, had.two, f); if (kept) t.first = show(t, kept);
   }
   // the pointer rests on an artist, or presses: Apple is asked then already, one at a time. Only the still, the video waits for the page
   const LINK = '[data-artist-id],[data-go="artist"][data-arg]', hinted = new Set(); let rest = 0, hinting = false;
@@ -132,8 +136,8 @@ window.ArtistStage = (() => {
     const a = hero.orbitArtist, body = hero.closest('.body'); if (!a?.name || !body) return; let t = body.orbitEarly; body.orbitEarly = null;
     if (t && t.a.id === a.id) { const same = t.a.name === a.name; t.a = a; t.hero = hero; body.prepend(t.back); hero.classList.add('as-on'); hero.classList.toggle('as-scene', t.scene === 'wide'); hero.classList.toggle('as-cover', t.scene === 'cover'); hero.classList.toggle('as-band', !!t.m?.band); hero.orbitStage = t; follow(t); if (!same) t.font = null; } else t = top(hero, body, a);
     (async () => {
-      const had = tops()[a.id], A = window.ArtistLetters; if (!t.font && had?.n === a.name && A.F[had.f]) paint(t, had.two, A.F[had.f]); if (t.font) return;
-      const k = await inks(a.songs[0]?.art || a.art); t.two = k.two; if (t.w) ground(t); t.font = await fontOf(a, k.mood); if (t.w) letters(t, t.w, t.h); if (k.mood) remember(a.id, { n: a.name, two: k.two, f: t.font.k });
+      const had = tops()[a.id], A = window.ArtistLetters, f = A.find(had?.f); if (!t.font && f && had.n === a.name) paint(t, had.two, f); if (t.font) return;
+      const k = await inks(a.songs[0]?.art || a.art); t.two = k.two; if (t.w) ground(t); t.font = await fontOf(a, k.mood); if (t.w) letters(t, t.w, t.h); if (k.mood) remember(a.id, { n: a.name, two: k.two, f: A.id(t.font) });
     })();
     t.done = (async () => {
       const q = query(a), clipLater = async () => { if (still.matches) return; const c = await ask('clip', q); if (!c?.video || !hero.isConnected) return; if (!hero.clientWidth || !t.m || t.m.kind === 'disc' || t.m.kind === 'print') await swap(t, c); else t.next = c; };
