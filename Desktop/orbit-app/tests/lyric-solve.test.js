@@ -34,3 +34,8 @@ test('from two lines at the start it can tell that the times run late, and it sa
   const c = late({ A: x.A, from: 0, lines: L, sofar: 9 }); assert.ok(Math.abs(c[0].d + 1.4) < .1, JSON.stringify(c)); assert.equal(late({ A: x.A, from: 0, lines: L.map(l => ({ ...l, t: l.t - 1.4, next: l.next && l.next - 1.4 })), sofar: 9 })[0].d, 0);
   assert.equal(late({ A: both([]).A, from: 0, lines: L, sofar: 9 }), null);
 });
+test('a bracket sung over the lead is found at the sides, and not made up when the sides are silent', () => {
+  const lead = [['hold', 2], ['me', 2.5], ['tonight', 3.2], ['stay', 6]], L = [{ i: 0, t: 2, next: 6, words: ['hold', 'me', 'tonight'], bv: ['baby'], at: [3] }, { i: 1, t: 6, next: null, words: ['stay'] }], x = both(lead), side = at => { const b = both(at); return { A: b.A, B: b.B }; };
+  const r = solve({ ...x, lines: L, side: side([['baby', 2.7]]) }); assert.ok(Math.abs(r.bv[0][0].t - 2.7) < .06, String(r.bv[0]?.[0]?.t));
+  const q = solve({ ...x, lines: L, side: side([]) }); assert.equal(q.bv[0], undefined); assert.equal(q.missing.length, 1);
+});

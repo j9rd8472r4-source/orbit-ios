@@ -38,8 +38,19 @@ function written(l) {
   for (let k = 0; k <= l.words.length; k++) { for (; b < l.bv.length && (at(b) <= k || k === l.words.length); b++) { if (at(b) !== was) { g++; was = at(b); } back.push(words.length); words.push(l.bv[b]); opt.push(g); } if (k < l.words.length) { main.push(words.length); words.push(l.words[k]); opt.push(0); } }
   return { ...l, words, opt, main, back, said: l.words };
 }
+// side: what is heard in the singing without its middle, { A, B } like the voice itself: backing voices are usually spread to the sides and
+// the lead is in the middle, so words sung right over the lead can be heard there.
 // sofar: the song has been heard up to here, and a line that is still being sung may be given too. skip: see lyric-align.js
-function solve({ A, B = null, from, lines: given0, shape = null, pitch = null, beats = null, cuts: given = null, whole = false, sofar = 1e9, skip }) {
+// A phrase in brackets counts when most of its words were heard by both listeners in the same place (a choir blurs some of them). A word the lead
+// sings at that very moment proves nothing. Gives the words, the ones in doubt set between the others, or null.
+const MOST = .6, bare = w => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+// Two listeners that put a word within a twentieth of a second of each other are believed when only one of them is clear about it; `few` words at least.
+function most(words, x, y, clear, lead, few = 9) {
+  const W = words.map((w, k) => { const p = x[k], q = y[k]; if (!p || !q) return null; const d = Math.abs(p.t - q.t), tight = d <= .05 && Math.max(p.p, q.p) >= .1 && Math.min(p.p, q.p) >= .005; if (!(d <= .1 && Math.min(p.p, q.p) >= clear) && !tight) return null; const t = (p.t + q.t) / 2; if (lead.some(u => bare(u.word) === bare(w) && Math.abs(u.t - t) < .25)) return null; return { ...p, t, end: (p.end + q.end) / 2, sure: .7, clear: Math.min(p.p, q.p) >= clear, s: p.s.map((e, i) => (q.s[i] ? [e[0], (e[1] + q.s[i][1]) / 2, (e[2] + q.s[i][2]) / 2] : e)) }; });
+  const sure = W.map((w, k) => (w ? k : -1)).filter(k => k >= 0); if (sure.length < words.length * MOST || sure.length < few && !sure.every(k => W[k].clear) || sure.reduce((n, k) => n + bare(words[k]).length, 0) < 4) return null;
+  return W.map((w, k) => { if (w) return w; const a = sure.filter(i => i < k).pop(), b = sure.find(i => i > k), t = a == null ? W[b].t - .25 * (b - k) : b == null ? W[a].end + .25 * (k - a - 1) : W[a].t + (W[b].t - W[a].t) * (k - a) / (b - a); return { t, end: t + .22, rest: false, sure: .3, p: 0, s: [[0, t, t]] }; });
+}
+function solve({ A, B = null, from, lines: given0, shape = null, pitch = null, beats = null, cuts: given = null, whole = false, sofar = 1e9, skip, side = null }) {
   const lines = given0.map(written);
   const open = sofar < 1e8, ear = (L, which, o = {}) => (which === 'a' ? align(A, from, L, { foreign, pull: PULL, open, skip, ...o }) : align(B, from, L, { foreign, pull: PULL, open, skip, width: COLS, spell: phones, ...o })), again = repeats(given0);
   const text = given0.flatMap(l => l.words), foreign = text.filter(w => sounds(w).known).length < text.length * .7;
@@ -80,13 +91,26 @@ function solve({ A, B = null, from, lines: given0, shape = null, pitch = null, b
     });
     W0.forEach((w, k) => { if (!w) return; const open = sounds(l.words[k], 0, foreign).sounds[0]?.p; if (w.s.length && (isVowel(open) || open === 'Y')) { w.t -= GLIDE; w.s[0][1] -= GLIDE; } const after = W0.slice(k + 1).find(Boolean); w.end = Math.max(w.t + .05, Math.min(w.end, after ? Math.max(w.t + .05, after.t) : 1e9)); });
     // a bracket stands when it was read whole and, with two listeners, both put it in the same place
-    if (l.back) for (const g of new Set(l.opt.filter(Boolean))) { const at = l.back.filter(k => l.opt[k] === g), P = at.map(k => W0[k]), ok = P.every(Boolean) && (b ? at.reduce((s, k) => s + Math.min(.5, off(a[n][k], b[n][k])), 0) / at.length < .15 : P.reduce((s, w) => s + w.p, 0) / P.length > ONE); for (const k of at) (bv[l.i] ??= Array(l.back.length).fill(null))[l.back.indexOf(k)] = ok ? W0[k] : null; }
+    if (l.back) for (const g of new Set(l.opt.filter(Boolean))) { const at = l.back.filter(k => l.opt[k] === g), P = at.map(k => W0[k]), ok = P.every(Boolean) && (b ? at.reduce((s, k) => s + Math.min(.5, off(a[n][k], b[n][k])), 0) / at.length < .15 : P.reduce((s, w) => s + w.p, 0) / P.length > ONE); part = !ok && b ? most(at.map(k => l.words[k]), at.map(k => a[n][k]), at.map(k => b[n][k]), .12, []) : null; at.forEach((k, z) => { (bv[l.i] ??= Array(l.back.length).fill(null))[l.back.indexOf(k)] = ok ? W0[k] : part ? part[z] : null; }); }
     const W = l.main ? l.main.map(k => W0[k]) : W0, said = l.said || l.words;
     order(W); res[l.i] = W; how[l.i] = !b ? 2 : !seen || same < seen * .34 ? 0 : same < seen * .67 ? 1 : 2; sum += same / Math.max(1, said.length); W.forEach((w, k) => w && H.push({ w, word: said[k], line: n }));
   });
   if (shape) weigh(H, shape, pitch, beats, foreign);
+  // 5. brackets that were not found in their turn: sung over the lead, perhaps. Only if both listeners hear them at the sides, in the same place
+  const open2 = []; L.forEach((l, n) => {
+    if (!l.back || !bv[l.i]) return; const W = res[l.i].filter(Boolean), nx = L[n + 1] && res[L[n + 1].i]?.find(Boolean), groups = [...new Set(l.opt.filter(Boolean))], lo = W.length ? W[0].t - (l.opt[0] ? 2.5 : .2) : l.t - .5, hi = (nx ? nx.t : l.next ?? l.t + 6) + 1.5;
+    for (const g of groups) {
+      const at = l.back.filter(k => l.opt[k] === g), put = at.map(k => l.back.indexOf(k)); if (bv[l.i][put[0]]) continue; open2.push({ i: l.i, lo, hi }); if (!b) continue;
+      const i0 = Math.max(0, Math.floor((lo - .3 - from) / STEP)), i1 = Math.ceil((hi + .4 - from) / STEP), box = [{ words: at.map(k => l.words[k]), t: lo, next: null, lo, hi }], o = { foreign, star: 2 };
+      const hear = (a, b) => [align(a.subarray(i0 * LETTERS, i1 * LETTERS), from + i0 * STEP, box, o)[0], align(b.subarray(i0 * COLS, i1 * COLS), from + i0 * STEP, box, { ...o, width: COLS, spell: phones })[0]], sure = q => q.reduce((s, w) => s + (w?.p || 0), 0) / q.length;
+      const lead = [l, L[n + 1]].flatMap(q => (q ? res[q.i].map((w, k) => w && { t: w.t, word: (q.said || q.words)[k] }).filter(Boolean) : [])); let got = null;
+      if (side?.B) { const [x, y] = hear(side.A, side.B), both = x.every(Boolean) && y.every(Boolean) && apart(x, y) <= .1 && Math.min(sure(x), sure(y)) >= .12; got = most(box[0].words, x, y, both ? 0 : .05, both ? [] : lead, 2); }
+      if (!got) got = most(box[0].words, ...hear(A, B), .12, lead, 3);   // or in the voice itself, where the lead is holding a note or has stopped
+      if (got) put.forEach((z, k) => { bv[l.i][z] = got[k]; });
+    }
+  });
   for (const i in bv) if (bv[i].some(Boolean)) order(bv[i]); else delete bv[i];
-  return { lines: res, how, bv, cuts: cuts?.some(c => c.d) ? cuts : [], agree: b ? sum / Math.max(1, L.length) : null };
+  return { lines: res, how, bv, missing: open2, cuts: cuts?.some(c => c.d) ? cuts : [], agree: b ? sum / Math.max(1, L.length) : null };
 }
 
 function order(W) { let t = -1; for (const w of W) { if (!w) continue; w.s = w.s.filter((s, i) => { s[1] = Math.max(s[1], t + .01); if (i && s[1] < t + .03) return false; s[2] = Math.max(s[1], s[2]); t = s[1]; return true; }); if (w.s.length) w.t = w.s[0][1]; w.end = Math.max(w.end, t + .05); } }
