@@ -23,3 +23,8 @@ test('a bracket is shown for as long as it is sung, also over the next words and
   const C = p.L.backs(M, M.lines.map((l, i) => ({ i, t: l.words[0].t, e: l.words.at(-1).t + l.words.at(-1).d })));
   assert.deepEqual([...C[0].bv.words.map(w => w.w)], ['hey', 'ooh', 'ooh']); near(C[0].t, 9); near(C[0].e, 14); assert.deepEqual([...C[1].bv.words.map(w => w.w)], ['ooh', 'ooh']);
 });
+test('the listener is not opened for a song that has been heard to the end', () => {
+  const os = require('os'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'times-')), put = (f, x = '') => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), x); }; put('ear/mms-int8.onnx'); put('ear/node_modules/onnxruntime-node/index.js'); put('lyric-times/aaaaaaaaaaa.json', JSON.stringify({ v: 3, all: true, sung: true, lines: {} }));
+  let opened = 0; const T = require('../desktop/lyric-times').createLyricTimes({ dataDir: dir, send() {}, fork: () => { opened++; return { on() {}, kill() {}, postMessage() {} }; } });
+  T.wake('aaaaaaaaaaa'); assert.equal(opened, 0); T.wake('bbbbbbbbbbb'); assert.equal(opened, 1); T.stop(); fs.rmSync(dir, { recursive: true, force: true });
+});

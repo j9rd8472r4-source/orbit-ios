@@ -216,7 +216,7 @@ function createYTM({ partition, send, lyrics = null, onLog = () => {} }) {
     uncue() { if (spare) spare.clear(); },
     load(id, start = 0) {
       if (!isId(id)) return;
-      if (lyrics) lyrics.wake();
+      if (lyrics) lyrics.wake(id);
       const last = playingId, at = Math.max(0, +start || 0); playingId = id;
       if (!spare || !spare.has(id) || last === id) return live.command('load', id, at);
       const was = live; live = spare; spare = was;
