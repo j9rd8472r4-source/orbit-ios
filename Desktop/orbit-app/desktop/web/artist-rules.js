@@ -29,6 +29,11 @@
     if (whole(l.mask) < .93) return 'loose pieces';
     return ragged(l.mask) > 7.5 ? 'a ragged outline' : null;
   }
+  /** A picture of their own without a face that can be found (helmets, masks, a drawing): is what was cut out one solid figure that stands on the lower edge? */
+  function figure(m) {
+    const part = m.reduce((a, b) => a + b, 0) / m.length, foot = m.slice((H - 2) * W, (H - 1) * W).reduce((a, b) => a + b, 0) / W, one = whole(m), rough = ragged(m); if (part < .1 || part > .75 || foot < .12 || one < .9 || rough > 7.5) return null;
+    let x0 = W, x1 = 0, y0 = H; for (let i = 0; i < m.length; i++) if (m[i]) { const x = i % W, y = i / W | 0; y0 = Math.min(y0, y); x0 = Math.min(x0, x); x1 = Math.max(x1, x + 1); } return { x: x0 / W, y: y0 / H, w: (x1 - x0) / W, h: 1 - y0 / H, good: one - rough / 30 };
+  }
   function alike(a, b) { let both = 0, any = 0, na = 0, nb = 0; for (let i = 0; i < a.length; i++) { na += a[i]; nb += b[i]; both += a[i] & b[i]; any += a[i] | b[i]; } return { same: any ? both / any : 0, jump: Math.abs(na - nb) / a.length, any }; }
   const steady = (a, b) => { const r = alike(a, b); return r.any > 0 && r.same >= .5 && r.jump <= .12; };
   function unsteady(l) {
@@ -172,5 +177,5 @@
   }
   /** The artist's number on Apple's search page, by the name in the link; 0 when they aren't there. */
   const artistIn = (html, name) => { const me = plain(listed(name)).replace(/ /g, ''); for (const m of html.matchAll(/music\.apple\.com\/[a-z]{2}\/artist\/([^/"?]+)\/(\d+)/g)) { let s = m[1]; try { s = decodeURIComponent(s); } catch { /* as it is */ } if (plain(s.replace(/-/g, ' ')).replace(/ /g, '') === me) return +m[2]; } return 0; };
-  return { artistIn, W, H, BESIDE, GREAT, FAIR, SAME, SURELY, SPOTS, clamp, mid, flaw, clean, unsteady, pieces, windows, apart, score, brightOf, lightOf, crispOf, hidden, dot, best, known, fit, parts, head, plain, listed, applePhotos, deezerPhoto, videosOf, previews, stills, frame, bars, shots };
+  return { artistIn, figure, W, H, BESIDE, GREAT, FAIR, SAME, SURELY, SPOTS, clamp, mid, flaw, clean, unsteady, pieces, windows, apart, score, brightOf, lightOf, crispOf, hidden, dot, best, known, fit, parts, head, plain, listed, applePhotos, deezerPhoto, videosOf, previews, stills, frame, bars, shots };
 });

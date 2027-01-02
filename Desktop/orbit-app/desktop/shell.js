@@ -16,6 +16,7 @@ const crypto = require('crypto');
 const { createYTM } = require('./ytm');
 const { createLyricTimes } = require('./lyric-times');
 const { createArtists } = require('./artists');
+const { createEnergy } = require('./energy');
 
 const WEB = path.join(__dirname, '..', 'web');
 const HERE = __dirname;
@@ -148,7 +149,8 @@ function createShell({ config, db, getPairing, linkPort, phoneServer, onLog = ()
   ipcMain.handle('orbit:wordSync', (e, on) => { if (fromApp(e)) lyrics.off = !on; return lyrics.able; });
   ipcMain.on('orbit:ytm', (e, cmd, a, b) => { if (!fromApp(e) || !ytm) return; if (cmd === 'load') artists.giveWay(); ytm.command(cmd, a, b); });
   // the moving pictures of artists: a hidden page makes them, and only while there is something to make (artists.js)
-  const artists = createArtists({ dataDir, log: onLog, onBattery: () => powerMonitor.isOnBatteryPower(), listening: () => lyrics.working, channel: () => new MessageChannelMain(), fork: (f, args) => utilityProcess.fork(f, args, { serviceName: 'Orbit artists', stdio: 'ignore' }),
+  const energy = createEnergy({ onBattery: () => powerMonitor.isOnBatteryPower(), log: onLog });
+  const artists = createArtists({ dataDir, log: onLog, saving: energy.saving, listening: () => lyrics.working, channel: () => new MessageChannelMain(), fork: (f, args) => utilityProcess.fork(f, args, { serviceName: 'Orbit artists', stdio: 'ignore' }),
     openPage: () => { const w = new BrowserWindow({ show: false, width: 200, height: 200, skipTaskbar: true, focusable: false, webPreferences: { preload: path.join(HERE, 'preload-maker.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false, spellcheck: false } }); w.webContents.on('will-navigate', e => e.preventDefault()); w.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); w.loadURL('orbit://app/artist-maker.html'); return w; } });
   ipcMain.handle('orbit:artist', (e, kind, o) => (fromApp(e) ? artists.ask(kind, o) : null)); ipcMain.on('maker:ready', artists.onReady); ipcMain.on('maker:done', artists.onDone); ipcMain.on('maker:say', artists.onSay); ipcMain.handle('maker:calm', e => artists.calm(e));
   ipcMain.handle('orbit:pairing', e => (fromApp(e) ? getPairing() : null));

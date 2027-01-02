@@ -114,9 +114,15 @@
     const t = sized(trimmed(c, [l.mask])), face = { x: (p.face.x - t.x) / t.w, y: (p.face.y - t.y) / t.h, w: p.face.w / t.w, h: p.face.h / t.h }, sides = edges([await outline(p.im, t)], t), d = await cutOut(p.im, t, { face, lift: lifted(p.bright), sides });
     return { meta: { kind: 'photo', score: +p.score.toFixed(2), ...measure(d, t, face) }, files: { webp: await webp(d, t.W, t.H) } };
   }
+  /** Somebody without a face to find, whole: the head is taken to be the top of the figure. */
+  async function figure({ im, f, area }) {
+    const c = sized(trimmed(area, [await outline(im, area)])), k = { x: (f.x + f.w / 2) * area.w - area.h * .12, y: f.y * area.h, w: area.h * .24, h: area.h * .3 * f.h }, face = { x: (k.x - c.x) / c.w, y: (k.y - c.y) / c.h, w: k.w / c.w, h: k.h / c.h };
+    const d = await cutOut(im, c, { key: undefined, face: { ...face, y: .5, h: .1 }, lift: 1, sides: edges([await outline(im, c)], c) }); for (let i = 3; i < d.length; i += 4) d[i] = Math.min(255, Math.max(0, d[i] - 12) * 2.6);   // a helmet or a mask is half a person to the model
+    M.say('  no face, the whole figure'); return { meta: { kind: 'photo', score: .5, ...measure(d, c, face) }, files: { webp: await webp(d, c.W, c.H) } };
+  }
   const webp = async (d, w, h) => { const [c, g] = sheet(w, h); g.putImageData(new ImageData(new Uint8ClampedArray(d.buffer, d.byteOffset, d.length), w, h), 0, 0); return new Uint8Array(await (await c.convertToBlob({ type: 'image/webp', quality: .9 })).arrayBuffer()); };
   async function makePhoto(j) {
-    const found = []; let got = 0; const add = async (im, own, theirs) => { if (!im) return; got++; const f = await judge(im, own, theirs); if (f) found.push(f); else im.close(); };
+    const found = [], blank = []; let got = 0; const add = async (im, own, theirs) => { if (!im) return; got++; const f = await judge(im, own, theirs); if (f) found.push(f); else if (theirs) blank.push(im); else im.close(); };
     const art = picture(j.art), web = online(j.name, 7), vs = videos(j.name, 7); await add(await art, true, true);
     if (found[0]?.score >= 4.6) { const m = await photo(found[0], found[0].prints); if (m && m.score >= R.GREAT) return finish(m); }
     const l = await web, all = [...l.map(p => [p.url, true, p.own]), ...(l.length > 6 ? [] : R.stills(await vs).map(u => [u, true, false])), ...(j.more || []).slice(0, 5).map(u => [u, false, false])], ims = all.map(a => picture(a[0]));
@@ -127,7 +133,10 @@
     const known = R.known(found.filter(f => f.own).flatMap(f => f.prints), found.filter(f => !f.own).map(f => f.prints)); if (known.length) for (const f of found) if (!f.own && f.prints[0] && R.best(f.prints[0], known) < R.SURELY) f.score -= 4;
     found.sort((a, b) => b.score - a.score); M.say(`${j.name}: ${got} of ${all.length + 1} pictures, ${found.length} with somebody in them, best ${found[0]?.score.toFixed(1) || 'none'}`); const made = [];
     for (const f of found) { if (made.length >= 5) break; const m = await photo(f, known); if (m && m.score >= .55) { made.push(m); if (m.score >= .95) break; } }   // below that the name on Orbit's dots looks better
-    if (!made.length) { if (await who(j.name, 7) == null) throw new Error('Apple did not answer'); throw new Nothing(); } return finish(made.sort((a, b) => b.score - a.score)[0]);
+    if (!made.length) {
+      let best = null; for (const im of [...blank, ...found.filter(f => f.own).map(f => f.im)]) { if (Math.min(im.width, im.height) < 480) continue; const area = { x: 0, y: 0, w: im.width, h: im.height }, f = R.figure(await outline(im, area)); if (f && f.good > (best?.f.good || 0)) best = { im, f, area }; }
+      if (best) return figure(best); if (await who(j.name, 7) == null) throw new Error('Apple did not answer'); throw new Nothing();
+    } return finish(made.sort((a, b) => b.score - a.score)[0]);
   }
 
   // ---- clip
@@ -143,7 +152,7 @@
     }
     /** Every picture of these samples in the order they are shown; the caller closes them. */
     async *frames(samples, data) {
-      const ready = []; let wake = () => {}, bad = null, over = false; const dec = new VideoDecoder({ output: f => { ready.push(f); wake(); }, error: e => { bad = e; wake(); } }); dec.configure({ ...this.p.config, optimizeForLatency: false });
+      const ready = []; let wake = () => {}, bad = null, over = false; const dec = new VideoDecoder({ output: f => { ready.push(f); wake(); }, error: e => { bad = e; wake(); } }); dec.configure({ ...this.p.config, hardwareAcceleration: 'prefer-software', optimizeForLatency: false });   // the graphics chip is for the lyrics and the picture
       const feed = (async () => { for (const s of samples) { while (!bad && !over && (dec.decodeQueueSize > 4 || ready.length > 3)) await sleep(3); if (bad || over) return; dec.decode(new EncodedVideoChunk({ type: s.key ? 'key' : 'delta', timestamp: Math.round(s.time * 1e6), data: data.get(s) })); } await dec.flush(); })().catch(e => { bad ||= e; }).finally(() => { over = true; wake(); });
       try { for (;;) { if (ready.length) { yield ready.shift(); continue; } if (bad) throw bad; if (over) return; await new Promise(r => { wake = r; }); } } finally { over = true; wake(); await feed; ready.forEach(f => f.close()); if (dec.state !== 'closed') dec.close(); }
     }
