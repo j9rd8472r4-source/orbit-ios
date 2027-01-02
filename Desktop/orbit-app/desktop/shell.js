@@ -144,7 +144,7 @@ function createShell({ config, db, getPairing, linkPort, phoneServer, onLog = ()
   ipcMain.on('orbit:info', e => { e.returnValue = { version: app.getVersion ? config.desktopVersion || app.getVersion() : '', build: config.desktopBuild || '', name: config.brand.name, link: `127.0.0.1:${linkPort}` }; });
   ipcMain.on('orbit:save', (e, s) => { if (fromApp(e)) saveLibrary(s); });
   const toWin = (ch, m) => { if (win && !win.isDestroyed()) win.webContents.send(ch, m); };
-  const lyrics = createLyricTimes({ dataDir, send: m => toWin(m.score ? 'orbit:songScore' : 'orbit:lyricTimes', m), log: onLog, onBattery: () => powerMonitor.isOnBatteryPower(), fork: (f, args) => utilityProcess.fork(f, args, { serviceName: 'Orbit lyrics', stdio: 'ignore' }) });
+  const lyrics = createLyricTimes({ dataDir, send: m => toWin(m.score ? 'orbit:songScore' : 'orbit:lyricTimes', m), log: onLog, onBattery: () => powerMonitor.isOnBatteryPower(), saver: () => energy.saver(), fork: (f, args) => utilityProcess.fork(f, args, { serviceName: 'Orbit lyrics', stdio: 'ignore' }) });
   ipcMain.handle('orbit:lyricTimes', (e, id, lines) => (fromApp(e) ? lyrics.words(id, lines) : null));
   ipcMain.handle('orbit:songScore', (e, id) => (fromApp(e) ? lyrics.score(id) : null));
   ipcMain.handle('orbit:wordSync', (e, on) => { if (fromApp(e)) lyrics.off = !on; return lyrics.able; });

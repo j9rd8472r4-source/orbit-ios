@@ -5,9 +5,10 @@
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const isId = id => /^[A-Za-z0-9_-]{11}$/.test(String(id)), VERSION = 3, SCORE = 1;
 
-function createLyricTimes({ dataDir, fork, onBattery = () => false, send, log = () => {}, idle = 1800000 }) {
+function createLyricTimes({ dataDir, fork, onBattery: battery = () => false, saver = null, send, log = () => {}, idle = 1800000 }) {
   const EAR = path.join(dataDir, 'ear'), DIR = path.join(dataDir, 'lyric-times'), SCORES = path.join(dataDir, 'song-scores'), hears = () => (fs.existsSync(path.join(EAR, 'mms-int8.onnx')) || fs.existsSync(path.join(EAR, 'beat-small.onnx'))) && fs.existsSync(path.join(EAR, 'node_modules', 'onnxruntime-node'));
   let child = null, off = false, idleTimer = 0, able = null, nowId = '', told = 0; const wanted = new Map(), scores = new Map();   // id -> { key, done }, and id -> the score as far as it is known
+  let saving = false; const onBattery = () => battery() || saving;   // with energy saver on Windows holds the processor back as on battery, plugged in or not
   const file = id => path.join(DIR, `${id}.json`), can = () => !off && (able ??= hears());
   function start() {
     clearTimeout(idleTimer); idleTimer = setTimeout(stop, idle); if (child) return child;
@@ -46,7 +47,7 @@ function createLyricTimes({ dataDir, fork, onBattery = () => false, send, log = 
       give(id); return had;
     },
     sound(m) { const w = wanted.get(m.id); if (!can() || ((w ? w.done : complete(m.id) || score(m.id)?.words === false) && settled(m.id))) return; give(m.id); start().postMessage({ kind: 'sound', id: m.id, d: m.d, t: m.t, pcm: m.pcm }); },
-    wake(id) { if (can() && !(complete(id) && settled(id))) start(); },   // a song that still has to be heard was asked for: the listener takes a moment to open, and this way that is over when its sound comes
+    wake(id) { if (saver) saver().then(v => { saving = !!v; }, () => {}); if (can() && !(complete(id) && settled(id))) start(); },   // a song that still has to be heard was asked for: the listener takes a moment to open, and this way that is over when its sound comes
     now(id, t) { if (!child || !isId(id)) return; const ms = Date.now(); if (id === nowId && ms - told < 2000) return; nowId = id; told = ms; child.postMessage({ kind: 'now', id, t: +t || 0, battery: !!onBattery() }); },
     score: id => (isId(id) ? score(id) : null),
     stop,
