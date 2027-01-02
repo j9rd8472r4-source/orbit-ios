@@ -242,7 +242,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             .sink { [weak self] _ in self?.pushState() }
         path.pathUpdateHandler = { [weak self] p in
             guard p.status == .satisfied else { return }   // a moment offline isn't a new network
-            let kind = p.usesInterfaceType(.wifi) ? "wifi" : p.usesInterfaceType(.cellular) ? "cell" : "other"
+            let kind = p.isConstrained ? "cell" : p.usesInterfaceType(.wifi) ? "wifi" : p.usesInterfaceType(.cellular) ? "cell" : "other"
             DispatchQueue.main.async { guard let self, kind != self.netKind else { return }; self.netKind = kind; self.sendNet() }
         }
         path.start(queue: .global(qos: .utility))

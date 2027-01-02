@@ -90,8 +90,10 @@ enum ArtistPhotos {
                 if size == 1 { guard i + 16 <= to, n(i + 8, 8) < 1 << 40 else { return false }; size = Int(n(i + 8, 8)); at = i + 16 }
                 guard size >= at - i, i + size <= to else { return false }; let end = i + size
                 switch kind {
-                case "moov", "mvex", "moof", "traf": if !walk(at, end) { return false }
+                case "moov", "mvex", "moof", "traf", "trak": if !walk(at, end) { return false }
                 case "mvhd": let long = at < end && b[at] == 1; guard at + (long ? 32 : 20) <= end else { return false }; scale = Double(n(at + (long ? 20 : 12), 4)); put(UInt64(scale * seconds), at + (long ? 24 : 16), long ? 8 : 4)
+                case "edts": if at + 28 <= end, n(at + 4, 4) == 0x656c7374, n(at + 12, 4) > 0 {   // a list that starts with an empty stretch holds the picture back: free space too
+                    let long = b[at + 8] == 1; if n(at + 16 + (long ? 8 : 4), long && at + 32 <= end ? 8 : 4) == (long ? UInt64.max : 0xffffffff) { put(0x66726565, i + 4, 4) } }
                 case "mehd": guard at + 8 <= end else { return false }; let k = b[at] == 1 ? 8 : 4; guard at + 4 + k <= end else { return false }; put(UInt64(scale * seconds), at + 4, k)
                 case "sidx": put(0x66726565, i + 4, 4)   // an index of the whole video: free space now
                 case "tfhd": if at + 4 <= end, b[at + 3] & 1 == 1 { return false }   // counts from the start of the whole file

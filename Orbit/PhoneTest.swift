@@ -116,11 +116,12 @@ import Vision
         guard let d = try? Data(contentsOf: docs.appendingPathComponent("opener.mp4")) else { say("FAIL no opener"); return }
         let kept = await ArtistLoop.keep(d, 2, dir.appendingPathComponent(id + ".open"), dir.appendingPathComponent(id + ".open.jpg"))
         say(String(format: "%@ opener kept in %.2f s", kept ? "ok  " : "FAIL", Date().timeIntervalSince(t)))
+        if !kept, let own = ArtistPhotos.unclock(d, seconds: 2) { let f = out.appendingPathComponent("raw.mp4"); try? own.write(to: f); let v = AVURLAsset(url: f); do { say("  raw: \(try await v.load(.duration).seconds) s, \(try await v.load(.tracks).count) tracks"); _ = try await AVAssetImageGenerator(asset: v).image(at: .zero); say("  raw: a picture") } catch { say("  raw: \(error)") } }
         if let v = try? await AVURLAsset(url: dir.appendingPathComponent(id + ".open")).load(.duration).seconds { say("  lasts \(v) s") }
         try? JSONEncoder().encode(ArtistPhotos.Scene(still: "none", list: "", open: "")).write(to: dir.appendingPathComponent(id + ".ready"))
         for (n, go) in [("home", "switchTab('home')"), ("search", "switchTab('search')"), ("settings", "push(SettingsScreen)")] { _ = await js(go); await rest(2); await pull(n) }
         say("artist " + (await js("""
-            const c = orbitLocal.call, song = (t, n) => ({ id: 'test' + n, title: t, artist: 'Ola Finch', artists: [{ id: '\(id)', name: 'Ola Finch' }], album: 'Harbour', duration: 200, thumbnail: '' });
+            const c = window.realCall = orbitLocal.call, song = (t, n) => ({ id: 'test' + n, title: t, artist: 'Ola Finch', artists: [{ id: '\(id)', name: 'Ola Finch' }], album: 'Harbour', duration: 200, thumbnail: '' });
             orbitLocal.call = async (a, ...x) => a === 'artist' ? { id: '\(id)', name: 'Ola Finch', songs: [song('Louder', 1), song('Harbour', 2), song('Slow', 3), song('Tram', 4), song('Lanterns', 5)], albums: [], singles: [], related: [] } : c(a, ...x);
             await ArtistTop.warm('\(id)', 'Ola Finch'); await new Promise(r => setTimeout(r, 1200));
             const t = performance.now(); go('artist', '\(id)', 'Ola Finch'); let seen = 0, runs = 0;
@@ -130,13 +131,13 @@ import Vision
             """)))
         await shot("artist"); await rest(3)
         say("artist later " + (await js("const v = document.querySelector('.screen:not([hidden]) .at video'); return v ? JSON.stringify({ at: v.currentTime, paused: v.paused, loop: v.loop }) : 'no video'")))
-        await pull("artist"); _ = await js("back()"); await rest(1)
+        await pull("artist"); _ = await js("orbitLocal.call = window.realCall; back()"); await rest(1)
     }
     private static func pull(_ name: String) async {
         func deep(_ v: UIView) -> [UIScrollView] { v.subviews.flatMap { (($0 as? UIScrollView).map { [$0] } ?? []) + deep($0) } }
         guard let w = web(), let s = deep(w.scrollView).filter({ $0.window != nil && !$0.isHidden && $0.bounds.height > w.bounds.height * 0.8 }).max(by: { $0.contentSize.height < $1.contentSize.height }) else { say("FAIL \(name): nothing that scrolls"); return }
-        s.setContentOffset(CGPoint(x: 0, y: -150), animated: false); await rest(0.6)
-        say("pull \(name): bounces \(s.bounces) \(s.alwaysBounceVertical), at \(s.contentOffset.y), " + (await js("const e = document.querySelector('.screen:not([hidden])'); return 'the page says ' + e.scrollTop + ', stretched ' + [...e.querySelectorAll('.atop-film > *, .atop-cv, .pt-sky > canvas')].map(x => x.style.scale).join()")))
+        s.setContentOffset(CGPoint(x: 0, y: -150), animated: false); await rest(0.1); let soon = s.contentOffset.y; await rest(0.5); if s.contentOffset.y > -100 { s.setContentOffset(CGPoint(x: 0, y: -150), animated: false); await rest(0.15) }
+        say("pull \(name): bounces \(s.bounces) \(s.alwaysBounceVertical), at \(soon) then \(s.contentOffset.y), " + (await js("const e = document.querySelector('.screen:not([hidden])'); return 'the page says ' + e.scrollTop + ', stretched ' + [...e.querySelectorAll('.atop-film > *, .atop-cv, .pt-sky > canvas')].map(x => x.style.scale).join()")))
         await shot("pull-" + name); s.setContentOffset(.zero, animated: false); await rest(0.4)
     }
     // the pieces on their own
