@@ -40,7 +40,7 @@ python3 tools/ipa.py get <run id> <folder>       # fetches and checks it
 python3 tools/ipa.py add <that file> <folder>    # the private pages; always, before sending it
 python3 tools/ipa.py repack <old.ipa> <folder>   # only Web/ changed since that IPA: no cloud Mac
 ```
-Each run builds both apps, Orbit and Sputnik. 3 to 12 minutes; if `macos-15` queues, use `macos-15-intel`. `-f 'inputs[job]=simulator'` (or `both`) with `-f 'inputs[which]=Sputnik'` runs an app in an iPhone simulator instead (up to 45 minutes).
+Each run builds both apps, Orbit and Sputnik. 3 to 12 minutes; if `macos-15` queues, use `macos-15-intel`. `-f 'inputs[job]=simulator'` (or `both`) with `-f 'inputs[which]=Sputnik'` runs an app in an iPhone simulator instead (up to 45 minutes). `-f 'inputs[job]=artists' -f 'inputs[names]=A, B'` makes those artists' pictures with the app's own code on a Mac (`tests/artist-mac.sh`): use it after a change to the artist pictures, the simulator can't cut people out.
 Finished files go in `/mnt/project-files/orbit/Orbit-<version>.ipa`.
 
 ## Sputnik, the test app

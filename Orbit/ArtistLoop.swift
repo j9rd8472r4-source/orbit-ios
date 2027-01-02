@@ -322,6 +322,7 @@ final class ArtistLoop: @unchecked Sendable {
         let s = share(mask); guard s > 0.06, s < 0.96 else { note(String(format: "  outline covers %.2f", s)); return nil }
         // the same rules as for a video: all of them, in one piece, and to be seen
         let cut = coarse(mask); var score = f.face == nil ? 0.3 : 0.0
+        if f.face == nil, let cg = ci.createCGImage(pic, from: pic.extent), ClipCheck.blurred(greys(cg, (0.3, 0.08, 0.5, 0.84)), max(1, Int(0.5 * Double(cg.width)))) { note("  blurry"); return nil }
         if f.face != nil, let cg = ci.createCGImage(pic, from: pic.extent) {
             let (one, crowd) = front(cg, cut, own: f.own), faces = band ? everybody(cg) : one.map { [$0] } ?? []
             if faces.isEmpty || (band && faces.count < f.group.count) { note("  turned away or cut off"); return nil }

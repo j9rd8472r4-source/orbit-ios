@@ -128,6 +128,14 @@ struct ClipCheck {
         return step(1) / max(0.1, step(4))
     }
 
+    /// A picture without a single clear edge in it, for pictures where no face was found.
+    static func blurred(_ g: [UInt8], _ width: Int) -> Bool {
+        let height = width > 0 ? g.count / width : 0; guard width > 8, height > 8 else { return true }
+        var clear = 0, n = 0
+        for y in 0..<(height - 2) { for x in 0..<(width - 2) { let v = Int(g[y * width + x]); n += 2; if abs(Int(g[y * width + x + 2]) - v) > 18 { clear += 1 }; if abs(Int(g[(y + 2) * width + x]) - v) > 18 { clear += 1 } } }
+        return Double(clear) < 0.015 * Double(n)
+    }
+
     /// The face in a few greys, one list per look: a veil over it, or too dark to see who it is? nil when it can be seen.
     static func hidden(_ faces: [[UInt8]]) -> String? {
         let l = faces.filter { $0.count >= 20 }.map { f -> (low: Int, high: Int) in let s = f.sorted(); return (Int(s[s.count / 20]), Int(s[s.count * 19 / 20])) }

@@ -38,6 +38,8 @@ import Foundation
         m = plain.mask; for y in 24..<36 { for x in 0..<48 where (x / 2 + y / 2) % 2 == 0 { m[y * ClipCheck.w + x] = true } }; one("bits of a chair", false, .init(mask: m, face: plain.face))
         m = plain.mask; for y in 0..<30 { for x in 2..<6 { m[y * ClipCheck.w + x] = true } }; for x in 2..<24 { m[28 * ClipCheck.w + x] = true }; one("a statue behind their shoulder", false, .init(mask: m, face: plain.face))
         m = plain.mask; for y in 0..<14 { for x in 0..<48 { m[y * ClipCheck.w + x] = y >= 5 && abs(x - 24) < 8 } }; one("a head cut off flat", false, .init(mask: m, face: plain.face))
+        var sharp = [UInt8](), soft = [UInt8](); for i in 0..<10000 { let x: Int = i % 100, y: Int = i / 100; sharp.append((x / 20 + y / 20) % 2 == 0 ? 40 : 160); let v: Double = sin(Double(x) / 16); soft.append(UInt8(100 + 60 * v)) }
+        say("a helmet is sharp, a smear is not", !ClipCheck.blurred(sharp, 100) && ClipCheck.blurred(soft, 100))
         one("two people", false, .init(mask: plain.mask, face: plain.face, crowd: true)); one("close, hair off the top", true, look((0.3, 0.1, 0.4, 0.72)))
         // the same pattern, as it is and enlarged twice
         func wave(_ k: Double) -> [UInt8] { (0..<10000).map { i in let x = Double(i % 100) / k, y = Double(i / 100) / k; return UInt8(128 + 60 * sin(x * 1.1) * cos(y * 0.9) + 50 * sin(x * 0.2)) } }
