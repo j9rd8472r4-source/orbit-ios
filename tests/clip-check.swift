@@ -86,7 +86,7 @@ import Foundation
         let eyes = (0..<(200 * 240)).map { i -> UInt8 in let x = i % 200, y = i / 200; return (abs(y - 90) < 8 && (abs(x - 60) < 20 || abs(x - 140) < 20)) || (abs(y - 180) < 5 && abs(x - 100) < 35) ? 40 : 180 }
         var r = SystemRandomNumberGenerator(); let smear = (0..<(200 * 240)).map { i in UInt8(max(0, min(255, 120 + 60 * sin(Double(i % 200) / 40) + 30 * cos(Double(i / 200) / 50) + Double.random(in: -6...6, using: &r)))) }
         say("a smear with grain over it is no sharp face", ClipCheck.detail(eyes, 200) > 1 && ClipCheck.detail(smear, 200) < 0.5)
-        say("a small hole in the forehead", ClipCheck.holed(400, 300, (0.3, 0.2, 0.3, 0.5)) { abs($0 - 180) < 14 && abs($1 - 95) < 14 ? 0 : 255 } && !ClipCheck.holed(400, 300, (0.3, 0.2, 0.3, 0.5)) { x, _ in x < 125 ? 0 : 255 })
+        say("a small hole in the forehead", ClipCheck.holed(400, 300, (0.3, 0.2, 0.3, 0.5)) { abs($0 - 180) < 14 && abs($1 - 95) < 14 ? 0 : 255 } && !ClipCheck.holed(400, 300, (0.3, 0.2, 0.3, 0.5)) { x, _ in x < 145 ? 0 : 255 })
         if bad > 0 { fatalError("\(bad) failed") }
     }
 }

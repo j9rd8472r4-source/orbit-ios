@@ -106,9 +106,9 @@ struct ClipCheck {
         func part(_ x: Double, _ from: Double, _ to: Double) -> Double { min(1, max(0, (x - from) / (to - from))) }
         return 0.35 * part(crisp, 0.27, 0.34) + 0.2 * part(tall, 0.2, 0.5) + 0.3 * part(like, 0.36, 0.6) + 0.15 * part(light, 60, 140) - (bright < 45 ? 0.5 : bright < 60 ? 0.3 : 0)
     }
-    /// More than 3 in 100 points of the face (an oval in it) were not cut out.
+    /// More than 3 in 100 points of the middle of the face were not cut out. Only the middle: beside a cheek turned away there is background, which is no hole.
     static func holed(_ w: Int, _ h: Int, _ f: (x: Double, y: Double, width: Double, height: Double), _ mask: (Int, Int) -> UInt8) -> Bool {
-        let cx = (f.x + f.width / 2) * Double(w), cy = (f.y + f.height / 2) * Double(h), rx = f.width * 0.4 * Double(w), ry = f.height * 0.42 * Double(h); guard rx > 2, ry > 2 else { return false }
+        let cx = (f.x + f.width / 2) * Double(w), cy = (f.y + f.height / 2) * Double(h), rx = f.width * 0.3 * Double(w), ry = f.height * 0.36 * Double(h); guard rx > 2, ry > 2 else { return false }
         var n = 0, out = 0
         for y in stride(from: max(0, Int(cy - ry)), to: min(h, Int(cy + ry) + 1), by: 2) { for x in stride(from: max(0, Int(cx - rx)), to: min(w, Int(cx + rx) + 1), by: 2) {
             let a = (Double(x) - cx) / rx, b = (Double(y) - cy) / ry; if a * a + b * b < 1 { n += 1; if mask(x, y) < 128 { out += 1 } }

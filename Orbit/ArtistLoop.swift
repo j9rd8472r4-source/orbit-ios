@@ -129,7 +129,7 @@ final class ArtistLoop: @unchecked Sendable {
         guard let id = try await artist(name, over: quick) else { return nil }
         let page = try await text(ArtistPhotos.page(id)); var found = ArtistPhotos.scene(page), albums = ArtistPhotos.albums(page)
         while found == nil, !albums.isEmpty {
-            let some = Array(albums.prefix(4)); albums.removeFirst(some.count)
+            let some = Array(albums.prefix(8)); albums.removeFirst(some.count)
             let l = try await withThrowingTaskGroup(of: (Int, ArtistPhotos.Scene?).self) { g in for (i, u) in some.enumerated() { g.addTask { (i, ArtistPhotos.scene(try await text(u), album: true)) } }; var l = [(Int, ArtistPhotos.Scene?)](); for try await x in g { l.append(x) }; return l }
             found = l.sorted { $0.0 < $1.0 }.compactMap(\.1).first
         }

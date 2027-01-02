@@ -206,9 +206,9 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
     const ready = () => (NATIVE() && d.a.name ? fetch(query('ready', d.id, d.a.name, '', [])).then(r => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null)), pause = ms => new Promise(r => setTimeout(r, ms, null));
     const show = async cut => { if (cut && await live.pack(cut).catch(() => false)) return; stand = 'dots'; const own = d.art && await OrbitTerm.load(d.art).catch(() => null); if (own && live.dots(own)) return; stand = 'record'; for (const u of [d.songs[0] && d.songs[0].art, d.art]) { const im = u && await OrbitTerm.load(u).catch(() => null); if (im) return live.disc(im); } };
     (async () => {
-      const t0 = performance.now(), look = pose ? Promise.resolve(null) : ready(); let photo = null, film = await Promise.race([look.then(r => r || 0), pause(2500)]);
-      if (film === null) { photo = ask('photo'); film = await Promise.race([look, pause(ArtistTop.look || 4000)]); }   // slow net: their photo is made meanwhile
-      let wait = true; if (film && await Promise.race([live.film(film, net === 'cell', () => wait), pause(5000)])) { busy = false; return; }
+      const t0 = performance.now(), look = ready(); let photo = null, film = await Promise.race([look.then(r => r || 0), pause(2500)]);
+      if (film === null) { photo = ask('photo'); film = await Promise.race([look, pause(ArtistTop.look || 6000)]); }   // slow net: their photo is made meanwhile
+      let wait = true; if (film && await Promise.race([live.film(film, net === 'cell', () => wait), pause(5000)])) { pose = 0; busy = false; return; }   // it wins over everything the phone made, a pose picked earlier included
       wait = false; const kept = !pose && await ask('kept'); if (kept && await live.pack(kept).catch(() => false)) { busy = false; return; }
       // never a wait without an end: after nine seconds their photo in dots, and what the phone is still making is there next time
       photo = photo || ask('photo'); await show(await Promise.race([photo, pause(Math.max(Math.min(1500, ArtistTop.wait || 9000), (ArtistTop.wait || 9000) - (performance.now() - t0)))])); busy = false;
@@ -216,7 +216,7 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
       if (!pose && !window.OrbitStill.matches && el.isConnected) ask('clip');   // ready the next time you open them: one picture never turns into another while you look
     })();
     async function better(cut) { if (!stand || busy || !cut || !el.isConnected) return; busy = true; if (await live.pack(cut).catch(() => false)) stand = ''; busy = false; }
-    const page = el.closest('.screen') || el; if (!page._fresh) page._fresh = async () => { if (stand && !busy) better((!pose && await ask('kept')) || await ask('photo')); };   // back on this page
+    const page = el.closest('.screen') || el; if (!page._fresh) page._fresh = async () => { if (!stand || busy) return; const f = await ready(); if (f && stand && !busy && el.isConnected) { busy = true; if (await live.film(f, net === 'cell')) stand = ''; busy = false; } if (stand) better((!pose && await ask('kept')) || await ask('photo')); };   // back on this page
     next = async () => {
       if (busy || !NATIVE()) return; busy = true; buzz('medium'); const was = pose; pose = (pose + 1) % 5;
       const film = !pose && await ready(), got = !film && ((!pose && await ask('kept')) || await ask('photo')); if (film && await live.film(film, net === 'cell')) { const l = poses(); delete l[d.id]; localStorage.setItem('atop-pose', JSON.stringify(l)); } else if (got) { const l = poses(); l[d.id] = pose; localStorage.setItem('atop-pose', JSON.stringify(l)); await live.pack(got); } else pose = was; busy = false;
