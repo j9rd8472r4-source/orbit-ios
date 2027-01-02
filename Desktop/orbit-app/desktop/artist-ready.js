@@ -14,9 +14,9 @@ function sections(html) {
 const moving = (art, keys) => { for (const k of keys) { const v = art?.dictionary?.[k]; if (apple(v?.video) && apple(v.previewFrame?.url)) return { still: v.previewFrame.url, list: v.video }; } return null; };
 /** The video at the top of an artist's page; null when they have none. */
 function ofArtist(html) { const i = sections(html).find(s => /ArtistDetailHeader/.test(s?.id))?.items?.[0]; return i ? moving(i.wideVideoArtwork, ['motionArtistWide16x9', 'motionArtistFullscreen16x9']) : null; }
-/** Their own albums and then their singles, by number, in the order of the page. */
-const albumsOf = html => { const l = sections(html), of = k => l.find(s => String(s?.id).includes(`.${k}-`))?.items || [], id = i => i?.contentDescriptor?.identifiers?.storeAdamID; return [...new Set([...of('Albums').slice(0, 12), ...of('ArtistSingles')].map(id).filter(x => /^\d+$/.test(x)))].slice(0, LOOK); };
-const ofAlbum = html => moving(sections(html).find(s => /^album-detail-header/.test(s?.id))?.items?.[0]?.videoArtwork, ['motionDetailSquare', 'motionSquareVideo1x1']);
+/** Their own albums and then their singles, by address, in the order of the page. */
+const albumsOf = html => { const l = sections(html), of = k => l.find(s => String(s?.id).includes(`.${k}-`))?.items || [], at = i => { const d = i?.contentDescriptor, id = d?.identifiers?.storeAdamID; return /^\d+$/.test(id) ? (apple(d.url) ? d.url : `${PAGE}/album/${id}`) : ''; }; return [...new Set([...of('Albums').slice(0, 12), ...of('ArtistSingles')].map(at).filter(Boolean))].slice(0, LOOK); };   // the full address saves a detour
+const ofAlbum = html => (!/"motion(Detail|Square)/.test(html || '') ? null : moving(sections(html).find(s => /^album-detail-header/.test(s?.id))?.items?.[0]?.videoArtwork, ['motionDetailSquare', 'motionSquareVideo1x1']));
 
 /** The sharpest stream of a playlist no wider than `most`. H.264 first, since not every PC can show the other kind. */
 function stream(text, base, most) {
@@ -35,21 +35,36 @@ function files(text, base) {
 
 function createReady({ fetch }) {
   const get = async (url, wait = 15) => { const r = await fetch(url, { signal: AbortSignal.timeout(wait * 1000) }); if (r.status === 404) return null; if (!r.ok) throw new Error(`${new URL(url).hostname} said ${r.status}`); return r; };
-  const page = async url => { const r = await get(url); return r ? r.text() : ''; }, bytes = async (url, wait) => { const r = await get(url, wait); if (!r) throw new Error('gone'); if (+r.headers.get('content-length') > BIG) throw new Error('too big'); return Buffer.from(await r.arrayBuffer()); };
+  const page = async url => { if (!url) return ''; const r = await get(url); return r ? r.text() : ''; }, bytes = async (url, wait) => { const r = await get(url, wait); if (!r) throw new Error('gone'); if (+r.headers.get('content-length') > BIG) throw new Error('too big'); return Buffer.from(await r.arrayBuffer()); };
   const video = async (list, most) => { const s = stream(await page(list), list, most), f = s && files(await page(s.url), s.url); return f ? { files: f, w: s.w, h: s.h } : null; };
+  const isMp4 = b => b.toString('latin1', 4, 8) === 'ftyp';
+  /** The address of their page: Apple's small search answers sooner, but refuses now and then; its web page is asked at the same time. */
+  async function whose(name) {
+    const q = encodeURIComponent(R.listed(name)), me = R.plain(R.listed(name));
+    const quick = get(`https://itunes.apple.com/search?term=${q}&entity=musicArtist&limit=10&country=AU`, 6).then(r => r.json()).then(d => { const u = d.results?.find(a => R.plain(a.artistName) === me)?.artistLinkUrl; return apple(u) ? u.split('?')[0] : null; }).catch(() => null);
+    const slow = page(`${PAGE}/search?term=${q}`).then(t => { if (!sections(t).length) throw new Error('Apple\'s search said nothing'); const id = R.artistIn(t, name); return id ? `${PAGE}/artist/${id}` : null; });
+    return new Promise((done, fail) => { let left = 2, bad = null; const end = u => { if (u) done(u); else if (!--left) (bad ? fail(bad) : done(null)); }; quick.then(end); slow.then(end, e => { bad = e; end(null); }); });
+  }
   return {
-    /** { meta, webp } with the still the video starts from, null when there is nothing for them. Throws when Apple can't be reached. */
-    async look(name) {
-      const found = await page(`${PAGE}/search?term=${encodeURIComponent(R.listed(name))}`); if (!sections(found).length) throw new Error('Apple\'s search said nothing');
-      const id = R.artistIn(found, name); if (!id) return null; const own = await page(`${PAGE}/artist/${id}`); let m = ofArtist(own), wide = !!m;
-      if (!m) for (let l = albumsOf(own); l.length && !m; l = l.slice(4)) m = (await Promise.all(l.slice(0, 4).map(a => page(`${PAGE}/album/${a}`)))).map(ofAlbum).find(Boolean) || null;
-      if (!m) return null; const [w, h] = wide ? [1600, 900] : [1100, 1100], webp = await bytes(m.still.replace('{w}', w).replace('{h}', h).replace('{c}', wide ? 'sr' : 'bb').replace('{f}', 'webp'));
-      if (webp.toString('latin1', 8, 12) !== 'WEBP') throw new Error('no picture'); return { meta: { kind: 'ready', wide, w, h, list: m.list }, webp };
+    /** { meta, webp } with the still the video starts from, null when there is nothing for them. Throws when Apple can't be reached. `found` is told
+     *  first, so that the video can be on its way while the still is. */
+    async look(name, found = () => {}) {
+      const own = await page(await whose(name)); if (!own) return null; let m = ofArtist(own), wide = !!m;
+      // the albums are asked for side by side, and the first of them in the order of their page wins
+      if (!m) for (let l = albumsOf(own); l.length && !m; l = l.slice(8)) { const all = l.slice(0, 8).map(u => page(u)); for (const p of all) p.catch(() => {}); for (const p of all) if ((m = ofAlbum(await p))) break; }
+      if (!m) return null; const [w, h] = wide ? [1600, 900] : [1100, 1100], meta = { kind: 'ready', wide, w, h, list: m.list }; found(meta);
+      const webp = await bytes(m.still.replace('{w}', w).replace('{h}', h).replace('{c}', wide ? 'sr' : 'bb').replace('{f}', 'webp')); if (webp.toString('latin1', 8, 12) !== 'WEBP') throw new Error('no picture'); return { meta, webp };
     },
-    /** The video itself, as one file. */
-    async fetch(list, wide) {
-      if (!apple(list)) return null; const v = await video(list, wide ? WIDE : SQUARE); if (!v) return null; const l = []; let all = 0; for (const u of v.files) { const b = await bytes(u, 90); if ((all += b.length) > BIG) throw new Error('too big'); l.push(b); }
-      const mp4 = Buffer.concat(l); return mp4.toString('latin1', 4, 8) === 'ftyp' ? mp4 : null;
+    /** The video itself, as one file. `begun` gets it while it is still coming in: { size, got, n, more } with n bytes of got there so far. */
+    async fetch(list, wide, begun = () => {}) {
+      if (!apple(list)) return null; const v = await video(list, wide ? WIDE : SQUARE); if (!v) return null;
+      if (v.files.length > 1) { const l = []; let all = 0; for (const u of v.files) { const b = await bytes(u, 90); if ((all += b.length) > BIG) throw new Error('too big'); l.push(b); } const mp4 = Buffer.concat(l); return isMp4(mp4) ? mp4 : null; }
+      const r = await get(v.files[0], 90), size = +r?.headers.get('content-length'); if (!r) throw new Error('gone'); if (size > BIG) throw new Error('too big'); if (!size || !r.body || r.headers.get('content-encoding')) { const b = Buffer.from(await r.arrayBuffer()); return isMp4(b) ? b : null; }
+      const live = { size, got: Buffer.alloc(size), n: 0, failed: false, wake: new Set(), more() { return new Promise(f => this.wake.add(f)); } }, tell = () => { const l = [...live.wake]; live.wake.clear(); for (const f of l) f(); }; let told = false;
+      try {
+        for await (const b of r.body) { if (live.n + b.length > size) throw new Error('longer than it said'); live.got.set(b, live.n); live.n += b.length; if (!told && live.n >= Math.min(size, 65536)) { if (!isMp4(live.got)) { live.failed = true; return null; } told = true; begun(live); } tell(); }
+        if (live.n !== size) throw new Error('cut off'); return live.got;
+      } catch (e) { live.failed = true; throw e; } finally { tell(); }
     },
   };
 }

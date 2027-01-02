@@ -27,8 +27,19 @@ window.ArtistStage = (() => {
     return { stop, turn, redraw() { if (!dead && n && v.readyState > 1) { gl.viewport(0, 0, cv.width, cv.height); gl.drawArrays(gl.TRIANGLES, 0, 3); } }, get playing() { return !dead && !v.paused; } };
   }
   // a video that Apple made: just played, over the still it starts from
-  function reel(v, url, first) {
-    let dead = false, seen = true; v.muted = v.loop = v.playsInline = true; v.disablePictureInPicture = true; v.src = url;
+  // A file that is still coming in is handed over piece by piece: asked for as a file, the player first wants to see its end
+  async function pour(v, url, gone) {
+    const ms = new MediaSource(), blob = URL.createObjectURL(ms); v.src = blob; await new Promise(r => ms.addEventListener('sourceopen', r, { once: true })); URL.revokeObjectURL(blob); const r = (await fetch(url)).body.getReader(); let sb = null, held = new Uint8Array(0);
+    const put = b => new Promise((ok, no) => { sb.onupdateend = ok; sb.onerror = () => no(new Error('video')); sb.appendBuffer(b); });
+    for (;;) {
+      const { done, value } = await r.read(); if (gone()) return void r.cancel().catch(() => {}); if (done) break; if (sb) { await put(value); continue; }
+      const all = new Uint8Array(held.length + value.length); all.set(held); all.set(value, held.length); held = all; let i = 0; while (i < held.length - 8 && !(held[i] === 97 && held[i + 1] === 118 && held[i + 2] === 99 && held[i + 3] === 67)) i++;   // avcC
+      if (i < held.length - 8) { sb = ms.addSourceBuffer(`video/mp4; codecs="avc1.${[5, 6, 7].map(k => held[i + k].toString(16).padStart(2, '0')).join('')}"`); await put(held); held = null; } else if (held.length > 4e5) { r.cancel().catch(() => {}); throw new Error('another kind of video'); }
+    }
+    if (sb && ms.readyState === 'open') ms.endOfStream();
+  }
+  function reel(v, url, first, live) {
+    let dead = false, seen = true; v.muted = v.loop = v.playsInline = true; v.disablePictureInPicture = true; if (live && window.MediaSource) pour(v, url, () => dead).catch(() => { if (!dead) { v.src = url; turn(); } }); else v.src = url;
     const turn = () => { if (dead) return; if (!v.isConnected) return stop(); if (seen && v.offsetParent && !resting()) v.play().catch(() => {}); else v.pause(); }, eye = new IntersectionObserver(l => { seen = l[l.length - 1].isIntersecting; turn(); }); eye.observe(v); const off = watch(turn);
     v.requestVideoFrameCallback(() => { if (!dead) first(); }); v.addEventListener('error', () => { if (!dead) { stop(); v.remove(); } }); turn();
     function stop() { if (dead) return; dead = true; eye.disconnect(); off(); v.pause(); v.removeAttribute('src'); v.load(); }
@@ -74,13 +85,13 @@ window.ArtistStage = (() => {
   function place(t) {
     if (!t.hero.isConnected) return; const w = t.hero.clientWidth, H = t.hero.clientHeight; if (!w || !H) return; t.back.style.height = `${H}px`;
     if (t.w !== w || t.h !== H) { t.w = w; t.h = H; ground(t); letters(t, w, H); } const m = t.m; if (!m) return;
-    if (m.kind === 'ready') { Object.assign(t.man.style, { left: 0, top: 0, width: `${w}px`, height: `${H}px` }); if (m.video && !t.film && !still.matches) { const v = $('video', t.man) || t.man.appendChild(document.createElement('video')); t.film = reel(v, `${m.src}.mp4?${m.at}`, () => t.man.classList.add('live')); } return; }
+    if (m.kind === 'ready') { Object.assign(t.man.style, { left: 0, top: 0, width: `${w}px`, height: `${H}px` }); if (m.video && !t.film && !still.matches) { const v = $('video', t.man) || t.man.appendChild(document.createElement('video')); t.film = reel(v, `${m.src}.mp4?${m.at}`, () => t.man.classList.add('live'), m.live); } return; }
     const room = 12, avail = H - room, head = m.face * 1.35; let S = clamp(avail / (1 - m.top), .34 * avail / head, .58 * avail / head); if (m.cut) S = clamp(Math.max(S, H), H, Math.max(H, (H - 12) / m.chin));   // a head that the picture itself cuts off goes against the top edge
     const W = S * m.w / m.h, y = m.cut ? Math.max(H - S, -S * .03) : S * (1 - m.top) > avail ? room - S * m.top : H - S, x = w / 2 - m.cx * W; if (m.image) { const D = Math.min(H * 1.06, w * .62); Object.assign(t.man.style, { left: `${(w - D) / 2}px`, top: `${H * .2}px`, width: `${D}px`, height: `${D}px` }); return; } Object.assign(t.man.style, { left: `${x}px`, top: `${y}px`, width: `${W}px`, height: `${S}px` });
     if (m.video) { const cv = $('canvas', t.man), K = Math.min(m.h / S, devicePixelRatio || 1), cw = Math.round(W * K), ch = Math.round(S * K); if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; t.film?.redraw(); } if (!t.film && !still.matches) t.film = film(cv, `${m.src}.mp4?${m.at}`, () => t.man.classList.add('live')); }
   }
   async function show(t, m) {
-    const man = document.createElement('div'); man.className = `as-man ${m.kind}`; if (m.canvas) { man.classList.add('dots'); man.append(m.canvas); } else if (m.image) man.append(m.image); else { const im = new Image(); im.alt = ''; im.src = `${m.src}.webp?${m.at}`; try { await im.decode(); } catch { return false; } man.append(im); if (m.video && m.kind !== 'ready') man.append(document.createElement('canvas')); }
+    const man = document.createElement('div'); man.className = `as-man ${m.kind}`; if (m.canvas) { man.classList.add('dots'); man.append(m.canvas); } else if (m.image) man.append(m.image); else if (m.bare) { const im = new Image(); im.alt = ''; man.append(im); ask('ready', { ...query(t.a), still: true }).then(r => { if (r) im.src = `${r.src}.webp?${r.at}`; }); } else { const im = new Image(); im.alt = ''; im.src = `${m.src}.webp?${m.at}`; try { await im.decode(); } catch { return false; } man.append(im); if (m.video && m.kind !== 'ready') man.append(document.createElement('canvas')); }
     if (!t.hero.isConnected) return true; t.m = m; t.man = man; t.back.append(man); const scene = m.kind === 'ready'; if (scene !== !!t.scene) { t.scene = scene; t.back.classList.toggle('scene', scene); t.hero.classList.toggle('as-scene', scene); if (t.w) { ground(t); letters(t, t.w, t.h); } } place(t); const rest = () => { if (!man.isConnected) return off(); man.classList.toggle('rest', resting()); }, off = watch(rest); rest(); return true;
   }
   // nobody to cut out: the cover of their most played song as a record, turning
@@ -106,6 +117,13 @@ window.ArtistStage = (() => {
     const had = tops()[id], found = await ask('kept', { id }), kept = found?.unsure ? null : found; if (!(kept || had) || !body.isConnected || $('.ax-hero', body)) return; const A = window.ArtistLetters, hero = document.createElement('div');
     hero.className = 'ax-hero pg-done'; body.classList.add('pg', 'pg-artist'); body.prepend(hero); const t = body.orbitEarly = top(hero, body, { id, name: had?.n || kept?.name || '' }); if (had && A.F[had.f]) paint(t, had.two, A.F[had.f]); if (kept) t.first = show(t, kept);
   }
+  // the pointer rests on an artist, or presses: Apple is asked then already, one at a time. Only the still, the video waits for the page
+  const LINK = '[data-artist-id],[data-go="artist"][data-arg]', hinted = new Set(); let rest = 0, hinting = false;
+  function hint(el) {
+    const d = el.dataset, id = d.artistId || d.arg, name = String(d.pic || (d.artistId ? el : $('b,.ct,.an', el) || {}).textContent || '').trim(); if (!id || !name || hinting || hinted.has(id) || still.matches) return;
+    hinting = true; hinted.add(id); ask('ready', { id, name, hint: true }).finally(() => { hinting = false; });
+  }
+  document.addEventListener('pointerover', e => { clearTimeout(rest); const el = e.target.closest?.(LINK); if (el) rest = setTimeout(hint, 150, el); }, { passive: true }); document.addEventListener('pointerdown', e => { const el = e.target.closest?.(LINK); if (el) hint(el); }, { passive: true, capture: true });
   function build(hero) {
     const a = hero.orbitArtist, body = hero.closest('.body'); if (!a?.name || !body) return; let t = body.orbitEarly; body.orbitEarly = null;
     if (t && t.a.id === a.id) { const same = t.a.name === a.name; t.a = a; t.hero = hero; body.prepend(t.back); hero.classList.add('as-on'); hero.classList.toggle('as-scene', !!t.scene); hero.orbitStage = t; follow(t); if (!same) t.font = null; } else t = top(hero, body, a);
@@ -115,7 +133,7 @@ window.ArtistStage = (() => {
     })();
     t.done = (async () => {
       const q = query(a), clipLater = async () => { if (still.matches) return; const c = await ask('clip', q); if (!c?.video || !hero.isConnected) return; if (!hero.clientWidth || !t.m || t.m.kind === 'disc' || t.m.kind === 'print') await swap(t, c); else t.next = c; };
-      const play = async () => { if (still.matches || t.m.video) return; const c = await ask('moving', q); if (c?.video && hero.isConnected && t.m.kind === 'ready') { t.m.video = true; place(t); } }; t.play = play;
+      const play = async () => { if (still.matches || t.m.video) return; const c = await ask('moving', q); if (c?.video && hero.isConnected && t.m.kind === 'ready') { t.m.video = true; t.m.live = c.live; place(t); } }; t.play = play;
       let kept = t.first && await t.first ? t.m : await ask('kept', q), came = false; if (kept?.kind === 'ready' && (t.m === kept || await show(t, kept))) { play(); return; }
       // what Apple has comes first. Until it answers their name stands there alone, then a kept photo or a cover, turning
       if (!kept || kept.unsure) {
