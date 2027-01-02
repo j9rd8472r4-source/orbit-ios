@@ -8,6 +8,13 @@ This is the editable source for the installed Windows Orbit app. The approved na
 - Run `npm install` and `npm start` from this directory.
 - The music engine uses `yt-dlp[default]` and `ytmusicapi`. The in-app engine update installs these packages.
 
+## MARS, the DJ (2 January 2027)
+Home's first tile starts him. He types one line, plays a set of four songs, then comes back with a line and the next set, for as long as you listen. "New set" in the bar starts the next one now; hold it (or right click) to ask for something or to stop him. Two Nexts in a row change the set too, and playing anything else ends it. The normal player stays: he looks over the top of the cover and never covers it or the lyrics.
+
+- `desktop/web/mars-mind.js`: what he picks and when (no page in it; `tests/mars.test.js`). The next set goes into Orbit's own queue while this one plays, so there is no gap and it works minimised.
+- `desktop/web/mars-term.js` and `.css`: his tile, his place in the bar, the full player. `STANDS = false` keeps him from standing up at a new set. `desktop/web/mars-art.js` draws him.
+- His lines are only true ones (your plays, the month you played it, never played). "Loud" and "slow" go by the look Orbit gave a song when it heard it (vibes-term.js), or the artist's genre at Apple. His own plays are kept in localStorage `orbit.mars`, so they don't count as your favourites for his next picks. Your stats count them as always.
+
 ## A look for every song (23 December 2026)
 
 The full player always shows the same land: the queue as ridges, with the song as a record planet that crosses the sky (`ridges` in `album-term.js`, `sky()` in `player-fx.js`). Its shape is never changed. `desktop/web/vibes-term.js` gives each song one of seven looks, and `OrbitDress` draws around the land: weather that suits the look (quiet: snow; acoustic: fireflies; dreamy: twinkling stars; pop: squares that jump on the beat; rap: embers; rock: rain and embers; electronic: streaks of stars), light on the horizon that is the sound's own spectrum, notes as joined-up stars, the singer's melody as a line out of the planet, and a moon that circles the ring once a bar. The look comes from the genre Apple lists for the song (`meta.js`), what the music does (`music-ear.js`) and the words. The button at the top of the picture changes it for one song.

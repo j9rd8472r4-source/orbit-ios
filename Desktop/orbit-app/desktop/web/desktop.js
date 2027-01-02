@@ -169,7 +169,7 @@
     if (P.loading) return P.wantPlay ? pause() : resume();
     return P.playing ? pause() : resume();
   }
-  function next() { advance(false); }
+  function next() { if (window.OrbitDJ?.skip()) return; advance(false); }   // the DJ changes his set at the second skip in a row
   function previous() {
     if (P.position > 3 || P.index <= 0) return seek(0);
     P.index--; load();
