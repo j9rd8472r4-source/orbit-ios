@@ -44,7 +44,7 @@ final class ArtistLoop: @unchecked Sendable {
     private var lines = [String]()
     private func note(_ s: String) {
         Diary.note("artist", s)
-        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; lock.lock(); lines.append(f.string(from: Date()) + " " + s); if lines.count > 80 { lines.removeFirst(lines.count - 80) }; lock.unlock()
+        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; lock.lock(); lines.append(f.string(from: Date()) + " " + s); if lines.count > 250 { lines.removeFirst(lines.count - 200) }; lock.unlock()
     }
     var log: [String] { lock.lock(); defer { lock.unlock() }; return lines }
     // no colour conversions: what goes in comes out
@@ -525,7 +525,7 @@ final class ArtistLoop: @unchecked Sendable {
 
     private struct Window { let score: Double; let from: Double; let to: Double; let video: Remote; let bars: [UInt8] }
     /// Seconds worth a closer look, judged by the key pictures alone.
-    private func scout(_ r: Remote, _ keys: [Key], _ known: [FaceMatch.Print]) throws -> [Window] {
+    private func scout(_ r: Remote, _ keys: [Key], _ known: [FaceMatch.Print], _ name: String) throws -> [Window] {
         let asset = AVURLAsset(url: r.file); guard let track = asset.tracks(withMediaType: .video).first, track.naturalSize.width >= 1280, let any = track.formatDescriptions.first else { return [] }
         let form = any as! CMFormatDescription, size = track.naturalSize; var session: VTDecompressionSession?
         guard VTDecompressionSessionCreate(allocator: nil, formatDescription: form, decoderSpecification: nil, imageBufferAttributes: [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA] as CFDictionary, outputCallback: nil, decompressionSessionOut: &session) == noErr, let session else { return [] }
@@ -561,6 +561,7 @@ final class ArtistLoop: @unchecked Sendable {
             }
             rest(0.012)
         }
+        note(String(format: "%@: %d of %d key pictures read, %d with a face, best %.2f", name, l.count, keys.count, l.filter { $0.face != nil }.count, l.map(\.score).max() ?? 0))
         return ClipCheck.windows(l.map { ($0.t, $0.small, $0.score) }, end: min(40, r.parts.samples.map(\.time).max() ?? 0)).map { Window(score: $0.score, from: $0.from, to: $0.to, video: r, bars: lit) }
     }
     /// A closer look at a few seconds: the shots in them that pass.
@@ -592,7 +593,7 @@ final class ArtistLoop: @unchecked Sendable {
         for url in try await previews(name) {
             if stopped || tired { throw Stop.later }
             guard let v = try await open(url) else { continue }
-            videos.append(v); let k = try await keys(v), l = try await onQueue { try self.scout(v, k, known) }.sorted { $0.score > $1.score }
+            videos.append(v); let k = try await keys(v), l = try await onQueue { try self.scout(v, k, known, name) }.sorted { $0.score > $1.score }
             for w in l { if !great, looked < 6, w.score >= 0.75 { try await closer(w) } else { later.append(w) } }
             if great || (videos.count >= 8 && !good.isEmpty) { break }
         }

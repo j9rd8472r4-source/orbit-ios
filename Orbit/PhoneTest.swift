@@ -3,6 +3,7 @@ import UIKit
 import WebKit
 import MediaPlayer
 import AVFoundation
+import Vision
 
 // Never in the app you install: only in the iPhone simulator, and only when started with ORBIT_TEST=1 (.github/workflows/build-ipa.yml,
 // "simulator"). Opens the real pages, makes the real pictures, plays a real song, leaves the app, and writes down what happened
@@ -118,6 +119,23 @@ import AVFoundation
 
     // the pieces on their own
     private static func parts() async {
+        // what the artist pictures need from the system, one by one, with the reason when something doesn't work here
+        let told = Task { var n = 0; while !Task.isCancelled { let l = ArtistLoop.shared.log; if l.count > n { say(l[n...].joined(separator: "\n")); n = l.count }; await rest(5) } }
+        await senses()
+        // the best picture of them without their own photo: which one it picks from the video stills
+        for n in ["Travis Scott", "Oasis"] {
+            for k in 0..<1 {
+                let t = Date()
+                do { let d = try await ArtistLoop.shared.makePhoto(n, "", [], k); sheet(d, "photo-\(k)-" + n); say(String(format: "photo %d %@: %.1f s", k, n, Date().timeIntervalSince(t))) }
+                catch { say("photo \(k) \(n): none (\(error))"); break }
+            }
+        }
+        for n in ["Zara Larsson", "Sabrina Carpenter"] {
+            let t = Date()
+            do { let d = try await ArtistLoop.shared.makeClip(n); sheet(d, n); say(String(format: "clip %@: %.1f s, %.1f MB", n, Date().timeIntervalSince(t), Double(d.count) / 1e6)) }
+            catch { say(String(format: "clip %@: none (%@), %.1f s", n, String(describing: error), Date().timeIntervalSince(t))) }
+        }
+        await rest(6); told.cancel()
         // the native song reader against numbers made by tests/lib/ear-measure.js (tests/ear-native.js writes both files)
         let wav = docs.appendingPathComponent("ear-test.wav")
         if FileManager.default.fileExists(atPath: wav.path) {
@@ -126,20 +144,21 @@ import AVFoundation
         if FileManager.default.fileExists(atPath: wav.path) {
             let t = Date(), d = await SongEar.band(file: wav); say(String(format: "who plays: %.1f s, ", Date().timeIntervalSince(t)) + (d.flatMap { String(data: $0.prefix(500), encoding: .utf8) } ?? "FAIL nothing"))
         }
-        // the best picture of them without their own photo: which one it picks from the video stills
-        for n in ["Travis Scott", "Oasis", "Taylor Swift"] {
-            for k in 0..<1 {
-                let t = Date()
-                do { let d = try await ArtistLoop.shared.makePhoto(n, "", [], k); sheet(d, "photo-\(k)-" + n); say(String(format: "photo %d %@: %.1f s", k, n, Date().timeIntervalSince(t))) }
-                catch { say("photo \(k) \(n): none (\(error))"); break }
+    }
+    private static func senses() async {
+        func get(_ u: String) async -> Data? { try? await URLSession.shared.data(from: URL(string: u)!).0 }
+        var seen = [[FaceMatch.Print]](); say("face comparison loaded: \(FaceMatch.works)")
+        for n in ["Taylor Swift", "Zara Larsson", "Travis Scott"] {
+            guard let d = await get(ArtistPhotos.search(n)) else { say("\(n): no answer"); continue }
+            guard let p = ArtistPhotos.deezer(d, { $0 == n }), let i = await get(p.url), let cg = UIImage(data: i)?.cgImage else { say("\(n): no photo"); continue }
+            let a = VNDetectFaceRectanglesRequest(), b = VNDetectFaceLandmarksRequest(), c = VNGeneratePersonSegmentationRequest()
+            for (w, r) in [("faces", a), ("eyes", b), ("outline", c)] as [(String, VNRequest)] {
+                r.usesCPUOnly = true; let t = Date()
+                do { try VNImageRequestHandler(cgImage: cg).perform([r]); say(String(format: "%@ %dx%d %@: %d in %.1f s", n, cg.width, cg.height, w, r.results?.count ?? -1, Date().timeIntervalSince(t))) } catch { say("\(n) \(w): \(error)") }
             }
+            let l = FaceMatch.prints(cg); say("\(n): \(l.count) faces described"); seen.append(l)
         }
-        for n in ["Zara Larsson", "Taylor Swift", "Sabrina Carpenter", "Travis Scott"] {
-            let t = Date()
-            do { let d = try await ArtistLoop.shared.makeClip(n); sheet(d, n); say(String(format: "clip %@: %.1f s, %.1f MB", n, Date().timeIntervalSince(t), Double(d.count) / 1e6)) }
-            catch { say(String(format: "clip %@: none (%@), %.1f s", n, String(describing: error), Date().timeIntervalSince(t))) }
-        }
-        say("ARTIST LOG\n" + ArtistLoop.shared.log.joined(separator: "\n"))
+        if seen.count > 1, let a = seen[0].first, let b = seen[1].first { say("two different people are alike by \(FaceMatch.alike(a, b))") }
     }
     private static func sheet(_ d: Data, _ name: String) {
         func int(_ at: Int) -> Int { d.subdata(in: at..<(at + 4)).withUnsafeBytes { Int($0.loadUnaligned(as: Int32.self)) } }
