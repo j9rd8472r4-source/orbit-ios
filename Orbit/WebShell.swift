@@ -327,7 +327,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         case "offlineRemove": Downloads.shared.remove(body["ids"] as? [String] ?? [], all: body["all"] as? Bool ?? false)
         case "soundLog":
             #if !SIGNAL && !VIDEOS
-            let artistLog = ["Artist pictures:"] + ArtistLoop.shared.log
+            let artistLog = ["Artist pictures:"] + ArtistLoop.shared.log.suffix(100)
             #else
             let artistLog = [String]()
             #endif

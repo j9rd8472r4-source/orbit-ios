@@ -13,13 +13,16 @@ on:
       job:
         description: The apps to install, or a run in the iPhone simulator (what happened is in the log), or both
         type: choice
-        options: [app, simulator, both]
+        options: [app, simulator, both, artists]
         default: app
       which:
         description: The app the simulator runs
         type: choice
         options: [Orbit, Sputnik]
         default: Orbit
+      names:
+        description: For "artists", whose pictures to make (A, B, C)
+        default: Zara Larsson, Travis Scott
 
 concurrency:
   group: orbit-fluid-${{ github.ref }}-${{ inputs.runner }}-${{ inputs.job }}
@@ -27,7 +30,7 @@ concurrency:
 
 jobs:
   build:
-    if: inputs.job != 'simulator'
+    if: inputs.job == 'app' || inputs.job == 'both'
     runs-on: ${{ inputs.runner }}   # (was macos-latest: its Apple-silicon Macs were at capacity, 2026-11-24)
     steps:
       - uses: actions/checkout@v4
@@ -94,7 +97,7 @@ jobs:
           for F in *.ipa; do echo "BEGIN $F"; base64 -i "$F" -b 3000; echo "END"; done
 
   simulator:
-    if: inputs.job != 'app'
+    if: inputs.job == 'simulator' || inputs.job == 'both'
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
     steps:
@@ -108,3 +111,17 @@ jobs:
           xcodebuild -project Orbit.xcodeproj -scheme ${{ inputs.which }} -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ONLY_ACTIVE_ARCH=NO ARCHS=$(uname -m) SWIFT_OPTIMIZATION_LEVEL=-O CODE_SIGN_IDENTITY="-" > /tmp/build.log 2>&1 || { grep -E "error:" /tmp/build.log | sort -u | head -40; exit 1; }
       - name: Run it
         run: bash tests/simulator.sh ${{ inputs.which }}
+
+  artists:
+    if: inputs.job == 'artists'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make them
+        env:
+          NAMES: ${{ inputs.names }}
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          bash tests/artist-mac.sh "$NAMES"
