@@ -20,12 +20,13 @@ struct ClipCheck {
             if covered(l.mask, f.x + f.width * 0.12, f.y + f.height * 0.08, f.width * 0.76, f.height * 0.84) < 0.95 { return "holes in the face" }
             // cut out up to the top edge, away from the head: a statue, a lamp, a wall
             let far = (0..<w).filter { x in l.mask[w + x] && abs((Double(x) + 0.5) / Double(w) - f.x - f.width / 2) > f.width * 1.2 }.count
-            if f.y > 0.12, far >= 2 { return "something beside them" }
+            if f.y > 0.12, far >= 2 { return beside }
             if f.y + f.height * 1.1 < 0.9, covered(l.mask, f.x + f.width * 0.15, f.y + f.height * 1.1, f.width * 0.7, f.height * 0.4) < 0.6 { return "nothing under the head" }
         }
         if whole(l.mask) < 0.93 { return "loose pieces" }
         return ragged(l.mask) > 7.5 ? "a ragged outline" : nil
     }
+    static let beside = "something beside them"
     static let least = 5   // looks in a row, so a bit more than a second, which then plays there and back
     /// Looks a quarter of a second apart: the longest part of the shot with nothing wrong in it, or what is wrong.
     static func clean(_ looks: [Look]) -> (run: Range<Int>, why: String?) {
@@ -48,6 +49,19 @@ struct ClipCheck {
         var n = [String: Int](); for i in looks.indices { if let w = wrong[i] ?? (looks[i].face == nil ? "no upright face" : nil) { n[w, default: 0] += 1 } }
         let most = n.max { ($0.value, $1.key) < ($1.value, $0.key) }
         return (best, (most.map { "\($0.key) (\($0.value) of \(looks.count))" } ?? "the outline jumps") + ", \(best.count) good in a row")
+    }
+    /// Key pictures (time, 32 x 36 greys, how good; 0: nobody to be seen, -1: no good) to seconds worth fetching: pictures of one scene belong together, at most 5.5 s round the best of them.
+    static func windows(_ l: [(t: Double, small: [UInt8], score: Double)], end: Double) -> [(score: Double, from: Double, to: Double)] {
+        var out = [(score: Double, from: Double, to: Double)](), i = 0
+        func apart(_ a: [UInt8], _ b: [UInt8]) -> Double { Double(zip(a, b).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }) / Double(max(1, a.count)) / 255 }
+        while i < l.count {
+            var j = i; while j + 1 < l.count, apart(l[j].small, l[j + 1].small) < 0.13 { j += 1 }
+            let best = l[i...j].max { $0.score < $1.score }!; var from = l[i].t, to = j + 1 < l.count ? l[j + 1].t : end
+            if to - from > 5 { from = l[i...j].last { $0.t <= best.t - 1.2 }?.t ?? from; to = min(to, from + 5.5) }
+            if best.score > 0, to - from > 1.3 { out.append((best.score, from, to)) } else if best.score == 0, to - from > 2.5 { out.append((0.05, from, to)) }   // nobody in the first picture of a long scene: perhaps they come in
+            i = j + 1
+        }
+        return out
     }
     /// nil when the whole shot is good, give or take its ends.
     static func problem(_ looks: [Look]) -> String? {
@@ -80,9 +94,10 @@ struct ClipCheck {
 
     /// How good a shot is that passed, 0 to 1: crisp, surely them, close, and with light on it. A face in the shade loses a lot, but is better than nobody. From `great` on there is no need to look further.
     static let great = 0.7
+    static let fair = 0.5   // below this a good photo is better than the video
     static func score(crisp: Double, tall: Double, like: Double, light: Double, bright: Double = 128) -> Double {
         func part(_ x: Double, _ from: Double, _ to: Double) -> Double { min(1, max(0, (x - from) / (to - from))) }
-        return 0.35 * part(crisp, 0.27, 0.34) + 0.2 * part(tall, 0.2, 0.5) + 0.3 * part(like, 0.36, 0.6) + 0.15 * part(light, 60, 140) - (bright < 60 ? 0.3 : 0)
+        return 0.35 * part(crisp, 0.27, 0.34) + 0.2 * part(tall, 0.2, 0.5) + 0.3 * part(like, 0.36, 0.6) + 0.15 * part(light, 60, 140) - (bright < 45 ? 0.5 : bright < 60 ? 0.3 : 0)
     }
     static func middle(_ l: [Double]) -> Double { l.isEmpty ? 0 : l.sorted()[l.count / 2] }
     /// How bright the lighter parts of the face itself are, without hair and background.

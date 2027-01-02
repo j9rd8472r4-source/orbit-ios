@@ -88,7 +88,8 @@ In the folder but not loaded: `mars.js`, `mars-figure.js`, `mars.css` (the AI DJ
 | `Orbit/WebShell.swift` | the web view, `orbit://` files and network relay, every message between page and app |
 | `Orbit/Player.swift`, `HiddenYTM.swift` | queue, playback, Lock Screen controls; the hidden YouTube Music page that streams |
 | `Orbit/Downloads.swift`, `SongEar.swift` | songs kept on the phone; reading them for the moving pictures |
-| `Orbit/ArtistLoop.swift`, `ClipCheck.swift`, `FaceMatch.swift` | makes the artist's moving picture; which shots make sense; is it the artist or somebody else (`swiftc -parse-as-library Orbit/ClipCheck.swift Orbit/FaceMatch.swift tests/clip-check.swift`, runs on Linux) |
+| `Orbit/ClipParts.swift`, `ArtistPhotos.swift` | reads only the useful seconds of a music video (key pictures first); good photos from Apple Music and Deezer when no video will do |
+| `Orbit/ArtistLoop.swift`, `ClipCheck.swift`, `FaceMatch.swift` | makes the artist's moving picture; which shots make sense; is it the artist or somebody else (`swiftc -parse-as-library Orbit/ClipCheck.swift Orbit/FaceMatch.swift Orbit/ClipParts.swift Orbit/ArtistPhotos.swift tests/clip-check.swift`, runs on Linux) |
 | `Models/SameFace.mlpackage` | the face comparison, made by `tools/same-face.py` (OpenCV's SFace, Apache-2.0). Without it nothing is refused |
 | `Orbit/LockMotion.swift`, `LockArt.swift`, `LockWords.swift` | Lock Screen lyrics ("Print"), older styles, words while the page sleeps |
 | `Orbit/BackgroundSync.swift`, `Spotify.swift`, `Siri.swift`, `Tars.swift` | PC sync in the background; Spotify import; Siri; MARS |
