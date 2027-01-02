@@ -1028,7 +1028,7 @@ function ArtistScreen(id) {
   // on), the artist's logo for the name when TheAudioDB has one (else the name), info / Play / shuffle, "You liked",
   // Popular with every song's album cover and your plays, then Discography (every release, newest first) and the
   // albums YouTube Music lists.
-  return (body, setTitle) => load(body, async () => {
+  return (body, setTitle) => { const going = load(body, async () => {
     const [a, counts, mine, likes] = await Promise.all([call('artist', id), call('playCounts').catch(() => ({})), call('artistPlays', id).catch(() => 0), call('likes').catch(() => [])]);
     setTitle(a.name || '');
     const songs = (a.songs || []).map((t, i) => [t, i]).sort((x, y) => (counts[y[0].id] || 0) - (counts[x[0].id] || 0) || x[1] - y[1]).map(x => x[0]);
@@ -1058,7 +1058,7 @@ function ArtistScreen(id) {
       if (pic && !hero.classList.contains('as-on')) { const im = new Image(); im.decoding = 'async'; im.className = 'ax-new'; im.onload = () => { const ph = $('.ax-photo', hero); if (!ph || !hero.isConnected) return; ph.append(im); requestAnimationFrame(() => im.classList.add('in')); setTimeout(() => { [...ph.children].forEach(c => { if (c !== im) c.remove(); }); }, 700); }; im.src = pic; }
       const sub = $('.ax-sub', hero); if (sub && info.genre) sub.textContent = [mine >= 1 ? `You: ${plural(mine, 'play')}` : '', info.genre].filter(Boolean).join(' · ');
     }).catch(() => {});
-  }, 'hero');
+  }, 'hero'); window.ArtistStage?.early(body, id)?.catch(() => {}); return going; };   // the top can be there before the answer: desktop/web/artist-stage.js
 }
 
 // Orbit Lab: Discography (from the artist page): every release from iTunes, newest first, with All / Albums / Singles

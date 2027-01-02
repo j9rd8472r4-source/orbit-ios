@@ -80,6 +80,13 @@
     const step = k => { let a = 0, b = 0; for (let y = 0; y < h; y++) for (let x = 0; x < w - k; x++) a += Math.abs(g[y * w + x + k] - g[y * w + x]); for (let y = 0; y < h - k; y++) for (let x = 0; x < w; x++) b += Math.abs(g[(y + k) * w + x] - g[y * w + x]); return a / (h * (w - k)) + b / ((h - k) * w); };
     return step(1) / Math.max(.1, step(4));
   }
+  /** Blurred on purpose, with grain over it: sharp pixel by pixel, but nothing to see in a face 120 rows high. About 1 to 3 for a face with eyes in it, .35 for a smear. */
+  function detail(g, w) {
+    const h = w > 0 ? Math.trunc(g.length / w) : 0, s = Math.max(1, h / 120), W = Math.floor(w / s), H = Math.floor(h / s); if (W < 12 || H < 12) return 9; const o = new Float32Array(W * H), l = [];
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let a = 0, n = 0; for (let j = y * s | 0; j < ((y + 1) * s | 0); j++) for (let i = x * s | 0; i < ((x + 1) * s | 0); i++) { a += g[j * w + i]; n++; } o[y * W + x] = a / Math.max(1, n); }
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; l.push(Math.abs(o[i] * 4 - o[i - 1] - o[i + 1] - o[i - W] - o[i + W])); } l.sort((a, b) => a - b);
+    const m = o.reduce((a, b) => a + b, 0) / o.length, sd = Math.sqrt(o.reduce((a, b) => a + (b - m) ** 2, 0) / o.length); return l[l.length * .98 | 0] / Math.max(1, sd);
+  }
   function hidden(faces) {
     const l = faces.filter(f => f.length >= 20).map(ends); if (!l.length) return null; const low = mid(l.map(x => x[0])), high = mid(l.map(x => x[1]));
     return high < 70 ? 'too dark to see them' : low > 100 && high - low < 120 ? 'a haze over the face' : null;
@@ -177,5 +184,5 @@
   }
   /** The artist's number on Apple's search page, by the name in the link; 0 when they aren't there. */
   const artistIn = (html, name) => { const me = plain(listed(name)).replace(/ /g, ''); for (const m of html.matchAll(/music\.apple\.com\/[a-z]{2}\/artist\/([^/"?]+)\/(\d+)/g)) { let s = m[1]; try { s = decodeURIComponent(s); } catch { /* as it is */ } if (plain(s.replace(/-/g, ' ')).replace(/ /g, '') === me) return +m[2]; } return 0; };
-  return { artistIn, figure, W, H, BESIDE, GREAT, FAIR, SAME, SURELY, SPOTS, clamp, mid, flaw, clean, unsteady, pieces, windows, apart, score, brightOf, lightOf, crispOf, hidden, dot, best, known, fit, parts, head, plain, listed, applePhotos, deezerPhoto, videosOf, previews, stills, frame, bars, shots };
+  return { artistIn, figure, detail, W, H, BESIDE, GREAT, FAIR, SAME, SURELY, SPOTS, clamp, mid, flaw, clean, unsteady, pieces, windows, apart, score, brightOf, lightOf, crispOf, hidden, dot, best, known, fit, parts, head, plain, listed, applePhotos, deezerPhoto, videosOf, previews, stills, frame, bars, shots };
 });

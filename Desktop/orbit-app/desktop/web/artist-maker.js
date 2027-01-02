@@ -42,7 +42,7 @@
   }
   async function see(f, known, who) {
     const x = Math.max(0, f.x | 0), y = Math.max(0, f.y | 0), w = Math.max(1, Math.min(CW - x, f.w | 0)), h = Math.max(1, Math.min(CH - y, f.h | 0)), d = pg.getImageData(x, y, w, h).data, g = new Uint8Array(w * h); for (let i = 0; i < g.length; i++) g[i] = d[i * 4] * .299 + d[i * 4 + 1] * .587 + d[i * 4 + 2] * .114;
-    const p = who && known.length ? await print(pc, f) : null; return { greys: g, crisp: R.crispOf(g, w), light: R.lightOf(g), bright: R.brightOf(g, w), tall: f.h / CH, like: p ? R.best(p, known) : null };
+    const p = who && known.length ? await print(pc, f) : null; return { greys: g, crisp: R.detail(g, w) < .5 ? 0 : R.crispOf(g, w), light: R.lightOf(g), bright: R.brightOf(g, w), tall: f.h / CH, like: p ? R.best(p, known) : null };
   }
   function verdict(l, known, looks) {
     const s = l.filter(x => x.greys), m = k => R.mid(s.map(x => x[k])), like = known.length ? R.mid(s.map(x => x.like).filter(x => x != null)) : .5, score = R.score({ crisp: m('crisp'), tall: m('tall'), like, light: m('light'), bright: m('bright') }) - (looks < 7 ? .1 : 0);
@@ -116,32 +116,41 @@
   async function finish(p) {
     const body = p.band ? { x: 0, y: Math.max(0, p.face.y - p.face.h), w: p.area.w, h: Math.min(p.area.h, p.face.y + p.face.h * 3.5) - Math.max(0, p.face.y - p.face.h) } : wide(p.face, p.area); let c = body, l = await wideLook(p.im, c); const why = R.flaw(l); if (why && !(p.band && (why === R.BESIDE || l.crowd))) { c = p.close; l = { mask: await outline(p.im, c) }; }
     const t = sized(trimmed(c, [l.mask])), face = { x: (p.face.x - t.x) / t.w, y: (p.face.y - t.y) / t.h, w: p.face.w / t.w, h: p.face.h / t.h }, sides = edges([await outline(p.im, t)], t), d = await cutOut(p.im, t, { face, lift: lifted(p.bright), sides });
+    if (!p.band) {   // the rules' few big squares miss a small one
+      const ax = (face.x + face.w / 2) * t.W, ay = (face.y + face.h / 2) * t.H, rx = face.w * .4 * t.W, ry = face.h * .42 * t.H; let n = 0, out = 0;
+      for (let y = Math.max(0, ay - ry | 0); y < Math.min(t.H, ay + ry); y += 2) for (let x = Math.max(0, ax - rx | 0); x < Math.min(t.W, ax + rx); x += 2) if (((x - ax) / rx) ** 2 + ((y - ay) / ry) ** 2 < 1) { n++; if (d[(y * t.W + x) * 4 + 3] < 150) out++; }
+      if (out > n * .03) { M.say('  a hole in the face'); return null; }
+    }
     return { meta: { kind: 'photo', score: +p.score.toFixed(2), ...measure(d, t, face) }, files: { webp: await webp(d, t.W, t.H) } };
   }
   /** Somebody without a face to find, whole: the head is taken to be the top of the figure. */
   async function figure({ im, f, area }) {
     const c = sized(trimmed(area, [await outline(im, area)])), k = { x: (f.x + f.w / 2) * area.w - area.h * .12, y: f.y * area.h, w: area.h * .24, h: area.h * .3 * f.h }, face = { x: (k.x - c.x) / c.w, y: (k.y - c.y) / c.h, w: k.w / c.w, h: k.h / c.h };
     const d = await cutOut(im, c, { key: undefined, face: { ...face, y: .5, h: .1 }, lift: 1, sides: edges([await outline(im, c)], c) }); for (let i = 3; i < d.length; i += 4) d[i] = Math.min(255, Math.max(0, d[i] - 12) * 2.6);   // a helmet or a mask is half a person to the model
+    let lit = 0, n = 0; for (let i = 0; i < d.length; i += 16) if (d[i + 3] > 200) { lit += d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11; n++; } if (!n || lit / n < 52) { M.say('  the whole figure is too dark'); throw new Nothing(); }
     M.say('  no face, the whole figure'); return { meta: { kind: 'photo', score: .5, ...measure(d, c, face) }, files: { webp: await webp(d, c.W, c.H) } };
   }
   const webp = async (d, w, h) => { const [c, g] = sheet(w, h); g.putImageData(new ImageData(new Uint8ClampedArray(d.buffer, d.byteOffset, d.length), w, h), 0, 0); return new Uint8Array(await (await c.convertToBlob({ type: 'image/webp', quality: .9 })).arrayBuffer()); };
   async function makePhoto(j) {
     const found = [], blank = []; let got = 0; const add = async (im, own, theirs) => { if (!im) return; got++; const f = await judge(im, own, theirs); if (f) found.push(f); else if (theirs) blank.push(im); else im.close(); };
     const T = performance.now(), since = () => ((performance.now() - T) / 1000).toFixed(1); const art = picture(j.art), web = online(j.name, 7), vs = videos(j.name, 7); await add(await art, true, true);
-    if (found[0]?.score >= 4.6) { const m = await photo(found[0], found[0].prints); if (m && m.score >= R.GREAT) return finish(m); }
+    if (found[0]?.score >= 4.6) { const m = await photo(found[0], found[0].prints); if (m && m.score >= R.GREAT) { const r = await finish(m); if (r) return r; } }
     const l = await web, all = [...l.map(p => [p.url, true, p.own]), ...(l.length > 6 ? [] : R.stills(await vs).map(u => [u, true, false])), ...(j.more || []).slice(0, 5).map(u => [u, false, false])], ims = all.map(a => picture(a[0]));
     M.say(`${j.name}: where their pictures are, after ${since()} s`);
     // the ones they chose for themselves first: a great one ends the search
     const mine = l.filter(p => p.own).length; for (let i = 0; i < mine; i++) await add(await ims[i], true, true);
-    if (mine) { const own = R.known(found.flatMap(f => f.prints), []); for (const f of [...found].sort((a, b) => b.score - a.score)) { const m = f.score >= 4.6 && await photo(f, own); if (m && m.score >= R.GREAT) return finish(m); } }
-    for (let i = mine; i < all.length; i++) await add(await ims[i], all[i][1], all[i][2]); if (!got) throw new Error('no pictures came');
+    if (mine) { const own = R.known(found.flatMap(f => f.prints), []); for (const f of [...found].sort((a, b) => b.score - a.score)) { const m = f.score >= 4.6 && await photo(f, own); if (m && m.score >= R.GREAT) { const r = await finish(m); if (r) return r; } } }
+    for (let i = mine; i < all.length && !(since() > 8 && found.length >= 6); i++) await add(await ims[i], all[i][1], all[i][2]); if (!got) throw new Error('no pictures came');
     const known = R.known(found.filter(f => f.own).flatMap(f => f.prints), found.filter(f => !f.own).map(f => f.prints)); if (known.length) for (const f of found) if (!f.own && f.prints[0] && R.best(f.prints[0], known) < R.SURELY) f.score -= 4;
     found.sort((a, b) => b.score - a.score); M.say(`${j.name}: ${got} of ${all.length + 1} pictures, ${found.length} with somebody in them, best ${found[0]?.score.toFixed(1) || 'none'}`); const made = [];
-    for (const f of found) { if (made.length >= 5) break; if (!f.own && !known.length) continue; const m = await photo(f, known); if (m && m.score >= .55) { made.push(m); if (m.score >= .95) break; } }   // without a face to go by, a stranger in a video or on a cover can't be told from them
-    if (!made.length) {
-      let best = null; for (const im of [...blank, ...found.filter(f => f.own).map(f => f.im)]) { if (Math.min(im.width, im.height) < 480) continue; const area = { x: 0, y: 0, w: im.width, h: im.height }, f = R.figure(await outline(im, area)); if (f && f.good > (best?.f.good || 0)) best = { im, f, area }; }
+    for (const f of found) { if (made.length >= 5) break; if (!f.own && !known.length) continue; const m = await photo(f, known); if (m && m.score >= .55) { made.push(m); if (m.score >= .95 || since() > 12) break; } }   // without a face to go by, a stranger in a video or on a cover can't be told from them
+    for (const m of made.sort((a, b) => b.score - a.score)) { const r = await finish(m); if (r) return r; }
+    {
+      // for helmets and masks, and for a whole band: whoever shows their face in three pictures or more isn't somebody without one
+      const shown = known.length ? found.filter(f => f.prints.some(p => R.best(p, known) >= R.SAME)).length : 0; let best = null;
+      for (const im of [...(shown < 3 ? blank : []), ...found.filter(f => f.own && (shown < 3 || f.group.length > 1 || f.prints.some(p => R.best(p, known.filter(k => !f.prints.includes(k))) >= R.SAME))).map(f => f.im)]) { if (Math.min(im.width, im.height) < 480) continue; const area = { x: 0, y: 0, w: im.width, h: im.height }, f = R.figure(await outline(im, area)); if (f && f.good > (best?.f.good || 0)) best = { im, f, area }; }
       if (best) return figure(best); if (await who(j.name, 7) == null) throw new Error('Apple did not answer'); throw new Nothing();
-    } return finish(made.sort((a, b) => b.score - a.score)[0]);
+    }
   }
 
   // ---- clip

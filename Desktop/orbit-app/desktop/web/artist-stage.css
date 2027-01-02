@@ -7,6 +7,8 @@ html[data-look="g"][data-sides="on"].studio #screens .body.pg.pg-artist:has(> .a
   .as-man { position:absolute; animation:as-in .3s steps(5); > :is(img,canvas) { position:absolute; inset:0; width:100%; height:100%; max-width:none; image-rendering:auto; background:none !important; border-radius:0; object-fit:fill; } canvas { opacity:0; } }
   .as-man.live { canvas { opacity:1; } img { visibility:hidden; } } .as-man.dots canvas { opacity:1; image-rendering:pixelated; }
   .as-man.disc > img { border-radius:50%; animation:as-turn 36s linear infinite; will-change:transform; }
+  .as-man.ready > :is(img,video) { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:50% 28%; } .as-man.ready > video { opacity:0; } .as-man.ready.live > video { opacity:1; } .as-man.ready.live > img { visibility:visible; }
+  .as-back.scene > .as-man { z-index:0; } .as-back.scene > .as-dots { z-index:1; } .as-back.scene > .as-name { z-index:2; }
   .as-man.over { animation:as-in .7s ease-out; } .as-man.gone { opacity:0; transition:opacity .7s ease-out; }
   .as-man.photo > img { transform-origin:50% 100%; animation:as-sway 7s ease-in-out infinite alternate; will-change:transform; } .as-man.rest > img { animation-play-state:paused; }
   @media (prefers-reduced-motion:reduce) { .as-man, .as-man :is(img) { animation:none !important; } }
@@ -15,6 +17,7 @@ html[data-look="g"][data-sides="on"].studio #screens .body.pg.pg-artist:has(> .a
     .sg-b { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); } .ax-sub { position:absolute; right:20px; bottom:16px; margin:0; padding:4px 8px; background:#0d0d0c; color:var(--ink); } .ax-sub:empty { display:none; }
     .pg-btns { flex-direction:column; align-items:stretch; gap:5px; margin:0; } .pg-b { height:32px; line-height:32px; justify-content:space-between; }
   }
+  .ax-hero.as-scene { .pg-btns { flex-direction:row; gap:6px; } .ax-sub { display:none; } }
   > .pg-boxes { position:relative; z-index:1; }
 }
 html.asleep .as-man > img { animation-play-state:paused !important; }

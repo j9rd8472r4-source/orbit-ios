@@ -1,5 +1,6 @@
 'use strict';
-// The top of an artist page, "Poster": the artist cut out and moving, in front of their own name in letters that suit them (artist-letters.js), on
+// The top of an artist page. Most artists have a moving picture ready at Apple Music, their own looping video or a moving album cover: it fills the top,
+// with their name over the lower part. For the others, "Poster": the artist cut out and moving, in front of their own name in letters that suit them (artist-letters.js), on
 // Orbit's dots in the colours of their cover. The pictures are made on this PC (desktop/artists.js) and kept: a clip from one of their music videos,
 // or a photo that sways. The name is there at once. The plain photo never shows, and one picture never turns into another while you look: a clip
 // that is made meanwhile is there the next time. It rests when it can't be seen.
@@ -25,6 +26,14 @@ window.ArtistStage = (() => {
     function stop() { if (dead) return; dead = true; eye.disconnect(); off(); v.pause(); v.removeAttribute('src'); v.load(); gl.getExtension('WEBGL_lose_context')?.loseContext(); }
     return { stop, turn, redraw() { if (!dead && n && v.readyState > 1) { gl.viewport(0, 0, cv.width, cv.height); gl.drawArrays(gl.TRIANGLES, 0, 3); } }, get playing() { return !dead && !v.paused; } };
   }
+  // a video that Apple made: just played, over the still it starts from
+  function reel(v, url, first) {
+    let dead = false, seen = true; v.muted = v.loop = v.playsInline = true; v.disablePictureInPicture = true; v.src = url;
+    const turn = () => { if (dead) return; if (!v.isConnected) return stop(); if (seen && v.offsetParent && !resting()) v.play().catch(() => {}); else v.pause(); }, eye = new IntersectionObserver(l => { seen = l[l.length - 1].isIntersecting; turn(); }); eye.observe(v); const off = watch(turn);
+    v.requestVideoFrameCallback(() => { if (!dead) first(); }); v.addEventListener('error', () => { if (!dead) { stop(); v.remove(); } }); turn();
+    function stop() { if (dead) return; dead = true; eye.disconnect(); off(); v.pause(); v.removeAttribute('src'); v.load(); }
+    return { stop, turn, redraw() {}, get playing() { return !dead && !v.paused; } };
+  }
   // the window minimised, the player opened over the page, another page on top
   const ears = new Set(), tell = () => { for (const f of [...ears]) f(); }, watch = f => { ears.add(f); return () => ears.delete(f); };
   document.addEventListener('visibilitychange', tell); still.addEventListener?.('change', tell); new MutationObserver(tell).observe(root, { attributes: true, attributeFilter: ['class'] }); const pl = $('#player'); if (pl) new MutationObserver(tell).observe(pl, { attributes: true, attributeFilter: ['class'] });
@@ -39,6 +48,9 @@ window.ArtistStage = (() => {
     const S = 6, K = Math.min(2, devicePixelRatio || 1), g = cv.getContext('2d'); cv.width = w * K; cv.height = h * K; g.scale(K, K);
     for (let y = 0, j = 0; y < h; y += S, j++) for (let x = 0, i = 0; x < w; x += S, i++) { const r = Math.hypot((x - w / 2) / (w * .5), (y - h * .45) / (h * .85)), a = clamp(1.25 - r, .1, 1) * (1 - Math.max(0, y / h - .72) * 2.2); if (a < B(i, j)) continue; g.globalAlpha = .28 + .5 * a; g.fillStyle = `rgb(${y / h * .8 + x / w * .4 > B(i + 1, j + 2) * 1.1 ? two[1] : two[0]})`; g.fillRect(x + 1.5, y + 1.5, 3, 3); }
   }
+  // over a video: Orbit's dots grow together towards the page below
+  function veil(cv, w, h) { const S = 4, g = cv.getContext('2d'); cv.width = w; cv.height = h; g.fillStyle = '#0d0d0c'; for (let y = Math.floor(h * .62 / S) * S, j = 0; y < h; y += S, j++) for (let x = 0, i = 0; x < w; x += S, i++) if (((y / h - .62) / .38) ** 1.5 > B(i, j)) g.fillRect(x, y, S, S); }
+  const ground = t => { if (t.scene) veil(t.dots, t.w, t.h); else if (t.two) dots(t.dots, t.two, t.w, t.h); };
   // nobody to cut out: their photo as a print in Orbit's own dots, fading out at the edges. null for a photo of one colour
   function printed(im) {
     const w = 132, h = 110, [c, g] = sheet(w, h), iw = im.naturalWidth, ih = im.naturalHeight, k = Math.max(w / iw, h / ih); g.drawImage(im, (w - iw * k) / 2, (h - ih * k) * .3, iw * k, ih * k); const im2 = g.getImageData(0, 0, w, h), d = im2.data, v = []; for (let i = 0; i < w * h; i++) v.push((d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11) / 255);
@@ -49,26 +61,27 @@ window.ArtistStage = (() => {
   // ---- their name in a font that suits them: by hand for some, else by the kind of music, their covers and their years. Kept, so it never changes
   async function fontOf(a, mood) {
     let kept = {}; try { kept = JSON.parse(localStorage.getItem('orbit.desk.artistFonts')) || {}; } catch { /* none yet */ } const A = window.ArtistLetters, name = a.name; if (A.F[kept[a.id]]) return A.F[kept[a.id]];
-    const byHand = A.HAND[name.toLowerCase()], M = window.OrbitMeta, kind = byHand || !M || !a.songs[0] ? '' : await Promise.race([M.genre(a.songs[0]).catch(() => ''), new Promise(r => setTimeout(r, 1200, ''))]), y = a.years.filter(x => x > 1900).sort((p, q) => p - q), used = {}; for (const k of Object.values(kept)) used[k] = (used[k] || 0) + 1;
+    const byHand = A.HAND[name.toLowerCase()], M = window.OrbitMeta, kind = byHand || !M || !a.songs[0] ? '' : await Promise.race([M.genre(a.songs[0]).catch(() => ''), new Promise(r => setTimeout(r, 500, ''))]), y = a.years.filter(x => x > 1900).sort((p, q) => p - q), used = {}; for (const k of Object.values(kept)) used[k] = (used[k] || 0) + 1;
     const f = A.pick(name, kind, [...(mood || [.5, .5]), y[y.length >> 1] || 2012], used); if (kind || byHand) { kept[a.id] = f.k; try { localStorage.setItem('orbit.desk.artistFonts', JSON.stringify(kept)); } catch { /* full */ } } return f;
   }
   async function letters(t, w, h) {
     if (!t.font) return; const font = [...t.font], n = (t.turn = (t.turn || 0) + 1); font[2] = 12; const o = { name: t.a.name, font }; await window.ArtistLetters.ready(o); if (n !== t.turn) return; const [c, g] = sheet(w * 2, h * 2);
-    window.ArtistLetters.draw(g, { ...o, x: 20, y: 18, w: w - 40, h: Math.round(h * (t.a.name.length > 7 ? .53 : .5)), side: 0 }); t.name.width = c.width; t.name.height = c.height; t.name.getContext('2d').drawImage(c, 0, 0);
+    const deep = Math.round(h * (t.a.name.length > 7 ? .53 : .5)), low = Math.round(h * .27); window.ArtistLetters.draw(g, { ...o, x: 20, y: t.scene ? h - 60 - low : 18, w: w - 40, h: t.scene ? low : deep, side: 0 }); t.name.width = c.width; t.name.height = c.height; t.name.getContext('2d').drawImage(c, 0, 0);
   }
 
   // ---- the page
   const query = a => ({ id: a.id, name: a.name, art: a.art, more: [...new Set(a.songs.map(s => s.art).filter(Boolean))].slice(0, 5) }), ask = (kind, o) => (D?.artist ? D.artist(kind, o).catch(() => null) : Promise.resolve(null));
   function place(t) {
     if (!t.hero.isConnected) return; const w = t.hero.clientWidth, H = t.hero.clientHeight; if (!w || !H) return; t.back.style.height = `${H}px`;
-    if (t.w !== w || t.h !== H) { t.w = w; t.h = H; if (t.two) dots(t.dots, t.two, w, H); letters(t, w, H); } const m = t.m; if (!m) return;
+    if (t.w !== w || t.h !== H) { t.w = w; t.h = H; ground(t); letters(t, w, H); } const m = t.m; if (!m) return;
+    if (m.kind === 'ready') { Object.assign(t.man.style, { left: 0, top: 0, width: `${w}px`, height: `${H}px` }); if (m.video && !t.film && !still.matches) { const v = $('video', t.man) || t.man.appendChild(document.createElement('video')); t.film = reel(v, `${m.src}.mp4?${m.at}`, () => t.man.classList.add('live')); } return; }
     const room = 12, avail = H - room, head = m.face * 1.35; let S = clamp(avail / (1 - m.top), .34 * avail / head, .58 * avail / head); if (m.cut) S = clamp(Math.max(S, H), H, Math.max(H, (H - 12) / m.chin));   // a head that the picture itself cuts off goes against the top edge
     const W = S * m.w / m.h, y = m.cut ? Math.max(H - S, -S * .03) : S * (1 - m.top) > avail ? room - S * m.top : H - S, x = w / 2 - m.cx * W; if (m.image) { const D = Math.min(H * 1.06, w * .62); Object.assign(t.man.style, { left: `${(w - D) / 2}px`, top: `${H * .2}px`, width: `${D}px`, height: `${D}px` }); return; } Object.assign(t.man.style, { left: `${x}px`, top: `${y}px`, width: `${W}px`, height: `${S}px` });
     if (m.video) { const cv = $('canvas', t.man), K = Math.min(m.h / S, devicePixelRatio || 1), cw = Math.round(W * K), ch = Math.round(S * K); if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; t.film?.redraw(); } if (!t.film && !still.matches) t.film = film(cv, `${m.src}.mp4?${m.at}`, () => t.man.classList.add('live')); }
   }
   async function show(t, m) {
-    const man = document.createElement('div'); man.className = `as-man ${m.kind}`; if (m.canvas) { man.classList.add('dots'); man.append(m.canvas); } else if (m.image) man.append(m.image); else { const im = new Image(); im.alt = ''; im.src = `${m.src}.webp?${m.at}`; try { await im.decode(); } catch { return false; } man.append(im); if (m.video) man.append(document.createElement('canvas')); }
-    if (!t.hero.isConnected) return true; t.m = m; t.man = man; t.back.append(man); place(t); const rest = () => { if (!man.isConnected) return off(); man.classList.toggle('rest', resting()); }, off = watch(rest); rest(); return true;
+    const man = document.createElement('div'); man.className = `as-man ${m.kind}`; if (m.canvas) { man.classList.add('dots'); man.append(m.canvas); } else if (m.image) man.append(m.image); else { const im = new Image(); im.alt = ''; im.src = `${m.src}.webp?${m.at}`; try { await im.decode(); } catch { return false; } man.append(im); if (m.video && m.kind !== 'ready') man.append(document.createElement('canvas')); }
+    if (!t.hero.isConnected) return true; t.m = m; t.man = man; t.back.append(man); const scene = m.kind === 'ready'; if (scene !== !!t.scene) { t.scene = scene; t.back.classList.toggle('scene', scene); t.hero.classList.toggle('as-scene', scene); if (t.w) { ground(t); letters(t, t.w, t.h); } } place(t); const rest = () => { if (!man.isConnected) return off(); man.classList.toggle('rest', resting()); }, off = watch(rest); rest(); return true;
   }
   // nobody to cut out: the cover of their most played song as a record, turning
   async function disc(t) { const u = t.a.songs[0]?.art; if (!u) return false; const im = new Image(); im.alt = ''; im.src = u.replace(/=w\d+-h\d+/, '=w544-h544'); try { await im.decode(); } catch { return false; } return show(t, { kind: 'disc', image: im, w: 100, h: 100, top: 0, chin: .5, cx: .5, face: .3, cut: false }); }
@@ -77,31 +90,60 @@ window.ArtistStage = (() => {
   async function swap(t, m) {
     const old = t.man, film = t.film; t.film = null; if (!await show(t, m)) { t.film = film; return false; } if (!old || old === t.man) return true; film?.stop(); t.man.classList.add('over'); old.classList.add('gone'); setTimeout(() => old.remove(), 900); return true;
   }
+  // what the top of a page looked like: name, colours and font, so that it is there before the page's own answer comes
+  const TOPS = 'orbit.desk.artistTops', tops = () => { try { return JSON.parse(localStorage.getItem(TOPS)) || {}; } catch { return {}; } };
+  const remember = (id, o) => { const all = tops(); delete all[id]; all[id] = o; const k = Object.keys(all); for (const x of k.slice(0, Math.max(0, k.length - 200))) delete all[x]; try { localStorage.setItem(TOPS, JSON.stringify(all)); } catch { /* full */ } };
+  function follow(t) {
+    t.size?.disconnect(); const size = t.size = new ResizeObserver(() => { if (t.size !== size) return; if (!t.hero.isConnected) { size.disconnect(); t.film?.stop(); return; } if (t.next && !t.hero.clientWidth) { const m = t.next; t.next = null; swap(t, m).then(() => t.play?.()); } cancelAnimationFrame(t.raf); t.raf = requestAnimationFrame(() => place(t)); }); size.observe(t.hero);
+  }
+  function top(hero, body, a) {
+    const back = document.createElement('div'); back.className = 'as-back'; back.setAttribute('aria-hidden', 'true'); back.innerHTML = '<canvas class="as-dots"></canvas><canvas class="as-name"></canvas>'; body.prepend(back); hero.classList.add('as-on');
+    const t = { a, hero, back, dots: $('.as-dots', back), name: $('.as-name', back) }; follow(t); hero.orbitStage = t; return t;
+  }
+  function paint(t, two, font) { t.two = two; t.font = font; if (t.w) { ground(t); letters(t, t.w, t.h); } }
+  /** While the page is still being asked for: their picture, and their name when it was here before. The page then takes it over as it is. */
+  async function early(body, id) {
+    const had = tops()[id], found = await ask('kept', { id }), kept = found?.unsure ? null : found; if (!(kept || had) || !body.isConnected || $('.ax-hero', body)) return; const A = window.ArtistLetters, hero = document.createElement('div');
+    hero.className = 'ax-hero pg-done'; body.classList.add('pg', 'pg-artist'); body.prepend(hero); const t = body.orbitEarly = top(hero, body, { id, name: had?.n || kept?.name || '' }); if (had && A.F[had.f]) paint(t, had.two, A.F[had.f]); if (kept) t.first = show(t, kept);
+  }
   function build(hero) {
-    const a = hero.orbitArtist, body = hero.closest('.body'); if (!a?.name || !body) return; const back = document.createElement('div'); back.className = 'as-back'; back.setAttribute('aria-hidden', 'true'); back.innerHTML = '<canvas class="as-dots"></canvas><canvas class="as-name"></canvas>'; body.prepend(back); hero.classList.add('as-on');
-    const t = { a, hero, back, dots: $('.as-dots', back), name: $('.as-name', back) }, size = new ResizeObserver(() => { if (!hero.isConnected) { size.disconnect(); t.film?.stop(); return; } if (t.next && !hero.clientWidth) { const m = t.next; t.next = null; swap(t, m); } cancelAnimationFrame(t.raf); t.raf = requestAnimationFrame(() => place(t)); }); size.observe(hero); hero.orbitStage = t;
-    (async () => { const k = await inks(a.songs[0]?.art || a.art); t.two = k.two; if (t.w) dots(t.dots, t.two, t.w, t.h); t.font = await fontOf(a, k.mood); if (t.w) letters(t, t.w, t.h); })();
+    const a = hero.orbitArtist, body = hero.closest('.body'); if (!a?.name || !body) return; let t = body.orbitEarly; body.orbitEarly = null;
+    if (t && t.a.id === a.id) { const same = t.a.name === a.name; t.a = a; t.hero = hero; body.prepend(t.back); hero.classList.add('as-on'); hero.classList.toggle('as-scene', !!t.scene); hero.orbitStage = t; follow(t); if (!same) t.font = null; } else t = top(hero, body, a);
+    (async () => {
+      const had = tops()[a.id], A = window.ArtistLetters; if (!t.font && had?.n === a.name && A.F[had.f]) paint(t, had.two, A.F[had.f]); if (t.font) return;
+      const k = await inks(a.songs[0]?.art || a.art); t.two = k.two; if (t.w) ground(t); t.font = await fontOf(a, k.mood); if (t.w) letters(t, t.w, t.h); if (k.mood) remember(a.id, { n: a.name, two: k.two, f: t.font.k });
+    })();
     t.done = (async () => {
-      const q = query(a), kept = await ask('kept', q); if (kept && await show(t, kept)) { if (!kept.video && !still.matches) { const clip = await ask('clip', q); if (clip?.video && hero.isConnected) { if (hero.clientWidth) t.next = clip; else await swap(t, clip); } } return; }
-      // never a wait without an end: after nine seconds a cover of theirs turns there. Their picture takes its place the moment it is ready, also when the
-      // page is still there behind another one. A picture of them never changes into another while it can be seen: a clip then waits until it can't
-      const going = ask('photo', q), m = await Promise.race([going, new Promise(r => setTimeout(r, 9000, null))]); if (!hero.isConnected) return; let theirs = !!m && await show(t, m); if (!theirs) { await print(t); const late = m ? null : await going; if (late && hero.isConnected) theirs = await swap(t, late); }
-      if (still.matches || !hero.isConnected) return; const clip = await ask('clip', q); if (!clip?.video || !hero.isConnected) return; if (!theirs || !hero.clientWidth) await swap(t, clip); else t.next = clip;
+      const q = query(a), clipLater = async () => { if (still.matches) return; const c = await ask('clip', q); if (!c?.video || !hero.isConnected) return; if (!hero.clientWidth || !t.m || t.m.kind === 'disc' || t.m.kind === 'print') await swap(t, c); else t.next = c; };
+      const play = async () => { if (still.matches || t.m.video) return; const c = await ask('moving', q); if (c?.video && hero.isConnected && t.m.kind === 'ready') { t.m.video = true; place(t); } }; t.play = play;
+      let kept = t.first && await t.first ? t.m : await ask('kept', q), came = false; if (kept?.kind === 'ready' && (t.m === kept || await show(t, kept))) { play(); return; }
+      // what Apple has comes first. Until it answers their name stands there alone, then a kept photo or a cover, turning
+      if (!kept || kept.unsure) {
+        const look = ask('ready', q).then(m => { came = true; return m; }), now = await Promise.race([look, new Promise(r => setTimeout(r, 2500, null))]); if (!hero.isConnected) return; if (now && await show(t, now)) { play(); return; }
+        if (!came) { if (!kept || !await show(t, kept)) await print(t); const late = await look; if (!hero.isConnected) return; if (late) { if (kept && t.m === kept) t.next = late; else if (await swap(t, late)) play(); return; } if (kept && t.m === kept) { if (!kept.video) clipLater(); return; } }
+      }
+      if (kept && (t.m === kept || await show(t, kept))) { if (!kept.video) clipLater(); return; }
+      // a cover of theirs turns there until their picture is ready, which then takes its place, also when the page is still there behind another one.
+      // A picture of them never changes into another while it can be seen: a clip then waits until it can't
+      const going = ask('photo', q), m = await Promise.race([going, new Promise(r => setTimeout(r, 1500, null))]); if (!hero.isConnected) return;
+      if (!(m && await (t.man ? swap(t, m) : show(t, m)))) { if (!t.man) await print(t); const late = m ? null : await going; if (late && hero.isConnected) await swap(t, late); } if (hero.isConnected) clipLater();
     })();
   }
   const dress = () => document.querySelectorAll('.ax-hero.pg-done:not(.as-on)').forEach(h => { try { build(h); } catch (e) { console.error('artist', e); } });
   new MutationObserver(dress).observe($('#app') || document.body, { childList: true, subtree: true }); dress();
 
-  // ---- the artists you play most are ready before you open them: everybody's photo first, then the clips. Only plugged in, never while a song is
-  // being fetched, and with long rests in between. What is there already is skipped
-  async function ahead(rest = 45000) {
-    if (!D?.artist || still.matches) return; const wait = ms => new Promise(r => setTimeout(r, ms)), call = (n, ...x) => window.orbitLocal.call(n, x).catch(() => null), power = await navigator.getBattery?.().catch(() => null), song = () => { try { return P.loading; } catch { return false; } }, left = [], know = new Map();
-    const st = await call('stats', null), l = [...(st?.topArtists || []), ...(await call('libraryArtists') || [])].filter((x, i, all) => x?.id && all.findIndex(y => y?.id === x.id) === i).slice(0, 24); for (const x of l) if (!await ask('have', { id: x.id })) left.push(x);
-    for (const kind of ['photo', 'clip']) for (const x of left) {
-      while (song() || (power && !power.charging) || !navigator.onLine) await wait(15000); if (!know.has(x.id)) { const a = await call('artist', x.id); know.set(x.id, a?.name ? query({ id: x.id, name: a.name, art: a.art || '', songs: a.songs || [] }) : null); }
-      const q = know.get(x.id); if (!q) continue; await ask(kind, { ...q, ahead: true }); await wait(kind === 'photo' ? Math.min(rest, 6000) : rest);
+  // ---- the artists you play most are ready before you open them. First what Apple has, which is only fetched, so also on battery. Then, for those it
+  // has nothing for, everybody's photo when plugged in, and the clips, which wait for a good moment of their own (artists.js), never while a song is
+  // being fetched, and with rests in between. What is there already is skipped
+  async function ahead(rest = 15000) {
+    if (!D?.artist || still.matches) return; const MANY = 40, MADE = 24, wait = ms => new Promise(r => setTimeout(r, ms)), call = (n, ...x) => window.orbitLocal.call(n, x).catch(() => null), power = await navigator.getBattery?.().catch(() => null), song = () => { try { return P.loading; } catch { return false; } }, left = [], know = new Map();
+    const st = await call('stats', null), l = [...(st?.topArtists || []), ...(await call('libraryArtists') || [])].filter((x, i, all) => x?.id && all.findIndex(y => y?.id === x.id) === i).slice(0, MANY); for (const x of l) if (x.name) { while (song() || !navigator.onLine) await wait(5000); const had = await ask('kept', { id: x.id }); if (had?.kind === 'ready' && had.video) continue; if (await ask('ready', { id: x.id, name: x.name })) await ask('moving', { id: x.id }); await wait(Math.min(rest, 3000)); }
+    for (const x of l.slice(0, MADE)) if ((await ask('kept', { id: x.id }))?.kind !== 'ready') if (!await ask('have', { id: x.id })) left.push(x);
+    for (const kind of ['photo', 'clip']) for (const x of kind === 'photo' ? left : left.reverse()) {
+      while (song() || !navigator.onLine) await wait(15000); if (kind === 'photo' && power && !power.charging) break; if (!know.has(x.id)) { const a = await call('artist', x.id); know.set(x.id, a?.name ? query({ id: x.id, name: a.name, art: a.art || '', songs: a.songs || [] }) : null); }
+      const q = know.get(x.id); if (!q) continue; if (kind === 'photo') await ask(kind, { ...q, ahead: true }); else ask(kind, q); await wait(Math.min(rest, 6000));
     }
   }
   setTimeout(() => ahead().catch(() => {}), 60000);
-  return { ahead };
+  return { ahead, early };
 })();
