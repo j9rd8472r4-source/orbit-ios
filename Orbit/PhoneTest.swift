@@ -19,7 +19,7 @@ import AVFoundation
         #if SPUTNIK
         Task { await rest(10); await sputnik(player); say("DONE") }
         #else
-        Task { await rest(12); await pages(player); await parts(); say("DONE") }
+        Task { await rest(12); await parts(); await pages(player); say("DONE") }
         #endif
     }
     static func say(_ s: String) {
@@ -127,18 +127,19 @@ import AVFoundation
             let t = Date(), d = await SongEar.band(file: wav); say(String(format: "who plays: %.1f s, ", Date().timeIntervalSince(t)) + (d.flatMap { String(data: $0.prefix(500), encoding: .utf8) } ?? "FAIL nothing"))
         }
         // the best picture of them without their own photo: which one it picks from the video stills
-        for n in ["Ye", "ThxSoMch", "Sabrina Carpenter", "Frank Ocean", "Tyler, The Creator", "Boards of Canada", "Deftones", "Daft Punk"] {
-            for k in 0..<2 {
+        for n in ["Travis Scott", "Oasis", "Taylor Swift"] {
+            for k in 0..<1 {
                 let t = Date()
                 do { let d = try await ArtistLoop.shared.makePhoto(n, "", [], k); sheet(d, "photo-\(k)-" + n); say(String(format: "photo %d %@: %.1f s", k, n, Date().timeIntervalSince(t))) }
                 catch { say("photo \(k) \(n): none (\(error))"); break }
             }
         }
-        for n in ["Taylor Swift", "Sabrina Carpenter", "Kendrick Lamar"] {
+        for n in ["Zara Larsson", "Taylor Swift", "Sabrina Carpenter", "Travis Scott"] {
             let t = Date()
             do { let d = try await ArtistLoop.shared.makeClip(n); sheet(d, n); say(String(format: "clip %@: %.1f s, %.1f MB", n, Date().timeIntervalSince(t), Double(d.count) / 1e6)) }
             catch { say(String(format: "clip %@: none (%@), %.1f s", n, String(describing: error), Date().timeIntervalSince(t))) }
         }
+        say("ARTIST LOG\n" + ArtistLoop.shared.log.joined(separator: "\n"))
     }
     private static func sheet(_ d: Data, _ name: String) {
         func int(_ at: Int) -> Int { d.subdata(in: at..<(at + 4)).withUnsafeBytes { Int($0.loadUnaligned(as: Int32.self)) } }
