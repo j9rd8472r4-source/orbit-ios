@@ -572,6 +572,10 @@
     },
     setListened(id, ms) { const h = D.history.find(x => x.id === +id); if (h) { h.listened = Math.max(0, Math.round(+ms) || 0); save(); } },
     recent: n => recent(+n || 20),
+    // the DJ (mars-mind.js): your library to choose from, songs by artists you never played, and what is close to a song
+    djLibrary: () => ({ history: D.history, likes: D.likes, playlists: D.playlists }),
+    djFresh: id => remember(`radio:${id}`, 10 * 60e3, () => yt.radio(String(id))).then(l => Discover.rank(l, musicTaste().p, { discovery: true, perArtist: 1, n: 12 })),
+    djNear: id => remember(`radio:${id}`, 10 * 60e3, () => yt.radio(String(id))),
     stats: days => computeStats(D.history.map(h => ({ at: h.at, listened: h.listened, startup: h.startup, device: h.device === 'pc' ? null : 'iphone', t: h.t })), D.likes.map(l => l.at), days ? +days : null),
     // Orbit 3.0: plays per song from your own history (counted plays: heard 30 s or more, or not measured), for the
     // slab's back, album rows ("You: N plays"), the artist page's Popular order and stickers.
