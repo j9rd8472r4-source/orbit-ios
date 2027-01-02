@@ -22,6 +22,7 @@ Music app for one person, sideloaded. The screens are web pages in `Web/`; the s
 | screens | every page opens, fits 390 and 375 wide, no script errors |
 | touch | gestures, taps, the player folding away |
 | player | the picture is there for every song, whatever its cover does; folding lays it out once |
+| artist-film | Apple's own looping video on top of an artist page: shown first, rests when unseen, what happens without one |
 | artist-load | the top of an artist page: a ready video shows at once, nothing else comes before it or replaces it; artists prepared ahead |
 | fresh | pages catch up with the library without jumping, Undo, long lists, search without internet |
 | egg | the hidden dancer comes and goes with his song (`EGG_PARTS=<egg-parts.js>` for the real drawing) |
@@ -90,7 +91,7 @@ In the folder but not loaded: `monolith.js`, `scenes.js`, `stage.js` (old player
 | `Orbit/WebShell.swift` | the web view, `orbit://` files and network relay, every message between page and app |
 | `Orbit/Player.swift`, `HiddenYTM.swift` | queue, playback, Lock Screen controls; the hidden YouTube Music page that streams |
 | `Orbit/Downloads.swift`, `SongEar.swift` | songs kept on the phone; reading them for the moving pictures |
-| `Orbit/ClipParts.swift`, `ArtistPhotos.swift` | reads only the useful seconds of a music video (key pictures first); good photos from Apple Music and Deezer when no video will do |
+| `Orbit/ClipParts.swift`, `ArtistPhotos.swift` | looks up Apple's own looping artist video or a moving album cover for any artist, live (`scene`; streamed, never made); reads only the useful seconds of a music video (key pictures first); good photos from Apple Music and Deezer when no video will do |
 | `Orbit/ArtistLoop.swift`, `ClipCheck.swift`, `FaceMatch.swift` | makes the artist's moving picture; which shots make sense; is it the artist or somebody else (`swiftc -parse-as-library Orbit/ClipCheck.swift Orbit/FaceMatch.swift Orbit/ClipParts.swift Orbit/ArtistPhotos.swift tests/clip-check.swift`, runs on Linux) |
 | `Models/SameFace.mlpackage` | the face comparison, made by `tools/same-face.py` (OpenCV's SFace, Apache-2.0). Without it nothing is refused |
 | `Orbit/LockMotion.swift`, `LockArt.swift`, `LockWords.swift` | Lock Screen lyrics ("Print"), older styles, words while the page sleeps |

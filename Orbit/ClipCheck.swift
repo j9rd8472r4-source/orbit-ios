@@ -106,6 +106,27 @@ struct ClipCheck {
         func part(_ x: Double, _ from: Double, _ to: Double) -> Double { min(1, max(0, (x - from) / (to - from))) }
         return 0.35 * part(crisp, 0.27, 0.34) + 0.2 * part(tall, 0.2, 0.5) + 0.3 * part(like, 0.36, 0.6) + 0.15 * part(light, 60, 140) - (bright < 45 ? 0.5 : bright < 60 ? 0.3 : 0)
     }
+    /// More than 3 in 100 points of the face (an oval in it) were not cut out.
+    static func holed(_ w: Int, _ h: Int, _ f: (x: Double, y: Double, width: Double, height: Double), _ mask: (Int, Int) -> UInt8) -> Bool {
+        let cx = (f.x + f.width / 2) * Double(w), cy = (f.y + f.height / 2) * Double(h), rx = f.width * 0.4 * Double(w), ry = f.height * 0.42 * Double(h); guard rx > 2, ry > 2 else { return false }
+        var n = 0, out = 0
+        for y in stride(from: max(0, Int(cy - ry)), to: min(h, Int(cy + ry) + 1), by: 2) { for x in stride(from: max(0, Int(cx - rx)), to: min(w, Int(cx + rx) + 1), by: 2) {
+            let a = (Double(x) - cx) / rx, b = (Double(y) - cy) / ry; if a * a + b * b < 1 { n += 1; if mask(x, y) < 128 { out += 1 } }
+        } }
+        return Double(out) > Double(n) * 0.03
+    }
+    /// Blurred with grain over it is sharp point by point, but there is nothing to see in a face 120 rows high: about 1 to 3 with eyes in it, 0.35 for a smear.
+    static func detail(_ g: [UInt8], _ width: Int) -> Double {
+        let height = width > 0 ? g.count / width : 0, s = max(1, Double(height) / 120), W = Int(Double(width) / s), H = Int(Double(height) / s); guard W >= 12, H >= 12 else { return 9 }
+        var o = [Double](repeating: 0, count: W * H)
+        for y in 0..<H { for x in 0..<W {
+            var a = 0, n = 0; for j in Int(Double(y) * s)..<min(height, Int(Double(y + 1) * s)) { for i in Int(Double(x) * s)..<min(width, Int(Double(x + 1) * s)) { a += Int(g[j * width + i]); n += 1 } }
+            o[y * W + x] = Double(a) / Double(max(1, n))
+        } }
+        var l = [Double](); for y in 1..<(H - 1) { for x in 1..<(W - 1) { let i = y * W + x, near: Double = o[i - 1] + o[i + 1] + o[i - W] + o[i + W]; l.append(abs(o[i] * 4 - near)) } }
+        l.sort(); let m = o.reduce(0, +) / Double(o.count), sd = (o.reduce(0) { $0 + ($1 - m) * ($1 - m) } / Double(o.count)).squareRoot()
+        return l[Int(Double(l.count) * 0.98)] / max(1, sd)
+    }
     static func middle(_ l: [Double]) -> Double { l.isEmpty ? 0 : l.sorted()[l.count / 2] }
     /// How bright the lighter parts of the face itself are, without hair and background.
     static func bright(_ g: [UInt8], _ width: Int) -> Double {

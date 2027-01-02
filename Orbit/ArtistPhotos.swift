@@ -9,6 +9,47 @@ enum ArtistPhotos {
     static func search(_ name: String) -> String {
         var c = URLComponents(string: "https://api.deezer.com/search/artist")!; c.queryItems = [URLQueryItem(name: "q", value: name), URLQueryItem(name: "limit", value: "5")]; return c.url?.absoluteString ?? ""
     }
+    // MARK: what Apple already has moving
+
+    /// A looping video Apple made, the still it starts from, and its playlist.
+    struct Scene: Codable, Equatable { let still: String; let list: String; var video = ""; var small = ""; var cover = false }   // video, small: one stream of the list, for Wi-Fi and for mobile data
+    private static func sections(_ html: String) -> [[String: Any]] {
+        guard let a = html.range(of: #"id="serialized-server-data"[^>]*>"#, options: .regularExpression), let b = html.range(of: "</script>", range: a.upperBound..<html.endIndex) else { return [] }
+        let any = try? JSONSerialization.jsonObject(with: Data(html[a.upperBound..<b.lowerBound].utf8)), l = (any as? [String: Any])?["data"] as? [Any] ?? any as? [Any]
+        return ((l?.first as? [String: Any])?["data"] as? [String: Any])?["sections"] as? [[String: Any]] ?? []
+    }
+    private static func theirs(_ u: String) -> Bool { guard let x = URL(string: u), x.scheme == "https", let h = x.host else { return false }; return h.hasSuffix(".apple.com") || h.hasSuffix(".mzstatic.com") }
+    /// The video on top of an artist's page (album: an album's moving cover), square, since the top of Orbit's page nearly is.
+    static func scene(_ html: String, album: Bool = false) -> Scene? {
+        guard let s = sections(html).first(where: { let id = $0["id"] as? String ?? ""; return album ? id.hasPrefix("album-detail-header") : id.contains("ArtistDetailHeader") }), let i = (s["items"] as? [[String: Any]])?.first else { return nil }
+        for (place, kind) in album ? [("videoArtwork", "motionDetailSquare"), ("videoArtwork", "motionSquareVideo1x1")] : [("videoArtwork", "motionArtistSquare1x1"), ("wideVideoArtwork", "motionArtistWide16x9"), ("wideVideoArtwork", "motionArtistFullscreen16x9")] {
+            guard let v = ((i[place] as? [String: Any])?["dictionary"] as? [String: Any])?[kind] as? [String: Any], let list = v["video"] as? String, let u = (v["previewFrame"] as? [String: Any])?["url"] as? String, theirs(list), theirs(u), let cut = u.range(of: "/{w}") else { continue }
+            return Scene(still: String(u[..<cut.lowerBound]) + (place == "wideVideoArtwork" ? "/2133x1200bb.jpg" : "/1200x1200bb.jpg"), list: list, cover: album)
+        }
+        return nil
+    }
+    /// Their albums, then their singles, in the order of their page.
+    static func albums(_ html: String) -> [String] {
+        let all = sections(html); var out = [String]()
+        for kind in [".Albums-", ".ArtistSingles-"] {
+            for i in all.first(where: { ($0["id"] as? String ?? "").contains(kind) })?["items"] as? [[String: Any]] ?? [] {
+                guard let u = (i["contentDescriptor"] as? [String: Any])?["url"] as? String, u.hasPrefix("https://music.apple.com/"), u.contains("/album/"), !out.contains(u) else { continue }; out.append(u)
+            }
+        }
+        return Array(out.prefix(12))
+    }
+    /// Of the streams in a playlist the sharpest up to this width, in ordinary colours. nil: none to choose from.
+    static func stream(_ text: String, _ base: URL, most: Int) -> String? {
+        let l = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }; var all = [(w: Int, rate: Int, url: String)]()
+        func of(_ s: String, _ key: String) -> String? { s.range(of: "[:,]" + key + #"=("[^"]*"|[^,]*)"#, options: .regularExpression).map { String(s[$0].drop { $0 != "=" }.dropFirst()).replacingOccurrences(of: "\"", with: "") } }
+        for (i, s) in l.enumerated() where s.hasPrefix("#EXT-X-STREAM-INF:") && i + 1 < l.count && !l[i + 1].hasPrefix("#") {
+            guard let w = of(s, "RESOLUTION")?.split(separator: "x").first.flatMap({ Int($0) }), (of(s, "VIDEO-RANGE") ?? "SDR") == "SDR", let u = URL(string: l[i + 1], relativeTo: base)?.absoluteString, theirs(u) else { continue }
+            all.append((w, Int(of(s, "AVERAGE-BANDWIDTH") ?? of(s, "BANDWIDTH") ?? "") ?? 0, u))
+        }
+        let fit = all.filter { $0.w <= most }, w = fit.map(\.w).max() ?? all.map(\.w).min(), same = all.filter { $0.w == w }
+        return (same.filter { $0.rate <= 8_000_000 }.max { $0.rate < $1.rate } ?? same.min { $0.rate < $1.rate })?.url
+    }
+
     /// Their own photo first, then large stills of their videos and the pictures of playlists and interviews about them.
     static func apple(_ html: String) -> [Picture] {
         guard let a = html.range(of: #"id="serialized-server-data"[^>]*>"#, options: .regularExpression), let b = html.range(of: "</script>", range: a.upperBound..<html.endIndex),

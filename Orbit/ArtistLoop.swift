@@ -79,10 +79,11 @@ final class ArtistLoop: @unchecked Sendable {
     /// kind: photo, clip, kept (the clip if it is already there), or have (is there nothing left to make?). busy: a song is loading, or only just started.
     @MainActor func answer(kind: String, id: String, name: String, art: String, more: [String] = [], pose: Int = 0, busy: @escaping @MainActor () -> Bool) async -> Data? {
         guard id.range(of: #"^[A-Za-z0-9_-]{4,64}$"#, options: .regularExpression) != nil else { return nil }
+        if kind == "ready" { return await ready(id, name) }
         let clip = kind != "photo", nth = min(9, max(0, pose)), key = id + (clip ? ".clip2" : nth == 0 ? ".photo2" : ".photo2-\(nth)")
         let file = dir.appendingPathComponent(key), none = dir.appendingPathComponent(key + ".no")
         if kind == "have", ProcessInfo.processInfo.isLowPowerModeEnabled { return Data("yes".utf8) }   // nothing is made ahead while the battery is low
-        if kind == "have" { let there = { (k: String) in [k, k + ".no"].contains { FileManager.default.fileExists(atPath: self.dir.appendingPathComponent($0).path) } }; return there(id + ".photo2") && there(id + ".clip2") ? Data("yes".utf8) : nil }
+        if kind == "have" { let there = { (k: String) in [k, k + ".no"].contains { FileManager.default.fileExists(atPath: self.dir.appendingPathComponent($0).path) } }; let (s, old) = known(id); if old { return nil }; if s != nil { return Data("yes".utf8) }; return there(id + ".photo2") && there(id + ".clip2") ? Data("yes".utf8) : nil }
         if let d = try? Data(contentsOf: file) { touch(file); return d }
         if kind == "kept" { return nil }
         if let made = (try? FileManager.default.attributesOfItem(atPath: none.path))?[.modificationDate] as? Date, Date().timeIntervalSince(made) < 14 * 86400 { return nil }
@@ -103,6 +104,40 @@ final class ArtistLoop: @unchecked Sendable {
         }
         jobs[key] = job; let d = await job.value; jobs[key] = nil; return d
     }
+    // MARK: what Apple has ready (ArtistPhotos.swift): only looked up, nothing is made
+
+    /// What was found the last time; nil with old = false: there is nothing for them. Asked again after a week, and after two when there was nothing.
+    private func known(_ id: String) -> (ArtistPhotos.Scene?, old: Bool) {
+        let f = dir.appendingPathComponent(id + ".ready"); guard let d = try? Data(contentsOf: f), let made = (try? FileManager.default.attributesOfItem(atPath: f.path))?[.modificationDate] as? Date else { return (nil, true) }
+        let s = try? JSONDecoder().decode(ArtistPhotos.Scene.self, from: d); return (s, Date().timeIntervalSince(made) > (s == nil ? 14 : 7) * 86400)
+    }
+    @MainActor private func ready(_ id: String, _ name: String) async -> Data? {
+        let (s, old) = known(id), key = id + ".ready"
+        if old, jobs[key] == nil {
+            jobs[key] = Task(priority: .userInitiated) { () -> Data? in
+                let began = Date(); defer { Task { @MainActor in self.jobs[key] = nil } }
+                do {
+                    let s = try await self.scene(name), d = try s.map { try JSONEncoder().encode($0) } ?? Data(); try? d.write(to: self.dir.appendingPathComponent(key), options: .atomic)
+                    self.note("\(name): " + (s.map { $0.cover ? "a moving cover" : "their own video" } ?? "nothing moving at Apple") + String(format: " in %.1f s", Date().timeIntervalSince(began))); return s == nil ? nil : d
+                } catch { self.note("\(name): Apple did not answer"); return nil }   // not remembered
+            }
+        }
+        if let s { return try? JSONEncoder().encode(s) }; return old ? await jobs[key]?.value : nil   // one from last week is shown while it is looked up again
+    }
+    private func scene(_ name: String) async throws -> ArtistPhotos.Scene? {
+        func text(_ u: String) async throws -> String { guard let u = URL(string: u), let (d, r) = try? await quick.data(from: u), let code = (r as? HTTPURLResponse)?.statusCode else { throw Stop.later }; if code == 404 { return "" }; guard code == 200 else { throw Stop.later }; return String(decoding: d, as: UTF8.self) }
+        guard let id = try await artist(name, over: quick) else { return nil }
+        let page = try await text(ArtistPhotos.page(id)); var found = ArtistPhotos.scene(page), albums = ArtistPhotos.albums(page)
+        while found == nil, !albums.isEmpty {
+            let some = Array(albums.prefix(4)); albums.removeFirst(some.count)
+            let l = try await withThrowingTaskGroup(of: (Int, ArtistPhotos.Scene?).self) { g in for (i, u) in some.enumerated() { g.addTask { (i, ArtistPhotos.scene(try await text(u), album: true)) } }; var l = [(Int, ArtistPhotos.Scene?)](); for try await x in g { l.append(x) }; return l }
+            found = l.sorted { $0.0 < $1.0 }.compactMap(\.1).first
+        }
+        guard var s = found else { return nil }
+        if let u = URL(string: s.list), let t = try? await text(s.list) { s.video = ArtistPhotos.stream(t, u, most: 1200) ?? ""; s.small = ArtistPhotos.stream(t, u, most: 800) ?? "" }
+        return s
+    }
+
     // one clip at a time, the artist asked for last goes first
     @MainActor private func turn(_ id: String) async {
         if !making { making = true; return }
@@ -163,6 +198,13 @@ final class ArtistLoop: @unchecked Sendable {
         return Double(on) / Double(max(1, n))
     }
 
+    /// More than a few points missing inside the face (0 to 1 from the top left): the 48 x 36 squares of ClipCheck don't see a small hole.
+    private func holed(_ b: CVPixelBuffer, _ f: CGRect) -> Bool {
+        CVPixelBufferLockBaseAddress(b, .readOnly); defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+        guard let p = CVPixelBufferGetBaseAddress(b)?.assumingMemoryBound(to: UInt8.self) else { return false }
+        let w = CVPixelBufferGetWidth(b), h = CVPixelBufferGetHeight(b), row = CVPixelBufferGetBytesPerRow(b)
+        return ClipCheck.holed(w, h, (Double(f.minX), Double(f.minY), Double(f.width), Double(f.height))) { p[$1 * row + $0] }
+    }
     /// How much of the picture's top edge is the artist: a head that the picture itself cuts off.
     private func topEdge(_ b: CVPixelBuffer) -> Double {
         CVPixelBufferLockBaseAddress(b, .readOnly); defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
@@ -277,7 +319,9 @@ final class ArtistLoop: @unchecked Sendable {
         func look(_ d: Data, own: Bool, theirs: Bool = false) async throws {
             got += 1; if var f = try await onQueue(photos, { self.judge(d, own: own) }) { f.own = theirs; if theirs || f.face != nil { found.append(f) } }   // without a face only in their own photo: a still can show a globe, or anybody's back
         }
-        if let d = await picture(art) { try await look(d, own: true, theirs: true) }
+        // some artists have a cover where their photo should be: that says nothing about who they are
+        func bare(_ u: String) -> Substring { u.prefix { $0 != "=" } }
+        let cover = more.contains { bare($0) == bare(art) }; if let d = await picture(art) { try await look(d, own: !cover, theirs: !cover) }
         if nth == 0, let f = found.first, f.score >= 4.6, let made = try await onQueue(photos, { try self.photo(f, f.prints) }), made.score >= ClipCheck.great { return made.data }
         async let web = online(name, over: quick)
         let stills = Self.stills(of: (try? await videos(name, over: quick)) ?? []), l = await web
@@ -293,10 +337,12 @@ final class ArtistLoop: @unchecked Sendable {
         if !known.isEmpty { for i in found.indices where !found[i].own { if let p = found[i].prints.first, FaceMatch.best(p, known) < FaceMatch.surely { found[i].score -= 4 } } }
         let order = found.sorted { $0.score > $1.score }
         note("\(name): \(got) pictures, \(order.count) with somebody in them, best \(order.first.map { String(format: "%.1f", $0.score) } ?? "none")")
+        // a whole figure without a face is for helmets and masks: whoever shows their face in three pictures isn't one of those
+        let shown = order.filter { $0.prints.contains { FaceMatch.best($0, known) >= FaceMatch.same } }.count
         // framed and cut out, the one that comes out best; holding the picture asks for the next
         var made = [(score: Double, data: Data)]()
         // without a face to go by (a mask, a helmet) a stranger in a video or on a cover can't be told from them: only their own photos then
-        for f in order where made.count < 5 + nth && (f.own || !known.isEmpty || !FaceMatch.works) { if let m = try await onQueue(photos, { try self.photo(f, known) }) { made.append(m); if nth == 0, m.score >= 0.95 { break } } }
+        for f in order where made.count < 5 + nth && (f.face != nil || shown < 3) && (f.own || !known.isEmpty || !FaceMatch.works) { if let m = try await onQueue(photos, { try self.photo(f, known) }) { made.append(m); if nth == 0, m.score >= 0.95 { break } } }
         guard !made.isEmpty else { throw Stop.nothing }
         return made.sorted { $0.score > $1.score }[nth % made.count].data
     }
@@ -321,6 +367,7 @@ final class ArtistLoop: @unchecked Sendable {
         guard let mask else { note("  no outline"); return nil }
         let s = share(mask); guard s > 0.06, s < 0.96 else { note(String(format: "  outline covers %.2f", s)); return nil }
         // the same rules as for a video: all of them, in one piece, and to be seen
+        if let w = f.face, !band, holed(mask, part(w, of: c)) { note("  a hole in the face"); return nil }
         let cut = coarse(mask); var score = f.face == nil ? 0.3 : 0.0
         if f.face == nil, let cg = ci.createCGImage(pic, from: pic.extent), ClipCheck.blurred(greys(cg, (0.3, 0.08, 0.5, 0.84)), max(1, Int(0.5 * Double(cg.width)))) { note("  blurry"); return nil }
         if f.face != nil, let cg = ci.createCGImage(pic, from: pic.extent) {
@@ -375,7 +422,7 @@ final class ArtistLoop: @unchecked Sendable {
     /// Apple's number for them.
     private func artist(_ given: String, over net: URLSession) async throws -> Int? {
         let name = Self.listed(given), me = plain(name)
-        return try await ask("search", ["term": name, "entity": "musicArtist", "limit": "10"], over: net).first { plain($0.artistName ?? "") == me }?.artistId
+        return try await ask("search", ["term": name, "entity": "musicArtist", "limit": "10"], over: net).first { me.isEmpty ? $0.artistName?.lowercased() == name.lowercased() : plain($0.artistName ?? "") == me }?.artistId   // "¥$" has no letters to compare
     }
     /// Their music videos: the artist first, then the artist's own list (a search for videos by name misses most). Only videos they
     /// are named first on. Lyric videos and the like have no artist in them.
@@ -448,7 +495,7 @@ final class ArtistLoop: @unchecked Sendable {
     private func see(_ k: Int, _ cg: CGImage, _ f: (x: Double, y: Double, width: Double, height: Double), _ known: [FaceMatch.Print]) -> Seen {
         let g = greys(cg, f), w = max(1, Int(f.width * Double(cg.width)))
         let like = k % 2 == 0 && !known.isEmpty ? FaceMatch.prints(cg, most: 1).first.map { FaceMatch.best($0, known) } : nil   // every other look is enough to tell who it is
-        return Seen(look: k, greys: g, crisp: ClipCheck.crisp(g, w), light: ClipCheck.light(g), bright: ClipCheck.bright(g, w), tall: f.height, like: like)
+        return Seen(look: k, greys: g, crisp: ClipCheck.detail(g, w) < 0.5 ? 0 : ClipCheck.crisp(g, w), light: ClipCheck.light(g), bright: ClipCheck.bright(g, w), tall: f.height, like: like)
     }
     /// What is wrong with the face in these looks, and how good a shot it makes.
     private func judge(_ s: [Seen], _ known: [FaceMatch.Print], looks: Int) -> (String?, Double) {
