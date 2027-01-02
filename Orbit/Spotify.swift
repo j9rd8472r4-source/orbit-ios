@@ -29,7 +29,8 @@ enum Spotify {
         switch kind {
         case "status":
             guard load() != nil else { return ["signedIn": false] }
-            return try await me()
+            // signed in once, but Spotify says no now: that is an answer too, not a failed request
+            do { return try await me() } catch { Diary.note("spotify", "not signed in: \(error.localizedDescription)"); return ["signedIn": false] }
         case "signin": return try await signIn(client: params["client"] ?? "")
         case "signout": store(nil); return ["signedIn": false]
         case "playlists": return ["playlists": try await playlists()]
@@ -209,8 +210,13 @@ enum Spotify {
     }
 
     // ---- Keychain (this device only)
+    #if SPUTNIK
+    private static let service = "app.orbit.sputnik.spotify"   // apps installed with one Apple ID can share a keychain: signing out here must not sign Orbit out
+    #else
+    private static let service = "app.orbit.spotify"
+    #endif
     private static let keychain: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                                  kSecAttrService as String: "app.orbit.spotify", kSecAttrAccount as String: "tokens"]
+                                                  kSecAttrService as String: service, kSecAttrAccount as String: "tokens"]
     private static func load() -> Tokens? {
         var q = keychain; q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: AnyObject?

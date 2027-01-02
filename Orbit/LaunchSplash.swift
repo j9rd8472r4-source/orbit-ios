@@ -76,7 +76,12 @@ struct LaunchSplashView: View {
     static let pixel: CGFloat = 5
     var body: some View {
         ZStack {
+            #if SPUTNIK
+            Color.sputnik   // never to be mistaken for Orbit, from the first moment
+            Text("SPUTNIK").font(Font(Skin.font(40))).foregroundColor(Color(hex: 0x0d0d0c)).offset(y: 112)
+            #else
             Color(hex: 0x0d0d0c)
+            #endif
             Image("Mark").interpolation(.none).resizable().frame(width: 32 * Self.pixel, height: 32 * Self.pixel)
         }
         .ignoresSafeArea()

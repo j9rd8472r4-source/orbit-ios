@@ -73,6 +73,7 @@ enum BackgroundSync {
 
     @MainActor
     private static func sync(_ reason: String, call: String = "syncNow") async -> Bool {
+        guard Engine.on(.backgroundSync) else { return true }
         guard let backend else { log(reason, ok: false, note: "app not ready"); return false }
         do {
             let st = try await backend.call(call) as? [String: Any]

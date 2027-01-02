@@ -16,7 +16,7 @@ async function phone() {
   w.window = w; vm.createContext(w);
   for (const f of ['core-matcher', 'core-stats', 'core-news', 'core-lyrics', 'core-search', 'core-discover', 'yt', 'local']) vm.runInContext(fs.readFileSync(path.join(WEB, `${f}.js`), 'utf8'), w, { filename: f });
   const call = async (name, ...a) => { const r = await w.orbitLocal.call(name, a); await wait(40); return r; };
-  await wait(40); return { call, files, sent };
+  await wait(40); return { call, files, sent, w };
 }
 const has = p => [...p.files].sort().join(' ');
 
@@ -42,4 +42,8 @@ test('remove everything, and it stays removed', async () => {
 test('a song that plays is fetched first, and one whose download was removed is only borrowed', async () => {
   const p = await phone(); await p.call('earFetch', song(8)); assert.ok(p.files.has('song8')); assert.equal(p.sent.at(-1).front, true); await p.call('earDone', 'song8'); assert.ok(p.files.has('song8'));
   await p.call('downloadAll'); await p.call('removeDownloads', ['song4']); await p.call('earFetch', song(4)); assert.ok(p.files.has('song4')); await p.call('earDone', 'song4'); assert.ok(!p.files.has('song4'));
+});
+test('songs that could not be fetched are told to the page with the reason', async () => {
+  const p = await phone(); p.w.orbitOffline({ ids: ['song1'], bytes: 1, failed: { song2: 'the server answered 403' } });
+  const st = await p.call('offlineState'); assert.equal(st.failed.song2, 'the server answered 403'); assert.deepEqual([...st.ids], ['song1']);
 });

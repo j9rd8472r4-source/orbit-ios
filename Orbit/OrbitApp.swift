@@ -25,6 +25,9 @@ struct OrbitApp: App {
                     .preferredColorScheme(.dark)   // Orbit is always dark; Videos follows the device
                     #endif
                     .tint(Color.orbitAccent)
+                #if SPUTNIK
+                Color.clear.frame(width: 0, height: 0).onOpenURL { Sputnik.shared.received($0) }   // a backup sent over from Orbit
+                #endif
                 #if !SIGNAL && !VIDEOS
                 LaunchGate()   // Orbit's launch screen until the page's first screen is drawn (LaunchSplash.swift)
                 #endif

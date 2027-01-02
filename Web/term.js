@@ -9,10 +9,15 @@ window.OrbitStill = (m => ({ get matches() { return m.matches || (!!window.Orbit
   const still = window.OrbitStill, $ = (s, e = document) => e.querySelector(s), $$ = (s, e = document) => [...e.querySelectorAll(s)];
   const B8 = (() => { let m = [[0]]; for (let n = 1; n < 8; n *= 2) m = Array.from({ length: n * 2 }, (_, y) => Array.from({ length: n * 2 }, (_, x) => 4 * m[y % n][x % n] + [[0, 2], [3, 1]][+(y >= n)][+(x >= n)])); return m.map(r => r.map(v => (v + .5) / 64)); })();
 
-  // ---- pictures, read through the app's own relay so their pixels may be read. Each one is loaded once.
+  // ---- pictures, read through the app's own relay so their pixels may be read. Each one is loaded once. A sharp picture that
+  // doesn't exist (many uploads have none) falls back to the ones listed after "#orig=" (yt.js, thumb), as the <img>s do (app.js).
   const pics = new Map();
-  function load(url) {
-    url = String(url || '').split('#')[0]; if (!url) return Promise.resolve(null);
+  async function load(url) {
+    for (let u = String(url || ''), n = 0; u && n < 5; n++) { const [now, next] = [u.split('#')[0], /#orig=(.+)$/.exec(u)], im = await one(now); if (im && !(next && im.naturalWidth <= 120)) return im; try { u = next ? decodeURIComponent(next[1]) : ''; } catch { u = ''; } }
+    return null;
+  }
+  function one(url) {
+    if (!url) return Promise.resolve(null);
     if (!pics.has(url)) {
       if (pics.size > 120) pics.delete(pics.keys().next().value);
       pics.set(url, (async () => {
@@ -118,15 +123,18 @@ window.OrbitStill = (m => ({ get matches() { return m.matches || (!!window.Orbit
   const meter = (n, top) => `<i class="mt" style="--n:${top ? Math.ceil(n / top * 6) : 0}" aria-hidden="true"></i>`;
 
   // ---- lettering that fills its box: the biggest size at which every word stays whole
+  const KEEP = !!(window.CSS && CSS.supports('contain-intrinsic-size', '1px 1px'));
   function fit(root) {
     $$('[data-fit]', root).forEach(b => {
       const t = b.firstElementChild, w = b.clientWidth, h = +b.dataset.h || ({ sky: 76, sleeve: 92, list: 62 })[document.documentElement.dataset.top] || 200; if (!w) return;
       let lo = 15, hi = Math.min(+b.dataset.fit || 90, b.closest('.pt') ? ({ sky: 44, sleeve: 46, list: 34 })[document.documentElement.dataset.top] : 200); t.style.overflowWrap = 'normal';
+      // the box keeps its size while the letters are tried, so the rest of the page isn't laid out again each time (desktop 5.8.2)
+      if (KEEP) { const c = getComputedStyle(b), px = k => parseFloat(c[k]) || 0; b.style.containIntrinsicSize = `${w - px('paddingLeft') - px('paddingRight')}px ${b.clientHeight - px('paddingTop') - px('paddingBottom')}px`; b.style.contain = 'size layout'; }
       for (let i = 0; i < 9; i++) { const m = (lo + hi) / 2; t.style.fontSize = m + 'px'; if (t.scrollWidth <= w && t.offsetHeight <= h) lo = m; else hi = m; }
-      t.style.fontSize = Math.floor(lo) + 'px'; t.style.overflowWrap = '';
+      t.style.fontSize = Math.floor(lo) + 'px'; t.style.overflowWrap = b.style.contain = b.style.containIntrinsicSize = '';
     });
   }
-  const fitted = el => { fit(el); if (document.fonts) document.fonts.ready.then(() => el.isConnected && fit(el)); };
+  const fitted = el => { fit(el); if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(() => el.isConnected && fit(el)); };
 
   // ---- Saturn wears the cover of the song playing and turns while it plays. Its moon is the place in the song: drag it to
   // move through the song. A tap spins it, and where it stops picks a random song from your library (the queue is kept).

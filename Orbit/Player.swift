@@ -12,7 +12,7 @@ import WidgetKit
 // A -> B -> A, a pause while loading or a late failure can't start, skip or log the wrong song.
 // Per ORBIT_iOS_Playback_Latency_Research (Nov 2026): stall protection stays on, items never move between players.
 final class Player: ObservableObject {
-    enum Repeat { case off, all, one }
+    enum Repeat: String { case off, all, one }
 
     @Published private(set) var queue: [Track] = [] { didSet { saveQueueSoon() } }
     @Published private(set) var index: Int? = nil { didSet { saveQueueSoon() } }
@@ -37,6 +37,8 @@ final class Player: ObservableObject {
     // One recovery budget per attempt: at most one full page load, no sign of progress for 10 s = recover (once) or fail,
     // and a hard ceiling of 25 s from the tap. A failure is final once (ytmTerminal), however many errors the page sends.
     private var ytmRecovered = false
+    private var ytmPatience: Double = 10      // seconds without any sign of a start before the page is opened afresh
+    private var fromFile = false              // this song plays from its download
     private var ytmTerminal = false
     private var ytmProgressAt = Date()
     private var ytmAttemptStart = Date()
@@ -84,6 +86,19 @@ final class Player: ObservableObject {
             if n >= steps { timer.invalidate() }
         }
     }
+    #if SPUTNIK
+    /// Ports.swift: the music to any level over any time (a design's own mixing).
+    func fade(to level: Float, over seconds: Double) {
+        duckTimer?.invalidate()
+        let from = duckLevel, to = min(1, max(0, level)), steps = max(1, Int(seconds / 0.03)); var n = 0
+        duckTimer = Timer.scheduledTimer(withTimeInterval: max(0.01, seconds / Double(steps)), repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }
+            n += 1; self.duckLevel = from + (to - from) * Float(n) / Float(steps)
+            self.av.volume = self.duckLevel; self.ytm?.setVolume(Double(self.duckLevel))
+            if n >= steps { timer.invalidate() }
+        }
+    }
+    #endif
     private var vibeCompleted = Set<String>()
     private var vibeInProgress = Set<String>()
     func analyzeCurrentIfCached() {
@@ -189,13 +204,20 @@ final class Player: ObservableObject {
         }
         // After a call or Siri, iOS may allow playback to resume: only if you were listening, and no video took over.
         NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
-            if let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt { self?.note(raw == AVAudioSession.InterruptionType.began.rawValue ? "another sound took over" : "the other sound ended") }
+            if let self, let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt {
+                let began = raw == AVAudioSession.InterruptionType.began.rawValue
+                // a streamed song's pause arrives as if you had asked for it, so what you wanted is remembered here
+                if began { self.cutOff = self.wantPlay && !self.isLoading }
+                self.note(!began ? "the other sound ended" : self.ytmActive && self.isLoading ? "the streaming page took the sound (normal as a song starts)" : "another sound took over")
+            }
             guard let self,
                   let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   AVAudioSession.InterruptionType(rawValue: raw) == .ended,
                   let opts = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt,
                   AVAudioSession.InterruptionOptions(rawValue: opts).contains(.shouldResume),
-                  self.wantPlay, self.video?.active != true, self.ytmActive || self.av.currentItem != nil else { return }
+                  self.wantPlay || self.cutOff, self.video?.active != true, self.ytmActive || self.av.currentItem != nil else { return }
+            self.cutOff = false
+            self.wantPlay = true
             self.startAudio()
         }
         registerRemoteCommands()
@@ -209,7 +231,7 @@ final class Player: ObservableObject {
             self.leftAt = Date()
             if self.ytmActive, self.wantPlay { self.ytm?.leaving() }
             let left = self.leftAt
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + Engine.value(.leaveDelay)) { [weak self] in
                 guard let self, self.leftAt == left, UIApplication.shared.applicationState != .active else { return }
                 self.setAway(true)
             }
@@ -233,6 +255,7 @@ final class Player: ObservableObject {
         // The site may play another recording's id than the queue's (ytmIds): the page only knows the queue's.
         ytm?.onRemote = { [weak self] r in
             guard let self else { return }
+            self.tell("Lock Screen or headphones: \(r)")
             switch r {
             case "next": self.next()
             case "previous": self.previous()
@@ -246,6 +269,7 @@ final class Player: ObservableObject {
         OrbitRemote.handler = { [weak self] command in
             guard let self else { return false }
             guard self.current != nil else { return false }   // nothing loaded yet (Orbit was just woken)
+            self.tell("Live Activity: \(command)")
             switch command {
             case .toggle:
                 if !self.isPlaying, let v = self.video, v.active { v.close() }
@@ -297,7 +321,37 @@ final class Player: ObservableObject {
         let place = leftAt.map { String(format: "%.1f s after leaving", Date().timeIntervalSince($0)) } ?? "app open"
         soundLog.append("\(f.string(from: Date())) \(what), \(place), \(ytmActive ? "streamed" : "downloaded"), at \(Int(position)) s")
         if soundLog.count > 40 { soundLog.removeFirst(soundLog.count - 40) }
+        #if !SIGNAL && !VIDEOS
+        Diary.note("sound", "\(what), \(place), \(ytmActive ? "streamed" : "downloaded"), at \(Int(position)) s")
+        #endif
     }
+
+    // Every start, end, pause and failure in the diary, so a silence can be explained afterwards.
+    private func whole(_ s: Double) -> Int { s.isFinite ? Int(max(0, min(s, 1e6))) : 0 }
+    private func tell(_ what: String) {
+        #if !SIGNAL && !VIDEOS
+        Diary.note("song", what)
+        #endif
+    }
+
+    // Between two songs nothing sounds, and without sound iOS may stop Orbit in the background before the next one has
+    // started. So a start in the background asks for time, until the sound is there (or 30 s are over).
+    private var hold = UIBackgroundTaskIdentifier.invalid
+    private func holdAwake() {
+        letGo()
+        guard inBackground else { return }
+        hold = UIApplication.shared.beginBackgroundTask(withName: "orbit.song-start") { [weak self] in
+            self?.tell("iOS gave no more time to start a song")
+            self?.letGo()
+        }
+    }
+    private func letGo() {
+        guard hold != .invalid else { return }
+        let h = hold; hold = .invalid
+        UIApplication.shared.endBackgroundTask(h)
+    }
+    private var cutOff = false           // playing when a call or another app took the sound
+    private var pageHeard = Date()       // the streaming page's last word: silent for long in the background = asleep
 
     // MARK: - The last song (Orbit 6.2): it waits in the bottom bar the next time Orbit opens, at the place it stopped.
     // The queue goes to a file when it changes; the place in the song is one small value, saved every few seconds, so it
@@ -331,14 +385,24 @@ final class Player: ObservableObject {
     private func savePlace() {
         guard let t = current else { return }
         placeSavedAt = Date()
-        UserDefaults.standard.set(["id": t.id, "at": position.isFinite ? position : 0], forKey: "lastPlace")
+        UserDefaults.standard.set(["id": t.id, "at": position.isFinite ? position : 0, "when": placeSavedAt, "playing": wantPlay] as [String: Any], forKey: "lastPlace")
     }
+    // 6.6, as on the desktop: shuffle and repeat come back with the song
+    private func saveModes() { UserDefaults.standard.set(["shuffle": shuffle ? "on" : "off", "repeat": repeatMode.rawValue], forKey: "lastModes") }
     private func restoreLast() {
         guard queue.isEmpty, let data = try? Data(contentsOf: Player.savedURL), let saved = try? JSONDecoder().decode(Saved.self, from: data),
               saved.tracks.indices.contains(saved.index) else { return }
         queue = saved.tracks
         index = saved.index
+        if let m = UserDefaults.standard.dictionary(forKey: "lastModes") as? [String: String] {
+            shuffle = m["shuffle"] == "on"
+            repeatMode = m["repeat"].flatMap(Repeat.init(rawValue:)) ?? .off
+        }
         let track = saved.tracks[saved.index]
+        if let p = UserDefaults.standard.dictionary(forKey: "lastPlace"), let when = p["when"] as? Date {
+            let known = saved.tracks.first { $0.id == p["id"] as? String }?.title ?? "a song"
+            tell("last time ended with \(known) at \(whole(p["at"] as? Double ?? 0)) s, \(p["playing"] as? Bool == true ? "playing" : "paused"), \(when.formatted(date: .abbreviated, time: .standard)); \(saved.tracks.count - saved.index - 1) more in the queue")
+        }
         duration = track.duration ?? 0
         if let place = UserDefaults.standard.dictionary(forKey: "lastPlace"), place["id"] as? String == track.id, let at = place["at"] as? Double, at.isFinite, at > 3,
            duration <= 0 || at < duration - 5 {
@@ -436,6 +500,7 @@ final class Player: ObservableObject {
     func toggleShuffle() {
         shuffle.toggle()
         if shuffle { shuffleUpcoming() }
+        saveModes()
         scheduleWarm(after: 0.5)
     }
 
@@ -445,6 +510,7 @@ final class Player: ObservableObject {
         case .all: repeatMode = .one
         case .one: repeatMode = .off
         }
+        saveModes()
         scheduleWarm(after: 0.5)   // "repeat all" makes the first song the next one at the end
     }
 
@@ -453,6 +519,9 @@ final class Player: ObservableObject {
     // Pause (the page, the lock screen, a video starting): also while a song is still being prepared, it won't start.
     func pause() {
         wantPlay = false
+        cutOff = false
+        letGo()
+        tell("paused at \(whole(position)) s")
         if isLoading { isPlaying = false }
         if let ytm = liveYTM { ytm.pause(); if !isLoading { isPlaying = false } } else { av.pause() }
         updateNowPlaying()
@@ -475,6 +544,7 @@ final class Player: ObservableObject {
 
     func resume() {
         guard current != nil else { return }
+        tell("play asked for at \(whole(position)) s")
         wantPlay = true
         if ytmActive, ytmTerminal, !isLoading { return load() }   // the song failed for good: Play tries it afresh
         if ytmActive {
@@ -542,6 +612,7 @@ final class Player: ObservableObject {
         let key = "\(attempt).\(endCycle)"
         guard endedKey != key else { return }
         endedKey = key
+        tell("ended at \(whole(position)) of \(whole(duration)) s, \(upNext.count) more in the queue")
         if repeatMode == .one, stopAfterSong {   // sleep timer on a repeating song: stop here
             stopAfterSong = false
             pause()
@@ -570,6 +641,7 @@ final class Player: ObservableObject {
     // stops.
     private func autoplay() {
         guard let seed = current else { return }
+        holdAwake()
         let session = queueSession
         let take: ([Track], String) -> Bool = { [weak self] more, from in
             guard let self, self.queueSession == session, self.current?.id == seed.id, let i = self.index else { return true }
@@ -596,6 +668,8 @@ final class Player: ObservableObject {
                 }
                 try? await Task.sleep(nanoseconds: UInt64(4e9 * Double(round + 1)))
             }
+            self?.tell("no similar songs found: the music stops here")
+            self?.letGo()
         }
     }
 
@@ -638,6 +712,9 @@ final class Player: ObservableObject {
         finishHistory()
         historyPending = nil
         wantPlay = true
+        cutOff = false
+        fromFile = false
+        holdAwake()
         // The old song leaves the player now: play/pause while this one loads can't bring it back.
         if let old = endObserver { NotificationCenter.default.removeObserver(old); endObserver = nil }
         statusObserver = nil
@@ -660,6 +737,7 @@ final class Player: ObservableObject {
             // Orbit 6.2: the hidden page lets go of its own song too, so iOS has no second player to pause when the screen locks
             if ytmActive { ytmWatch?.cancel(); ytm?.release() }
             ytmActive = false
+            fromFile = true
             beginTiming(my, track, via: "offline")
             if warm?.id == track.id { dropWarm() }
             start(AVPlayerItem(url: file), track, my, from: from)
@@ -768,6 +846,11 @@ final class Player: ObservableObject {
             }
             return
         }
+        // Its download won't play, twice: the file goes (it is fetched again) and the song streams instead.
+        if fromFile {
+            Downloads.shared.broken(t, message)
+            return load()
+        }
         finishTiming(outcome: "failed")
         isLoading = false
         isPlaying = false
@@ -812,6 +895,7 @@ final class Player: ObservableObject {
     private func warmNext() {
         guard current != nil, !isLoading else { return dropWarm() }
         if inBackground, upNext.count < 2 { topUp() }   // 5.1: in the background the queue never runs dry
+        guard Engine.on(.nextSong) else { return dropWarm() }
         if upNext.isEmpty, repeatMode == .off { prepareRadio() }
         if ytm != nil {
             // Orbit 3.0 (audit): the site has no second player, so no media is buffered ahead. The next song's verified
@@ -873,13 +957,8 @@ final class Player: ObservableObject {
     // A call to the page that gives up after `seconds` (nil = no answer in time, or an error).
     @MainActor
     private func callPage(_ name: String, _ args: [Any], within seconds: Double) async -> Any? {
-        await withTaskGroup(of: Any?.self) { group in
-            group.addTask { @MainActor [weak self] in try? await self?.backend.call(name, args) }
-            group.addTask { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)); return nil }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
-        }
+        if case .success(let value) = await backend.call(name, args, within: seconds) { return value }
+        return nil
     }
 
     private func resolveAhead(_ count: Int, done: (() -> Void)? = nil) {
@@ -997,11 +1076,14 @@ final class Player: ObservableObject {
         ytmQuietUntil = Date().addingTimeInterval(1.5)
         try? AVAudioSession.sharedInstance().setActive(true)
         ytmWatchdog(my, track)
+        let silent = Date().timeIntervalSince(pageHeard), asleep = inBackground && silent > 5
+        ytmPatience = ytm.ready && !asleep ? 6 : 10   // a page that was ready answers at once, or not at all
+        if asleep { tell("the streaming page has been asleep for \(Int(silent)) s: opened again") }
         // The verified recording: already known (asked for while the song before played) = no wait at all. Otherwise
         // local.js recordingFor (the official audio for a music video, then its lyrics upload) gets at most 2.5 s.
         if let known = ytmIds[track.id] {
             ytmId = known
-            return ytm.load(known, at: from)
+            return asleep ? ytm.wake(known, at: from) : ytm.load(known, at: from)
         }
         ytmId = track.id
         Task { @MainActor [weak self] in
@@ -1011,7 +1093,7 @@ final class Player: ObservableObject {
             if let found { self.ytmIds[track.id] = found }
             self.ytmId = found ?? track.id
             self.ytmProgressAt = Date()
-            ytm.load(self.ytmId, at: from)
+            if asleep { ytm.wake(self.ytmId, at: from) } else { ytm.load(self.ytmId, at: from) }
         }
     }
 
@@ -1019,17 +1101,9 @@ final class Player: ObservableObject {
     // A song's catalogue id is already the right recording; a deliberate version choice is the track itself, so kept.
     @MainActor
     private func recording(for track: Track, wait: Double) async -> String? {
-        await withTaskGroup(of: String?.self) { group in
-            group.addTask { @MainActor [weak self] in
-                guard let self, let id = try? await self.backend.call("recordingFor", [Backend.json(track)]) as? String,
-                      id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { return nil }
-                return id
-            }
-            group.addTask { try? await Task.sleep(nanoseconds: UInt64(wait * 1e9)); return nil }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
-        }
+        guard let id = await callPage("recordingFor", [Backend.json(track)], within: wait) as? String,
+              id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { return nil }
+        return id
     }
 
     // Checks every 2 s while the song is starting: 10 s without any sign of progress (ready, accepted, metadata,
@@ -1041,7 +1115,7 @@ final class Player: ObservableObject {
             guard let self, self.attempt == my, self.isLoading, self.ytmActive, !self.ytmTerminal else { return }
             if !self.wantPlay { self.ytmProgressAt = Date(); self.ytmAttemptStart = self.ytmAttemptStart.addingTimeInterval(2); return self.ytmWatchdog(my, track) }
             if Date().timeIntervalSince(self.ytmAttemptStart) > 25 { return self.ytmFail("YouTube Music didn't start this song.", my) }
-            if Date().timeIntervalSince(self.ytmProgressAt) > 10 { return self.ytmFail("YouTube Music didn't start this song.", my) }
+            if Date().timeIntervalSince(self.ytmProgressAt) > self.ytmPatience { return self.ytmFail("YouTube Music didn't start this song.", my) }
             self.ytmWatchdog(my, track)
         }
         ytmWatch = w
@@ -1055,6 +1129,7 @@ final class Player: ObservableObject {
         let failedIndex = index
         if !ytmRecovered, Date().timeIntervalSince(ytmAttemptStart) < 20 {
             ytmRecovered = true
+            ytmPatience = 10
             finishTiming(outcome: "retried")
             beginTiming(my, track, via: "ytm-retry")
             ytmIds[track.id] = nil
@@ -1084,6 +1159,7 @@ final class Player: ObservableObject {
 
     private func ytmState(_ s: HiddenYTM.State) {
         guard let ytm else { return }
+        pageHeard = Date()
         guard ytmActive, let track = current else {
             // the song now plays from a file (or nothing plays): the site must stay silent
             if !s.paused, !s.ad { ytm.pause() }
@@ -1154,7 +1230,10 @@ final class Player: ObservableObject {
         }
         if s.event == "waiting" { note("the stream ran dry") }
         // Play/pause from outside Orbit (the lock screen talking to the page, a call): follow it.
-        if s.event == "playing" { wantPlay = true } else if s.event == "pause", !s.ended { wantPlay = false }
+        if s.event == "playing" { wantPlay = true } else if s.event == "pause", !s.ended {
+            if wantPlay { tell("the stream was paused from outside Orbit at \(Int(s.time)) s") }
+            wantPlay = false
+        }
         let playing = !s.paused
         let t = s.time
         if isPlaying, let last = lastTick, t > last, t - last < 2 { listened += t - last }
@@ -1231,7 +1310,7 @@ final class Player: ObservableObject {
     }
     private func saveTimings() {
         guard let f = Self.timingsFile, let data = try? JSONEncoder().encode(timings) else { return }
-        DispatchQueue.global(qos: .utility).async { try? data.write(to: f, options: .atomic) }
+        Self.saveQ.async { try? data.write(to: f, options: .atomic) }   // one after the other: a later state never loses to an earlier one
     }
     private func msSinceStart() -> Int { Int((CACurrentMediaTime() - timingStart) * 1000) }
     private func beginTiming(_ my: Int, _ track: Track, via: String) {
@@ -1239,6 +1318,8 @@ final class Player: ObservableObject {
         timingStart = CACurrentMediaTime()
         timings.append(StartTiming(at: Date().timeIntervalSince1970 * 1000, id: track.id, title: track.title, via: via, outcome: "pending"))
         if timings.count > 80 { timings.removeFirst(timings.count - 80) }
+        saveTimings()   // also a start that never finished is there after iOS closed Orbit
+        tell("\(track.title): starting, \(via)\(inBackground ? ", in the background" : "")")
     }
     private func markTiming(_ my: Int, _ change: (inout StartTiming) -> Void) {
         guard my == timingAttempt, !timings.isEmpty else { return }
@@ -1248,11 +1329,14 @@ final class Player: ObservableObject {
         guard my == timingAttempt, let last = timings.last, last.outcome == "pending" else { return }
         markTiming(my) { $0.playingMs = self.msSinceStart(); $0.outcome = "playing" }
         saveTimings()
+        letGo()
+        tell("sound after \(msSinceStart()) ms")
     }
     private func finishTiming(outcome: String) {
         guard let last = timings.last, last.outcome == "pending" else { return }
         timings[timings.count - 1].outcome = outcome
         saveTimings()
+        tell("\(last.title): \(outcome) after \(msSinceStart()) ms")
     }
     // For the page (Bridge "playbackTimings")
     func timingsJSON() -> String {
@@ -1449,7 +1533,7 @@ final class Player: ObservableObject {
         if let i = index, queue.indices.contains(i + 1) { want.append(queue[i + 1]) }
         for s in want where lockKnown[s.id] == nil && lockAsked.insert(s.id).inserted {
             Task { @MainActor [weak self] in
-                if let l = await LockWords.find(s) { self?.knowLockLyrics(l, for: s.id) }
+                if let l = await LockWords.find(s) { self?.knowLockLyrics(l, for: s.id) } else { self?.lockNote("no words found for \(s.title)") }
             }
         }
     }
@@ -1463,7 +1547,7 @@ final class Player: ObservableObject {
     private func updateLockArt() {
         updateMotion()
         guard let t = current, video?.active != true else { return }
-        guard LockArt.styles.contains(lockStyle) else {
+        guard LockArt.styles.contains(lockStyle), Engine.on(.lockPictures) else {
             if lockArtKey != "" { lockArtKey = ""; lockArtLine = .min; if let c = coverImage { showLockArt(c) } }
             return
         }
@@ -1521,6 +1605,7 @@ final class Player: ObservableObject {
     private var motionAssets: (key: String, a: LockMotion.Assets)?
 
     private func motionOK() -> Bool {
+        guard Engine.on(.lockMotion) else { return false }
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) { return MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) }
         #endif
@@ -1531,9 +1616,12 @@ final class Player: ObservableObject {
     private func lockNote(_ what: String) {
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
         lockLog.append("\(f.string(from: Date())) \(what)"); if lockLog.count > 12 { lockLog.removeFirst() }
+        #if !SIGNAL && !VIDEOS
+        Diary.note("lock", what)
+        #endif
     }
     var lockState: String {
-        "Lock Screen: \(lockStyle), moving pictures \(motionOK() ? "allowed" : "not supported"), shared folder \(NowPlaying.artFile == nil ? "missing" : "there"), cover \(coverImage == nil ? "missing" : "there"), \(lockLinesFor == current?.id ? lockLines.count : 0) lines"
+        "Lock Screen: \(lockStyle), moving pictures \(motionOK() ? "allowed" : "not supported"), \(NowPlaying.artFile == nil ? "no folder for widgets" : "folder for widgets there"), cover \(coverImage == nil ? "missing" : "there"), \(lockLinesFor == current?.id ? lockLines.count : 0) lines"
     }
     private func motionStyle() -> String {
         let tired = motionSlow >= 2 || ProcessInfo.processInfo.isLowPowerModeEnabled || ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
@@ -1635,7 +1723,7 @@ final class Player: ObservableObject {
             let took = Date().timeIntervalSince(began), dropped = stale()
             DispatchQueue.main.async {
                 self.motionPending.remove(key)
-                if style == "print", !dropped, clip == nil || took > 3 {
+                if style == "print", !dropped, clip == nil || took > Engine.value(.slowClip) {
                     self.motionSlow += 1
                     self.note(clip == nil ? "a Lock Screen clip failed" : String(format: "a Lock Screen clip took %.1f s", took))
                 }
@@ -1678,6 +1766,21 @@ final class Player: ObservableObject {
     }
     // Under the title: the line being sung, unless the picture above already types it.
     private func lockCredit(_ t: Track) -> String {
+        #if SPUTNIK
+        return "SPUTNIK  " + (lockSay ?? lockWho(t))   // the Lock Screen also says which app this is
+        #else
+        return lockWho(t)
+        #endif
+    }
+    #if SPUTNIK
+    // Ports.swift: a design's own line there (a DJ announcing a set), until the time is up or the song changes
+    private var lockSay: String?, lockSayId = 0
+    func sayOnLock(_ text: String?, for seconds: Double) {
+        lockSay = text; lockSayId += 1; let id = lockSayId; refreshNowPlayingText()
+        if text != nil { DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in if self?.lockSayId == id { self?.sayOnLock(nil, for: 0) } } }
+    }
+    #endif
+    private func lockWho(_ t: Track) -> String {
         if lockStyle == "off" || (lockStyle != "cover" && lockArtLine == lockLine) { return t.artistLine }
         return lockLyricText().map { "♪ \($0)" } ?? t.artistLine
     }
@@ -1755,7 +1858,7 @@ final class Player: ObservableObject {
             command.addTarget { [weak self] _ in
                 DispatchQueue.main.async {
                     guard let self else { return }
-                    if let v = self.video, v.active { v.remote(forVideo) } else { action(self) }
+                    if let v = self.video, v.active { v.remote(forVideo) } else { self.tell("Lock Screen or headphones: \(forVideo)"); action(self) }
                 }
                 return .success
             }

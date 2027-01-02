@@ -93,6 +93,8 @@
   // the one you are on first, then the next one, and the other downloads:
   // one after the other while nothing plays, one every 12 s while a downloaded song plays (its sound doesn't need the network). A streamed song is read from the copy Orbit
   // saves of every song you play, so it starts reacting a few seconds in; the next song in the queue is saved ahead (local.js, earFetch).
+  const whys = new Map();   // why a download has no reading, for the log
+  ear.why = () => kept().filter(id => !ready.has(id)).map(id => `${id}: ${tried.get(id) ? `tried ${tried.get(id)} times, ${whys.get(id) || 'no reason known'}` : 'not tried yet'}`);
   const ready = new Set(), kept = () => { try { return [...offlineIds]; } catch { return []; } };
   const store = new Promise(yes => { try { const q = indexedDB.open('orbit-ear', 1); q.onupgradeneeded = () => q.result.createObjectStore('songs', { keyPath: 'id' }); q.onsuccess = () => yes(q.result); q.onerror = () => yes(null); } catch { yes(null); } });
   const ask = async (mode, f) => { const db = await store; if (!db) return null; return new Promise(yes => { try { const q = f(db.transaction('songs', mode).objectStore('songs')); q.onsuccess = () => yes(q.result); q.onerror = () => yes(null); } catch { yes(null); } }); };
@@ -109,13 +111,15 @@
     } finally { making.delete(r.id); }
   }
   // a downloaded song's lyrics, saved with it, so they are there at once and without internet (app.js, ensureLyrics)
-  ear.lyrics = async id => { await listed; if (!ready.has(id)) return null; const r = await ask('readonly', s => s.get(id)); return r && r.ly || null; };
+  // len: the length they were looked up for; old: from before 6.6.1, when the first entry found was taken (only used without internet)
+  ear.lyrics = async id => { await listed; if (!ready.has(id)) return null; const r = await ask('readonly', s => s.get(id)); return r && r.ly ? { ly: r.ly, len: r.lyl || 0, old: r.lyv !== 3 } : null; };
+  ear.keepLyrics = async (id, ly, len) => { await listed; if (!ly || !ready.has(id)) return; const o = await ask('readonly', s => s.get(id)); if (o) await ask('readwrite', s => s.put({ ...o, ly, lyv: 3, lyl: len || 0 })); };
 
   // the app reads the song's file in one go, away from the page (SongEar.swift): about a second for a whole song
   async function read(id) {
-    const r = await fetch(`ear?id=${encodeURIComponent(id)}`).catch(() => null); if (!r || !r.ok) return null;
-    const buf = await r.arrayBuffer(), v = new DataView(buf); if (buf.byteLength < 16 || v.getUint32(0) !== 0x4f524245) return null;   // "ORBE"
-    const n = v.getInt32(12, true), k = 16 + n * 24, z = k + (n >> 1) * 49; if (n < 250 || buf.byteLength < z) return null;
+    const r = await fetch(`ear?id=${encodeURIComponent(id)}`).catch(() => null); if (!r || !r.ok) { whys.set(id, r ? "the phone couldn't read its file" : 'no answer from the app'); return null; }
+    const buf = await r.arrayBuffer(), v = new DataView(buf); if (buf.byteLength < 16 || v.getUint32(0) !== 0x4f524245) { whys.set(id, `an answer of ${buf.byteLength} bytes`); return null; }   // "ORBE"
+    const n = v.getInt32(12, true), k = 16 + n * 24, z = k + (n >> 1) * 49; if (n < 250 || buf.byteLength < z) { whys.set(id, `only ${(n / 50).toFixed(1)} s of sound in the file`); return null; }
     return { id, d: v.getFloat64(4, true), n, b: new Uint8Array(buf.slice(16, k)), m: new Uint8Array(buf.slice(k, z)) };
   }
   // who plays, as the phone's own recogniser hears it: [[seconds, [[name, how sure], ...]], ...] (SongEar.swift), once a song
@@ -141,7 +145,7 @@
       if (can(t)) next = t; else if (now - last > (busy ? 12000 : 400)) { next = [P.queue[P.index + 1]].find(can) || null; if (!next && (now - quiet > 2500 || (P.playing && t && ids.has(t.id) && songs.has(t.id) && songClock() > 15)) && [...ids].some(id => !ready.has(id))) next = (await call('offlineTracks').catch(() => [])).find(can) || null; }
       if (!next) return; last = now; tried.set(next.id, (tried.get(next.id) || 0) + 1);
       const r = await read(next.id); if (!r) return; ready.add(r.id); if (current() && [current().id, (P.queue[P.index + 1] || {}).id].includes(r.id)) await use(r);
-      await ask('readwrite', s => s.put(r)); call('earDone', r.id).catch(() => {}); tidy(); ensureLyrics(next).then(ly => { if (ly) return ask('readonly', s => s.get(r.id)).then(o => ask('readwrite', s => s.put({ ...(o || r), ly }))); }).catch(() => {});
+      await ask('readwrite', s => s.put(r)); call('earDone', r.id).catch(() => {}); tidy(); ensureLyrics(next).then(ly => ear.keepLyrics(r.id, ly, next.duration)).catch(() => {});
     } finally { going = false; }
   }
   setInterval(() => { work().catch(e => console.error(e)); }, 500); window.addEventListener('orbit-offline', () => { work().catch(() => {}); });
