@@ -32,7 +32,7 @@
       dress();
     },
   };
-  const flow = new M.Flow(host, { ahead: 1 }); let bigger = false;
+  const flow = new M.Flow(host, { ahead: 1, told: true }); let bigger = false;
   const begin = () => { if (flow.on || flow.busy) return; bigger = true; flow.start(); };
   function ask() {
     const items = [['Just my favourites', 'repeat'], ['Something slow', 'slow'], ['Louder', 'loud'], ['Songs I forgot about', 'back'], ['New songs for me', 'new']];

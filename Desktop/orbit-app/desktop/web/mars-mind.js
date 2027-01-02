@@ -66,7 +66,8 @@
 
   // ---- the flow. host: state() { id, queue: [ids], at, len, playing }, pick(kind, used), play(tracks), add(tracks), jump(index), modes(off), mark(id), say(what)
   class Flow {
-    constructor(host, { ahead = 1, clock = () => performance.now() } = {}) { Object.assign(this, { host, ahead, clock, on: false, busy: false, sets: [], cur: null, song: '', n: 0, line: null, skips: 0, used: new Set(), want: null, turn: 0, filling: 0, hello: false, was: null }); }
+    // told: the player calls skip() for every Next there is. Otherwise a skip is also seen from how long the song before it played
+    constructor(host, { ahead = 1, told = false, clock = () => performance.now() } = {}) { Object.assign(this, { host, ahead, told, clock, on: false, busy: false, sets: [], cur: null, song: '', n: 0, line: null, skips: 0, used: new Set(), want: null, turn: 0, filling: 0, hello: false, was: null }); }
     get kind() { return this.cur?.kind || null; }
     async start(kind) { if (this.on || this.busy) return; this.used.clear(); this.skips = 0; this.hello = true; await this.fetch(kind, ''); }
     stop() { if (!this.on && !this.busy) return; this.turn++; const was = this.on; this.on = this.busy = false; this.sets = []; this.cur = this.line = this.want = null; this.song = ''; if (was) this.host.modes(false); this.host.say('stop'); }
@@ -97,7 +98,7 @@
     }
     ask(kind) { return this.change(kind, 'you got it. '); }
     // Next was pressed. True: he took care of it
-    skip() { if (!this.on) return false; if (this.busy) return true; const st = this.host.state(); if (this.want || st.at >= 30) return false; if (this.skips < 1) return false; this.change(null, 'not feeling it. '); return true; }
+    skip() { if (!this.on) return false; if (this.busy) return true; const st = this.host.state(); if (this.want) return false; if (st.at >= 30) { this.skips = 0; return false; } if (this.skips >= 1) { this.change(null, 'not feeling it. '); return true; } if (this.told) this.skips = 1; return false; }
     // called twice a second, and when the song changes
     step() {
       if (!this.on || this.busy) return; const st = this.host.state(); if (!st.id) return;
@@ -105,7 +106,7 @@
       if (!this.mine(st)) return this.stop();
       if (st.id !== this.song) {
         const w = this.was, i = this.sets.indexOf(this.cur), s = [this.cur, ...this.sets.slice(i + 1), ...this.sets.slice(0, i)].find(q => q.tracks.some(t => t.id === st.id)); if (!s && !this.sets.slice(i).some(q => q.tracks.some(t => st.queue.includes(t.id)))) return this.stop();
-        this.skips = w && w.at < 30 && !(w.len && w.len - w.at < 8) ? this.skips + 1 : 0; this.song = st.id; this.was = null; if (!s) return this.host.say('song');   // a song you put in yourself: he carries on after it
+        if (!this.told) this.skips = w && w.at < 30 && !(w.len && w.len - w.at < 8) ? this.skips + 1 : 0; this.song = st.id; this.was = null; if (!s) return this.host.say('song');   // a song you put in yourself: he carries on after it
         if (this.skips >= 2) return this.change(null, 'not feeling it. '); if (s !== this.cur) this.enter(s); else this.host.mark(st.id); this.n = s.tracks.findIndex(t => t.id === st.id); this.host.say('song'); this.fill();
       } else if (st.at > 30) this.skips = 0;
       this.was = { at: st.at, len: st.len };

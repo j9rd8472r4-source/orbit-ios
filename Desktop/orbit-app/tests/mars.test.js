@@ -40,11 +40,11 @@ test('loud and slow go by how the songs feel, and never make it up', async () =>
 });
 
 // a player that does what it is told at once
-function desk() {
+function desk(told = false) {
   const p = { queue: [], index: -1, at: 0 }, said = []; let clock = 0, n = 0;
   const host = { state: () => ({ id: p.queue[p.index]?.id || '', index: p.index, queue: p.queue.map(t => t.id), at: p.at, len: 200, playing: true }), pick: async kind => ({ kind, name: kind, e: .5, line: `${kind}.`, tracks: [1, 2, 3, 4].map(() => song(`s${++n}`)) }),
     play(t) { p.queue = [...t]; p.index = 0; p.at = 0; }, add(t) { p.queue.push(...t); }, jump(i) { p.index = i; p.at = 0; }, modes() {}, mark() {}, say: w => said.push(w) };
-  const flow = new M.Flow(host, { clock: () => clock }), go = async (to, at = 0) => { p.at = at; flow.step(); p.index = to; p.at = 0; clock += 6000; flow.step(); await new Promise(r => setImmediate(r)); };
+  const flow = new M.Flow(host, { told, clock: () => clock }), go = async (to, at = 0) => { p.at = at; flow.step(); p.index = to; p.at = 0; clock += 6000; flow.step(); await new Promise(r => setImmediate(r)); };
   return { p, flow, said, go, settle: () => new Promise(r => setImmediate(r)) };
 }
 test('the next set is in the queue before this one ends, and starts by itself with its own line', async () => {
@@ -55,6 +55,10 @@ test('the next set is in the queue before this one ends, and starts by itself wi
 test('two skips in a row change the set; a skip after listening does not', async () => {
   const { p, flow, go, settle } = desk(); await flow.start(); await settle(); await go(1, 5); assert.strictEqual(flow.skips, 1); p.at = 4; assert.strictEqual(flow.skip(), true); assert.strictEqual(p.index, 4); assert.match(flow.line.text, /^not feeling it/);
   await go(5, 90); assert.strictEqual(flow.skips, 0); assert.strictEqual(flow.skip(), false, 'Next works as always');
+});
+test('where every Next is told, a song that fails is not taken for a skip', async () => {
+  const { p, flow, go, settle } = desk(true); await flow.start(); await settle(); await go(1, 2); await go(2, 2); assert.strictEqual(flow.skips, 0);
+  p.at = 5; assert.strictEqual(flow.skip(), false); await go(3, 5); p.at = 5; assert.strictEqual(flow.skip(), true); assert.strictEqual(p.index, 4);
 });
 test('playing something else ends it, a song of your own in between does not', async () => {
   const { p, flow, go, settle } = desk(); await flow.start(); await settle(); p.queue.splice(1, 0, song('mine')); await go(1, 60); assert.strictEqual(flow.on, true); await go(2, 60); assert.strictEqual(flow.on, true);
