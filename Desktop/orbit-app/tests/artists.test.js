@@ -1,5 +1,6 @@
 // The moving artists of the artist page: which pictures are good enough (web/artist-rules.js, the same cases as the iPhone's tests/clip-check.swift),
 // and when they are made and kept (desktop/artists.js).
+const { createEnergy } = require('../desktop/energy');
 const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), os = require('os'), path = require('path'), { EventEmitter } = require('events');
 const R = require('../desktop/web/artist-rules'), { createArtists } = require('../desktop/artists'), { W, H } = R;
 const look = (x, y, w, h, { body = true, quilt = 0, seen = true, bright } = {}) => {   // a head with shoulders under it
@@ -43,7 +44,7 @@ test('their photos online, and their own videos only', () => {
 test('made once, kept, and closed again', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-artists-')), sent = []; let pages = 0, closed = 0, battery = false; for (const f of ['artist/face_detection_yunet_2023mar.onnx', 'artist/rvm_mobilenetv3_fp32.onnx', 'artist/face_recognition_sface_2021dec.onnx', 'node_modules/onnxruntime-node/x']) { fs.mkdirSync(path.dirname(path.join(dataDir, 'ear', f)), { recursive: true }); fs.writeFileSync(path.join(dataDir, 'ear', f), ''); }
   let page; const openPage = () => { pages++; page = new EventEmitter(); page.isDestroyed = () => false; page.destroy = () => { closed++; }; page.webContents = Object.assign(new EventEmitter(), { send: (ch, m) => sent.push(m), postMessage() {}, getOSProcessId: () => process.pid }); return page; };
-  const A = createArtists({ dataDir, openPage, fork: () => Object.assign(new EventEmitter(), { postMessage() {}, kill() {} }), channel: () => ({}), onBattery: () => battery, idle: 20 }), me = { id: 'UCabc', name: 'Nova', art: 'https://x/1.jpg', more: ['https://x/2.jpg', 'file:///c'] }, from = () => ({ sender: page.webContents });
+  const A = createArtists({ dataDir, openPage, fork: () => Object.assign(new EventEmitter(), { postMessage() {}, kill() {} }), channel: () => ({}), saving: async () => battery, idle: 20 }), me = { id: 'UCabc', name: 'Nova', art: 'https://x/1.jpg', more: ['https://x/2.jpg', 'file:///c'] }, from = () => ({ sender: page.webContents });
   assert.equal(await A.ask('kept', me), null); assert.equal(pages, 0); assert.equal(await A.ask('photo', { ...me, id: '../x' }), null); battery = true; assert.equal(await A.ask('clip', { ...me, ahead: true }), null); battery = false; assert.equal(pages, 0);
   const a = A.ask('photo', me), b = A.ask('photo', me); assert.equal(pages, 1); A.onReady(from()); await new Promise(r => setImmediate(r)); assert.equal(sent.length, 1); assert.deepEqual(sent[0].more, ['https://x/2.jpg']);
   A.onDone({ sender: {} }, sent[0].n, null, 'nothing'); A.onDone(from(), sent[0].n, { meta: { kind: 'photo', score: .8, w: 10, h: 10 }, webp: Uint8Array.of(1, 2, 3) }); const m = await a; assert.equal(m.src, 'artist/UCabc.photo'); assert.equal(m.video, false); assert.deepEqual(await b, m);
@@ -55,4 +56,21 @@ test('made once, kept, and closed again', async () => {
 test('the artist is found on Apple\'s search page by the name in the link', () => {
   const page = '<a href="https://music.apple.com/au/artist/nova-tribute/7">x</a><a href="https://music.apple.com/au/artist/nova-the-star/12?l=en">y</a>';
   assert.equal(R.artistIn(page, 'Nova, The Star'), 12); assert.equal(R.artistIn(page, 'Nova'), 0);
+});
+
+test('a figure without a face: one solid thing that stands on the lower edge', () => {
+  const box = (x0, x1, y0, y1) => Uint8Array.from({ length: W * H }, (_, i) => (i % W >= x0 && i % W < x1 && (i / W | 0) >= y0 && (i / W | 0) < y1 ? 1 : 0));
+  const f = R.figure(box(12, 36, 9, H)); assert.equal(f.x, .25); assert.equal(f.y, .25); assert.ok(f.good > 0); assert.equal(R.figure(box(12, 36, 5, 25)), null, 'floats'); assert.equal(R.figure(box(0, W, 0, H)), null, 'everything'); assert.equal(R.figure(box(3, 9, 9, H).map((v, i) => v | box(30, 40, 9, H)[i])), null, 'in two');
+});
+test('energy saver: asked once for a while, unknown is off, battery alone is enough', async () => {
+  let n = 0, say = 'On', battery = false; const e = createEnergy({ onBattery: () => battery, ask: async () => { n++; return say; } }); assert.equal(await e.saving(), true); await e.saving(); assert.equal(n, 1);
+  say = ''; const f = createEnergy({ onBattery: () => battery, ask: async () => say, every: 0 }); assert.equal(await f.saving(), false); battery = true; assert.equal(await f.saving(), true); battery = false; assert.equal(await createEnergy({ ask: async () => { throw new Error('x'); } }).saving(), false);
+});
+test('a clip waits while energy is saved or the lyric listener works, and is left for another time after long', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-artists-')); for (const f of ['artist/face_detection_yunet_2023mar.onnx', 'artist/rvm_mobilenetv3_fp32.onnx', 'artist/face_recognition_sface_2021dec.onnx', 'node_modules/onnxruntime-node/x']) { fs.mkdirSync(path.dirname(path.join(dataDir, 'ear', f)), { recursive: true }); fs.writeFileSync(path.join(dataDir, 'ear', f), ''); }
+  let save = true, busy = false, page = null, pages = 0; const openPage = () => { pages++; page = Object.assign(new EventEmitter(), { isDestroyed: () => false, destroy() {} }); page.webContents = Object.assign(new EventEmitter(), { send() {}, postMessage() {}, getOSProcessId: () => process.pid }); return page; };
+  const A = createArtists({ dataDir, openPage, saving: async () => save, listening: () => busy, fork: () => Object.assign(new EventEmitter(), { postMessage() {}, kill() {} }), channel: () => ({}), patience: 300 }), me = { id: 'UCabc', name: 'Nova' }, from = () => ({ sender: page.webContents });
+  assert.equal(await A.ask('clip', me), null); assert.equal(pages, 0); save = false; const c = A.ask('clip', me); await new Promise(r => setTimeout(r, 5)); A.onReady(from());
+  busy = true; let on = false; const w = A.calm(from()).then(() => { on = true; }); await new Promise(r => setTimeout(r, 250)); assert.equal(on, false); busy = false; await w; assert.equal(on, true);
+  save = true; await A.calm(from()); assert.equal(await c, null); assert.equal(A.busy, 0); fs.rmSync(dataDir, { recursive: true, force: true });
 });

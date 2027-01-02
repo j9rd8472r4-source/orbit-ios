@@ -63,21 +63,23 @@ window.ArtistStage = (() => {
     if (!t.hero.isConnected) return; const w = t.hero.clientWidth, H = t.hero.clientHeight; if (!w || !H) return; t.back.style.height = `${H}px`;
     if (t.w !== w || t.h !== H) { t.w = w; t.h = H; if (t.two) dots(t.dots, t.two, w, H); letters(t, w, H); } const m = t.m; if (!m) return;
     const room = 12, avail = H - room, head = m.face * 1.35; let S = clamp(avail / (1 - m.top), .34 * avail / head, .58 * avail / head); if (m.cut) S = clamp(Math.max(S, H), H, Math.max(H, (H - 12) / m.chin));   // a head that the picture itself cuts off goes against the top edge
-    const W = S * m.w / m.h, y = m.cut ? Math.max(H - S, -S * .03) : S * (1 - m.top) > avail ? room - S * m.top : H - S, x = w / 2 - m.cx * W; Object.assign(t.man.style, { left: `${x}px`, top: `${y}px`, width: `${W}px`, height: `${S}px` });
+    const W = S * m.w / m.h, y = m.cut ? Math.max(H - S, -S * .03) : S * (1 - m.top) > avail ? room - S * m.top : H - S, x = w / 2 - m.cx * W; if (m.image) { const D = Math.min(H * 1.06, w * .62); Object.assign(t.man.style, { left: `${(w - D) / 2}px`, top: `${H * .2}px`, width: `${D}px`, height: `${D}px` }); return; } Object.assign(t.man.style, { left: `${x}px`, top: `${y}px`, width: `${W}px`, height: `${S}px` });
     if (m.video) { const cv = $('canvas', t.man), K = Math.min(m.h / S, devicePixelRatio || 1), cw = Math.round(W * K), ch = Math.round(S * K); if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; t.film?.redraw(); } if (!t.film && !still.matches) t.film = film(cv, `${m.src}.mp4?${m.at}`, () => t.man.classList.add('live')); }
   }
   async function show(t, m) {
-    const man = document.createElement('div'); man.className = `as-man ${m.kind}`; if (m.canvas) { man.classList.add('dots'); man.append(m.canvas); } else { const im = new Image(); im.alt = ''; im.src = `${m.src}.webp?${m.at}`; try { await im.decode(); } catch { return false; } man.append(im); if (m.video) man.append(document.createElement('canvas')); }
+    const man = document.createElement('div'); man.className = `as-man ${m.kind}`; if (m.canvas) { man.classList.add('dots'); man.append(m.canvas); } else if (m.image) man.append(m.image); else { const im = new Image(); im.alt = ''; im.src = `${m.src}.webp?${m.at}`; try { await im.decode(); } catch { return false; } man.append(im); if (m.video) man.append(document.createElement('canvas')); }
     if (!t.hero.isConnected) return true; t.m = m; t.man = man; t.back.append(man); place(t); const rest = () => { if (!man.isConnected) return off(); man.classList.toggle('rest', resting()); }, off = watch(rest); rest(); return true;
   }
-  const print = async t => { for (const u of [t.a.art, t.a.songs[0]?.art]) { const c = u && await load(u).then(printed).catch(() => null); if (c) return show(t, { kind: 'print', canvas: c, w: c.width, h: c.height, top: .04, chin: .58, cx: .5, face: .42, cut: false }); } };
+  // nobody to cut out: the cover of their most played song as a record, turning
+  async function disc(t) { const u = t.a.songs[0]?.art; if (!u) return false; const im = new Image(); im.alt = ''; im.src = u.replace(/=w\d+-h\d+/, '=w544-h544'); try { await im.decode(); } catch { return false; } return show(t, { kind: 'disc', image: im, w: 100, h: 100, top: 0, chin: .5, cx: .5, face: .3, cut: false }); }
+  const print = async t => { if (await disc(t)) return; for (const u of [t.a.art, t.a.songs[0]?.art]) { const c = u && await load(u).then(printed).catch(() => null); if (c) return show(t, { kind: 'print', canvas: c, w: c.width, h: c.height, top: .04, chin: .58, cx: .5, face: .42, cut: false }); } };
   function build(hero) {
     const a = hero.orbitArtist, body = hero.closest('.body'); if (!a?.name || !body) return; const back = document.createElement('div'); back.className = 'as-back'; back.setAttribute('aria-hidden', 'true'); back.innerHTML = '<canvas class="as-dots"></canvas><canvas class="as-name"></canvas>'; body.prepend(back); hero.classList.add('as-on');
     const t = { a, hero, back, dots: $('.as-dots', back), name: $('.as-name', back) }, size = new ResizeObserver(() => { if (!hero.isConnected) { size.disconnect(); t.film?.stop(); return; } cancelAnimationFrame(t.raf); t.raf = requestAnimationFrame(() => place(t)); }); size.observe(hero); hero.orbitStage = t;
     (async () => { const k = await inks(a.songs[0]?.art || a.art); t.two = k.two; if (t.w) dots(t.dots, t.two, t.w, t.h); t.font = await fontOf(a, k.mood); if (t.w) letters(t, t.w, t.h); })();
     t.done = (async () => {
       const q = query(a), kept = await ask('kept', q); if (kept && await show(t, kept)) { if (!kept.video && !still.matches) ask('clip', q); return; }
-      // never a wait without an end: after nine seconds their photo in dots, and what is still being made is there the next time
+      // never a wait without an end: after nine seconds a cover of theirs, and what is still being made is there the next time
       const m = await Promise.race([ask('photo', q), new Promise(r => setTimeout(r, 9000, null))]); if (!hero.isConnected) return; if (!(m && await show(t, m))) await print(t); if (!still.matches) ask('clip', q);
     })();
   }
