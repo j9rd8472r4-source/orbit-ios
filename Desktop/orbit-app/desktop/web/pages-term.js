@@ -110,9 +110,7 @@
     const nm = name || $('.sh + .ax-pop .alink', body)?.textContent || body.closest('.screen')?.dataset.title || '', acts = $('.ax-acts', h), sub = $('.ax-sub', h), p = document.createElement('div'); p.className = 'pg-panel';
     p.innerHTML = `<small>Artist</small><span class="sg-b" data-fit="104"><h1>${esc(nm)}</h1></span>`; $('.ax-id', h).replaceWith(p); acts.className = 'pg-btns'; p.append(sub, acts);
     const b = [$('[data-play]', acts), $('[data-shuffle]', acts), $('[data-radio]', acts), $('[data-ax-info]', acts)]; ['Play', 'Shuffle', 'Radio', 'About'].forEach((t, i) => { label(b[i], t); if (b[i]) acts.append(b[i]); });
-    ph.insertAdjacentHTML('beforeend', '<canvas aria-hidden="true"></canvas>'); const cv = $('canvas', ph), go = () => { const im = $$('img', ph).pop(); if (im) dither(cv, im.currentSrc || im.src, 4, .3); }; live(cv, go);
-    new MutationObserver(ms => { if (ms.some(m => [...m.addedNodes].some(n => n.tagName === 'IMG'))) { ph.append(cv); go(); } else if (!cv.isConnected) ph.append(cv); }).observe(ph, { childList: true });   // the wide photo comes later
-    fitted(h);
+    ph.remove();   // the top is drawn by artist-stage.js: the plain photo never shows
     const lk = $('[data-ax-liked]', body), dx = $('[data-ax-disco]', body), n = lk ? ($('small', lk).textContent.match(/\d+/) || [0])[0] : 0, bar = document.createElement('div'); bar.className = 'pg-boxes'; h.after(bar);
     const box = (el, t, v, x) => { el.className = 'pg-box'; el.innerHTML = `<small>${t}</small><b>${v}</b>${x}`; bar.append(el); };
     const pl = document.createElement('button'); pl.type = 'button'; pl.dataset.go = 'stats'; box(pl, 'Your plays', '0', '');

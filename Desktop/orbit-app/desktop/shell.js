@@ -8,22 +8,24 @@
 //  - orbit://app/spotify answers "iPhone only" (Spotify import is not part of the desktop app)
 //  - window.orbitDesktop (preload-app.js): the library file, the hidden YouTube Music player, files, clipboard, pairing
 // Sound comes from a hidden YouTube Music window (ytm.js), driven by web/desktop.js (a port of Player.swift).
-const { app, BrowserWindow, ipcMain, protocol, net, shell, clipboard, dialog, nativeImage, powerMonitor, utilityProcess, screen, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, net, shell, clipboard, dialog, nativeImage, powerMonitor, utilityProcess, MessageChannelMain, screen, nativeTheme } = require('electron');
 const { createTaskbar } = require('./taskbar');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { createYTM } = require('./ytm');
 const { createLyricTimes } = require('./lyric-times');
+const { createArtists } = require('./artists');
 
 const WEB = path.join(__dirname, '..', 'web');
 const HERE = __dirname;
 // The files of desktop/web that make up the page, in the order they load. The look (5.0) is one file per part of the app:
 // home-* Home and the side panels, album-term the moving pictures, pages-term playlists, albums and artists, player-* the full
 // player, find-term search, Browse and the library, rest-term stats, settings, menus and the empty and error screens.
-const PAGE_CSS = ['desktop', 'studio', 'home-next', 'home-looks', 'home-term', 'pages-term', 'lists-term', 'player-term', 'vibes-term', 'find-term', 'rest-term', 'egg-term'];
-const PAGE_JS = ['studio', 'home-next', 'home-looks', 'cover-load', 'home-term', 'vibes-term', 'album-term', 'pages-term', 'beat-grid', 'song-ear', 'music-ear', 'retro-term', 'player-fx', 'player-term', 'side-term', 'find-term', 'rest-term', 'egg-term'];
+const PAGE_CSS = ['desktop', 'studio', 'home-next', 'home-looks', 'home-term', 'pages-term', 'lists-term', 'player-term', 'vibes-term', 'find-term', 'rest-term', 'egg-term', 'artist-letters', 'artist-stage'];
+const PAGE_JS = ['studio', 'home-next', 'home-looks', 'cover-load', 'home-term', 'vibes-term', 'album-term', 'pages-term', 'beat-grid', 'song-ear', 'music-ear', 'retro-term', 'player-fx', 'player-term', 'side-term', 'find-term', 'rest-term', 'egg-term', 'artist-letters', 'artist-stage'];
 const OWN = new Set(['desktop.js', 'lyrics-term.js', 'mini-term.js', 'mini-term.css', 'pip.html', 'pip.js', 'orbit-mark.svg', 'CascadiaMono.woff2', 'CascadiaSym.woff2', 'DelaJP.woff2', 'VT323.woff2', 'VT323ext.woff2', 
+  'artist-maker.html', 'artist-maker.js', 'artist-rules.js', ...fs.readdirSync(path.join(HERE, 'web')).filter(n => /^F-\w+\.woff2$/.test(n)),   // the letters of artist-letters.css
   'egg-motion.js', 'egg-puppet.js', ...['head', 'body', 'fist', 'shoe', 'arm', 'arm-in', 'leg', 'leg-in', 'limp', 'head-dead', 'head-ooh'].map(n => `egg-${n}.png`),
   ...PAGE_CSS.map(n => `${n}.css`), ...PAGE_JS.map(n => `${n}.js`)]);
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', svg: 'image/svg+xml', png: 'image/png', woff2: 'font/woff2', jpg: 'image/jpeg' };
@@ -119,11 +121,18 @@ function createShell({ config, db, getPairing, linkPort, phoneServer, onLog = ()
       return new Response(e && e.name === 'TimeoutError' ? 'Timed out.' : 'No connection.', { status: 599, headers: { 'Content-Type': 'text/plain' } });
     }
   };
+  const artistFile = async (name, range) => {   // a video is asked for in parts
+    try {
+      const f = artists.file(name), d = await fs.promises.readFile(f), m = /^bytes=(\d+)-(\d*)$/.exec(range || ''), a = m ? +m[1] : 0, b = m && m[2] ? Math.min(+m[2], d.length - 1) : d.length - 1, headers = { 'Content-Type': f.endsWith('mp4') ? 'video/mp4' : 'image/webp', 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes', 'Content-Length': String(b - a + 1) };
+      if (a > b) return new Response(null, { status: 416 }); return m ? new Response(d.subarray(a, b + 1), { status: 206, headers: { ...headers, 'Content-Range': `bytes ${a}-${b}/${d.length}` } }) : new Response(d, { headers });
+    } catch { return new Response('Not found', { status: 404 }); }
+  };
   const handleProtocol = () => protocol.handle('orbit', request => {
     const u = new URL(request.url);
     if (u.host !== 'app') return new Response('Not found', { status: 404 });
     if (u.pathname === '/net') return relay(u, request);
     if (u.pathname === '/spotify') return new Response(JSON.stringify({ error: 'Spotify import works in the iPhone app.' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+    if (u.pathname.startsWith('/artist/')) return artistFile(u.pathname.slice(8), request.headers.get('range'));
     return serveFile(u.pathname === '/' ? 'index.html' : u.pathname.slice(1));
   });
 
@@ -137,7 +146,11 @@ function createShell({ config, db, getPairing, linkPort, phoneServer, onLog = ()
   ipcMain.handle('orbit:lyricTimes', (e, id, lines) => (fromApp(e) ? lyrics.words(id, lines) : null));
   ipcMain.handle('orbit:songScore', (e, id) => (fromApp(e) ? lyrics.score(id) : null));
   ipcMain.handle('orbit:wordSync', (e, on) => { if (fromApp(e)) lyrics.off = !on; return lyrics.able; });
-  ipcMain.on('orbit:ytm', (e, cmd, a, b) => { if (fromApp(e) && ytm) ytm.command(cmd, a, b); });
+  ipcMain.on('orbit:ytm', (e, cmd, a, b) => { if (!fromApp(e) || !ytm) return; if (cmd === 'load') artists.giveWay(); ytm.command(cmd, a, b); });
+  // the moving pictures of artists: a hidden page makes them, and only while there is something to make (artists.js)
+  const artists = createArtists({ dataDir, log: onLog, onBattery: () => powerMonitor.isOnBatteryPower(), listening: () => lyrics.working, channel: () => new MessageChannelMain(), fork: (f, args) => utilityProcess.fork(f, args, { serviceName: 'Orbit artists', stdio: 'ignore' }),
+    openPage: () => { const w = new BrowserWindow({ show: false, width: 200, height: 200, skipTaskbar: true, focusable: false, webPreferences: { preload: path.join(HERE, 'preload-maker.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false, spellcheck: false } }); w.webContents.on('will-navigate', e => e.preventDefault()); w.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); w.loadURL('orbit://app/artist-maker.html'); return w; } });
+  ipcMain.handle('orbit:artist', (e, kind, o) => (fromApp(e) ? artists.ask(kind, o) : null)); ipcMain.on('maker:ready', artists.onReady); ipcMain.on('maker:done', artists.onDone); ipcMain.on('maker:say', artists.onSay); ipcMain.handle('maker:calm', e => artists.calm(e));
   ipcMain.handle('orbit:pairing', e => (fromApp(e) ? getPairing() : null));
   ipcMain.handle('orbit:pairingAction', async (e, action, on) => {
     if (!fromApp(e)) return null;
@@ -275,7 +288,7 @@ function createShell({ config, db, getPairing, linkPort, phoneServer, onLog = ()
     handleProtocol,
     createWindow,
     window: () => win,
-    destroy: () => { lyrics.stop(); if (ytm) ytm.destroy(); if (pipUp()) pip.destroy(); },
+    destroy: () => { lyrics.stop(); artists.stop(); if (ytm) ytm.destroy(); if (pipUp()) pip.destroy(); },
   };
 }
 
