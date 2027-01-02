@@ -6,7 +6,7 @@
 // The sound and the words come first: everything runs at the lowest priority on at most two cores, a clip rests while a song starts and waits for
 // the lyric listener, and nothing is made ahead on battery. Without the models it does nothing, and the page has the name alone.
 const fs = require('fs'), path = require('path'), os = require('os');
-const NEED = ['face_detection_yunet_2023mar.onnx', 'rvm_mobilenetv3_fp32.onnx'], SAME = ['face-same.onnx', 'face_recognition_sface_2021dec.onnx'], KEEP = 800e6, AGAIN = 14 * 864e5, VERSION = 1;
+const NEED = ['face_detection_yunet_2023mar.onnx', 'rvm_mobilenetv3_fp32.onnx'], SAME = ['face-same.onnx', 'face_recognition_sface_2021dec.onnx'], KEEP = 800e6, AGAIN = 14 * 864e5, VERSION = 1, DEEP = 2;   // DEEP: how thoroughly Apple was searched; raised, everybody it had nothing for is asked about once more
 const isId = id => /^[A-Za-z0-9_-]{4,64}$/.test(String(id)), web = u => typeof u === 'string' && /^https:\/\//.test(u) && u.length < 2000;
 
 function createArtists({ dataDir, ready: apple = null, fork, openPage, channel, saving = async () => false, saver = saving, away = () => false, listening = () => false, log = () => {}, idle = 120000, patience = 600000, look = 5000 }) {
@@ -17,7 +17,7 @@ function createArtists({ dataDir, ready: apple = null, fork, openPage, channel, 
   let boost = false;
   const file = (id, kind, ext) => path.join(DIR, `${id}.${kind}.${ext}`);
   const read = (id, kind) => { try { const m = JSON.parse(fs.readFileSync(file(id, kind, 'json'), 'utf8')); return m.v === VERSION ? m : null; } catch { return null; } };
-  const had = (id, kind) => { const m = read(id, kind); return m && m.none ? (Date.now() - m.at < AGAIN ? m : null) : m; };   // none: nothing usable was found; tried again after two weeks
+  const had = (id, kind) => { const m = read(id, kind); return m && m.none ? (Date.now() - m.at < AGAIN && (kind !== 'ready' || m.deep === DEEP) ? m : null) : m; };   // none: nothing usable was found; tried again after two weeks
   // everything at the lowest priority, but a step above the ordinary while somebody looks at a page that waits for its photo: on battery Windows
   // slows hidden work about ten times at any priority below that, and a photo took longer than 40 s. It is two cores for a few seconds
   function pace() {
@@ -45,7 +45,7 @@ function createArtists({ dataDir, ready: apple = null, fork, openPage, channel, 
   function watch() { if (!tick && list().length && able()) { tick = setInterval(next, look); tick.unref?.(); } }
   async function next() {
     if (!list().length) { clearInterval(tick); tick = 0; return; } if (jobs.size || Date.now() < until || listening() || !await room() || jobs.size) return;
-    const o = todo[todo.length - 1], m = had(o.id, 'clip') || await make('clip', o), t = told.get(o.id); if (!m && !had(o.id, 'clip')) { if (o.failed = (o.failed || 0) + !stopped) keep(o.failed > 2 ? todo.filter(x => x !== o) : [o, ...todo.filter(x => x !== o)]); return; }
+    const o = todo[todo.length - 1], got = had(o.id, 'ready'); if (got && !got.none) { keep(todo.filter(x => x !== o)); told.get(o.id)?.end(null); told.delete(o.id); return; } const m = had(o.id, 'clip') || await make('clip', o), t = told.get(o.id); if (!m && !had(o.id, 'clip')) { if (o.failed = (o.failed || 0) + !stopped) keep(o.failed > 2 ? todo.filter(x => x !== o) : [o, ...todo.filter(x => x !== o)]); return; }
     keep(todo.filter(x => x.id !== o.id)); told.delete(o.id); t?.end(had(o.id, 'clip'));
   }
   function make(kind, o) {
@@ -63,7 +63,7 @@ function createArtists({ dataDir, ready: apple = null, fork, openPage, channel, 
   // what Apple has ready: the still first, the video when it is there. Asked once at a time for each artist; no answer isn't remembered
   const asking = new Map(), once = (k, f) => { if (!asking.has(k)) asking.set(k, f().catch(x => { log(`artists: ${k}: ${x.message}`); return null; }).finally(() => asking.delete(k))); return asking.get(k); };
   const put = (f, d) => { fs.writeFileSync(`${f}.new`, d); fs.renameSync(`${f}.new`, f); }, moves = id => fs.existsSync(file(id, 'ready', 'mp4'));
-  const lookUp = (id, name, hint) => once(`${id} ready`, async () => { const t = Date.now(), was = read(id, 'ready'), same = m => { if (was && was.list !== m.list) fs.rmSync(file(id, 'ready', 'mp4'), { force: true }); if (!hint && !moves(id)) fetchIt(id, { name, ...m }); known.set(id, { v: VERSION, name, ...m, at: Date.now(), bare: true }); }, r = await apple.look(name, same); if (!r && hint) return null; fs.mkdirSync(DIR, { recursive: true }); if (!r && was && !was.none) { fs.writeFileSync(file(id, 'ready', 'json'), JSON.stringify({ ...was, at: Date.now() })); return was; } if (r) put(file(id, 'ready', 'webp'), r.webp); const m = r ? { v: VERSION, name, ...r.meta, at: Date.now() } : { v: VERSION, none: true, at: Date.now() }; fs.writeFileSync(file(id, 'ready', 'json'), JSON.stringify(m)); log(`artists: ${name}, ready-made: ${r ? (r.meta.wide ? 'their video' : 'a moving cover') : 'nothing'} in ${Date.now() - t} ms`); return m; });
+  const lookUp = (id, name, hint) => once(`${id} ready`, async () => { const t = Date.now(), was = read(id, 'ready'), same = m => { if (was && was.list !== m.list) fs.rmSync(file(id, 'ready', 'mp4'), { force: true }); if (!hint && !moves(id)) fetchIt(id, { name, ...m }); known.set(id, { v: VERSION, name, ...m, at: Date.now(), bare: true }); }, r = await apple.look(name, same); if (!r && hint) return null; fs.mkdirSync(DIR, { recursive: true }); if (!r && was && !was.none) { fs.writeFileSync(file(id, 'ready', 'json'), JSON.stringify({ ...was, at: Date.now() })); return was; } if (r) put(file(id, 'ready', 'webp'), r.webp); const m = r ? { v: VERSION, name, ...r.meta, at: Date.now() } : { v: VERSION, none: true, deep: DEEP, at: Date.now() }; fs.writeFileSync(file(id, 'ready', 'json'), JSON.stringify(m)); log(`artists: ${name}, ready-made: ${r ? (r.meta.wide ? 'their video' : 'a moving cover') : 'nothing'} in ${Date.now() - t} ms`); return m; });
   const fetchIt = (id, m) => once(`${id} video`, async () => { const t = Date.now(); let d = null; try { d = await apple.fetch(m.list, m.wide, l => { live.set(id, l); for (const f of begun.get(id) || []) f(); begun.delete(id); }); } catch (x) { live.delete(id); throw x; } fs.mkdirSync(DIR, { recursive: true }); if (d) put(file(id, 'ready', 'mp4'), d); log(`artists: ${m.name}, video: ${d ? `${(d.length / 1e6).toFixed(1)} MB` : 'nothing to play'} in ${Date.now() - t} ms`); live.delete(id); tidy(); return m; }), known = new Map(), live = new Map(), begun = new Map(), starts = id => live.has(id) || new Promise(f => begun.set(id, [...(begun.get(id) || []), f]));   // a video that is still coming in can be watched already
   // the artists not opened for the longest go first
   function tidy() {
@@ -74,11 +74,12 @@ function createArtists({ dataDir, ready: apple = null, fork, openPage, channel, 
   return {
     get able() { return able(); },
     get busy() { return jobs.size; },
-    /** kind: kept (what is there already: their video, a clip, a moving cover, a photo; `unsure` while Apple wasn't asked yet), ready (what Apple has,
+    /** kind: kept (what is there already: what Apple has, a clip made here, a photo; `unsure` while Apple wasn't asked yet), ready (what Apple has,
      *  its still), moving (and its video), photo, clip (made when they aren't there), have (is there nothing left to make?) */
     async ask(kind, o) {
       const id = String(o?.id || ''); if (!isId(id)) return null; const clip = had(id, 'clip'), photo = had(id, 'photo'); const first = apple && had(id, 'ready'), name = typeof o.name === 'string' ? o.name.trim().slice(0, 120) : '';
-      if (kind === 'kept') { const m = (first?.wide && shown(id, first)) || shown(id, clip) || shown(id, first) || shown(id, photo); return m && { ...m, unsure: !!apple && !first }; } if (kind === 'have') return first && !first.none ? moves(id) : !!(first || !apple) && !!(clip && photo);
+      if (kind === 'kept') { const m = shown(id, first) || shown(id, clip) || shown(id, photo);   // whatever Apple has goes before anything made here
+        return m && { ...m, unsure: !!apple && !first }; } if (kind === 'have') return first && !first.none ? moves(id) : !!(first || !apple) && !!(clip && photo);
       if (kind === 'ready') return apple && (first || name) ? shown(id, first || await (o.hint || o.still ? lookUp(id, name, !!o.hint) : Promise.race([lookUp(id, name), starts(id).then(() => read(id, 'ready') || known.get(id))]))) : null;
       // (above: whichever is there first, the still or the video, which is then `bare`)
       if (kind === 'moving') { const m = first || known.get(id); if (!m || m.none) return null; if (!moves(id)) await Promise.race([fetchIt(id, m), starts(id)]); else if (!m.wide && name && Date.now() - m.at > AGAIN) lookUp(id, name); return shown(id, had(id, 'ready') || m); }   // a cover now, their own video perhaps later

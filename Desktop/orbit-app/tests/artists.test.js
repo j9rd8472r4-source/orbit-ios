@@ -120,3 +120,16 @@ test('ready-made: the video can be watched while it comes in', async () => {
   fail = true; const two = { id: 'UCdef', name: 'Nova' }; await A.ask('ready', two); await A.ask('moving', two); const l2 = A.live('UCdef.ready.mp4'), end = l2.more(); push(); await end; assert.equal(l2.failed, true); await new Promise(x => setTimeout(x, 50)); assert.equal((await A.ask('kept', two)).video, false, 'half a video is not kept');
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
+
+test('ready-made: Apple\'s playlist of their best songs when no album moves, and a singer with a band', async () => {
+  const LIST = 'https://music.apple.com/au/playlist/nova-essentials/pl.1', own = pageOf([{ id: 'x.ArtistDetailHeader-ArtistDetailHeader', items: [{}] }, { id: 'x.Albums-SquareLockupSection', items: [lockup('5')] }, { id: 'x.ArtistPlaylists-SquareLockupSection', items: [{ contentDescriptor: { url: LIST.replace('nova', 'nova-video') } }, { contentDescriptor: { url: LIST } }] }]);
+  assert.equal(ready.essentials(own), LIST); assert.equal(ready.essentials('<html>'), ''); const asked = []; let album = null;
+  const answer = u => { asked.push(u); if (u.includes('/search?')) return pageOf([{}]) + (/term=Nova%20Star(&|$)/.test(u) ? '<a href="https://music.apple.com/au/artist/nova-star/12">' : ''); if (u.endsWith('/artist/12')) return own; if (u.endsWith('/album/5')) return albumPage(album); if (u === LIST) return pageOf([{ id: 'playlist-detail-header', items: [{ videoArtwork: motion('motionDetailSquare', 'list') }] }]); return u.endsWith('.webp') ? Buffer.from('RIFF0000WEBPxx', 'latin1') : null; };
+  const r = ready.createReady({ fetch: async u => { const a = answer(u); return new Response(a, { status: a == null ? 404 : 200 }); } }); let m = (await r.look('Nova Star & The Comets')).meta; assert.equal(m.list, `${HOST}list.m3u8`); assert.equal(m.band, true); assert.equal(m.wide, false);
+  album = motion('motionDetailSquare', 'five'); m = (await r.look('Nova Star')).meta; assert.equal(m.list, `${HOST}five.m3u8`); assert.equal(m.band, undefined); assert.equal(await r.look('Nova & The Comets'), null, 'one word could be anybody');
+});
+test('ready-made: goes before a clip made here, and an older search is done once more', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-artists-')), dir = path.join(dataDir, 'artists'), put = (k, m) => fs.writeFileSync(path.join(dir, `UCabc.${k}.json`), JSON.stringify({ v: 1, at: Date.now(), ...m })); fs.mkdirSync(dir, { recursive: true });
+  let looks = 0; const A = createArtists({ dataDir, ready: { look: async () => { looks++; return null; }, fetch: async () => null } }), me = { id: 'UCabc', name: 'Nova' }; put('clip', { kind: 'clip' }); put('ready', { kind: 'ready', wide: false }); assert.equal((await A.ask('kept', me)).kind, 'ready');
+  put('ready', { none: true }); const k = await A.ask('kept', me); assert.equal(k.kind, 'clip'); assert.equal(k.unsure, true); await A.ask('ready', me); await A.ask('ready', me); assert.equal(looks, 1); assert.equal((await A.ask('kept', me)).unsure, false); fs.rmSync(dataDir, { recursive: true, force: true });
+});
