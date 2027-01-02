@@ -65,7 +65,7 @@ Load order is `index.html`; later CSS wins. Plain scripts with globals, no bundl
 | | in it: `el._fresh` = how a page catches up when it comes back into view (`freshen`); `longList` + `restRows` = lists over 80 songs |
 | `local.js` | the phone's backend (`orbitLocal.call(name, args)`): library, history, Home feed, downloads, PC sync |
 | `yt.js` | YouTube Music: search, artists, albums, radio, stream address |
-| `core-search.js`, `core-discover.js`, `core-stats.js`, `core-lyrics.js`, `core-news.js`, `core-matcher.js` | pure logic: search ranking, recommendations, stats, LRCLIB lyrics, news, same-recording check |
+| `core-search.js`, `core-discover.js`, `core-stats.js`, `core-lyrics.js`, `core-news.js`, `core-matcher.js` | pure logic: search ranking, recommendations, stats, LRCLIB lyrics and word times (`fit`), news, same-recording check |
 | `term.js`, `term.css` | the pixel look's drawing tools and the Home and page-header landscapes; `OrbitStill` = calm mode |
 | `find-term`, `rest-term`, `album-term` | Search, Browse, Library shelf; Stats, Settings, pop-ups, empty pages; album header |
 | `artist-term`, `artist-letters` | top of an artist page (WebGL ring, moving picture); their name in a font that suits them |
@@ -76,7 +76,7 @@ Load order is `index.html`; later CSS wins. Plain scripts with globals, no bundl
 | `music-ear.js`, `song-ear.js`, `beat-grid.js` | what the picture reacts to: readings, hits and notes, beat |
 | `gestures.js` | every swipe, hold and drag |
 | `lab.js`, `extras.js` | settings and defaults; sleep timer, Nightstand, stats poster |
-| `lyrics.js`, `lyrics-extras.js`, `identity.js`, `meta.js`, `slabs.js` | lyric timing; translations and notes; artist colours and logos; Apple covers and facts; song vibe |
+| `lyrics.js`, `lyrics-extras.js`, `identity.js`, `meta.js`, `slabs.js` | lyric timing (`spread`: the guess; `backs`: words in brackets); translations and notes; artist colours and logos; Apple covers and facts; song vibe |
 | `theme.css`, `app.css`, `riot.css`, `lab.css`, `v45.css`, `fluid.css` | older layers, still loaded under the pixel look |
 
 In the folder but not loaded: `mars.js`, `mars-figure.js`, `mars.css` (the AI DJ, on hold), `monolith.js`, `scenes.js`, `stage.js` (old player).

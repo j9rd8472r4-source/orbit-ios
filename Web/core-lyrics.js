@@ -16,6 +16,19 @@ function parseLrc(lrc) {
   return out.sort((a, b) => a.t - b.t);
 }
 
+// LRCLIB also has word times for many songs (its "lyricsfile"). They are made in many ways and some are poor, so a file that squeezes many
+// words together is left alone. -> [[word, time], ...] in order
+function parseWords(file) {
+  const out = [], plain = v => { v = v.trim(); if (v[0] === '"') { try { return JSON.parse(v); } catch { return ''; } } return v[0] === "'" ? v.slice(1, -1).replace(/''/g, "'") : v; }; let gaps = 0, tight = 0;
+  for (const part of (String(file || '').split(/\r?\nlines:/)[1] || '').split(/\n- text: /).slice(1)) {
+    const at = /\n  start_ms: (\d+)/.exec(part), W = []; if (!at) continue;
+    for (const m of part.matchAll(/\n  - text: (.*)\r?\n    start_ms: (\d+)/g)) for (const w of plain(m[1]).split(/\s+/).filter(Boolean)) W.push([w, +m[2] / 1000]);
+    for (let i = 1; i < W.length; i++) { gaps++; if (W[i][1] - W[i - 1][1] < 0.07) tight++; }
+    out.push(...W);
+  }
+  return gaps > 20 && tight < gaps * 0.2 ? out : [];
+}
+
 // Catalogue titles carry extras that lyric databases don't: "(feat. X)", "[Official Video]", "- Remastered 2011".
 const cleanTitle = t => String(t || '')
   .replace(/\s*[([](feat\.?|ft\.?|with|prod\.?|official|lyric|audio|video|visuali[sz]er|remaster)[^)\]]*[)\]]/gi, '')
@@ -34,6 +47,36 @@ function choose(list, length) {
   return all.length ? all.sort((a, b) => b.votes - a.votes || a.off - b.off)[0].x : null;
 }
 
+// Puts a file's word times on the lines. Its lines and theirs are often cut differently and sit a few tenths apart (on Blinding Lights 1 line of
+// 35 had the same time), so the words are matched one by one through the whole song, each only to one sung at about that moment.
+// The lines then start when their first word does. -> new lines with l.w, a time for every word, or null when too little matches
+const tokens = text => text.split(/(\([^)]+\))/).flatMap(p => (/^\([^)]+\)$/.test(p) ? p.slice(1, -1) : p).split(/\s+/).filter(Boolean));
+function fit(lines, file) {
+  const A = [], F = file.map(([w, t]) => [wordsOf(w), t]).filter(f => f[0]), L = lines.map(l => ({ ...l }));
+  L.forEach((l, n) => { const W = tokens(l.text), end = Math.min(l.t + 6, (L[n + 1] || { t: l.t + 6 }).t); l.n = W.length; W.forEach((w, i) => { const k = wordsOf(w); if (k) A.push({ k, n, i, t: l.t + (end - l.t) * .8 * i / W.length }); }); });
+  const a = A.length, b = F.length; if (a < 8 || b < 8 || a * b > 4e6) return null;
+  const S = new Float32Array((a + 1) * (b + 1)), at = (i, j) => i * (b + 1) + j, ids = new Map(), id = k => { if (!ids.has(k)) ids.set(k, ids.size); return ids.get(k); }, AK = Int32Array.from(A, x => id(x.k)), FK = Int32Array.from(F, f => id(f[0])), AT = Float64Array.from(A, x => x.t), FT = Float64Array.from(F, f => f[1]);
+  const worth = (i, j) => { if (AK[i] !== FK[j]) return 0; const d = Math.abs(AT[i] - FT[j]); return d < 3 ? 1 - d * .1 : 0; };
+  for (let i = a - 1; i >= 0; i--) for (let j = b - 1; j >= 0; j--) { const w = worth(i, j); S[at(i, j)] = Math.max(S[at(i + 1, j)], S[at(i, j + 1)], w ? w + S[at(i + 1, j + 1)] : 0); }
+  let hits = 0; const late = []; for (let i = 0, j = 0; i < a && j < b;) { const w = worth(i, j); if (w && S[at(i, j)] === Math.fround(w + S[at(i + 1, j + 1)])) { const l = L[A[i].n]; (l.w ??= Array(l.n).fill(null))[A[i].i] = F[j][1]; if (!A[i].i) late.push(F[j][1] - l.t); hits++; i++; j++; } else if (S[at(i, j)] === S[at(i + 1, j)]) i++; else j++; }
+  if (hits < a * .7 || !late.length) return null; const off = late.sort((p, q) => p - q)[late.length >> 1];
+  L.forEach((l, n) => {
+    const W = l.w, had = W ? W.filter(v => v != null).length : 0; l.t += off; if (had < l.n * .6 || !had) { delete l.w; delete l.n; return; }
+    for (let i = 0; i < l.n; i++) { if (W[i] != null) continue; let z = i; while (z < l.n && W[z] == null) z++; const to = z < l.n ? W[z] : null, from = i ? W[i - 1] : Math.min(l.t, to - .25 * z), gap = to == null ? Math.min(.28, Math.max(.06, ((L[n + 1] || { t: 1e9 }).t + off - from) / (z - i + 1))) : (to - from) / (z - i + (i ? 1 : 0)); for (let q = i; q < z; q++) W[q] = i ? from + gap * (q - i + 1) : Math.max(0, from + gap * q); i = z; }
+    l.t = W[0]; delete l.n;
+  });
+  L.forEach((l, n) => { const p = L[n - 1]; if (p) l.t = Math.max(l.t, p.w ? Math.max(p.t, p.w[p.w.length - 1]) + .05 : p.t + .05); if (l.w) l.w = l.w.map(v => Math.round(Math.max(v, l.t) * 1000) / 1000); });
+  return L;
+}
+// The word times to use: LRCLIB keeps them per entry, so the file most entries agree with is taken, and none that disagrees with the lines chosen
+function timed(x, list, length) {
+  const lines = parseLrc(x.syncedLyrics), seen = new Set(), all = [x, ...(list || []).filter(y => y && y.id !== x.id)].filter(y => y.syncedLyrics).slice(0, 24), near = lrc => { const m = new Map(); for (const l of lrc) { const k = wordsOf(l.text); if (k.length > 3 && !m.has(k)) m.set(k, l.t); } return m; }, ears = all.map(y => near(parseLrc(y.syncedLyrics))); let best = null;
+  for (const y of all) { if (!y.hasWordSync || seen.has(y.lyricsfile)) continue; seen.add(y.lyricsfile); const W = parseWords(y.lyricsfile); if (!W.length) continue;
+    const at = near([...String(y.lyricsfile).matchAll(/\n- text: (.*)\r?\n  start_ms: (\d+)/g)].map(m => ({ text: m[1].replace(/''/g, "'"), t: +m[2] / 1000 }))), ok = ears.map(e => { const d = []; for (const [k, t] of at) if (e.has(k)) d.push(Math.abs(e.get(k) - t)); return d.length >= Math.min(5, e.size) && d.length > 0 && d.sort((p, q) => p - q)[d.length >> 1] <= .6; }), votes = ok.filter(Boolean).length, off = length && y.duration ? Math.abs(y.duration - length) : 1;
+    if (votes >= ears.length / 2 && (!best || votes > best.votes || (votes === best.votes && off < best.off))) best = { W, votes, off }; }
+  return (best && fit(lines, best.W)) || lines;
+}
+
 // cache: { get(key) -> {data, at} | null, set(key, data) } (main/db.js getCache/setCache)
 function createLyrics({ cache, fetcher = fetch, userAgent = 'Orbit (personal music player)' }) {
   // Orbit 4.4: /get can take well over 8 s on a song LRCLIB hasn't looked up before (it asks other sources), which used to
@@ -46,8 +89,8 @@ function createLyrics({ cache, fetcher = fetch, userAgent = 'Orbit (personal mus
     if (!r.ok) throw new Error(`lyrics service ${r.status}`);
     return r.json();
   };
-  const shape = d => d && {
-    synced: parseLrc(d.syncedLyrics),
+  const shape = (d, list, length) => d && {
+    synced: timed(d, list, length),
     plain: d.plainLyrics ? String(d.plainLyrics).split(/\r?\n/) : [],
     instrumental: !!d.instrumental,
   };
@@ -63,8 +106,10 @@ function createLyrics({ cache, fetcher = fetch, userAgent = 'Orbit (personal mus
     const errs = [], began = Date.now(), wait = ms => new Promise(r => setTimeout(r, Math.max(0, ms)));
     const loose = get(`${API}/search?${new URLSearchParams({ track_name: title, artist_name: artist })}`, 12).catch(e => { errs.push(e); return undefined; });
     const cached = await get(`${API}/get-cached?${q}`, 6).catch(() => undefined);
-    if (cached && cached.instrumental && !cached.syncedLyrics) return cached;
-    if (cached && cached.syncedLyrics) { const more = await Promise.race([loose, wait(2500 - (Date.now() - began))]); return choose([cached, ...(Array.isArray(more) ? more : []).filter(x => x.id !== cached.id && close(x))], track.duration) || cached; }
+    if (cached && cached.instrumental && !cached.syncedLyrics) return { x: cached };
+    // x: the entry to show, list: the others of this song (they may have the word times)
+    const compare = async x => { const more = await Promise.race([loose, wait(2500 - (Date.now() - began))]), list = (Array.isArray(more) ? more : []).filter(y => y.id !== x.id && close(y)); return { x: choose([x, ...list], track.duration) || x, list: [x, ...list] }; };
+    if (cached && cached.syncedLyrics) return compare(cached);
     // Orbit 4.5 (audit #6): the first good answer wins at once. A synced search result whose length matches the song
     // (within 4 s) or the exact lookup's synced (or instrumental) answer, whichever comes first; nobody waits for the
     // slower request. An instrumental answer is an answer. One overall budget (20 s), not stacked waits.
@@ -78,11 +123,11 @@ function createLyrics({ cache, fetcher = fetch, userAgent = 'Orbit (personal mus
       cap = setTimeout(() => res(null), 20000);
     });
     clearTimeout(cap);
-    if (first) return first;
+    if (first) return first.syncedLyrics ? compare(first) : { x: first };
     const plain = (ex && ex.plainLyrics && ex) || (cached && cached.plainLyrics && cached) || list.find(x => x.plainLyrics && close(x)) || null;
     // nothing, and a request failed: unknown, not "no lyrics" (thrown, so it isn't cached as missing and is retried)
     if (!plain && errs.length) throw errs[0];
-    return plain;
+    return { x: plain };
   }
 
   return {
@@ -93,7 +138,7 @@ function createLyrics({ cache, fetcher = fetch, userAgent = 'Orbit (personal mus
       const key = `lyrics3:${track.id}`, hit = cache.get(key), old = hit || cache.get(`lyrics2:${track.id}`);
       if (hit && (hit.data.found || Date.now() - hit.at < 864e5) && !(hit.data.len && track.duration && Math.abs(hit.data.len - track.duration) > 2)) return hit.data.lyrics;
       if (inflight.has(key)) return inflight.get(key);
-      const job = lookup(track).then(found => { const lyrics = shape(found); cache.set(key, { found: !!lyrics, lyrics, len: track.duration || 0 }); return lyrics; })
+      const job = lookup(track).then(found => { const lyrics = shape(found.x, found.list, track.duration); cache.set(key, { found: !!lyrics, lyrics, len: track.duration || 0 }); return lyrics; })
         .catch(e => { if (old && old.data && old.data.lyrics) return old.data.lyrics; throw e; });   // a throw is never cached; without internet the lyrics from before still show
       inflight.set(key, job); job.finally(() => inflight.delete(key)).catch(() => {});
       return job;
@@ -101,7 +146,7 @@ function createLyrics({ cache, fetcher = fetch, userAgent = 'Orbit (personal mus
   };
 }
 
-module.exports = { choose, parseLrc, cleanTitle, createLyrics };
+module.exports = { choose, timed, parseWords, parseLrc, cleanTitle, createLyrics };
 
 ;(window.OrbitCore = window.OrbitCore || {}).lyrics = module.exports;
 })();

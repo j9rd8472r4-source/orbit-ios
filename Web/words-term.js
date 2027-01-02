@@ -38,7 +38,7 @@
 
     // ---- what is up when: the sets of words, and the long parts between them, which are in the time of the sound (off: how far the words
     // are set apart from it)
-    const sung = M => { const out = []; for (const l of M.lines || []) { const G = sets(l, kind), n = l.words.length, secs = Math.max(.4, (l.sungEnd ?? l.end) - l.t); G.forEach((ws, j) => { const z = ws[ws.length - 1], bv = j === G.length - 1 && l.bv || null; out.push({ ws, bv, t: ws[0].t, e: Math.max(z.t + z.d, bv ? bv.end : 0), pace: n / secs }); }); } return out; };
+    const sung = M => { const out = []; (M.lines || []).forEach((l, i) => { const G = sets(l, kind), n = l.words.length, secs = Math.max(.4, (l.sungEnd ?? l.end) - l.t); G.forEach((ws, j) => { const z = ws[ws.length - 1]; out.push({ i, ws, t: ws[0].t, e: z.t + z.d, pace: n / secs }); }); }); return window.OrbitLyrics.backs(M, out); };
     // rapped or sung: the phone's recogniser when it has heard this line (SongEar.swift), else how fast the words come in a rap song
     const rapped = (s, c) => { let r = 0, v = 0; for (const [t, l] of (s && s.tags) || []) if (t > c.t - 1.2 && t < c.e + .6) for (const [id, p] of l) if (id === 'rapping') r = Math.max(r, p); else if (id === 'singing') v = Math.max(v, p); return Math.max(r, v) > .25 ? r > v * .8 : c.pace >= 3.2 && V.kind === 'rap'; };
     function set(M, s, len, off) {

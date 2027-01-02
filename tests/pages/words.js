@@ -20,5 +20,8 @@ module.exports = { sizes: [[393, 852], [375, 667]], async run({ ev, W, ok, shot 
       if (i === 5) await shot(`words-${look}-${quiet ? 'folded' : 'open'}`);
     }
   }
+  // backing words sung over the next line stay up, under it
+  const back = await ev(async () => { const t = current(), ly = { synced: [{ t: 60, text: 'hold me now (stay stay)', w: [60, 60.4, 60.8, 61.6, 62.9] }, { t: 62, text: 'never let go', w: [62, 62.4, 62.8] }, { t: 70, text: 'later' }], plain: [] }, M = OrbitVibe.guess(OrbitLyrics.model(ly, P.duration)); W1.plan(M, 62.95, 0); W1.draw(62.95, 60); const { up, at, seq } = W1.state; return { bv: up && up.bv, e: seq[at].e, ws: seq[at].ws.map(w => w.w).join(' ') }; });
+  ok('backing words stay up over the next line', back.bv?.join(' ') === 'stay stay' && /never/.test(back.ws), back);
   ok('words were on screen to check', n > 20, n); ok('words never touch the readouts', !bad.length, bad.slice(0, 3));
 } };
