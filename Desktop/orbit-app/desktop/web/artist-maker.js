@@ -31,7 +31,9 @@
   const coarse = (a, w, h) => { const m = new Uint8Array(R.W * R.H); for (let y = 0; y < R.H; y++) for (let x = 0; x < R.W; x++) m[y * R.W + x] = a[((y * 2 + 1) * h / (R.H * 2) | 0) * w + ((x * 2 + 1) * w / (R.W * 2) | 0)] > 128 ? 1 : 0; return m; };
   const share = m => m.reduce((a, b) => a + b, 0) / m.length, unit = (f, w, h) => ({ x: f.x / w, y: f.y / h, w: f.w / w, h: f.h / h });
   /** The outline of a part of a picture, in the rules' few big squares. */
-  async function outline(s, c, key) { hg.drawImage(s, c.x, c.y, c.w, c.h, 0, 0, 480, 360); return coarse(await ask('cut', { rgba: bytes(hg, 480, 360), w: 480, h: 360, key }), 480, 360); }
+  // the same part of the same picture is asked for more than once: kept as long as the picture is
+  const cuts = new WeakMap(); async function outline(s, c, key) { if (key) return outlined(s, c, key); const l = cuts.get(s) || new Map(), k = [c.x, c.y, c.w, c.h].map(Math.round).join(); cuts.set(s, l); if (!l.has(k)) l.set(k, outlined(s, c)); return l.get(k); }
+  async function outlined(s, c, key) { hg.drawImage(s, c.x, c.y, c.w, c.h, 0, 0, 480, 360); return coarse(await ask('cut', { rgba: bytes(hg, 480, 360), w: 480, h: 360, key }), 480, 360); }
   /** The same close look as on the iPhone: the face in a 4:3 part of a picture, cut out. */
   async function look(s, c, known, { own = false, who = true, key } = {}) {
     pg.drawImage(s, c.x, c.y, c.w, c.h, 0, 0, CW, CH); const mask = await outline(s, c, key), l = await faces(pc, CW, CH), big = l[0], out = { mask, face: null, crowd: false, bright: 0 }; if (!big) return out;
@@ -90,10 +92,12 @@
   async function online(name, wait, ownOnly) {
     const dz = get(`https://api.deezer.com/search/artist?q=${encodeURIComponent(R.listed(name))}&limit=5`, wait), id = await who(name, wait), l = id ? R.applePhotos(text(await get(`https://music.apple.com/au/artist/${id}`, wait))) : [], p = R.deezerPhoto(json(await dz), R.listed(name)); if (p) l.splice(l.filter(x => x.own).length, 0, p); return ownOnly ? l.filter(x => x.own) : l;
   }
+  /** How much of the picture is somebody: a quarter of the work of a real outline. */
+  async function roughly(im) { const [c, g] = sheet(240, 180); g.drawImage(im, 0, 0, 240, 180); return share(coarse(await ask('cut', { rgba: bytes(g, 240, 180), w: 240, h: 180 }), 240, 180)); }
   /** How good a picture of them this is; null when nobody is in it. */
   async function judge(im, own, theirs) {
     const w = im.width, h = im.height; if (w < 200 || h < 200) return null; const s = small(im), mean = s.reduce((a, b) => a + b, 0) / s.length; if (s.reduce((a, b) => a + Math.abs(b - mean), 0) / s.length < 6) return null;   // one colour
-    const l = await faces(im, w, h), b = l[0]; if (!b) return null; const part = share(await outline(im, { x: 0, y: 0, w, h })); let v = Math.min(1, Math.min(w, h) / 720) + (own ? .4 : 0) + 2 + (Math.abs(b.roll) < .35 ? 1 : Math.abs(b.roll) < .7 ? 0 : -1.2);
+    const l = await faces(im, w, h), b = l[0]; if (!b) return null; const part = await roughly(im); let v = Math.min(1, Math.min(w, h) / 720) + (own ? .4 : 0) + 2 + (Math.abs(b.roll) < .35 ? 1 : Math.abs(b.roll) < .7 ? 0 : -1.2);
     const same = l.filter(f => f.h > b.h * .55), band = theirs && same.length >= 2 && same.length <= 5; if (same.length > 1 && !band) v -= 1.5; v += b.y - b.h * .35 > 0 ? 1 : -.8; v += b.x > w * .01 && b.x + b.w < w * .99 && b.y + b.h < h * .99 ? .4 : -.8; v += b.h > 220 ? .6 : b.h > 120 ? .3 : b.h < 60 ? -1 : 0; if (part < .06) v -= 1.5;
     return { score: v, im, face: b, own: theirs, prints: await prints(im, l), group: band ? same : [] };
   }
@@ -123,16 +127,17 @@
   const webp = async (d, w, h) => { const [c, g] = sheet(w, h); g.putImageData(new ImageData(new Uint8ClampedArray(d.buffer, d.byteOffset, d.length), w, h), 0, 0); return new Uint8Array(await (await c.convertToBlob({ type: 'image/webp', quality: .9 })).arrayBuffer()); };
   async function makePhoto(j) {
     const found = [], blank = []; let got = 0; const add = async (im, own, theirs) => { if (!im) return; got++; const f = await judge(im, own, theirs); if (f) found.push(f); else if (theirs) blank.push(im); else im.close(); };
-    const art = picture(j.art), web = online(j.name, 7), vs = videos(j.name, 7); await add(await art, true, true);
+    const T = performance.now(), since = () => ((performance.now() - T) / 1000).toFixed(1); const art = picture(j.art), web = online(j.name, 7), vs = videos(j.name, 7); await add(await art, true, true);
     if (found[0]?.score >= 4.6) { const m = await photo(found[0], found[0].prints); if (m && m.score >= R.GREAT) return finish(m); }
     const l = await web, all = [...l.map(p => [p.url, true, p.own]), ...(l.length > 6 ? [] : R.stills(await vs).map(u => [u, true, false])), ...(j.more || []).slice(0, 5).map(u => [u, false, false])], ims = all.map(a => picture(a[0]));
+    M.say(`${j.name}: where their pictures are, after ${since()} s`);
     // the ones they chose for themselves first: a great one ends the search
     const mine = l.filter(p => p.own).length; for (let i = 0; i < mine; i++) await add(await ims[i], true, true);
     if (mine) { const own = R.known(found.flatMap(f => f.prints), []); for (const f of [...found].sort((a, b) => b.score - a.score)) { const m = f.score >= 4.6 && await photo(f, own); if (m && m.score >= R.GREAT) return finish(m); } }
     for (let i = mine; i < all.length; i++) await add(await ims[i], all[i][1], all[i][2]); if (!got) throw new Error('no pictures came');
     const known = R.known(found.filter(f => f.own).flatMap(f => f.prints), found.filter(f => !f.own).map(f => f.prints)); if (known.length) for (const f of found) if (!f.own && f.prints[0] && R.best(f.prints[0], known) < R.SURELY) f.score -= 4;
     found.sort((a, b) => b.score - a.score); M.say(`${j.name}: ${got} of ${all.length + 1} pictures, ${found.length} with somebody in them, best ${found[0]?.score.toFixed(1) || 'none'}`); const made = [];
-    for (const f of found) { if (made.length >= 5) break; const m = await photo(f, known); if (m && m.score >= .55) { made.push(m); if (m.score >= .95) break; } }   // below that the name on Orbit's dots looks better
+    for (const f of found) { if (made.length >= 5) break; if (!f.own && !known.length) continue; const m = await photo(f, known); if (m && m.score >= .55) { made.push(m); if (m.score >= .95) break; } }   // without a face to go by, a stranger in a video or on a cover can't be told from them
     if (!made.length) {
       let best = null; for (const im of [...blank, ...found.filter(f => f.own).map(f => f.im)]) { if (Math.min(im.width, im.height) < 480) continue; const area = { x: 0, y: 0, w: im.width, h: im.height }, f = R.figure(await outline(im, area)); if (f && f.good > (best?.f.good || 0)) best = { im, f, area }; }
       if (best) return figure(best); if (await who(j.name, 7) == null) throw new Error('Apple did not answer'); throw new Nothing();
@@ -185,6 +190,7 @@
   }
   async function makeClip(j) {
     const faces0 = await known(j), good = [], later = []; let looked = 0, great = false, seen = 0, got = 0; const go = async w => { looked++; const l = await closer(w, faces0, j.name); good.push(...l); if (l.some(g => g.score >= R.GREAT)) great = true; }, films = [];
+    if (!faces0.length) throw new Nothing();   // nothing tells them from a stranger in the video
     const list = await asked(j.name, 20); if (!list) throw new Error('Apple did not answer');
     for (const url of R.previews(list)) {
       const v = await Film.open(url).catch(() => null); if (!v) continue; films.push(v); seen++; const l = (await scout(v, faces0)).sort((a, b) => b.score - a.score);

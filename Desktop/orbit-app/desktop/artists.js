@@ -15,20 +15,26 @@ function createArtists({ dataDir, fork, openPage, channel, saving = async () => 
   const file = (id, kind, ext) => path.join(DIR, `${id}.${kind}.${ext}`);
   const read = (id, kind) => { try { const m = JSON.parse(fs.readFileSync(file(id, kind, 'json'), 'utf8')); return m.v === VERSION ? m : null; } catch { return null; } };
   const had = (id, kind) => { const m = read(id, kind); return m && m.none ? (Date.now() - m.at < AGAIN ? m : null) : m; };   // none: nothing usable was found; tried again after two weeks
+  // everything at the lowest priority, but one step below the app itself while somebody looks at a page that waits for its photo: at the very lowest,
+  // on battery, Windows hardly lets it run
+  function pace() {
+    const P = os.constants.priority, now = [...jobs.values()].some(j => j.kind === 'photo' && !j.ahead) ? P.PRIORITY_BELOW_NORMAL : P.PRIORITY_LOW;
+    for (const pid of [() => eye?.pid, () => page?.webContents.getOSProcessId()]) try { const n = pid(); if (n) os.setPriority(n, now); } catch { /* as it is */ }
+  }
   function open() {
     clearTimeout(rest); if (page) return; ready = false;
-    const c = eye = fork(path.join(__dirname, 'artist-eye.js'), [EAR]), w = page = openPage(); c.on('exit', () => { if (eye === c) { log('artists: the eye closed'); close(); } });
+    const c = eye = fork(path.join(__dirname, 'artist-eye.js'), [EAR]); c.on('spawn', () => { if (eye === c) pace(); }); const w = page = openPage(); c.on('exit', () => { if (eye === c) { log('artists: the eye closed'); close(); } });
     w.on('closed', () => { if (page === w) { page = null; close(); } }); w.webContents.on('render-process-gone', () => { if (page === w) close(); });
   }
   function close() { clearTimeout(rest); const c = eye, w = page; eye = page = null; ready = false; for (const j of jobs.values()) j.end(null); jobs.clear(); queue.length = 0; if (c) c.kill(); if (w && !w.isDestroyed()) w.destroy(); }
   const mine = e => page && !page.isDestroyed() && e.sender === page.webContents;
-  function onReady(e) { if (!mine(e) || ready) return; const { port1, port2 } = channel(); eye.postMessage('port', [port1]); page.webContents.postMessage('maker:port', null, [port2]); ready = true; try { os.setPriority(page.webContents.getOSProcessId(), os.constants.priority.PRIORITY_LOW); } catch { /* as it is */ } for (const m of queue.splice(0)) page.webContents.send('maker:job', m); }
+  function onReady(e) { if (!mine(e) || ready) return; const { port1, port2 } = channel(); eye.postMessage('port', [port1]); page.webContents.postMessage('maker:port', null, [port2]); ready = true; pace(); for (const m of queue.splice(0)) page.webContents.send('maker:job', m); }
   function make(kind, o) {
-    const key = `${o.id}.${kind}`; for (const j of jobs.values()) if (j.key === key) return j.going; const k = ++n, m = { n: k, kind, id: o.id, name: o.name, art: o.art, more: o.more, photo: !!had(o.id, 'photo') && !had(o.id, 'photo').none }; let end;
-    const going = new Promise(r => { end = r; }); jobs.set(k, { key, id: o.id, kind, name: o.name, going, end }); open(); if (ready) page.webContents.send('maker:job', m); else queue.push(m); return going;
+    const key = `${o.id}.${kind}`; for (const j of jobs.values()) if (j.key === key) { if (j.ahead && !o.ahead) { j.ahead = false; pace(); } return j.going; } const k = ++n, m = { n: k, kind, id: o.id, name: o.name, art: o.art, more: o.more, photo: !!had(o.id, 'photo') && !had(o.id, 'photo').none }; let end;
+    const going = new Promise(r => { end = r; }); jobs.set(k, { key, id: o.id, kind, name: o.name, ahead: !!o.ahead, going, end }); open(); pace(); if (ready) page.webContents.send('maker:job', m); else queue.push(m); return going;
   }
   function onDone(e, k, files, error) {
-    const j = mine(e) && jobs.get(k); if (!j) return; jobs.delete(k); if (!jobs.size) rest = setTimeout(close, idle); let m = null;
+    const j = mine(e) && jobs.get(k); if (!j) return; jobs.delete(k); pace(); if (!jobs.size) rest = setTimeout(close, idle); let m = null;
     try {
       if (files && files.meta) { fs.mkdirSync(DIR, { recursive: true }); for (const ext of ['webp', 'mp4']) if (files[ext]) { const f = file(j.id, j.kind, ext); fs.writeFileSync(`${f}.new`, files[ext]); fs.renameSync(`${f}.new`, f); } m = { v: VERSION, ...files.meta, at: Date.now() }; } else if (error === 'nothing') m = { v: VERSION, none: true, at: Date.now() };
       if (m) { fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(file(j.id, j.kind, 'json'), JSON.stringify(m)); tidy(); }
@@ -48,7 +54,7 @@ function createArtists({ dataDir, fork, openPage, channel, saving = async () => 
     async ask(kind, o) {
       const id = String(o?.id || ''); if (!isId(id)) return null; const clip = had(id, 'clip'), photo = had(id, 'photo'); if (kind === 'kept') return shown(id, clip) || shown(id, photo); if (kind === 'have') return !!(clip && photo);
       if (kind !== 'photo' && kind !== 'clip') return null; const got = kind === 'clip' ? clip : photo; if (got) return shown(id, got); if (!able() || typeof o.name !== 'string' || !o.name.trim()) return null; if ((kind === 'clip' || o.ahead) && await saving()) return null;   // not remembered: asked again the next time
-      return shown(id, await make(kind, { id, name: o.name.trim().slice(0, 120), art: web(o.art) ? o.art : '', more: (Array.isArray(o.more) ? o.more : []).filter(web).slice(0, 5) }));
+      return shown(id, await make(kind, { id, ahead: !!o.ahead, name: o.name.trim().slice(0, 120), art: web(o.art) ? o.art : '', more: (Array.isArray(o.more) ? o.more : []).filter(web).slice(0, 5) }));
     },
     file(name) { const m = /^([A-Za-z0-9_-]{4,64})\.(clip|photo)\.(webp|mp4)$/.exec(name); return m ? file(m[1], m[2], m[3]) : null; },
     giveWay(ms = 4000) { until = Date.now() + ms; },   // a song was asked for

@@ -1,10 +1,10 @@
 'use strict';
 // Looks at pictures of artists for the top of their page: finds faces (YuNet), tells people apart (SFace) and cuts them out (Robust Video
-// Matting). A process of its own at the lowest priority, started by desktop/artists.js only while there is something to make, and closed again.
+// Matting). A process of its own, started by desktop/artists.js at the lowest priority (a little above it while somebody waits for a photo), only while there is something to make, and closed again.
 // It talks to the hidden maker page (web/artist-maker.js) over a port of their own. Nothing about a face is kept, and nothing leaves the PC.
 // The models live in the data folder, ear\artist\ (see README), next to the lyric listener's onnxruntime.
 const path = require('path'), os = require('os'), fs = require('fs');
-const DIR = process.argv[2], CORES = Math.max(1, Math.min(2, os.cpus().length >> 1)); try { os.setPriority(0, os.constants.priority.PRIORITY_LOW); } catch { /* as it is */ }
+const DIR = process.argv[2], CORES = Math.max(1, Math.min(2, os.cpus().length >> 1));
 let ort = null; const nets = new Map(), rec = new Map();
 function net(name) {
   if (!nets.has(name)) nets.set(name, (async () => { ort ||= require(path.join(DIR, 'node_modules', 'onnxruntime-node')); return ort.InferenceSession.create(path.join(DIR, 'artist', name), { intraOpNumThreads: CORES, interOpNumThreads: 1, executionProviders: ['cpu'], enableCpuMemArena: false, logSeverityLevel: 3 }); })());
@@ -44,7 +44,7 @@ const jobs = {
   },
 };
 process.parentPort.on('message', e => {
-  const port = e.ports[0]; if (!port) return; port.start(); let line = Promise.resolve();
+  const port = e.ports[0]; if (!port) return; port.start(); let line = Promise.resolve(); for (const f of ['face_detection_yunet_2023mar.onnx', 'rvm_mobilenetv3_fp32.onnx', same()]) net(f).catch(() => {});   // opened while the pictures are still on their way
   const answer = async m => { try { port.postMessage({ n: m.n, ok: await jobs[m.what](m) }); } catch (x) { port.postMessage({ n: m.n, error: String(x?.message || x) }); } };
   port.on('message', ({ data: m }) => { if (!jobs[m.what]) return; if (m.what === 'get') answer(m); else line = line.then(() => answer(m)); });
 });

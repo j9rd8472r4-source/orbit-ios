@@ -73,14 +73,20 @@ window.ArtistStage = (() => {
   // nobody to cut out: the cover of their most played song as a record, turning
   async function disc(t) { const u = t.a.songs[0]?.art; if (!u) return false; const im = new Image(); im.alt = ''; im.src = u.replace(/=w\d+-h\d+/, '=w544-h544'); try { await im.decode(); } catch { return false; } return show(t, { kind: 'disc', image: im, w: 100, h: 100, top: 0, chin: .5, cx: .5, face: .3, cut: false }); }
   const print = async t => { if (await disc(t)) return; for (const u of [t.a.art, t.a.songs[0]?.art]) { const c = u && await load(u).then(printed).catch(() => null); if (c) return show(t, { kind: 'print', canvas: c, w: c.width, h: c.height, top: .04, chin: .58, cx: .5, face: .42, cut: false }); } };
+  /** Their own picture in the place of the record: it fades in over it, and the record goes. */
+  async function swap(t, m) {
+    const old = t.man, film = t.film; t.film = null; if (!await show(t, m)) { t.film = film; return false; } if (!old || old === t.man) return true; film?.stop(); t.man.classList.add('over'); old.classList.add('gone'); setTimeout(() => old.remove(), 900); return true;
+  }
   function build(hero) {
     const a = hero.orbitArtist, body = hero.closest('.body'); if (!a?.name || !body) return; const back = document.createElement('div'); back.className = 'as-back'; back.setAttribute('aria-hidden', 'true'); back.innerHTML = '<canvas class="as-dots"></canvas><canvas class="as-name"></canvas>'; body.prepend(back); hero.classList.add('as-on');
-    const t = { a, hero, back, dots: $('.as-dots', back), name: $('.as-name', back) }, size = new ResizeObserver(() => { if (!hero.isConnected) { size.disconnect(); t.film?.stop(); return; } cancelAnimationFrame(t.raf); t.raf = requestAnimationFrame(() => place(t)); }); size.observe(hero); hero.orbitStage = t;
+    const t = { a, hero, back, dots: $('.as-dots', back), name: $('.as-name', back) }, size = new ResizeObserver(() => { if (!hero.isConnected) { size.disconnect(); t.film?.stop(); return; } if (t.next && !hero.clientWidth) { const m = t.next; t.next = null; swap(t, m); } cancelAnimationFrame(t.raf); t.raf = requestAnimationFrame(() => place(t)); }); size.observe(hero); hero.orbitStage = t;
     (async () => { const k = await inks(a.songs[0]?.art || a.art); t.two = k.two; if (t.w) dots(t.dots, t.two, t.w, t.h); t.font = await fontOf(a, k.mood); if (t.w) letters(t, t.w, t.h); })();
     t.done = (async () => {
-      const q = query(a), kept = await ask('kept', q); if (kept && await show(t, kept)) { if (!kept.video && !still.matches) ask('clip', q); return; }
-      // never a wait without an end: after nine seconds a cover of theirs, and what is still being made is there the next time
-      const m = await Promise.race([ask('photo', q), new Promise(r => setTimeout(r, 9000, null))]); if (!hero.isConnected) return; if (!(m && await show(t, m))) await print(t); if (!still.matches) ask('clip', q);
+      const q = query(a), kept = await ask('kept', q); if (kept && await show(t, kept)) { if (!kept.video && !still.matches) { const clip = await ask('clip', q); if (clip?.video && hero.isConnected) { if (hero.clientWidth) t.next = clip; else await swap(t, clip); } } return; }
+      // never a wait without an end: after nine seconds a cover of theirs turns there. Their picture takes its place the moment it is ready, also when the
+      // page is still there behind another one. A picture of them never changes into another while it can be seen: a clip then waits until it can't
+      const going = ask('photo', q), m = await Promise.race([going, new Promise(r => setTimeout(r, 9000, null))]); if (!hero.isConnected) return; let theirs = !!m && await show(t, m); if (!theirs) { await print(t); const late = m ? null : await going; if (late && hero.isConnected) theirs = await swap(t, late); }
+      if (still.matches || !hero.isConnected) return; const clip = await ask('clip', q); if (!clip?.video || !hero.isConnected) return; if (!theirs || !hero.clientWidth) await swap(t, clip); else t.next = clip;
     })();
   }
   const dress = () => document.querySelectorAll('.ax-hero.pg-done:not(.as-on)').forEach(h => { try { build(h); } catch (e) { console.error('artist', e); } });

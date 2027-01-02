@@ -74,3 +74,13 @@ test('a clip waits while energy is saved or the lyric listener works, and is lef
   busy = true; let on = false; const w = A.calm(from()).then(() => { on = true; }); await new Promise(r => setTimeout(r, 250)); assert.equal(on, false); busy = false; await w; assert.equal(on, true);
   save = true; await A.calm(from()); assert.equal(await c, null); assert.equal(A.busy, 0); fs.rmSync(dataDir, { recursive: true, force: true });
 });
+test('priority: a step up only while somebody waits for a photo', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-artists-')); for (const f of ['artist/face_detection_yunet_2023mar.onnx', 'artist/rvm_mobilenetv3_fp32.onnx', 'artist/face_recognition_sface_2021dec.onnx', 'node_modules/onnxruntime-node/x']) { fs.mkdirSync(path.dirname(path.join(dataDir, 'ear', f)), { recursive: true }); fs.writeFileSync(path.join(dataDir, 'ear', f), ''); }
+  const P = os.constants.priority, was = os.setPriority, set = []; os.setPriority = (pid, p) => set.push([pid, p]); let n = 0, page;
+  try {
+    const A = createArtists({ dataDir, openPage: () => { page = Object.assign(new EventEmitter(), { isDestroyed: () => false, destroy() {} }); page.webContents = Object.assign(new EventEmitter(), { send: () => n++, postMessage() {}, getOSProcessId: () => 7 }); return page; }, fork: () => Object.assign(new EventEmitter(), { pid: 8, postMessage() {}, kill() {} }), channel: () => ({}) }), me = { id: 'UCabc', name: 'Nova' }, now = () => set.slice(-2);
+    const a = A.ask('photo', { ...me, ahead: true }); await new Promise(r => setTimeout(r, 5)); A.onReady({ sender: page.webContents }); assert.deepEqual(now(), [[8, P.PRIORITY_LOW], [7, P.PRIORITY_LOW]]);
+    const b = A.ask('photo', me); await new Promise(r => setTimeout(r, 5)); assert.deepEqual(now(), [[8, P.PRIORITY_BELOW_NORMAL], [7, P.PRIORITY_BELOW_NORMAL]]); assert.equal(n, 1, 'the same photo');
+    A.onDone({ sender: page.webContents }, 1, null, 'nothing'); await a; await b; assert.deepEqual(now(), [[8, P.PRIORITY_LOW], [7, P.PRIORITY_LOW]]); A.stop();
+  } finally { os.setPriority = was; fs.rmSync(dataDir, { recursive: true, force: true }); }
+});
