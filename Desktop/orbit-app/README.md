@@ -46,6 +46,18 @@ How the picture uses the music: `music-ear.js`, `drive()`, gives each part of th
 
 Without the models the lyrics keep their usual timing. What is found is kept in `%APPDATA%\orbit\lyric-times\` and `song-scores\`, one file per recording; the sound itself is never saved.
 
+## Moving artists (2 January 2027)
+
+The top of an artist page is their name across the page with the artist cut out in front of it (`desktop/web/artist-stage.js`, fonts chosen in `artist-letters.js`). Everything is made on this PC and kept in `%APPDATA%\orbit\artists\` (400 MB at most, the longest unopened go first):
+
+- **Order.** What is kept is there at once: a clip from one of their music videos, or a photo. Otherwise a photo is looked for while the name is already there; if none is ready in 9 seconds, or none is good enough, Orbit's dots in the cover's colours stay. The plain photo never shows, and a picture never changes into another while the page is open: a new clip is there next time.
+- **Choice.** `artist-rules.js` has the iPhone's rules: the artist's own face, sharp, lit, one whole person, steady. Videos are judged by their key pictures first, and only the best seconds are fetched. A clip under 0.5 loses to a good photo.
+- **Work.** `artists.js` keeps the queue. `artist-maker.html` is a hidden page (video decoding and encoding); `artist-eye.js` is a process of its own with the lowest priority and two threads (faces and outlines). Both close after two idle minutes. A song that is starting and the lyric listener go first, and nothing is made ahead on battery.
+- **Models** (not in this repository) go in `%APPDATA%\orbit\ear\artist\`, next to the lyric listener's onnxruntime. Without them only the name and the dots show:
+  - `face_detection_yunet_2023mar.onnx` (0.2 MB, MIT), huggingface.co/opencv/face_detection_yunet
+  - `face_recognition_sface_2021dec.onnx` (38.7 MB, Apache 2.0), huggingface.co/opencv/face_recognition_sface
+  - `rvm_mobilenetv3_fp32.onnx` (15.0 MB, GPL 3.0), github.com/PeterL1n/RobustVideoMatting, release v1.0.0
+
 ## iPhone access (21 November 2026)
 
 Settings › iPhone › **Let the Orbit iPhone app use this PC** starts `main/phone-server.js` on port 47800 (all network interfaces; off by default). The iPhone app (`../ios`) pairs with an address and the 10-character code shown there. Every request needs the code; 10 wrong codes from one address lock it out for 10 minutes; **New code** disconnects every phone. The phone may call only the catalogue, Home feed and library functions listed in `CALLS`, and every track it sends is cleaned (`cleanTrack`) before it reaches the database or the resolver. Streams for the phone are AAC (`engine.phoneResolver`, yt-dlp format 140) with their own stream cache (`aac:` keys) and their own loopback proxy; the desktop still plays Opus. Tests: `node --test tests/`.

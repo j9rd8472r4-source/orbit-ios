@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('orbitDesktop', {
   lyricTimes: (id, lines) => ipcRenderer.invoke('orbit:lyricTimes', String(id), lines),   // the exact time of every syllable (lyric-times.js)
   onLyricTimes: cb => ipcRenderer.on('orbit:lyricTimes', (_e, m) => cb(m)),
   songScore: id => ipcRenderer.invoke('orbit:songScore', String(id)),   // the beat, the singer and the drums of a song (song-score.js)
+  artist: (kind, o) => ipcRenderer.invoke('orbit:artist', String(kind), o),   // the moving picture for an artist page (artists.js)
   onSongScore: cb => ipcRenderer.on('orbit:songScore', (_e, m) => cb(m)),
   wordSync: on => ipcRenderer.invoke('orbit:wordSync', !!on),
   onYtmRemote: cb => ipcRenderer.on('orbit:ytmRemote', (_e, r) => cb(r)),

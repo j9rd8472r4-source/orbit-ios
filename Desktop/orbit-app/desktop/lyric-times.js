@@ -35,6 +35,7 @@ function createLyricTimes({ dataDir, fork, onBattery = () => false, send, log = 
   function read(id, key) { try { const s = JSON.parse(fs.readFileSync(file(id), 'utf8')); return s.v <= VERSION && s.v > 1 && s.key === key ? s : null; } catch { return null; } }
   return {
     get able() { return can(); },
+    get working() { const w = child && Date.now() - told < 5000 && wanted.get(nowId); return !!w && w.given && !w.done; },   // listening to the song that plays: artists.js waits for it
     set off(v) { off = !!v; if (off) stop(); },
     // the words of a song: gives what is known already, and listens for the rest
     words(id, lines) {

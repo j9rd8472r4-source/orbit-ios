@@ -1043,6 +1043,7 @@ function ArtistScreen(id) {
       <button class="ax-disco" data-ax-disco><span><b>Discography</b><small>Every album, EP and single, newest first</small></span><i class="chev">${icon('back')}</i></button>
       ${shelf('Albums and singles', (a.albums || []).map(x => card(x.title, x.year || '', x.art, `data-go="album" data-arg="${esc(x.id)}"`)).join(''))}`;
     const hero = $('.ax-hero', body);
+    hero.orbitArtist = { id, name: a.name || '', art: a.art || '', songs: songs.slice(0, 10), years: [...(a.albums || []), ...songs].map(x => +String(x.year || '').slice(0, 4)) };   // for desktop/web/artist-stage.js
     colourOf(hero, (songs[0] && songs[0].art) || a.art);
     fitAxName(hero);
     axScroll(body, hero);
@@ -1054,7 +1055,7 @@ function ArtistScreen(id) {
     if (window.OrbitMeta && a.name) window.OrbitMeta.artistInfo(a.name).then(v => {
       info = v || {}; if (!hero.isConnected) return;
       const pic = info.wide || info.fan;
-      if (pic) { const im = new Image(); im.decoding = 'async'; im.className = 'ax-new'; im.onload = () => { const ph = $('.ax-photo', hero); if (!ph || !hero.isConnected) return; ph.append(im); requestAnimationFrame(() => im.classList.add('in')); setTimeout(() => { [...ph.children].forEach(c => { if (c !== im) c.remove(); }); }, 700); }; im.src = pic; }
+      if (pic && !hero.classList.contains('as-on')) { const im = new Image(); im.decoding = 'async'; im.className = 'ax-new'; im.onload = () => { const ph = $('.ax-photo', hero); if (!ph || !hero.isConnected) return; ph.append(im); requestAnimationFrame(() => im.classList.add('in')); setTimeout(() => { [...ph.children].forEach(c => { if (c !== im) c.remove(); }); }, 700); }; im.src = pic; }
       const sub = $('.ax-sub', hero); if (sub && info.genre) sub.textContent = [mine >= 1 ? `You: ${plural(mine, 'play')}` : '', info.genre].filter(Boolean).join(' · ');
     }).catch(() => {});
   }, 'hero');
