@@ -186,7 +186,7 @@ function skip(s) {
 let long = 12;   // s, as long as the longest of the last ones; the first one opens the model as well
 function ahead() { const s = songs.get(now.id); if (!s || !s.L || s.finished || !worded(s) || !ear) return true; let k = Math.max(0, Math.floor(now.t / PER)); while (k < parts(s) && s.heard.has(k)) k++; return k >= parts(s) || k * PER - now.t > Math.min(18, long * 1.3 + 4); }
 const waits = () => { const j = next(); return !!j && j[4] === 'heard' && j[0].id === now.id; };   // there is something of the playing song that nobody has listened to yet
-let pace = null, job = null; const soon = () => !!job && job.s.id === now.id && !job.sung;
+let pace = null, job = null; const soon = () => !!job && job.s.id === now.id && !job.sung && (plain || urgent(job.j));   // plugged in, only what is about to be sung goes before the window and the picture
 // Plugged in, the second, longer listen lets everything else on the PC go first.
 function hurry(on) { const p = on ? -7 : plain ? 0 : 10; if (pace !== p) try { os.setPriority(0, p); pace = p; } catch { /* as it is */ } }   // Windows slows a hidden app's helper about ten times on battery, so the playing song asks for more; the rest can wait
 function aside(s, at) { if (!better() || !s.Z || !ahead()) return null; for (const k of [...s.need].sort((x, y) => x - y)) { const h = s.heard.get(k); if (k >= at && h?.sung && h.P && !h.empty && !h.S) return [s, k, k * CORE, Math.min(k * CORE + CORE + SIDE, s.d * SR), 'side']; } return null; }
@@ -220,7 +220,7 @@ async function work() {
   if (busy || !(ear || beater)) return; busy = true;
   try {
     for (let j; (j = next());) {
-      const [s, k, a, b, kind] = j, sung = kind === 'sung'; job = { s, sung: kind !== 'heard' }; hurry(soon()); if (sung && !(await open())) continue; let t = performance.now(); const began = t; const lap = n => { const q = performance.now(); spent[n] = Math.round((spent[n] || 0) + q - t); t = q; };
+      const [s, k, a, b, kind] = j, sung = kind === 'sung'; job = { s, j, sung: kind !== 'heard' }; hurry(soon()); if (sung && !(await open())) continue; let t = performance.now(); const began = t; const lap = n => { const q = performance.now(); spent[n] = Math.round((spent[n] || 0) + q - t); t = q; };
       if (kind === 'beat') { await beat(s, k); lap('beat'); match(s); tell(s); await breathe(performance.now() - began); continue; }
       if (kind === 'side') { await hear(s, k, true, true); lap('side'); match(s); lap('match'); continue; }
       if (sung) for (let q = Math.max(0, Math.floor((a - SIDE) / PIECE)); q * PIECE < b; q++) if (!s.sung.has(q)) { await sing(s, q); lap('voice'); clean(s, q); lap('drums'); if (waits()) break; }

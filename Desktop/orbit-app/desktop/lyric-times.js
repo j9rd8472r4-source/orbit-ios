@@ -42,7 +42,7 @@ function createLyricTimes({ dataDir, fork, onBattery = () => false, send, log = 
       give(id); return had;
     },
     sound(m) { const w = wanted.get(m.id); if (!can() || ((w ? w.done : complete(m.id) || score(m.id)?.words === false) && settled(m.id))) return; give(m.id); start().postMessage({ kind: 'sound', id: m.id, d: m.d, t: m.t, pcm: m.pcm }); },
-    wake() { if (can()) start(); },   // a song was asked for: the listener takes a moment to open, and this way that is over when its sound comes
+    wake(id) { if (can() && !(complete(id) && settled(id))) start(); },   // a song that still has to be heard was asked for: the listener takes a moment to open, and this way that is over when its sound comes
     now(id, t) { if (!child || !isId(id)) return; const ms = Date.now(); if (id === nowId && ms - told < 2000) return; nowId = id; told = ms; child.postMessage({ kind: 'now', id, t: +t || 0, battery: !!onBattery() }); },
     score: id => (isId(id) ? score(id) : null),
     stop,
