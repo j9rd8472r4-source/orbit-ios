@@ -15,15 +15,16 @@ function createArtists({ dataDir, fork, openPage, channel, saving = async () => 
   const file = (id, kind, ext) => path.join(DIR, `${id}.${kind}.${ext}`);
   const read = (id, kind) => { try { const m = JSON.parse(fs.readFileSync(file(id, kind, 'json'), 'utf8')); return m.v === VERSION ? m : null; } catch { return null; } };
   const had = (id, kind) => { const m = read(id, kind); return m && m.none ? (Date.now() - m.at < AGAIN ? m : null) : m; };   // none: nothing usable was found; tried again after two weeks
-  // everything at the lowest priority, but one step below the app itself while somebody looks at a page that waits for its photo: at the very lowest,
-  // on battery, Windows hardly lets it run
+  // everything at the lowest priority, but a step above the ordinary while somebody looks at a page that waits for its photo: on battery Windows
+  // slows hidden work about ten times at any priority below that, and a photo took longer than 40 s. It is two cores for a few seconds
   function pace() {
-    const P = os.constants.priority, now = [...jobs.values()].some(j => j.kind === 'photo' && !j.ahead) ? P.PRIORITY_BELOW_NORMAL : P.PRIORITY_LOW;
+    const P = os.constants.priority, now = [...jobs.values()].some(j => j.kind === 'photo' && !j.ahead) ? P.PRIORITY_ABOVE_NORMAL : P.PRIORITY_LOW;
     for (const pid of [() => eye?.pid, () => page?.webContents.getOSProcessId()]) try { const n = pid(); if (n) os.setPriority(n, now); } catch { /* as it is */ }
   }
   function open() {
     clearTimeout(rest); if (page) return; ready = false;
-    const c = eye = fork(path.join(__dirname, 'artist-eye.js'), [EAR]); c.on('spawn', () => { if (eye === c) pace(); }); const w = page = openPage(); c.on('exit', () => { if (eye === c) { log('artists: the eye closed'); close(); } });
+    const c = eye = fork(path.join(__dirname, 'artist-eye.js'), [EAR]); c.on('spawn', () => { if (eye === c) pace(); }); const w = page = openPage(), early = setInterval(() => { if (ready || page !== w) clearInterval(early); else pace(); }, 250);   // the page's own process is only there once it starts to load
+    c.on('exit', () => { if (eye === c) { log('artists: the eye closed'); close(); } });
     w.on('closed', () => { if (page === w) { page = null; close(); } }); w.webContents.on('render-process-gone', () => { if (page === w) close(); });
   }
   function close() { clearTimeout(rest); const c = eye, w = page; eye = page = null; ready = false; for (const j of jobs.values()) j.end(null); jobs.clear(); queue.length = 0; if (c) c.kill(); if (w && !w.isDestroyed()) w.destroy(); }

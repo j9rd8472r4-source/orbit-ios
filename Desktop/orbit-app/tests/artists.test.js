@@ -80,7 +80,7 @@ test('priority: a step up only while somebody waits for a photo', async () => {
   try {
     const A = createArtists({ dataDir, openPage: () => { page = Object.assign(new EventEmitter(), { isDestroyed: () => false, destroy() {} }); page.webContents = Object.assign(new EventEmitter(), { send: () => n++, postMessage() {}, getOSProcessId: () => 7 }); return page; }, fork: () => Object.assign(new EventEmitter(), { pid: 8, postMessage() {}, kill() {} }), channel: () => ({}) }), me = { id: 'UCabc', name: 'Nova' }, now = () => set.slice(-2);
     const a = A.ask('photo', { ...me, ahead: true }); await new Promise(r => setTimeout(r, 5)); A.onReady({ sender: page.webContents }); assert.deepEqual(now(), [[8, P.PRIORITY_LOW], [7, P.PRIORITY_LOW]]);
-    const b = A.ask('photo', me); await new Promise(r => setTimeout(r, 5)); assert.deepEqual(now(), [[8, P.PRIORITY_BELOW_NORMAL], [7, P.PRIORITY_BELOW_NORMAL]]); assert.equal(n, 1, 'the same photo');
+    const b = A.ask('photo', me); await new Promise(r => setTimeout(r, 5)); assert.deepEqual(now(), [[8, P.PRIORITY_ABOVE_NORMAL], [7, P.PRIORITY_ABOVE_NORMAL]]); assert.equal(n, 1, 'the same photo');
     A.onDone({ sender: page.webContents }, 1, null, 'nothing'); await a; await b; assert.deepEqual(now(), [[8, P.PRIORITY_LOW], [7, P.PRIORITY_LOW]]); A.stop();
   } finally { os.setPriority = was; fs.rmSync(dataDir, { recursive: true, force: true }); }
 });
