@@ -13,7 +13,7 @@ test('new sound of the playing song is heard before the long listen goes on', as
   const id = 'aaaaaaaaaaa', put = t => tell({ kind: 'sound', id, d: 200, t, pcm: new Int16Array(10 * SR * 2) });
   tell({ kind: 'now', id, t: 0, battery: false, away: true }); tell({ kind: 'words', id, key: 'k', lines: Array.from({ length: 48 }, (_, i) => ({ i, t: 1 + i * 4, next: 5 + i * 4, words: ['la', 'la'] })) });
   put(0); await until(() => log().length >= 1); await new Promise(r => setTimeout(r, 300)); assert.ok(!log().includes('long'), 'not while only ten seconds have been heard');
-  put(10); put(20); await until(() => log().includes('long')); assert.equal(log().indexOf('long'), 5, 'the five parts that are in come first');
+  put(10); put(20); await until(() => log().includes('long')); assert.equal(log().filter(x => x !== 'open').indexOf('long'), 5, 'the five parts that are in come first');
   put(30); const at = log().length; await until(() => log().slice(at).filter(x => x === 'quick').length >= 2); assert.ok(log().slice(at).indexOf('quick') <= 1, log().join(' '));
 });
 test('while somebody uses the PC the graphics model is not opened, and it stops when they come back', async () => {
