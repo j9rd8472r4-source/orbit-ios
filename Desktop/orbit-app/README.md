@@ -60,8 +60,9 @@ Without the models the lyrics keep their usual timing. What is found is kept in 
 - Small things go first: a large download stands still while an opener or a lookup is under way, and a page that can't be seen fetches nothing.
 - Apple's own still of a video isn't used: it is made when asked for and took 1.0 to 2.3 s, longer than the first pictures of the video. HEVC because light HEVC 1080p (2.8 Mbit/s) was closer to the 4K original than the best H.264 1080p (9.9 Mbit/s): SSIM .984 against .980.
 - `%APPDATA%\orbit\artists\` holds 2 GB at most; the sharp versions of artists not opened for the longest go first.
+- A video over 90 MB in the sharpest size is taken in the next size down. On a connection that Windows counts as metered nothing is fetched ahead, only what is opened.
 
-Measured in silent test copies on the laptop, plugged in, 9 to 15 Mbit/s, never visited before, 2.5 s on the screen before the click: moving after 2.4 to 4.3 s in 5.11.2 (6 artists), 0.07 to 0.17 s for 7 of 8 now and 0.74 s for the other. Clicked 0.7 s after an artist first appears: 0.5 to 1.7 s, since Apple's pages take 1 to 3 s. Not measured: battery.
+Measured in silent test copies on the laptop, plugged in, 9 to 15 Mbit/s, never visited before, 2.5 s on the screen before the click: moving after 2.4 to 4.3 s in 5.11.2 (6 artists), 0.07 to 0.17 s for 7 of 8 now and 0.74 s for the other. Clicked 0.7 s after an artist first appears: 0.5 to 1.7 s, since Apple's pages take 1 to 3 s. From the real search page, clicked 1 s after the artist appears: 0.1 to 2.5 s (11 artists), 2.5 s after: 0.07 to 0.15 s (7). The first start fetched the openers of a library of about 80 artists (91 MB) in 5 minutes, without a pause in the music. Not measured: battery.
 
 **Made here**, for the rest: their name across the page with the artist cut out in front of it (`desktop/web/artist-stage.js`). Everything is kept in `%APPDATA%\orbit\artists\` (2 GB at most):
 
