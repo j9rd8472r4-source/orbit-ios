@@ -72,3 +72,16 @@ test('asking gives that kind of set, and stop leaves the music alone', async () 
   const { p, flow, settle } = desk(); await flow.start(); await settle(); await flow.ask('slow'); assert.strictEqual(flow.kind, 'slow'); assert.strictEqual(flow.line.text, 'you got it. slow.'); await settle();
   const q = p.queue.length; flow.stop(); assert.strictEqual(p.queue.length, q); assert.strictEqual(flow.on, false); assert.strictEqual(flow.skip(), false);
 });
+test('songs that went by while the phone was locked are his, and are not taken for skips', async () => {
+  const { p, flow, settle } = desk(); const marks = []; flow.host.mark = (id, ago) => marks.push([id, ago || 0]); await flow.start(); await settle(); p.at = 5; flow.want = null; flow.step(); flow.seen = Date.now() - 6e5;
+  p.index = 5; p.at = 12; flow.step(); await settle(); assert.strictEqual(flow.skips, 0); assert.strictEqual(flow.n, 1); assert.deepStrictEqual(marks.slice(1).map(m => m[0]).sort(), ['s2', 's3', 's4', 's5', 's6']); assert.strictEqual(marks.find(m => m[0] === 's4')[1], 412000);
+});
+test('a song that fails at once is not a skip', async () => { const { flow, go } = desk(); await flow.start(); await go(1, 0); await go(2, 0); assert.strictEqual(flow.skips, 0); });
+test('he goes on after the page was closed, but only when his songs are still in the queue', async () => {
+  const a = desk(); await a.flow.start(); await a.settle(); await a.go(1, 100); const k = JSON.parse(JSON.stringify(a.flow.keep())), b = desk(); b.p.queue = a.p.queue.slice(); b.p.index = 2; assert.strictEqual(b.flow.resume(k), true); assert.strictEqual(b.flow.n, 2); assert.strictEqual(b.flow.on, true);
+  const c = desk(); c.p.queue = S('x', 'y'); c.p.index = 0; assert.strictEqual(c.flow.resume(k), false); assert.strictEqual(c.flow.on, false);
+});
+test('your own playlist ends it, also when some of his songs are in it', async () => {
+  const { p, flow, go, settle } = desk(); await flow.start(); await settle(); await go(1, 100); const his = p.queue.slice(0, 8); p.queue = [...his, ...Array.from({ length: 20 }, (_, i) => song(`mine${i}`))]; p.index = 2; flow.step(); assert.strictEqual(flow.on, false);
+  const b = desk(); await b.flow.start(); await b.settle(); await b.go(1, 100); b.p.queue = [b.p.queue[5], ...S('q', 'r')]; b.p.index = 0; b.flow.step(); assert.strictEqual(b.flow.on, false);
+});

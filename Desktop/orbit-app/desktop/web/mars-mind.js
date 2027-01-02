@@ -68,7 +68,7 @@
   // ---- the flow. host: state() { id, queue: [ids], at, len, playing }, pick(kind, used), play(tracks), add(tracks), jump(index), modes(off), mark(id), say(what)
   class Flow {
     // told: the player calls skip() for every Next there is. Otherwise a skip is also seen from how long the song before it played
-    constructor(host, { ahead = 1, told = false, clock = () => performance.now() } = {}) { Object.assign(this, { host, ahead, told, clock, on: false, busy: false, sets: [], cur: null, song: '', n: 0, line: null, skips: 0, used: new Set(), want: null, turn: 0, filling: 0, hello: false, was: null }); }
+    constructor(host, { ahead = 1, told = false, clock = () => performance.now() } = {}) { Object.assign(this, { host, ahead, told, clock, on: false, busy: false, sets: [], cur: null, song: '', n: 0, line: null, skips: 0, used: new Set(), want: null, turn: 0, filling: 0, hello: false, was: null, seen: 0, pressed: false }); }
     get kind() { return this.cur?.kind || null; }
     async start(kind) { if (this.on || this.busy) return; this.used.clear(); this.skips = 0; this.hello = true; await this.fetch(kind, ''); }
     stop() { if (!this.on && !this.busy) return; this.turn++; const was = this.on; this.on = this.busy = false; this.sets = []; this.cur = this.line = this.want = null; this.song = ''; if (was) this.host.modes(false); this.host.say('stop'); }
@@ -77,12 +77,13 @@
     // a set that has to be looked for first
     async fetch(kind, before) {
       const my = ++this.turn; this.busy = true; this.host.say('wait'); const rest = this.after(this.kind || 'slow'); let s = await this.find(kind ? [kind] : rest); if (my !== this.turn) return;
+      if (!s && kind && this.on) { this.used = new Set(this.cur.tracks.map(t => t.id)); s = await this.find([kind]); if (my !== this.turn) return; }   // heard them all: then again
       if (!s && kind && !this.on) s = await this.find(rest); if (my !== this.turn) return; this.busy = false;
       if (!s) return this.host.say('none', kind); if (!this.on) { this.on = true; this.host.modes(true); }
       this.sets = [s]; this.expect(s.tracks[0].id); this.enter(s, before); this.host.play(s.tracks); this.fill();
     }
     expect(id) { this.want = { id, until: this.clock() + 5000 }; this.song = id; this.was = null; }   // the player needs a moment to report the song just asked for
-    enter(s, before = '') { this.cur = s; this.n = 0; for (const t of s.tracks) this.used.add(t.id); this.line = { text: (this.hello ? 'hey. ' : before) + s.line, at: this.clock() }; this.hello = false; this.host.mark(s.tracks[0].id); this.host.say('set'); }
+    enter(s, before = '', id = s.tracks[0].id) { this.cur = s; this.n = 0; for (const t of s.tracks) this.used.add(t.id); this.line = { text: (this.hello ? 'hey. ' : before) + s.line, at: this.clock() }; this.hello = false; this.host.mark(id); this.host.say('set'); }
     // the next sets go into the queue while this one plays
     async fill() {
       const my = this.turn; if (this.filling === my && my) return; this.filling = my;
@@ -90,8 +91,9 @@
         const s = await this.find(this.after(this.sets[this.sets.length - 1].kind)); if (my !== this.turn || !this.on) return; if (!s) { if (this.used.size > 60) { this.used = new Set(this.cur.tracks.map(t => t.id)); continue; } return; }
         if (this.want == null && !this.mine(this.host.state())) return; for (const t of s.tracks) this.used.add(t.id); this.sets.push(s); this.host.add(s.tracks); } } finally { if (this.filling === my) this.filling = 0; }
     }
-    // is this still his queue? Most of the set that plays, or one of the next ones, is in it
-    mine(st) { const has = new Set(st.queue), i = this.sets.indexOf(this.cur); return this.cur.tracks.filter(t => has.has(t.id)).length * 2 >= this.cur.tracks.length || this.sets.slice(i + 1).some(s => s.tracks.some(t => has.has(t.id))); }
+    // is this still his queue? Most of what he put in from this set on is there, and most of what is still to come is his. (A playlist of
+    // yours can well have a few of his songs in it)
+    mine(st) { const i = this.sets.indexOf(this.cur), put = this.sets.slice(i).flatMap(s => s.tracks), all = new Set(this.sets.flatMap(s => s.tracks.map(t => t.id))), has = new Set(st.queue), rest = st.queue.slice(Math.max(0, st.index)); return put.filter(t => has.has(t.id)).length * 2 >= put.length && rest.filter(id => all.has(id)).length * 2 >= rest.length; }
     change(kind, before = '') {
       if (!this.on) return this.start(kind); if (this.busy) return; this.skips = 0; const st = this.host.state(), next = this.sets[this.sets.indexOf(this.cur) + 1], at = next ? st.queue.lastIndexOf(next.tracks[0].id) : -1;
       if (!kind && at >= 0 && st.id !== next.tracks[0].id) { this.expect(next.tracks[0].id); this.enter(next, before); this.host.jump(at); this.fill(); return; }
@@ -99,7 +101,7 @@
     }
     ask(kind) { return this.change(kind, 'you got it. '); }
     // Next was pressed. True: he took care of it
-    skip() { if (!this.on) return false; if (this.busy) return true; const st = this.host.state(); if (this.want) return false; if (st.at >= 30) { this.skips = 0; return false; } if (this.skips >= 1) { this.change(null, 'not feeling it. '); return true; } if (this.told) this.skips = 1; return false; }
+    skip() { if (!this.on) return false; if (this.busy) return true; const st = this.host.state(); if (this.want) return false; if (st.at >= 30) { this.skips = 0; return false; } if (this.skips >= 1) { this.change(null, 'not feeling it. '); return true; } this.skips = 1; this.pressed = true; return false; }
     // called twice a second, and when the song changes
     step() {
       if (!this.on || this.busy) return; const st = this.host.state(); if (!st.id) return;
@@ -107,10 +109,23 @@
       if (!this.mine(st)) return this.stop();
       if (st.id !== this.song) {
         const w = this.was, i = this.sets.indexOf(this.cur), s = [this.cur, ...this.sets.slice(i + 1), ...this.sets.slice(0, i)].find(q => q.tracks.some(t => t.id === st.id)); if (!s && !this.sets.slice(i).some(q => q.tracks.some(t => st.queue.includes(t.id)))) return this.stop();
-        if (!this.told) this.skips = w && w.at < 30 && !(w.len && w.len - w.at < 8) ? this.skips + 1 : 0; this.song = st.id; this.was = null; if (!s) return this.host.say('song');   // a song you put in yourself: he carries on after it
-        if (this.skips >= 2) return this.change(null, 'not feeling it. '); if (s !== this.cur) this.enter(s); else this.host.mark(st.id); this.n = s.tracks.findIndex(t => t.id === st.id); this.host.say('song'); this.fill();
+        const gap = Date.now() - this.seen > 5000; if (this.pressed) this.pressed = false; else if (!this.told) this.skips = !gap && w && w.at >= 1 && w.at < 30 && !(w.len && w.len - w.at < 8) ? this.skips + 1 : 0; if (gap) this.passed(st); this.song = st.id; this.was = null; if (!s) return this.host.say('song');   // a song you put in yourself: he carries on after it
+        if (this.skips >= 2) return this.change(null, 'not feeling it. '); if (s !== this.cur) this.enter(s, '', st.id); else this.host.mark(st.id); this.n = s.tracks.findIndex(t => t.id === st.id); this.host.say('song'); this.fill();
       } else if (st.at > 30) this.skips = 0;
-      this.was = { at: st.at, len: st.len };
+      this.was = { at: st.at, len: st.len }; this.seen = Date.now();
+    }
+    // the phone was locked, or the window asleep, while songs went by: those were his too
+    passed(st) {
+      const l = this.sets.flatMap(s => s.tracks), a = l.findIndex(t => t.id === this.song), b = l.findIndex(t => t.id === st.id); let ago = (st.at || 0) * 1000;
+      for (let i = b - 1; a >= 0 && i > a; i--) { ago += (l[i].duration || 200) * 1000; this.used.add(l[i].id); this.host.mark(l[i].id, ago); }
+    }
+    // To go on after the page was closed: what to keep, and picking it up again when his songs are still in the queue
+    keep() { return this.on && !this.busy ? { sets: this.sets.slice(Math.max(0, this.sets.indexOf(this.cur))), song: this.song, used: [...this.used] } : null; }
+    resume(k) {
+      if (this.on || this.busy || !k?.sets?.length) return false; const st = this.host.state(), s = k.sets.find(q => q.tracks.some(t => t.id === st.id)); if (!s) return false;
+      Object.assign(this, { on: true, sets: k.sets, cur: s, song: k.song, used: new Set(k.used), want: null, seen: 0, was: null, skips: 0, pressed: false, turn: this.turn + 1, n: s.tracks.findIndex(t => t.id === st.id), line: null });
+      if (!this.mine(st)) { this.on = false; this.cur = null; this.sets = []; return false; }
+      if (st.id !== k.song) this.passed(st); this.song = st.id; this.host.say('song'); this.fill(); return true;
     }
   }
   return { KINDS, ORDER, SIZE, tally, pick, feelOf, Flow };
