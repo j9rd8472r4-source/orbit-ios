@@ -24,7 +24,7 @@
     const busy = window.OrbitScrolling(), end = performance.now() + (busy ? 1 : 5);
     // (one at a time during a scroll, so new covers still arrive)
     while (jobs.length && performance.now() < end) { try { jobs.shift()(); } catch (e) { console.warn('[orbit]', e); } }
-    if (jobs.length) setTimeout(work, busy ? 100 : 12); else working = false;
+    if (jobs.length) setTimeout(work, busy ? 50 : 12); else working = false;
   };
   window.OrbitLater = f => { jobs.push(f); if (!working) { working = true; setTimeout(work, 0); } };
   window.OrbitPix = {

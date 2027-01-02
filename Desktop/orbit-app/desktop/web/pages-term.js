@@ -15,10 +15,13 @@
   const pics = new Map(), pic = url => { if (!pics.has(url)) pics.set(url, window.OrbitPix.load(url).then(im => { if (!im) pics.delete(url); return im; })); return pics.get(url); };
   async function dither(cv, url, cell, py = .5, zoom = 1) {
     const im = await pic(url), [w, h] = size(cv, cell); if (!im || !w || !h) return false;
+    return new Promise(ok => window.OrbitLater(() => { let done = false; try { done = print(cv, im, w, h, py, zoom); } catch { /* the picture can't be read */ } ok(done); }));   // in turn, so a page full of covers isn't one long frame
+  }
+  function print(cv, im, w, h, py, zoom) {
     const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }), k = Math.max(w / im.width, h / im.height) * zoom; c.width = w; c.height = h; g.drawImage(im, (w - im.width * k) / 2, (h - im.height * k) * py, im.width * k, im.height * k);
-    let d; try { d = g.getImageData(0, 0, w, h).data; } catch { return false; }
+    const d = g.getImageData(0, 0, w, h).data;
     const v = new Float32Array(w * h); for (let i = 0; i < v.length; i++) v[i] = (d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11) / 255;
-    const s = [...v].sort((a, b) => a - b), lo = s[s.length * .03 | 0], hi = s[s.length * .97 | 0], mid = s[s.length >> 1], flat = hi - lo < .16;
+    const s = v.slice().sort(), lo = s[s.length * .03 | 0], hi = s[s.length * .97 | 0], mid = s[s.length >> 1], flat = hi - lo < .16;
     paint(cv, w, h, (x, y, th) => { const q = v[y * w + x], l = Math.max(0, Math.min(1, flat ? (mid > .5 ? 1 : .06) + (q - mid) * 3.5 : (q - lo) / (hi - lo))) * 2, b = Math.min(1, l | 0); return [INK, RED, BONE][b + (l - b > th ? 1 : 0)]; }); return true;
   }
   const field = cv => { const [w, h] = size(cv, 5); paint(cv, w, h, (x, y, th) => (.34 * (x / w) * (1 - y / h * .5) + .1 > th ? DEEP : null)); };

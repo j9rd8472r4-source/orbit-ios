@@ -51,11 +51,13 @@
   const lums = new Map();   // each cover is read once, at 96 x 96
   // a few at a time (one while scrolling), and the small version of the picture: 96 x 96 is all that is read
   let out = 0; const queue = [], slot = () => new Promise(ok => { queue.push(ok); pump(); }), pump = () => { if (window.OrbitScrolling() && out) return void setTimeout(pump, 80); while (out < 6 && queue.length) { out++; queue.shift()(); } }, free = () => { out--; pump(); };
+  // the work is done inside its turn. Waiting for a turn and working after it let every cover through at once, in one long frame
+  const turn = f => new Promise(ok => window.OrbitLater(() => { let r = null; try { r = f(); } catch { /* as if there was no picture */ } ok(r); }));
   const small = url => url.replace(/=w\d+-h\d+/, '=w120-h120');
-  const lumOf = url => { if (!lums.has(url)) lums.set(url, slot().then(() => window.OrbitPix.load(small(url))).finally(free).then(async im => { if (!im) { lums.delete(url); return null; } await new Promise(window.OrbitLater); try { const c = document.createElement('canvas'), n = 96; c.width = c.height = n; const g = c.getContext('2d', { willReadFrequently: true }); window.OrbitPix.square(g, im, n); const d = g.getImageData(0, 0, n, n).data, v = new Float32Array(n * n); for (let i = 0; i < v.length; i++) v[i] = (d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11) / 255;
-    const s = [...v].sort((a, b) => a - b), lo = s[(v.length * .03) | 0], hi = s[(v.length * .97) | 0], mid = s[v.length >> 1], flat = hi - lo < .16;
+  const lumOf = url => { if (!lums.has(url)) lums.set(url, slot().then(() => window.OrbitPix.load(small(url))).finally(free).then(async im => { if (!im) { lums.delete(url); return null; } return turn(() => { const c = document.createElement('canvas'), n = 96; c.width = c.height = n; const g = c.getContext('2d', { willReadFrequently: true }); window.OrbitPix.square(g, im, n); const d = g.getImageData(0, 0, n, n).data, v = new Float32Array(n * n); for (let i = 0; i < v.length; i++) v[i] = (d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11) / 255;
+    const s = v.slice().sort(), lo = s[(v.length * .03) | 0], hi = s[(v.length * .97) | 0], mid = s[v.length >> 1], flat = hi - lo < .16;
     // a nearly blank cover keeps its own brightness (white stays white), with its faint print made stronger; every other cover is stretched to full contrast
-    for (let i = 0; i < v.length; i++) v[i] = Math.max(0, Math.min(1, flat ? (mid > .5 ? 1 : .06) + (v[i] - mid) * 3.5 : (v[i] - lo) / (hi - lo))); return v; } catch { return null; } })); return lums.get(url); };
+    for (let i = 0; i < v.length; i++) v[i] = Math.max(0, Math.min(1, flat ? (mid > .5 ? 1 : .06) + (v[i] - mid) * 3.5 : (v[i] - lo) / (hi - lo))); return v; }); })); return lums.get(url); };
   // willReadFrequently keeps a still picture off the graphics card, where each canvas is a layer of its own to move while scrolling
   function dots(cv, v, n, tone) {
     cv.width = cv.height = n; const g = cv.getContext('2d', { willReadFrequently: true }), im = g.createImageData(n, n), T = TONES[tone];

@@ -35,3 +35,10 @@ test('the dancer rests once he stands still, and the hills he reads stay off the
   assert.match(read('web/egg-term.js'), /!S\.run && !ripples\.length && box === S\.box && now - drawn < 500\) return/);
   assert.match(read('web/side-term.js'), /g = cv\.getContext\('2d', \{ willReadFrequently: true \}\)/);
 });
+
+test('covers are turned into pixels inside their turn, so a full page of them is never one long frame (5.10)', async () => {
+  for (const f of fs.readdirSync(path.join(__dirname, '..', 'desktop', 'web')).filter(f => f.endsWith('.js'))) assert.doesNotMatch(read(`web/${f}`), /await new Promise\((window\.)?OrbitLater\)/, f);
+  const queue = [], [code] = read('web/home-looks.js').match(/const turn = .*;/), turn = new Function('window', `${code} return turn;`)({ OrbitLater: f => queue.push(f) });
+  let done = 0; const a = turn(() => ++done), b = turn(() => { throw Error('no picture'); });
+  await null; assert.equal(done, 0); queue.shift()(); assert.equal(done, 1); queue.shift()(); assert.deepEqual(await Promise.all([a, b]), [1, null]);
+});
