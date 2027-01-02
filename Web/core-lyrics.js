@@ -36,20 +36,23 @@ const cleanTitle = t => String(t || '')
   .trim();
 
 // LRCLIB often has a dozen entries for one song, made by ear for different uploads; the first one can sit seconds off. The entry
-// to trust is the one most others agree with line by line (within half a second); between equals, the one closest in length.
+// to trust is the one most others agree with line by line (within half a second, and the closer the more it counts); between equals, the one closest in length.
 const wordsOf = s => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 function choose(list, length) {
   const all = (list || []).filter(x => x && x.syncedLyrics).map(x => { const at = new Map(), lines = parseLrc(x.syncedLyrics); for (const l of lines) { const k = wordsOf(l.text); if (k.length > 3 && !at.has(k)) at.set(k, l.t); } return { x, at, n: lines.length, off: length && x.duration ? Math.abs(x.duration - length) : 1, votes: 0 }; }).filter(c => c.n).slice(0, 24);
   for (const a of all) for (const b of all) {
     if (a === b) continue; const d = []; for (const [k, t] of a.at) if (b.at.has(k)) d.push(Math.abs(b.at.get(k) - t));
-    if (d.length >= Math.min(5, a.at.size) && d.length && d.sort((p, q) => p - q)[d.length >> 1] <= .5) a.votes++;
+    const mid = d.length >= Math.min(5, a.at.size) && d.length ? d.sort((p, q) => p - q)[d.length >> 1] : 9; if (mid <= .5) a.votes += 1 - mid;
   }
   return all.length ? all.sort((a, b) => b.votes - a.votes || a.off - b.off)[0].x : null;
 }
 
 // Puts a file's word times on the lines. Its lines and theirs are often cut differently and sit a few tenths apart (on Blinding Lights 1 line of
 // 35 had the same time), so the words are matched one by one through the whole song, each only to one sung at about that moment.
-// The lines then start when their first word does. -> new lines with l.w, a time for every word, or null when too little matches
+// Only the spacing inside a line is taken: checked against the sound, the files often run late or early as a whole, and the lines were the
+// better of the two (Espresso: 56% of words within a tenth of a second this way, 2% when the lines were moved to the file). A file whose
+// lines wander against the lyrics' own is a poor one. -> new lines with l.w, a time for every word, or null
+const WANDER = .15;   // seconds
 const tokens = text => text.split(/(\([^)]+\))/).flatMap(p => (/^\([^)]+\)$/.test(p) ? p.slice(1, -1) : p).split(/\s+/).filter(Boolean));
 function fit(lines, file) {
   const A = [], F = file.map(([w, t]) => [wordsOf(w), t]).filter(f => f[0]), L = lines.map(l => ({ ...l }));
@@ -59,13 +62,12 @@ function fit(lines, file) {
   const worth = (i, j) => { if (AK[i] !== FK[j]) return 0; const d = Math.abs(AT[i] - FT[j]); return d < 3 ? 1 - d * .1 : 0; };
   for (let i = a - 1; i >= 0; i--) for (let j = b - 1; j >= 0; j--) { const w = worth(i, j); S[at(i, j)] = Math.max(S[at(i + 1, j)], S[at(i, j + 1)], w ? w + S[at(i + 1, j + 1)] : 0); }
   let hits = 0; const late = []; for (let i = 0, j = 0; i < a && j < b;) { const w = worth(i, j); if (w && S[at(i, j)] === Math.fround(w + S[at(i + 1, j + 1)])) { const l = L[A[i].n]; (l.w ??= Array(l.n).fill(null))[A[i].i] = F[j][1]; if (!A[i].i) late.push(F[j][1] - l.t); hits++; i++; j++; } else if (S[at(i, j)] === S[at(i + 1, j)]) i++; else j++; }
-  if (hits < a * .7 || !late.length) return null; const off = late.sort((p, q) => p - q)[late.length >> 1];
+  if (hits < a * .7 || late.length < 4) return null; const mid = v => v.sort((p, q) => p - q)[v.length >> 1], off = mid(late); if (mid(late.map(v => Math.abs(v - off))) > WANDER) return null;
   L.forEach((l, n) => {
-    const W = l.w, had = W ? W.filter(v => v != null).length : 0; l.t += off; if (had < l.n * .6 || !had) { delete l.w; delete l.n; return; }
-    for (let i = 0; i < l.n; i++) { if (W[i] != null) continue; let z = i; while (z < l.n && W[z] == null) z++; const to = z < l.n ? W[z] : null, from = i ? W[i - 1] : Math.min(l.t, to - .25 * z), gap = to == null ? Math.min(.28, Math.max(.06, ((L[n + 1] || { t: 1e9 }).t + off - from) / (z - i + 1))) : (to - from) / (z - i + (i ? 1 : 0)); for (let q = i; q < z; q++) W[q] = i ? from + gap * (q - i + 1) : Math.max(0, from + gap * q); i = z; }
-    l.t = W[0]; delete l.n;
+    const W = l.w, had = W ? W.filter(v => v != null).length : 0, size = l.n; delete l.n; if (had < size * .6 || !had) { delete l.w; return; }
+    for (let i = 0; i < size; i++) { if (W[i] != null) continue; let z = i; while (z < size && W[z] == null) z++; const to = z < size ? W[z] : null, from = i ? W[i - 1] : to - .25 * z, gap = to == null ? .28 : (to - from) / (z - i + (i ? 1 : 0)); for (let q = i; q < z; q++) W[q] = i ? from + gap * (q - i + 1) : from + gap * q; i = z; }
+    const first = W[0]; l.w = W.map(v => Math.round((l.t + Math.max(0, v - first)) * 1000) / 1000);
   });
-  L.forEach((l, n) => { const p = L[n - 1]; if (p) l.t = Math.max(l.t, p.w ? Math.max(p.t, p.w[p.w.length - 1]) + .05 : p.t + .05); if (l.w) l.w = l.w.map(v => Math.round(Math.max(v, l.t) * 1000) / 1000); });
   return L;
 }
 // The word times to use: LRCLIB keeps them per entry, so the file most entries agree with is taken, and none that disagrees with the lines chosen

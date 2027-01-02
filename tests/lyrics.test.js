@@ -35,9 +35,9 @@ test('words are spread by syllables, the last one longest', () => {
 // LRCLIB's word times: a file with its own line times, a little apart from the lines
 const file = (at, step = .3, text = x => x) => `version: '1.0'\nlines:\n` + words.map((x, i) => `- text: ${text(x)}\n  start_ms: ${Math.round((at + i * 5) * 1000)}\n  end_ms: 99\n  words:\n` + text(x).split(' ').map((w, k) => `  - text: '${w} '\n    start_ms: ${Math.round((at + i * 5 + k * step) * 1000)}`).join('\n')).join('\n') + '\n';
 const worded = (id, shift, at, step, duration = 200) => ({ ...entry(id, shift, duration), hasWordSync: true, lyricsfile: file(at, step) });
-test('word times are used though the lines of their file sit a little apart, also from another entry', async () => {
+test('word times are used for the spacing, though their file runs late, also from another entry', async () => {
   const s = service(entry(1, 0, 200), [entry(1, 0, 200), entry(2, .1, 200), worded(3, .2, 10.3, .4)]), r = await L.createLyrics(s).forTrack(song);
-  assert.deepEqual([...r.synced[0].w], [10.3, 10.7, 11.1, 11.5]); assert.equal(r.synced[0].t, 10.3); const l = model().build(r, 200).lines; assert.ok(Math.abs(l[0].words[2].t - 11.1) < .01);
+  assert.deepEqual([...r.synced[0].w], [10, 10.4, 10.8, 11.2].map(v => Math.round((v + r.synced[0].t - 10) * 1000) / 1000)); assert.ok([0, .1, .2].some(d => Math.abs(r.synced[0].t - 10 - d) < .001), 'the line stays where the lyrics put it'); const l = model().build(r, 200).lines; assert.ok(Math.abs(l[0].words[2].t - r.synced[0].t - .8) < .01);
 });
 test('word times that disagree with the lyrics, or squeeze words together, are left alone', async () => {
   for (const odd of [worded(3, 2.5, 12.5, .4), worded(3, 0, 10, .03), worded(3, 0, 10, .4, 230)]) { const r = await L.createLyrics(service(entry(1, 0, 200), [entry(1, 0, 200), entry(2, .1, 200), entry(4, 0, 200), odd])).forTrack(song); assert.ok(r.synced.every(l => !l.w)); assert.equal(r.synced[0].t, 10); }
@@ -45,6 +45,12 @@ test('word times that disagree with the lyrics, or squeeze words together, are l
 test('a word the file does not have takes its place between its neighbours', () => {
   const x = worded(1, 0, 10, .4); x.syncedLyrics = x.syncedLyrics.replace('second made up', 'second (hey) made up'); const l = L.timed(x, [x], 200)[1];
   assert.equal(l.w.length, 5); assert.ok(l.w[0] < l.w[1] && l.w[1] < l.w[2]); assert.equal(l.w[2], 15.4);
+});
+test('a file whose lines wander against the lyrics is refused', () => {
+  const x = worded(1, 0, 10, .4); x.lyricsfile = x.lyricsfile.replace(/start_ms: (\d+)/g, (m, v) => `start_ms: ${+v + (Math.floor(+v / 5000) % 2 ? 300 : -300) + 300}`); assert.ok(L.timed(x, [x], 200).every(l => !l.w));
+});
+test('a line put late does not run into the next one', () => {
+  const l = model().build({ synced: [{ t: 13, text: 'four words right here', w: [13, 13.8, 14.6, 15.4] }, { t: 15, text: 'next' }] }, 60).lines[0]; assert.ok(l.words[3].t < 15 && l.words[1].t > 13.4);
 });
 test('words in brackets keep their place, and stay up while the next line starts', () => {
   const m = model(), M = m.build({ synced: [{ t: 10, text: 'hold me (now now)', w: [10, 10.5, 11.5, 12.5] }, { t: 12, text: 'next line here', w: [12, 12.4, 12.8] }, { t: 20, text: '' }] }, 60);

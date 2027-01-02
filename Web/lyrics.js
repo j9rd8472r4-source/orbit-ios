@@ -45,7 +45,9 @@
       // backing vocals: bracketed parts, which keep their place in the line
       let all = []; text.split(/(\([^)]+\))/).forEach(part => { const b = /^\([^)]+\)$/.test(part); (b ? part.slice(1, -1) : part).split(' ').filter(Boolean).forEach(w => all.push({ w, b })); });
       if (!all.some(x => !x.b)) all = text.split(' ').map(w => ({ w, b: false }));
-      const g = spread(all.map(x => x.w), t, nextT); if (own && own.length === all.length) { wordTimed = true; own.forEach((v, k) => { g[k] = v; }); } g.push(Math.max(g[all.length - 1] + .3, Math.min(g[all.length], nextT)));
+      const g = spread(all.map(x => x.w), t, nextT); if (own && own.length === all.length) { wordTimed = true; own.forEach((v, k) => { g[k] = v; });
+        // the sung words end before the next line starts, however late the line was put; words in brackets may go over it
+        const z = all.map(q => q.b).lastIndexOf(false), room = nextT - .1 - t, need = g[z] - t; if (need > room && room > .1) all.forEach((q, k) => { if (!q.b) g[k] = t + (g[k] - t) * room / need; }); } g.push(Math.max(g[all.length - 1] + .3, Math.min(g[all.length], nextT)));
       all.forEach((x, k) => { x.t = g[k]; x.d = Math.max(0.06, (g[k + 1] - g[k]) * 0.92); });
       const words = all.filter(x => !x.b), back = all.filter(x => x.b), mainText = words.map(x => x.w).join(' '), lastW = words[words.length - 1], end = lastW.t + lastW.d;
       const bv = back.length ? { text: back.map(x => x.w).join(' '), t: back[0].t, end: back[back.length - 1].t + back[back.length - 1].d, words: back, at: back.map(x => all.slice(0, all.indexOf(x)).filter(y => !y.b).length) } : null;
