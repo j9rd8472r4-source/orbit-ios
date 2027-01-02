@@ -88,7 +88,7 @@
     if (exact.has(id)) sharpen(M, exact.get(id));
     D.lyricTimes(id, M.lines.map(l => ({ i: l.i, t: l.t0, next: l.next0, words: l.words.map(w => w.w), ...(l.bv && { bv: l.bv.words.map(w => w.w), at: l.bv.at }) }))).then(T => { if (T) take({ id, ...T }); }).catch(() => {});
   }
-  function take(T) { const had = exact.get(T.id); if (had && had.all && !T.all) return; exact.set(T.id, T); for (const r of models.get(T.id) || []) { const M = r.deref(); if (M) sharpen(M, T); } }
+  function take(T) { const had = exact.get(T.id); if (had && had.all && !T.all && (had.v || 0) >= (T.v || 0)) return; exact.set(T.id, T); for (const r of models.get(T.id) || []) { const M = r.deref(); if (M) sharpen(M, T); } }
   if (window.orbitDesktop && window.orbitDesktop.onLyricTimes) window.orbitDesktop.onLyricTimes(take);
   function model(ly, duration, track) { const M = build(ly, duration); for (const l of M.lines) { l.t0 = l.t; l.next0 = l.next; } listen(M, track); return M; }
 
