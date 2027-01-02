@@ -39,7 +39,7 @@
   function looks(fp, t) {
     const V = window.OrbitVibe, d = document.createElement('div'); d.className = 'fp-look'; $('.fp-stage', fp).append(d); const open = () => $('.fp-look-all', d);
     const draw = (all = !!open()) => { const mine = V.chosen(t.id); d.innerHTML = `${btn(`data-look="" aria-expanded="${all}" title="Change how this song looks"`, `Look: ${V.NAMES[V.kind]}`)}${all ? `<div class="fp-look-all" role="group" aria-label="Look for this song">${[['', 'Auto'], ...V.KINDS.map(k => [k, V.NAMES[k]])].map(([k, n]) => `<button type="button" class="pg-b" data-look-to="${k}" aria-pressed="${(mine || '') === k}"><span>${n}</span></button>`).join('')}</div>` : ''}`; };
-    draw(false); const off = V.on(() => { if (!fp.isConnected) return off(); $('.fp-art', fp).lay?.(); draw(); });
+    draw(false); const off = V.on(() => { if (!fp.isConnected) return off(); $('.fp-art', fp)?.lay?.(); draw(); });
     d.onclick = e => { const b = e.target.closest('button'); if (!b) return; if ('look' in b.dataset) { draw(!open()); $('button', d).focus({ preventScroll: true }); return; } V.choose(t, b.dataset.lookTo || null); draw(); $(`[data-look-to="${b.dataset.lookTo}"]`, d)?.focus({ preventScroll: true }); };
     d.onkeydown = e => { if (e.key === 'Escape' && open()) { e.stopPropagation(); draw(false); $('button', d).focus(); } };
   }
@@ -102,7 +102,7 @@
   function tick() {
     const t = current(), s = songClock(), d = P.duration || t?.duration || 0, q = $('.qp-sum'); if (q && t) { $('.tt-bar', q).style.setProperty('--k', d ? Math.min(1, s / d) : 0); { const e = $('[data-qp=time]', q), v = `${mmss(s)} / ${mmss(d)}`; if (e.textContent !== v) e.textContent = v; } }
     const fp = $('.fp'); if (fp && fp.offsetParent) {
-      paintLike(fp); const k = nextKey(); if (fp.nextKey && fp.nextKey !== k && fp.ts?.[0]?.id === t?.id) { fp.nextKey = k; $('.fp-next', fp).innerHTML = upcoming(); fp.ts.splice(0, fp.ts.length, ...P.queue.slice(P.index, P.index + 18)); $('.fp-art', fp).lay?.(); }   // the queue changed under the picture
+      paintLike(fp); const k = nextKey(); if (fp.nextKey && fp.nextKey !== k && fp.ts?.[0]?.id === t?.id) { fp.nextKey = k; $('.fp-next', fp).innerHTML = upcoming(); fp.ts.splice(0, fp.ts.length, ...P.queue.slice(P.index, P.index + 18)); $('.fp-art', fp)?.lay?.(); }   // the queue changed under the picture
     } page();
   }
   const seen = new WeakSet(), watch = () => { const p = $('.studio-panel'), n = $('.studio-np'); if (p && !seen.has(p)) { seen.add(p); new MutationObserver(side).observe(p, { childList: true }); side(); } if (n && !seen.has(n)) { seen.add(n); new MutationObserver(() => { if (on() && n.firstChild) big(n); }).observe(n, { childList: true }); } };

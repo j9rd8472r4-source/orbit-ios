@@ -38,3 +38,8 @@ test('what was kept from before never stands in the way of better times, and lin
   T = open(); assert.ok(T.words(id, L)); hear({ 0: line(1), 1: [null] }); const m = sent.at(-1); assert.equal(m.lines[0][0][0], 1); assert.equal(m.lines[1][0][0], 5, 'nothing was heard of it, so it stays'); assert.equal(m.all, false); 
   hear({ 0: line(1.1), 1: line(5.1) }, { both: true }); hear({ 0: line(3) }); assert.equal(sent.at(-1).lines[0][0][0], 1.1, 'one listener does not replace two'); T.stop(); fs.rmSync(dir, { recursive: true, force: true });
 });
+test('with energy saver on the listener is told to take it easy, also when plugged in', async () => {
+  const os = require('os'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'saver-')), put = f => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), ''); }; put('ear/mms-int8.onnx'); put('ear/node_modules/onnxruntime-node/index.js');
+  const got = []; let on = true; const T = require('../desktop/lyric-times').createLyricTimes({ dataDir: dir, send() {}, saver: async () => on, fork: () => ({ on() {}, kill() {}, postMessage: m => got.push(m) }) });
+  T.wake('aaaaaaaaaaa'); await 0; await 0; T.now('aaaaaaaaaaa', 1); assert.equal(got.at(-1).battery, true); on = false; T.wake('bbbbbbbbbbb'); await 0; await 0; T.now('bbbbbbbbbbb', 1); assert.equal(got.at(-1).battery, false); T.stop(); fs.rmSync(dir, { recursive: true, force: true });
+});

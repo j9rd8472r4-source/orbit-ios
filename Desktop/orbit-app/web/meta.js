@@ -98,6 +98,13 @@
     await queued(() => lookupCover(artist, title)); if (typeof C[key] !== 'string') C[key] = ''; save(); return C[key];
   }
 
+  // the same for an artist: null when Apple didn't answer, so it can be asked again
+  async function artistGenre(name) {
+    const key = 'ag:' + norm(name); if (typeof C[key] === 'string') return C[key];
+    const j = await queued(() => getJSON(`https://itunes.apple.com/search?term=${encodeURIComponent(name)}&entity=musicArtist&limit=5`)); if (!j || !j.results) return null;
+    C[key] = (j.results.find(r => norm(r.artistName) === norm(name)) || {}).primaryGenreName || ''; save(); return C[key];
+  }
+
   // ---- artists: picture, logo (TheAudioDB) and discography (iTunes)
   async function artistInfo(name) {
     const key = 'a:' + norm(name); const hit = C[key];
@@ -135,5 +142,5 @@
     return v;
   }
 
-  window.OrbitMeta = { fix, genre, isThumb, artistInfo, discography, clean, norm };
+  window.OrbitMeta = { fix, genre, artistGenre, isThumb, artistInfo, discography, clean, norm };
 })();

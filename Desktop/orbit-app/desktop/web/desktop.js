@@ -169,7 +169,7 @@
     if (P.loading) return P.wantPlay ? pause() : resume();
     return P.playing ? pause() : resume();
   }
-  function next() { advance(false); }
+  function next() { if (window.OrbitDJ?.skip()) return; advance(false); }   // the DJ changes his set at the second skip in a row
   function previous() {
     if (P.position > 3 || P.index <= 0) return seek(0);
     P.index--; load();
@@ -234,6 +234,7 @@
   }
   // The same songs, found while the last few of the queue play, so what comes next can always be seen.
   async function prepareRadio() {
+    if (window.OrbitDJ?.on) return;   // MARS fills the queue himself, and takes similar songs in it for a list of yours, which ends him
     const seed = current();
     if (!seed || P.repeat !== 'off' || upNext().length > 3 || P.radioSeeds.has(seed.id) || P.radioBusy === seed.id) return;
     const session = P.queueSession;

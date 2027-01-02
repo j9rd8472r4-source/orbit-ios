@@ -71,7 +71,7 @@ function to16(get, from, n, out) {
 
 // ---- the songs
 const CORE = PIECE, SIDE = 1.5 * SR, PER = CORE / SR, songs = new Map();   // the voice is heard for 5.7 s at a time, with 1.5 s around it
-let ort = null, voice = null, ear = null, ear2 = null, pitcher = null, beater = null, groups = null, busy = false, now = { id: '', t: 0 }, plain = false, deaf = !fs.existsSync(path.join(DIR, 'kim2.onnx')); const spent = {};   // ms, for the log
+let ort = null, voice = null, ear = null, ear2 = null, pitcher = null, beater = null, groups = null, busy = false, now = { id: '', t: 0 }, plain = false, away = false, deaf = !fs.existsSync(path.join(DIR, 'kim2.onnx')); const spent = {};   // ms, for the log
 function song(id) {
   let s = songs.get(id); if (s) return s;
   s = { id, d: 0, L: null, R: null, V: null, got: null, sung: new Set(), need: new Set(), heard: new Map(), lines: null, sent: '', cuts: null, beats: new Map(), clean: null, cleaned: new Set(), grid: [], told: '', born: performance.now() };
@@ -111,7 +111,7 @@ async function hear(s, k, sung, side) {   // what is sung in one part of the son
   };
   h.E = await listen(ear, LETTERS, (E, at, d, o, m, z) => { const q = Math.log(z) + m; for (let v = 0; v < LETTERS; v++) E[at + v] = d[o + v] - q; });
   // the 392 speech sounds of the second listener, gathered into the 39 of the dictionary
-  if (ear2 && !plain && (sung || deaf)) h.P = await listen(ear2, COLS, (E, at, d, o, m, z) => { for (let c = 0; c < COLS; c++) { let q = 0; for (const v of groups[c]) q += Math.exp(d[o + v] - m); E[at + c] = Math.log(q / z + 1e-9); } });
+  if (ear2 && !plain && sung) h.P = await listen(ear2, COLS, (E, at, d, o, m, z) => { for (let c = 0; c < COLS; c++) { let q = 0; for (const v of groups[c]) q += Math.exp(d[o + v] - m); E[at + c] = Math.log(q / z + 1e-9); } });
   if (side) s.heard.get(k).S = { E: h.E, P: h.P }; else s.heard.set(k, h);
 }
 
@@ -169,7 +169,10 @@ function tell(s) {
 
 // ---- what to do next: the song that is playing, from where it is, then the one lined up after it. Each part is heard twice: at once
 // as it is, which takes a second, and then again without the music in the way, which is more exact and takes longer.
-const better = () => !plain && !deaf, worded = s => !!s.lines?.length;
+// Taking the voice out keeps the graphics chip busy for a second at a time, and every window on the PC waits for it (up to three seconds without
+// a new frame were measured). So that is only done while Orbit is out of sight and nobody uses the PC; the rest of the time one listener hears
+// the voice through the music. The second one is left out then: it made the times worse (76% within a tenth of a second against 81%).
+const better = () => away && !plain && !deaf, worded = s => !!s.lines?.length;
 const scored = s => (!beater || s.beats.size >= windows(s)) && (!worded(s) || !better() || [...Array(parts(s)).keys()].every(k => s.cleaned.has(k) || !s.sung.has(k)));
 const whole = s => scored(s) && (!worded(s) || s.heard.size >= parts(s) && (!better() || [...s.heard.values()].every(h => h.sung)));
 // On battery the song that is playing is heard, without separating the voice, and only as far ahead as it needs to be; and the first
@@ -189,7 +192,7 @@ function ahead() { const s = songs.get(now.id); if (!s || !s.L || s.finished || 
 const waits = () => { const j = next(); return !!j && j[4] === 'heard' && j[0].id === now.id; };   // there is something of the playing song that nobody has listened to yet
 let pace = null, job = null; const soon = () => !!job && job.s.id === now.id && !job.sung && (plain || job.j[2] / SR < now.t + Math.max(NEAR, quick * 8));   // plugged in, only what is about to be sung goes before the window and the picture; on a slow PC that begins earlier
 // Plugged in, the second, longer listen lets everything else on the PC go first.
-function hurry(on) { const p = on ? -7 : plain ? 0 : 10; if (pace !== p) try { os.setPriority(0, p); pace = p; } catch { /* as it is */ } }   // Windows slows a hidden app's helper about ten times on battery, so the playing song asks for more; the rest can wait
+function hurry(on) { const p = on || plain ? -7 : 10; if (pace !== p) try { os.setPriority(0, p); pace = p; } catch { /* as it is */ } }   // Windows slows a hidden app's helper about ten times on battery. Everything done there is needed soon, so all of it asks for more: the beat, at normal priority, once held up all listening for half a minute
 function aside(s, at) { if (!better() || !s.Z || !ahead()) return null; for (const k of [...s.need].sort((x, y) => x - y)) { const h = s.heard.get(k); if (k >= at && h?.sung && h.P && !h.empty && !h.S) return [s, k, k * CORE, Math.min(k * CORE + CORE + SIDE, s.d * SR), 'side']; } return null; }
 function next() {
   const order = [...songs.values()].filter(s => s.L && !s.finished).sort((a, b) => (b.id === now.id) - (a.id === now.id));
@@ -208,7 +211,7 @@ function next() {
       }
     }
     const e = aside(s, 0); if (e) return e;
-    if (plain && !mine) continue; const w = bar(s, mine); if (w) return w; if (whole(s) && (worded(s) || performance.now() - s.born > 90000)) finish(s);   // its words may still be on their way
+    if (plain && !mine) continue; const w = bar(s, mine); if (w) return w; if (whole(s) && (worded(s) ? better() || plain || deaf : performance.now() - s.born > 90000)) finish(s);   // one that has been heard only once keeps its sound, for when everybody is away   // its words may still be on their way
   }
   return null;
 }
@@ -225,8 +228,8 @@ async function work() {
       const [s, k, a, b, kind] = j, sung = kind === 'sung'; job = { s, j, sung: kind !== 'heard' }; hurry(soon()); if (sung && !(await open())) continue; let t = performance.now(); const began = t; const lap = n => { const q = performance.now(); spent[n] = Math.round((spent[n] || 0) + q - t); t = q; };
       if (kind === 'beat') { await beat(s, k); lap('beat'); match(s); tell(s); await breathe(performance.now() - began); continue; }
       if (kind === 'side') { await hear(s, k, true, true); lap('side'); match(s); lap('match'); continue; }
-      if (sung) for (let q = Math.max(0, Math.floor((a - SIDE) / PIECE)); q * PIECE < b; q++) if (!s.sung.has(q)) { await sing(s, q); lap('voice'); clean(s, q); lap('drums'); if (waits()) break; }
-      if (sung && waits()) continue;   // what is done of it is kept, and it is taken up again after
+      if (sung) for (let q = Math.max(0, Math.floor((a - SIDE) / PIECE)); q * PIECE < b; q++) if (!s.sung.has(q)) { await sing(s, q); lap('voice'); clean(s, q); lap('drums'); if (waits() || !better()) break; }
+      if (sung && (waits() || !better())) { if (!better()) shut(); continue; }   // what is done of it is kept, and it is taken up again after
       await hear(s, k, sung); lap('listen'); if (!sung) quick = Math.max((performance.now() - began) / 1000, quick * .8); match(s); lap('match'); if (sung) { tell(s); long = Math.max((performance.now() - began) / 1000, long * .8); } await breathe(performance.now() - began);
     }
   } catch (e) { say({ error: String(e && e.stack || e).slice(0, 600) }); }
@@ -235,19 +238,23 @@ async function work() {
 // The singing model takes 3 GB while it is open, so it is closed when there is nothing to do; the whole process ends a little later.
 let rested = 0;
 function quiet() {
-  if (busy) return; if (voice) { voice.release().catch(() => {}); voice = null; }
+  if (busy) return; shut();
   rested = setTimeout(() => { if (!busy) process.exit(0); }, [...songs.values()].some(s => s.L && !s.finished) ? 300000 : 30000);
 }
+function shut() { if (voice) { voice.release().catch(() => {}); voice = null; } }
 async function open() {
+  if (!ear2) try { groups = require('./phone-groups.json'); ear2 = await load('phones-int8.onnx', 3); } catch { /* one listener, then */ }
   if (voice) return voice; if (os.freemem() < 6e9) { deaf = true; return null; }   // it needs 3 GB
   try { voice = await ort.InferenceSession.create(path.join(DIR, 'kim2.onnx'), { executionProviders: ['dml'], enableCpuMemArena: false, enableMemPattern: false }); } catch { deaf = true; }   // without the graphics chip it is too slow, so the letters are heard through the music
   return voice;
 }
 
+const file = n => [path.join(DIR, n), path.join(__dirname, n)].find(f => fs.existsSync(f)), load = async (n, threads) => { const f = file(n); if (!f) return null; try { return await ort.InferenceSession.create(f, { intraOpNumThreads: threads, executionProviders: ['cpu'], enableCpuMemArena: false, enableMemPattern: false }); } catch (e) { say({ error: `${n}: ${e.message}`.slice(0, 600) }); return null; } };
 port.on('message', ({ data: m }) => {
   if (m.kind === 'sound') put(m);
   else if (m.kind === 'words') { const s = song(m.id); s.lines = m.lines; s.key = m.key; s.sent = ''; s.cuts = null; s.ask = 0; s.early = null; s.need.clear(); if (s.skipped) { s.heard.clear(); s.skipped = false; } match(s); }
-  else if (m.kind === 'now') { now = { id: m.id, t: m.t }; plain = !!m.battery; if (busy) hurry(soon()); if (songs.has(m.id)) { const s = songs.get(m.id); songs.delete(m.id); songs.set(m.id, s); } }
+  else if (m.kind === 'back') away = false;
+  else if (m.kind === 'now') { now = { id: m.id, t: m.t }; plain = !!m.battery; away = !!m.away; if (!away && !busy) shut(); if (busy) hurry(soon()); if (songs.has(m.id)) { const s = songs.get(m.id); songs.delete(m.id); songs.set(m.id, s); } }
   work();
 });
 
@@ -255,9 +262,7 @@ port.on('message', ({ data: m }) => {
   const t0 = performance.now(); hurry(true);
   try {
     ort = require(path.join(DIR, 'node_modules', 'onnxruntime-node'));
-    const file = n => [path.join(DIR, n), path.join(__dirname, n)].find(f => fs.existsSync(f)), load = async (n, threads) => { const f = file(n); if (!f) return null; try { return await ort.InferenceSession.create(f, { intraOpNumThreads: threads, executionProviders: ['cpu'], enableCpuMemArena: false, enableMemPattern: false }); } catch (e) { say({ error: `${n}: ${e.message}`.slice(0, 600) }); return null; } };
     ear = await load('mms-int8.onnx', 3); pitcher = await load('pitch.onnx', 1); beater = await load('beat-small.onnx', 3); if (!ear && !beater) throw new Error('no models');
     say({ ready: true, voice: !deaf, ms: Math.round(performance.now() - t0) }); spent.start = Math.round(performance.now() - t0); work();
-    try { groups = require('./phone-groups.json'); ear2 = await load('phones-int8.onnx', 3); } catch { /* one listener, then */ } if (ear2) { for (const s of songs.values()) if (s.L && !s.finished && better()) s.sent = ''; }
   } catch (e) { say({ error: String(e && e.stack || e).slice(0, 600), fatal: true }); }
 })();

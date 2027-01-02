@@ -8,7 +8,7 @@ exports.Tensor = class { constructor(t, data, dims) { this.data = data; this.dim
 exports.InferenceSession = { create: async () => ({ inputNames: ['x'], outputNames: ['y'], run: async f => { const n = f.x.dims[1], T = Math.floor(n / 320); globalThis.__heard.push(n); return { y: { dims: [1, T, 31], data: new Float32Array(T * 31) } }; } }) };`);
 process.argv[2] = dir; let hear; const said = [];
 process.parentPort = { on: (k, f) => { hear = f; }, postMessage: m => said.push(m) };
-os.freemem = () => 16e9; os.setPriority = () => {};
+os.freemem = () => 16e9; const asked = []; os.setPriority = (pid, p) => asked.push(p);
 require('../desktop/lyric-ear.js');
 const SR = 44100, wait = ms => new Promise(r => setTimeout(r, ms)), tell = data => hear({ data });
 const until = async f => { for (let i = 0; i < 400 && !f(); i++) await wait(20); };
@@ -25,6 +25,8 @@ test('on battery it only listens a little ahead, and to no more than the first t
   tell({ kind: 'now', id: 'aaaaaaaaaaa', t: 30, battery: true }); const had = globalThis.__heard.length; await until(() => globalThis.__heard.length > had + 3); await wait(300);
   assert.ok(globalThis.__heard.length > had + 3 && globalThis.__heard.length < had + 8, 'and goes on as the song does');
 });
+
+test('on battery nothing is left to run slowly', () => { assert.ok(asked.length); assert.ok(asked.every(p => p < 0), asked.join()); });
 
 test('plugged in it finishes both songs, and leaves out long stretches without words', async () => {
   tell({ kind: 'now', id: 'aaaaaaaaaaa', t: 32, battery: false });
