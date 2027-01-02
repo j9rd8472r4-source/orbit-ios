@@ -15,14 +15,14 @@ const until = async f => { for (let i = 0; i < 400 && !f(); i++) await wait(20);
 const sound = (id, d) => { for (let t = 0; t < d; t += 10) tell({ kind: 'sound', id, d, t, pcm: new Int16Array(Math.min(10, d - t) * SR * 2) }); };
 const lines = (from, n, every) => Array.from({ length: n }, (_, i) => ({ i, t: from + i * every, next: i < n - 1 ? from + (i + 1) * every : null, words: ['la', 'la'] }));
 
-test('on battery it only listens a little ahead, and never to the song after', async () => {
+test('on battery it only listens a little ahead, and to no more than the first three parts of the song after', async () => {
   tell({ kind: 'now', id: 'aaaaaaaaaaa', t: 0, battery: true });
   tell({ kind: 'words', id: 'aaaaaaaaaaa', key: 'k', lines: lines(2, 40, 4) }); sound('aaaaaaaaaaa', 180);
   tell({ kind: 'words', id: 'bbbbbbbbbbb', key: 'k', lines: lines(2, 5, 4) }); sound('bbbbbbbbbbb', 30);
-  await until(() => globalThis.__heard?.length >= 7); await wait(300);
-  assert.ok(globalThis.__heard.length >= 7 && globalThis.__heard.length <= 8, String(globalThis.__heard.length));
-  assert.ok(said.filter(m => m.id).every(m => m.id === 'aaaaaaaaaaa'));
-  tell({ kind: 'now', id: 'aaaaaaaaaaa', t: 30, battery: true }); const had = globalThis.__heard.length; await wait(400);
+  await until(() => globalThis.__heard?.length >= 10); await wait(600);
+  assert.ok(globalThis.__heard.length >= 10 && globalThis.__heard.length <= 11, String(globalThis.__heard.length));
+  const next = said.filter(m => m.id === 'bbbbbbbbbbb'); assert.ok(next.length && next.every(m => !m.all)); assert.equal(said.find(m => m.id).id, 'aaaaaaaaaaa', 'the one that is playing comes first');
+  tell({ kind: 'now', id: 'aaaaaaaaaaa', t: 30, battery: true }); const had = globalThis.__heard.length; await until(() => globalThis.__heard.length > had + 3); await wait(300);
   assert.ok(globalThis.__heard.length > had + 3 && globalThis.__heard.length < had + 8, 'and goes on as the song does');
 });
 

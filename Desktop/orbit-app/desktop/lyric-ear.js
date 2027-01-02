@@ -5,7 +5,7 @@
 // without the singer (song-score.js). Nothing is saved here, and nothing leaves the PC. The models and onnxruntime live in the data
 // folder, ear\ (see README); each one that is missing only leaves its own part out.
 const fs = require('fs'), path = require('path'), os = require('os');
-const { LETTERS, STEP, COLS } = require('./lyric-align'), { solve } = require('./lyric-solve'), { shape, TICK } = require('./lyric-shape'), score = require('./song-score'), Song = require('./web/song-ear');
+const { LETTERS, STEP, COLS } = require('./lyric-align'), { solve, late } = require('./lyric-solve'), { shape, TICK } = require('./lyric-shape'), score = require('./song-score'), Song = require('./web/song-ear');
 const DIR = process.argv[2], SR = 44100, port = process.parentPort, say = m => port.postMessage(m);
 
 // ---- taking the singing out: the spectrum both ways, exactly as the model was trained
@@ -115,6 +115,7 @@ async function hear(s, k, sung) {   // what is sung in one part of the song
   s.heard.set(k, h);
 }
 
+const SOON = 9;   // seconds
 // ---- matching: every run of parts that has been heard, for the lines that lie inside it
 const lay = (H, key, Kind = Float32Array) => { const o = new Kind(H.reduce((n, h) => n + h[key].length, 0)); let at = 0; for (const h of H) { o.set(h[key], at); at += h[key].length; } return o; };
 function match(s) {
@@ -126,9 +127,15 @@ function match(s) {
   const two = [...s.heard.values()].filter(h => h.P).length, turns = !two ? [() => true] : two === s.heard.size ? [h => !!h.P] : [() => true, h => !!h.P];
   for (const use of turns) for (let k = 0; k < all; k++) {
     const ok = i => s.heard.has(i) && use(s.heard.get(i)); if (!ok(k)) continue; let z = k; while (ok(z + 1)) z++; const H = []; for (let i = k; i <= z; i++) H.push(s.heard.get(i));
-    const from = Math.round(k * PER / STEP) * STEP, a = k ? k * PER : -9, b = z + 1 >= all ? 1e9 : (z + 1) * PER, some = s.lines.filter(l => shifted(l.t) - .5 >= a && shifted(Math.min(l.next ?? 1e9, l.t + 12)) + .3 <= b); k = z; if (!some.length || (use !== turns[0] && !H.some(h => !h.empty))) continue; done += some.length;
-    const r = solve({ A: lay(H, 'E'), B: H.every(h => h.P) ? lay(H, 'P') : null, from, lines: some, shape: { from: H[0].t0, loud: lay(H, 'loud') }, pitch: H.every(h => h.hz) ? { step: STEP, from: Math.round(from / STEP), hz: lay(H, 'hz'), sure: lay(H, 'sure') } : null, beats: s.grid, cuts: s.cuts, whole: full });
-    if (!s.cuts && some.length >= 8) s.cuts = r.cuts; if (!s.cuts && r.cuts.length) cuts = r.cuts; if (r.agree != null) agree.push(r.agree); const word = w => w && [+w.t.toFixed(3), +w.end.toFixed(3), +w.sure.toFixed(2), w.s.map(([c, t, v, e, n]) => [c, +t.toFixed(3), +v.toFixed(3), e ?? .5, ...(n ? [n] : [])])];
+    const from = Math.round(k * PER / STEP) * STEP, a = k ? k * PER : -9, b = z + 1 >= all ? 1e9 : (z + 1) * PER;
+    // what the singer is about to reach can't wait for the end of its line: the words heard so far are timed already
+    const soon = s.id === now.id && b < 1e9 && now.t < b && b - now.t < SOON || plain && s.id !== now.id;
+    if (!s.cuts && b < 1e9 && H.filter(h => !h.empty).length < 6) { const c = late({ A: lay(H, 'E'), from, sofar: b, lines: s.lines.filter(l => l.t > a - 4 && l.t < b + 3) }); if (c) cuts = s.early = c; else if (s.early) cuts = s.early; }
+    const some = s.lines.filter(l => shifted(l.t) - .5 >= a && (soon ? shifted(l.t) + .8 : shifted(Math.min(l.next ?? 1e9, l.t + 12)) + .3) <= b); k = z; if (!some.length || (use !== turns[0] && !H.some(h => !h.empty))) continue; done += some.length;
+    const go = cuts => solve({ A: lay(H, 'E'), B: H.every(h => h.P) ? lay(H, 'P') : null, from, lines: some, shape: { from: H[0].t0, loud: lay(H, 'loud') }, pitch: H.every(h => h.hz) ? { step: STEP, from: Math.round(from / STEP), hz: lay(H, 'hz'), sure: lay(H, 'sure') } : null, beats: s.grid, cuts, whole: full, sofar: soon ? b : 1e9 });
+    const wait = !full && some.length < Math.max(8, s.ask || 0); let r = go(s.cuts || (wait ? s.early || (s.ask ? [] : null) : null)); if (!s.cuts && !wait && !r.cuts.length && s.early?.[0].d) r = go(s.early);   // what the start of the song said stands until the lines themselves say more
+    // "the times are not late" is asked again when there is half as much more to go by: early on it often only means that it can't be told yet
+    if (!s.cuts && some.length >= 8 && (full || some.length >= (s.ask || 0))) { if (full || r.cuts.length) s.cuts = r.cuts; else s.ask = some.length * 1.5; } if (!s.cuts && r.cuts.length) cuts = r.cuts; if (r.agree != null) agree.push(r.agree); const word = w => w && [+w.t.toFixed(3), +w.end.toFixed(3), +w.sure.toFixed(2), w.s.map(([c, t, v, e, n]) => [c, +t.toFixed(3), +v.toFixed(3), e ?? .5, ...(n ? [n] : [])])];
     for (const i in r.lines) { res[i] = r.lines[i].map(word); how[i] = r.how[i]; } for (const i in r.bv) bv[i] = r.bv[i].map(word);
   }
   s.sent = key; if (!done) return;
@@ -163,30 +170,38 @@ function tell(s) {
 const better = () => !plain && !deaf, worded = s => !!s.lines?.length;
 const scored = s => (!beater || s.beats.size >= windows(s)) && (!worded(s) || !better() || [...Array(parts(s)).keys()].every(k => s.cleaned.has(k) || !s.sung.has(k)));
 const whole = s => scored(s) && (!worded(s) || s.heard.size >= parts(s) && (!better() || [...s.heard.values()].every(h => h.sung)));
-// On battery only the song that is playing is heard, without separating the voice, and only as far ahead as it needs to be.
-const AHEAD = 40, moved = (s, t) => { let d = 0; for (const c of s.cuts || []) if (t >= c.t) d = c.d; return t + d; }, silent = (s, a, b) => !s.lines.some(l => moved(s, l.t) - 4.5 < b && moved(s, Math.min(l.next ?? 1e9, l.t + 12)) + 4.5 > a);   // seconds; no line anywhere near
+// On battery the song that is playing is heard, without separating the voice, and only as far ahead as it needs to be; and the first
+// parts of the one lined up after it, so that it doesn't start on a guess.
+const FIRST = 3, AHEAD = 40, moved = (s, t) => { let d = 0; for (const c of s.cuts || []) if (t >= c.t) d = c.d; return t + d; }, silent = (s, a, b) => !s.lines.some(l => moved(s, l.t) - 4.5 < b && moved(s, Math.min(l.next ?? 1e9, l.t + 12)) + 4.5 > a);   // seconds; no line anywhere near
 function skip(s) {
   for (let k = 0; k < parts(s); k++) if (!s.heard.has(k) && silent(s, k * PER, (k + 1) * PER)) {
     const n = Math.round((k + 1) * PER / STEP) - Math.round(k * PER / STEP), t0 = Math.round(k * PER / TICK), m = Math.round((k + 1) * PER / TICK) - t0, none = w => { const E = new Float32Array(n * w).fill(-8); for (let i = 0; i < E.length; i += w) E[i] = 0; return E; };
     s.heard.set(k, { E: none(LETTERS), P: none(COLS), sung: true, empty: true, t0, loud: new Float32Array(m).fill(-100), hz: new Float32Array(n), sure: new Float32Array(n) });
   } s.skipped = true;
 }
+// While the second, longer listen runs nothing new is heard. So it waits until the first one is further ahead of
+// the song than it will take; without this the words after the first ones were sung before anyone had listened to them.
+let long = 12;   // s, as long as the longest of the last ones; the first one opens the model as well
+function ahead() { const s = songs.get(now.id); if (!s || !s.L || s.finished || !worded(s) || !ear) return true; let k = Math.max(0, Math.floor(now.t / PER)); while (k < parts(s) && s.heard.has(k)) k++; return k >= parts(s) || k * PER - now.t > Math.min(18, long * 1.3 + 4); }
+const waits = () => { const j = next(); return !!j && j[4] === 'heard' && j[0].id === now.id; };   // there is something of the playing song that nobody has listened to yet
 let pace = null, job = null; const soon = () => !!job && job.s.id === now.id && !job.sung;
 // Plugged in, the second, longer listen lets everything else on the PC go first.
 function hurry(on) { const p = on ? -7 : plain ? 0 : 10; if (pace !== p) try { os.setPriority(0, p); pace = p; } catch { /* as it is */ } }   // Windows slows a hidden app's helper about ten times on battery, so the playing song asks for more; the rest can wait
 function next() {
   const order = [...songs.values()].filter(s => s.L && !s.finished).sort((a, b) => (b.id === now.id) - (a.id === now.id));
   for (const s of order) {
-    const mine = s.id === now.id; if (plain && !mine) continue;
+    const mine = s.id === now.id; if (plain && !mine && !(worded(s) && ear)) continue;
     if (worded(s) && ear) {
       if (!s.skipped) skip(s); const n = parts(s), at = mine ? Math.max(0, Math.floor((now.t + 1) / PER)) : 0;
       for (const sung of better() ? [false, true] : [false]) {
-        for (let i = 0; i < n; i++) { const k = (at + i) % n, h = s.heard.get(k); if (h && (h.sung || !sung)) continue; const a = k * CORE; if (plain && a > (now.t + AHEAD) * SR) continue; const b = Math.min(a + CORE + SIDE, s.d * SR); if (has(s, a ? a - SIDE : 0, b)) return [s, k, a, b, sung ? 'sung' : 'heard']; }
+        if (sung && !ahead()) return null;   // the next sound, or the next word of where the song is, comes back here
+        for (let i = 0; i < n; i++) { const k = (at + i) % n, h = s.heard.get(k); if (h && (h.sung || !sung)) continue; const a = k * CORE; if (plain && (mine ? a > (now.t + AHEAD) * SR : k >= FIRST)) continue; const b = Math.min(a + CORE + SIDE, s.d * SR); if (has(s, a ? a - SIDE : 0, sung ? b : Math.min(b, a + CORE + .3 * SR))) return [s, k, a, b, sung ? 'sung' : 'heard']; }   // sound comes ten seconds at a time: the quick listen doesn't wait for the next lot over a moment of it
+        if (plain && !mine) break;
         // the beat comes after the first, quick listen
         const w = bar(s, mine); if (w) return w;
       }
     }
-    const w = bar(s, mine); if (w) return w; if (whole(s) && (worded(s) || performance.now() - s.born > 90000)) finish(s);   // its words may still be on their way
+    if (plain && !mine) continue; const w = bar(s, mine); if (w) return w; if (whole(s) && (worded(s) || performance.now() - s.born > 90000)) finish(s);   // its words may still be on their way
   }
   return null;
 }
@@ -202,8 +217,9 @@ async function work() {
     for (let j; (j = next());) {
       const [s, k, a, b, kind] = j, sung = kind === 'sung'; job = { s, sung: kind !== 'heard' }; hurry(soon()); if (sung && !(await open())) continue; let t = performance.now(); const began = t; const lap = n => { const q = performance.now(); spent[n] = Math.round((spent[n] || 0) + q - t); t = q; };
       if (kind === 'beat') { await beat(s, k); lap('beat'); match(s); tell(s); await breathe(performance.now() - began); continue; }
-      if (sung) for (let q = Math.max(0, Math.floor((a - SIDE) / PIECE)); q * PIECE < b; q++) if (!s.sung.has(q)) { await sing(s, q); lap('voice'); clean(s, q); lap('drums'); }
-      await hear(s, k, sung); lap('listen'); match(s); lap('match'); if (sung) tell(s); await breathe(performance.now() - began);
+      if (sung) for (let q = Math.max(0, Math.floor((a - SIDE) / PIECE)); q * PIECE < b; q++) if (!s.sung.has(q)) { await sing(s, q); lap('voice'); clean(s, q); lap('drums'); if (waits()) break; }
+      if (sung && waits()) continue;   // what is done of it is kept, and it is taken up again after
+      await hear(s, k, sung); lap('listen'); match(s); lap('match'); if (sung) { tell(s); long = Math.max((performance.now() - began) / 1000, long * .8); } await breathe(performance.now() - began);
     }
   } catch (e) { say({ error: String(e && e.stack || e).slice(0, 600) }); }
   busy = false; clearTimeout(rested); rested = setTimeout(quiet, 12000);
@@ -222,7 +238,7 @@ async function open() {
 
 port.on('message', ({ data: m }) => {
   if (m.kind === 'sound') put(m);
-  else if (m.kind === 'words') { const s = song(m.id); s.lines = m.lines; s.key = m.key; s.sent = ''; s.cuts = null; if (s.skipped) { s.heard.clear(); s.skipped = false; } match(s); }
+  else if (m.kind === 'words') { const s = song(m.id); s.lines = m.lines; s.key = m.key; s.sent = ''; s.cuts = null; s.ask = 0; s.early = null; if (s.skipped) { s.heard.clear(); s.skipped = false; } match(s); }
   else if (m.kind === 'now') { now = { id: m.id, t: m.t }; plain = !!m.battery; if (busy) hurry(soon()); if (songs.has(m.id)) { const s = songs.get(m.id); songs.delete(m.id); songs.set(m.id, s); } }
   work();
 });

@@ -2,7 +2,7 @@
 // sound and the words, and keeps what it finds, two small files per recording in the data folder (lyric-times\ and song-scores\).
 // Without the models it does nothing. Times found by an older version are used until the song has been heard again.
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
-const isId = id => /^[A-Za-z0-9_-]{11}$/.test(String(id)), VERSION = 2, SCORE = 1;
+const isId = id => /^[A-Za-z0-9_-]{11}$/.test(String(id)), VERSION = 3, SCORE = 1;
 
 function createLyricTimes({ dataDir, fork, onBattery = () => false, send, log = () => {}, idle = 1800000 }) {
   const EAR = path.join(dataDir, 'ear'), DIR = path.join(dataDir, 'lyric-times'), SCORES = path.join(dataDir, 'song-scores'), hears = () => (fs.existsSync(path.join(EAR, 'mms-int8.onnx')) || fs.existsSync(path.join(EAR, 'beat-small.onnx'))) && fs.existsSync(path.join(EAR, 'node_modules', 'onnxruntime-node'));
@@ -36,12 +36,13 @@ function createLyricTimes({ dataDir, fork, onBattery = () => false, send, log = 
     // the words of a song: gives what is known already, and listens for the rest
     words(id, lines) {
       if (!isId(id) || !Array.isArray(lines) || !lines.length || lines.length > 400) return null;
-      const L = lines.map(l => ({ i: l.i | 0, t: +l.t || 0, next: l.next == null ? null : +l.next, words: (l.words || []).slice(0, 80).map(w => String(w).slice(0, 60)) })), back = lines.map(l => (Array.isArray(l.bv) ? l.bv.slice(0, 40).map(w => String(w).slice(0, 60)) : null));
+      const L = lines.map(l => ({ i: l.i | 0, t: +l.t || 0, next: l.next == null ? null : +l.next, words: (l.words || []).slice(0, 80).map(w => String(w).slice(0, 60)) })), back = lines.map(l => (Array.isArray(l.bv) ? { bv: l.bv.slice(0, 40).map(w => String(w).slice(0, 60)), at: l.bv.slice(0, 40).map((_, k) => (Array.isArray(l.at) ? l.at[k] | 0 : 80)) } : null));
       const key = crypto.createHash('sha1').update(JSON.stringify(L)).digest('hex').slice(0, 16), had = read(id, key), final = !!(had && had.v === VERSION && had.all && (had.sung || onBattery()));
-      const same = wanted.get(id); L.forEach((l, k) => { if (back[k]) l.bv = back[k]; }); if (!same || same.key !== key) { wanted.delete(id); wanted.set(id, { key, L, done: final, given: false }); while (wanted.size > 6) wanted.delete(wanted.keys().next().value); }
+      const same = wanted.get(id); L.forEach((l, k) => { if (back[k]) Object.assign(l, back[k]); }); if (!same || same.key !== key) { wanted.delete(id); wanted.set(id, { key, L, done: final, given: false }); while (wanted.size > 6) wanted.delete(wanted.keys().next().value); }
       give(id); return had;
     },
     sound(m) { const w = wanted.get(m.id); if (!can() || ((w ? w.done : complete(m.id) || score(m.id)?.words === false) && settled(m.id))) return; give(m.id); start().postMessage({ kind: 'sound', id: m.id, d: m.d, t: m.t, pcm: m.pcm }); },
+    wake() { if (can()) start(); },   // a song was asked for: the listener takes a moment to open, and this way that is over when its sound comes
     now(id, t) { if (!child || !isId(id)) return; const ms = Date.now(); if (id === nowId && ms - told < 2000) return; nowId = id; told = ms; child.postMessage({ kind: 'now', id, t: +t || 0, battery: !!onBattery() }); },
     score: id => (isId(id) ? score(id) : null),
     stop,

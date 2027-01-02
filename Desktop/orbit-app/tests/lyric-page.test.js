@@ -1,0 +1,25 @@
+// The page's side of the lyrics (web/lyrics.js): what is shown before a song has been heard, and how heard times are taken in.
+const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), path = require('path'), vm = require('vm');
+function page() { let take = null; const asked = [], w = { orbitDesktop: { lyricTimes: (id, L) => { asked.push(L); return Promise.resolve(null); }, onLyricTimes: f => { take = f; } } }; const c = vm.createContext({ window: w, localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, document: { addEventListener() {}, documentElement: {} }, WeakRef, console, performance, esc: s => s, matchMedia: () => ({ matches: false }) }); vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/lyrics.js'), 'utf8'), c); return { L: w.OrbitLyrics, take: m => take(m), asked }; }
+const one = (text, w) => ({ synced: [{ t: 10, text, ...(w && { w }) }, { t: 16, text: 'next line here' }] }), near = (a, b, d = .001) => assert.ok(Math.abs(a - b) < d, `${a} is not ${b}`);
+
+test('words in brackets keep their place in the line', () => {
+  const p = page(), l = p.L.model(one('(hey) hold me now (now now) tonight'), 60, { id: 'a' }).lines[0];
+  assert.equal(l.text, 'hold me now tonight'); assert.deepEqual([...l.bv.words.map(w => w.w)], ['hey', 'now', 'now']); assert.deepEqual([...l.bv.at], [0, 3, 3]);
+  assert.ok(l.bv.words[0].t < l.words[0].t && l.words[2].t < l.bv.words[1].t && l.bv.words[2].t < l.words[3].t); assert.deepEqual([...p.asked[0][0].at], [0, 3, 3]);
+});
+test('word times that came with the lyrics are used, and the song is still listened to', () => {
+  const p = page(), M = p.L.model(one('hold me (now)', [10, 11.5, 13]), 60, { id: 'b' }), l = M.lines[0];
+  assert.deepEqual([...l.words.map(w => w.t)], [10, 11.5]); assert.equal(l.bv.words[0].t, 13); assert.equal(M.wordTimed, false); assert.equal(p.asked.length, 1);
+});
+test('heard times replace the guess, and a bracket nobody heard follows the word before it', () => {
+  const p = page(), M = p.L.model(one('hold me (now) tonight (oh)'), 60, { id: 'c' }), l = M.lines[0], r = (t, e) => [t, e, 1, [[0, t, t, .5]]];
+  p.take({ id: 'c', lines: { 0: [r(10.5, 10.9), r(11, 11.3), r(13, 13.6)] }, how: { 0: 2 }, bv: { 0: [r(12, 12.5), null] } });
+  near(l.words[0].t, 10.5); near(l.bv.words[0].t, 12); near(l.bv.words[1].t, 13.6); assert.ok(l.end >= l.bv.end);
+});
+test('a bracket is shown for as long as it is sung, also over the next words and before the first', () => {
+  const p = page(), M = p.L.model({ synced: [{ t: 10, text: '(hey) hold me (ooh ooh)' }, { t: 14, text: 'tonight my love' }] }, 60, { id: 'd' }), r = (t, e) => [t, e, 1, [[0, t, t, .5]]];
+  p.take({ id: 'd', lines: { 0: [r(10.5, 11), r(11, 12)], 1: [r(14, 14.5), r(14.5, 15), r(15, 16)] }, how: { 0: 2, 1: 2 }, bv: { 0: [r(9, 9.5), r(13.2, 14), r(14, 15.2)] } });
+  const C = p.L.backs(M, M.lines.map((l, i) => ({ i, t: l.words[0].t, e: l.words.at(-1).t + l.words.at(-1).d })));
+  assert.deepEqual([...C[0].bv.words.map(w => w.w)], ['hey', 'ooh', 'ooh']); near(C[0].t, 9); near(C[0].e, 14); assert.deepEqual([...C[1].bv.words.map(w => w.w)], ['ooh', 'ooh']);
+});

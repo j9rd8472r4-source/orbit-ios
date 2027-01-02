@@ -303,13 +303,13 @@
     P.recovered = false; P.terminal = false; P.skipTo = null; P.attemptStart = now(); P.progressAt = now(); P.quietUntil = now() + 1500;
     watchdog(my);
     const known = P.ids.get(t.id);
-    if (known) { P.ytmId = known; ytm('load', known, at); return watchSlow(my, at); }
+    if (known) { P.ytmId = known; wordsFor(t); ytm('load', known, at); return watchSlow(my, at); }
     P.ytmId = t.id;
     Promise.race([call('recordingFor', [t]).catch(() => null), new Promise(r => setTimeout(() => r(null), 1500))]).then(found => {
       if (P.attempt !== my || P.terminal) return;
       const ok = typeof found === 'string' && /^[A-Za-z0-9_-]{11}$/.test(found) ? found : null;
       if (ok) P.ids.set(t.id, ok);
-      P.ytmId = ok || t.id; P.progressAt = now();
+      P.ytmId = ok || t.id; wordsFor(t); P.progressAt = now();
       ytm('load', P.ytmId, at); watchSlow(my, at);
     });
   }
