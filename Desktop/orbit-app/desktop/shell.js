@@ -20,9 +20,9 @@ const WEB = path.join(__dirname, '..', 'web');
 const HERE = __dirname;
 // The files of desktop/web that make up the page, in the order they load. The look (5.0) is one file per part of the app:
 // home-* Home and the side panels, album-term the moving pictures, pages-term playlists, albums and artists, player-* the full
-// player, find-term search, Browse and the library, rest-term stats, settings, menus and the empty and error screens.
-const PAGE_CSS = ['desktop', 'studio', 'home-next', 'home-looks', 'home-term', 'pages-term', 'lists-term', 'player-term', 'vibes-term', 'find-term', 'rest-term', 'egg-term'];
-const PAGE_JS = ['studio', 'home-next', 'home-looks', 'cover-load', 'home-term', 'vibes-term', 'album-term', 'pages-term', 'beat-grid', 'song-ear', 'music-ear', 'retro-term', 'player-fx', 'player-term', 'side-term', 'find-term', 'rest-term', 'egg-term'];
+// player, find-term search, Browse and the library, rest-term stats, settings, menus and the empty and error screens, mars-* the DJ.
+const PAGE_CSS = ['desktop', 'studio', 'home-next', 'home-looks', 'home-term', 'pages-term', 'lists-term', 'player-term', 'vibes-term', 'find-term', 'rest-term', 'egg-term', 'mars-term'];
+const PAGE_JS = ['studio', 'home-next', 'home-looks', 'cover-load', 'home-term', 'vibes-term', 'album-term', 'pages-term', 'beat-grid', 'song-ear', 'music-ear', 'retro-term', 'player-fx', 'player-term', 'side-term', 'find-term', 'rest-term', 'egg-term', 'mars-art', 'mars-mind', 'mars-term'];
 const OWN = new Set(['desktop.js', 'lyrics-term.js', 'mini-term.js', 'mini-term.css', 'pip.html', 'pip.js', 'orbit-mark.svg', 'CascadiaMono.woff2', 'CascadiaSym.woff2', 'DelaJP.woff2', 'VT323.woff2', 'VT323ext.woff2', 
   'egg-motion.js', 'egg-puppet.js', ...['head', 'body', 'fist', 'shoe', 'arm', 'arm-in', 'leg', 'leg-in', 'limp', 'head-dead', 'head-ooh'].map(n => `egg-${n}.png`),
   ...PAGE_CSS.map(n => `${n}.css`), ...PAGE_JS.map(n => `${n}.js`)]);
