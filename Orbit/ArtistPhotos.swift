@@ -21,11 +21,19 @@ enum ArtistPhotos {
     private static func theirs(_ u: String) -> Bool { guard let x = URL(string: u), x.scheme == "https", let h = x.host else { return false }; return h.hasSuffix(".apple.com") || h.hasSuffix(".mzstatic.com") }
     /// The video on top of an artist's page (album: an album's moving cover), square, since the top of Orbit's page nearly is.
     static func scene(_ html: String, album: Bool = false) -> Scene? {
+        guard !album || html.contains("\"motionDetail") || html.contains("\"motionSquare") else { return nil }   // most albums have none, and taking a page apart is work
         guard let s = sections(html).first(where: { let id = $0["id"] as? String ?? ""; return album ? id.hasPrefix("album-detail-header") : id.contains("ArtistDetailHeader") }), let i = (s["items"] as? [[String: Any]])?.first else { return nil }
         for (place, kind) in album ? [("videoArtwork", "motionDetailSquare"), ("videoArtwork", "motionSquareVideo1x1")] : [("videoArtwork", "motionArtistSquare1x1"), ("wideVideoArtwork", "motionArtistWide16x9"), ("wideVideoArtwork", "motionArtistFullscreen16x9")] {
             guard let v = ((i[place] as? [String: Any])?["dictionary"] as? [String: Any])?[kind] as? [String: Any], let list = v["video"] as? String, let u = (v["previewFrame"] as? [String: Any])?["url"] as? String, theirs(list), theirs(u), let cut = u.range(of: "/{w}") else { continue }
             return Scene(still: String(u[..<cut.lowerBound]) + (place == "wideVideoArtwork" ? "/2133x1200bb.jpg" : "/1200x1200bb.jpg"), list: list, cover: album)
         }
+        return nil
+    }
+    static func find(_ name: String) -> String { var c = URLComponents(string: "https://music.apple.com/au/search")!; c.queryItems = [URLQueryItem(name: "term", value: name)]; return c.url?.absoluteString ?? "" }
+    /// Apple's number for an artist, from its search page: the name is in the link.
+    static func number(_ html: String, _ same: (String) -> Bool) -> Int? {
+        guard let r = try? NSRegularExpression(pattern: #"music\.apple\.com/[a-z]{2}/artist/([^/"?]+)/(\d+)"#) else { return nil }
+        for m in r.matches(in: html, range: NSRange(html.startIndex..., in: html)) { if let a = Range(m.range(at: 1), in: html), let b = Range(m.range(at: 2), in: html), same(html[a].removingPercentEncoding ?? String(html[a])) { return Int(html[b]) } }
         return nil
     }
     /// Their albums, then their singles, in the order of their page.
@@ -36,7 +44,7 @@ enum ArtistPhotos {
                 guard let u = (i["contentDescriptor"] as? [String: Any])?["url"] as? String, u.hasPrefix("https://music.apple.com/"), u.contains("/album/"), !out.contains(u) else { continue }; out.append(u)
             }
         }
-        return Array(out.prefix(12))
+        return Array(out.prefix(24))
     }
     /// Of the streams in a playlist the sharpest up to this width, in ordinary colours. nil: none to choose from.
     static func stream(_ text: String, _ base: URL, most: Int) -> String? {

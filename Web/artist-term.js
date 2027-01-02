@@ -2,7 +2,8 @@
 // Orbit for iPhone, the top of an artist page: the artist cut out in front of their own name in giant letters, with the
 // covers of their popular songs circling them, in letters that suit their music (artist-letters.js). The big button always names and plays the cover in front. Drawn as one WebGL picture.
 // Most artists have a looping video at Apple Music, or an album with a moving cover: looked up live (ArtistLoop.swift, "ready"), it fills the top,
-// with their name over the lower part. For the others:
+// with their name over the lower part. An album cover has lettering and a face of its own: it stands whole in the middle, the name under it, no ring.
+// For the others:
 // The name and the covers are there at once; then the artist comes in: a looping clip from their music video or their photo, cut out
 // by the phone itself (ArtistLoop.swift; each picture has its outline under it at half size, white = artist). A photo moves too: it
 // sways a little, nearer parts more, against the background. Nobody to cut out: their cover as a turning disc. The plain photo never
@@ -74,9 +75,11 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
     let font = null;
     function letters() {
       if (!font) return; const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = W * 2; c.height = H * 2;
-      const two = ArtistLetters.lines(o.name, font) > 1, low = two ? 98 : 68;
-      ArtistLetters.draw(g, scene ? { name: o.name, font, x: 16, y: cy + RY - BIG / 2 - 14 - low, w: W - 32, h: low, side: 0 } : { name: o.name, font, x: 10, y: o.sat + 4, w: W - 20, h: two ? 166 : H - o.sat - 96, side: 38 }); put(wt, c);
+      const two = ArtistLetters.lines(o.name, font) > 1, low = two ? 98 : 68, flat = scene && scene.cover, side = flat && coverAt();
+      ArtistLetters.draw(g, flat ? { name: o.name, font: [font[0], font[1], 40, ...font.slice(3)], x: 16, y: side.y + side.s + 10, w: W - 32, h: H - side.y - side.s - 28, side: 0 } : scene ? { name: o.name, font, x: 16, y: cy + RY - BIG / 2 - 14 - low, w: W - 32, h: low, side: 0 } : { name: o.name, font, x: 10, y: o.sat + 4, w: W - 20, h: two ? 166 : H - o.sat - 96, side: 38 }); put(wt, c);
     }
+    // a whole cover: between the two buttons, and as large as leaves room for the name
+    const coverAt = () => { const s = Math.min(W - 92, H - o.sat - 88); return { s, x: (W - s) / 2, y: o.sat }; };
     // how dark and how colourful their covers are, 0 to 1
     const mood = () => { const l = discs.filter(d => d.pic); if (!l.length) return null; let v = 0, s = 0, n = 0; for (const d of l) { const [c, g] = sheet(12, 12); g.drawImage(d.pic, 0, 0, 12, 12); const p = g.getImageData(0, 0, 12, 12).data; for (let i = 0; i < p.length; i += 4) { const hi = Math.max(p[i], p[i + 1], p[i + 2]), lo = Math.min(p[i], p[i + 1], p[i + 2]); v += hi / 255; s += (hi - lo) / 255; n++; } } return [v / n, s / n]; };
     const quad = (x, y, w, h, col, dim) => { gl.uniform4f(Q.box, x, y, w, h); gl.uniform4f(Q.col, ...(col || [0, 0, 0, 0])); gl.uniform1f(Q.dim, dim || 1); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
@@ -91,7 +94,7 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
     function turn(now, dt) {
       if (!discs.length || (drag && drag.moved)) return; const pl = o.playing(), d = discs.findIndex(x => x.i === pl);
       if (pl !== want) { want = pl; if (d >= 0) aim(d); } if (goal == null) aim(nearest());
-      if (d < 0 && n > 1 && now > nextAt && now - touched > 9000 && !calm.matches) { if (nextAt) for (let k = 1; k <= n; k++) { const i = ((nearest() + k) % n + n) % n; if (discs[i].ok) { goal = spin - k * STEP + wrap(FRONT - at(nearest())); break; } } nextAt = now + 4200; }
+      if (d < 0 && n > 1 && now > nextAt && now - touched > 9000 && !calm.matches && !(scene && scene.cover)) { if (nextAt) for (let k = 1; k <= n; k++) { const i = ((nearest() + k) % n + n) % n; if (discs[i].ok) { goal = spin - k * STEP + wrap(FRONT - at(nearest())); break; } } nextAt = now + 4200; }
       spin = calm.matches ? goal : spin + (goal - spin) * (1 - Math.exp(-dt * (flung ? 3.2 : 7)));
     }
     function draw(now) {
@@ -101,9 +104,9 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
       const f = shot.face, up = f && f[4] > .04, sc = Math.max(W * 1.06 / shot.w, up ? (H - 24) / shot.h : 0), w = shot.w * sc, h = shot.h * sc, y = !f ? (h > H + 24 ? -12 : Math.max(-12, H - h + 12)) : up ? -4 : Math.max(H - h - 24, Math.min(o.sat + 40, cy + RY - BIG / 2 - 6 - (f[1] + f[3]) * h)), inn = calm.matches ? 1 : Math.min(1, (now - began) / 700), beat = o.beat();
       gl.useProgram(A.p); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, wt); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, bt); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, dt0); gl.activeTexture(gl.TEXTURE0);
       const M = scene ? 3 : shot.mode || 0, R0 = Math.min(W * .32, (cy + RY - BIG / 2 - 6 - o.sat - 44) / 2), rect = M === 2 ? [W / 2 - R0, cy + RY - BIG / 2 - 6 - 2 * R0, 2 * R0, 2 * R0] : [f && w > W ? Math.min(0, Math.max(W - w, W / 2 - (f[0] + f[2] / 2) * w)) : (W - w) / 2, y, w, h];
-      const pass = l => { gl.useProgram(A.p); gl.bindTexture(gl.TEXTURE_2D, vt); gl.uniform4f(A.box, 0, 0, W, H); gl.uniform2f(A.R, W, H); gl.uniform1i(A.vid, 0); gl.uniform1i(A.wall, 1); gl.uniform1i(A.bg, 2); gl.uniform1i(A.dep, 3); gl.uniform1f(A.mode, M); gl.uniform1f(A.ph, calm.matches || !M || M === 3 ? 0 : (now - began) / (M === 2 ? 8000 : 5000) * Math.PI * 2 % (Math.PI * 2)); gl.uniform4f(A.at, ...rect); gl.uniform1f(A.full, 2 / 3); gl.uniform1f(A.layer, l); gl.uniform1f(A.in1, inn); gl.uniform1f(A.fadeY, H - 104); gl.uniform1f(A.beat, beat); gl.uniform3f(A.tint, ...tint); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
+      const pass = l => { gl.useProgram(A.p); gl.bindTexture(gl.TEXTURE_2D, vt); gl.uniform4f(A.box, 0, 0, W, H); gl.uniform2f(A.R, W, H); gl.uniform1i(A.vid, 0); gl.uniform1i(A.wall, 1); gl.uniform1i(A.bg, 2); gl.uniform1i(A.dep, 3); gl.uniform1f(A.mode, M); gl.uniform1f(A.ph, calm.matches || !M || M === 3 ? 0 : (now - began) / (M === 2 ? 8000 : 5000) * Math.PI * 2 % (Math.PI * 2)); gl.uniform4f(A.at, ...rect); gl.uniform1f(A.full, 2 / 3); gl.uniform1f(A.layer, l); gl.uniform1f(A.in1, inn); gl.uniform1f(A.fadeY, scene && scene.cover ? H - 1 : H - 104); gl.uniform1f(A.beat, beat); gl.uniform3f(A.tint, ...tint); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
       if (front >= 0 && discs[front].tint) tint = tint.map((x, i) => x + (discs[front].tint[i] - x) * .12);
-      pass(0); if (!scene) { ring(true, beat); pass(1); } ring(false, beat);   // over a video only the covers in front
+      pass(0); if (!scene) { ring(true, beat); pass(1); } if (!(scene && scene.cover)) ring(false, beat); else for (const d of discs) d.hit = null;   // over a video only the covers in front
       const k = discs.length ? nearest() : -1; if (k !== front) { const first = front < 0; front = k; o.onFront(discs[k], !first && !!drag); }
     }
     const moving = () => !!reel || drag || Math.abs(goal - spin) > .002 || performance.now() - began < 800;
@@ -135,7 +138,7 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
     const hits = (x, y) => discs.map((d, i) => ({ ...d, n: i })).filter(d => d.hit && d.hit.z > .2 && x > d.hit.x - 10 && x < d.hit.x + d.hit.s + 10 && y > d.hit.y - 10 && y < d.hit.y + d.hit.s + 10).sort((a, b) => b.hit.z - a.hit.z)[0];
     let hold = 0;
     box.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; const r = box.getBoundingClientRect(); drag = { x: e.clientX, y: e.clientY, l: e.clientX, at: e.timeStamp, px: e.clientX - r.left, py: e.clientY - r.top, moved: false }; vel = 0; flung = false; clearTimeout(hold); hold = setTimeout(() => { if (drag && !drag.moved) { drag = null; o.onHold(); } }, 520); });
-    box.addEventListener('pointermove', e => { if (!drag) return; const dx = e.clientX - drag.l; if (!drag.moved && Math.abs(e.clientX - drag.x) > 5) { drag.moved = true; clearTimeout(hold); try { box.setPointerCapture(e.pointerId); } catch { /* gone */ } } if (drag.moved) { const by = -dx / rx * 1.7; spin += by; vel += (Math.max(-14, Math.min(14, by / Math.max(.008, (e.timeStamp - drag.at) / 1000))) - vel) * .5; once(); } drag.l = e.clientX; drag.at = e.timeStamp; });
+    box.addEventListener('pointermove', e => { if (!drag) return; const dx = e.clientX - drag.l; if (!drag.moved && Math.abs(e.clientX - drag.x) > 5) { if (scene && scene.cover) { clearTimeout(hold); drag = null; return; } drag.moved = true; clearTimeout(hold); try { box.setPointerCapture(e.pointerId); } catch { /* gone */ } } if (drag.moved) { const by = -dx / rx * 1.7; spin += by; vel += (Math.max(-14, Math.min(14, by / Math.max(.008, (e.timeStamp - drag.at) / 1000))) - vel) * .5; once(); } drag.l = e.clientX; drag.at = e.timeStamp; });
     const up = e => {
       clearTimeout(hold);
       if (!drag) return; const d = drag; drag = null; if (!discs.length) return; touched = e.timeStamp;
@@ -144,7 +147,7 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
     };
     box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
     (async () => { const f = await o.font(mood); await ArtistLetters.ready({ name: o.name, font: f }); if (!dead) { font = f; letters(); once(); } })();
-    return { stop, redraw: once, state: () => ({ spin, front, began, dead, playing: !!reel && reel.on, cut: !!shot && (!!shot.face || shot.mode === 2), mode: scene ? 3 : shot && shot.mode, film: !!scene && scene.box.classList.contains('live'), dots: !!shot && !!shot.dots, font: font && font.k, discs: discs.map(d => d.hit) }),
+    return { stop, redraw: once, state: () => ({ spin, front, began, dead, playing: !!reel && reel.on, cut: !!shot && (!!shot.face || shot.mode === 2), mode: scene ? 3 : shot && shot.mode, cover: !!scene && scene.cover, film: !!scene && scene.box.classList.contains('live'), dots: !!shot && !!shot.dots, font: font && font.k, discs: discs.map(d => d.hit) }),
       // the name and the covers alone, until there is something cut out
       open() { if (dead || shot) return; const [c, g] = sheet(120, 135), l = g.createRadialGradient(60, 52, 4, 60, 56, 46); g.fillRect(0, 0, 120, 135); l.addColorStop(0, '#aaa'); l.addColorStop(1, '#000'); g.fillStyle = l; g.fillRect(0, 0, 120, 90); shot = { w: 4, h: 3 }; put(vt, c); once(); },
       // no outline of them to be had: their photo as a print in Orbit's own dots, fading out at the edges. False for a photo of one colour.
@@ -161,7 +164,7 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
       // what Apple made: the still it starts from, then the video itself on top of it. False when the still doesn't come.
       async film(r, cell, still = () => true) {
         const im = new Image(); im.alt = ''; im.src = r.still; try { await im.decode(); } catch { return false; } if (dead) return true; if (!still()) return false;
-        drop(); const b = document.createElement('div'); b.className = 'atop-film'; b.append(im); cv.before(b); scene = { box: b, v: null, on: false }; shot = { w: 1, h: 1, mode: 3 }; began = 0; letters();
+        drop(); const b = document.createElement('div'); b.className = `atop-film${r.cover ? ' cover' : ''}`; if (r.cover) { const { s, x, y } = coverAt(), [back, g] = sheet(40, 40); g.drawImage(im, 0, 0, 40, 40); back.className = 'atop-back'; b.append(back); b.style.setProperty('--at', `${y}px auto auto ${x}px`); b.style.setProperty('--s', `${s}px`); } b.append(im); cv.before(b); scene = { box: b, v: null, on: false, cover: !!r.cover }; shot = { w: 1, h: 1, mode: 3 }; began = 0; letters();
         if (!calm.matches) {
           const v = scene.v = document.createElement('video'), mine = scene, from = [...new Set([cell ? r.small : r.video, r.list].filter(Boolean))]; v.muted = v.defaultMuted = v.loop = v.playsInline = true; for (const a of ['muted', 'playsinline', 'disablepictureinpicture', 'disableremoteplayback']) v.setAttribute(a, ''); v.preload = 'auto'; b.append(v);
           const next = () => { if (scene !== mine) return; const u = from.shift(); if (!u) { v.remove(); mine.v = null; b.classList.remove('live'); b.classList.add('drift'); return; } mine.on = false; v.src = u; once(); };   // the whole list of streams when the one chosen won't play

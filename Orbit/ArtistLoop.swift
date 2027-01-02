@@ -126,7 +126,18 @@ final class ArtistLoop: @unchecked Sendable {
     }
     private func scene(_ name: String) async throws -> ArtistPhotos.Scene? {
         func text(_ u: String) async throws -> String { guard let u = URL(string: u), let (d, r) = try? await quick.data(from: u), let code = (r as? HTTPURLResponse)?.statusCode else { throw Stop.later }; if code == 404 { return "" }; guard code == 200 else { throw Stop.later }; return String(decoding: d, as: UTF8.self) }
-        guard let id = try await artist(name, over: quick) else { return nil }
+        // the small search answers sooner but refuses now and then, so Apple's search page is asked at the same time
+        func whose(_ n: String) async throws -> Int? {
+            let me = plain(Self.listed(n))
+            return try await withThrowingTaskGroup(of: (id: Int?, sure: Bool).self) { g in
+                g.addTask { do { return (try await self.artist(n, over: self.quick), true) } catch { return (nil, false) } }
+                g.addTask { guard !me.isEmpty, let t = try? await text(ArtistPhotos.find(Self.listed(n))), !t.isEmpty else { return (nil, false) }; return (ArtistPhotos.number(t) { self.plain($0) == me }, true) }
+                var sure = false; for try await x in g { if let id = x.id { g.cancelAll(); return id }; sure = sure || x.sure }; if !sure { throw Stop.later }; return nil
+            }
+        }
+        var who = try await whose(name)
+        if who == nil, let r = name.range(of: #" (&|and|und) "#, options: [.regularExpression, .caseInsensitive]), name[..<r.lowerBound].contains(" ") { who = try await whose(String(name[..<r.lowerBound])) }   // a singer and their band, when only the singer has a page
+        guard let id = who else { return nil }
         let page = try await text(ArtistPhotos.page(id)); var found = ArtistPhotos.scene(page), albums = ArtistPhotos.albums(page)
         while found == nil, !albums.isEmpty {
             let some = Array(albums.prefix(8)); albums.removeFirst(some.count)
