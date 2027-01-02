@@ -41,12 +41,14 @@ window.ArtistStage = (() => {
     await put(open, 0, async () => { const r = (await get(open, 0)).body.getReader(); for (;;) { const { done, value } = await r.read(); if (gone()) return void r.cancel().catch(() => {}); if (done) break; await add(value); } }); if (still.matches) return;
     await wanted; // a page that can't be seen fetches nothing: the line is for the one that can
     const fetched = async (s, k) => { while (v.paused && !gone()) await wait(250); if (gone()) throw new Error('left'); const t = performance.now(), b = await (await get(s, k)).arrayBuffer(); return [b, b.byteLength * 8000 / (performance.now() - t)]; }, rate = p => (p.pieces[n - 1].b * 8) / at[n];
+    try {
     if (open === light) for (let k = 1; k < n && !gone(); k++) { const [b, speed] = await fetched(light, k); await put(light, k, () => add(b)); if (speed > rate(best) * 2) break; }
     const left = new Set(Array(n).keys()); if (open === best) left.delete(0);
     while (left.size && !gone()) {   // the next one that plays and can still be there in time; what isn't there at all comes first
       const now = at.findLastIndex(x => x <= v.currentTime), order = [...left].sort((a, b) => !!have[a] - !!have[b] || (a - now - 1 + n) % n - (b - now - 1 + n) % n), k = order[0]; left.delete(k);
       const [b] = await fetched(best, k).catch(e => { if (have[k]) return [null]; throw e; }); while (have[k] && shown(k) && !gone()) await wait(200); if (b && !gone()) await put(best, k, () => add(b));
     }
+    } catch (e) { await line.catch(() => {}); if (!gone() && ms.readyState === 'open') ms.endOfStream(); throw e; }   // the line went: what is there goes round
   }
   let pouring = 0;   // while one isn't there from end to end, nothing is fetched ahead
   function reel(v, m, first, bad, held) {
