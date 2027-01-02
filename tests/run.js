@@ -17,6 +17,7 @@ const quick = {
     const html = fs.readFileSync(path.join(ROOT, 'Web/index.html'), 'utf8'); for (const [, f] of html.matchAll(/(?:src|href)="([\w-]+\.(?:js|css))"/g)) if (!fs.existsSync(path.join(ROOT, 'Web', f))) bad.push(`index.html asks for ${f}, which isn't there`); return bad.join('\n') || null; },
   search: () => node('tests/search.test.js'),
   downloads: () => node('tests/downloads.test.js'),
+  letters: () => node('tests/letters.test.js'),
   lyrics: () => node('tests/lyrics.test.js'),
   dj: () => node('tests/mars.test.js'),
   covers: () => {   // needs the desktop app, which lives on its own branch

@@ -18,7 +18,7 @@ Music app for one person, sideloaded. The screens are web pages in `Web/`; the s
 
 | Name | Checks |
 |---|---|
-| syntax, search, downloads, lyrics, covers | scripts parse; search ranking; what is kept offline; which lyrics a song gets and when its words come; playlist covers against the desktop app's own server |
+| syntax, search, downloads, letters, lyrics, covers | scripts parse; search ranking; what is kept offline; which lettering an artist gets; which lyrics a song gets and when its words come; playlist covers against the desktop app's own server |
 | screens | every page opens, fits 390 and 375 wide, no script errors |
 | touch | gestures, taps, the player folding away |
 | player | the picture is there for every song, whatever its cover does; folding lays it out once |
@@ -71,7 +71,8 @@ Load order is `index.html`; later CSS wins. Plain scripts with globals, no bundl
 | `core-search.js`, `core-discover.js`, `core-stats.js`, `core-lyrics.js`, `core-news.js`, `core-matcher.js` | pure logic: search ranking, recommendations, stats, LRCLIB lyrics and word times (`fit`), news, same-recording check |
 | `term.js`, `term.css` | the pixel look's drawing tools and the Home and page-header landscapes; `OrbitStill` = calm mode |
 | `find-term`, `rest-term`, `album-term` | Search, Browse, Library shelf; Stats, Settings, pop-ups, empty pages; album header |
-| `artist-term`, `artist-letters` | top of an artist page (WebGL ring, moving picture); their name in a font that suits them |
+| `artist-term` | top of an artist page: Apple's video, a moving cover, or the WebGL ring with the cut-out |
+| `artist-pick.js`, `artist-fonts.js`, `artist-letters.js` | the artist's name: which font and look suit them (from their description, genre, era); the list of fonts (`F-*.woff2`, licences in `FONT-LICENSES.txt`); drawing it. The same files are on the desktop |
 | `player-term` | full player, queue, Connect, lyrics view |
 | `land-term`, `dress-term`, `retro-term`, `words-term` | the player's picture: ridges; weather and sky; meters, log and sizes; typed words |
 | `egg.js`, `egg-puppet.js`, `egg-motion.js` | the hidden dancer of Gangnam Style, from the desktop app. His drawing, `egg-parts.js`, is private: it lives in `/mnt/project-files/orbit/private-web/` and only `tools/ipa.py add` or `repack` puts it in the file |

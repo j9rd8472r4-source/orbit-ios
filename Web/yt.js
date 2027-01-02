@@ -169,7 +169,7 @@
           .filter(a => a && /ALBUM/.test(a.type)).map(a => ({ id: a.id, title: a.title, year: a.year, art: a.art }));
         // Orbit 4.5: the audience line ("26.1M monthly audience") for the artist page's sub line
         const aud = text(h.monthlyListenerCount) || text(all(h, 'subscriberCountText')[0]) || '';
-        return { id, name: text(h.title), art: thumb(h.thumbnail, 1440), listeners: aud.replace(/monthly audience/i, 'monthly listeners').trim(), songs: shelf ? rows(shelf).map(r => songOf(r)).filter(Boolean) : [], albums };
+        return { id, name: text(h.title), art: thumb(h.thumbnail, 1440), about: text(h.description).slice(0, 3000), listeners: aud.replace(/monthly audience/i, 'monthly listeners').trim(), songs: shelf ? rows(shelf).map(r => songOf(r)).filter(Boolean) : [], albums };
       },
       async album(id) {
         if (!BROWSE_ID.test(id)) throw new Error('bad id');

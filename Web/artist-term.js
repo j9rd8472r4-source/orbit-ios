@@ -13,7 +13,7 @@ window.ArtistTop = (() => {
   const $ = (s, e) => e.querySelector(s), NATIVE = () => !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.orbit) || !!window.orbitArtistTest;
   const VS = 'attribute vec2 p;uniform vec4 box;uniform vec2 R;varying vec2 c;varying vec2 q;void main(){q=p;c=box.xy+p*box.zw;gl_Position=vec4(c.x/R.x*2.-1.,1.-c.y/R.y*2.,0,1);}';
   const FS = `precision highp float;varying vec2 c;uniform vec2 R;uniform sampler2D vid,wall,bg,dep;uniform vec4 at;uniform float mode,ph,full,layer,in1,fadeY,beat;uniform vec3 tint;
-const vec3 INK=vec3(.051,.051,.047),RED=vec3(1.,.384,.251);
+const vec3 INK=vec3(.051,.051,.047);
 float b2(vec2 a){a=floor(a);return fract(a.x/2.+a.y*a.y*.75);} float b8(vec2 a){return b2(.25*a)*.0625+b2(.5*a)*.25+b2(a);}
 vec2 sway(vec2 u){float s=1.+.009*(1.-cos(ph)),d=texture2D(dep,clamp(u,0.,1.)).r;return vec2((u.x-.5)/s+.5-sin(ph)*(9.+17.*d)/1280.,(u.y-1.)/s+1.+(sin(2.*ph)*3.+2.5*(1.-cos(ph))*d)/960.);}
 vec2 turn(vec2 u){u-=.5;float s=sin(ph),q=cos(ph);return vec2(u.x*q+u.y*s,u.y*q-u.x*s)+.5;}
@@ -25,9 +25,9 @@ float who(vec2 k){vec2 u=(k-at.xy)/at.zw;if(u.x<0.||u.x>1.||u.y<0.||u.y>1.)retur
 void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp((c.y-fadeY)/(R.y-fadeY)*1.7,0.,1.);bool out1=gone>th+.01;
  vec2 k=c;if(in1<1.){float big=mix(26.,4.,in1);vec2 g=floor(c/big);if(b8(g)>in1*1.25-.2)k=(g+.5)*big;}
  if(layer>.5){float a=who(k);if(out1)a=0.;gl_FragColor=vec4(pic(k)*a,a);return;}
- if(mode>2.5){float n=step(.5,texture2D(wall,c/R).a),s=step(.5,texture2D(wall,(c-vec2(2.,3.))/R).a);gl_FragColor=out1?vec4(INK,1.):n>.5?vec4(RED,1.):vec4(INK*s,s);return;}
+ if(mode>2.5){gl_FragColor=out1?vec4(INK,1.):vec4(0.);return;}
  float L=dot(mode>.5?back(mid):pic(mid),vec3(.3,.59,.11)),v=pow(L,1.15)*(.75+.35*beat);vec3 o=v*.5>th*.95+.04?mix(INK,tint,.66):INK;
- o=mix(o,RED,step(.5,texture2D(wall,c/R).a));if(out1)o=INK;gl_FragColor=vec4(o,1.);}`;
+ vec4 n=texture2D(wall,c/R);o=o*(1.-n.a)+n.rgb;if(out1)o=INK;gl_FragColor=vec4(o,1.);}`;
   const FQ = 'precision mediump float;varying vec2 q;uniform sampler2D tex;uniform vec4 col;uniform float dim,px;void main(){vec2 k=px>0.?(floor(q*px)+.5)/px:q;gl_FragColor=col.a>0.?vec4(col.rgb,1.):vec4(texture2D(tex,k).rgb*dim,1.);}';
   // soft numbers from an outline (w x h, 0 to 1): how far inside the artist each spot is
   const soft = (a, w, h, r) => { for (let n = 0; n < 6; n++) { const b = new Float32Array(a.length), [dx, dy] = n % 2 ? [0, 1] : [1, 0]; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0; for (let k = -r; k <= r; k++) s += a[Math.min(h - 1, Math.max(0, y + k * dy)) * w + Math.min(w - 1, Math.max(0, x + k * dx))]; b[y * w + x] = s / (2 * r + 1); } a = b; } return a; };
@@ -49,7 +49,7 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
   function mount(box, o) {
     const cv = document.createElement('canvas'); cv.className = 'atop-cv'; box.append(cv);
     const gl = cv.getContext('webgl', { alpha: true, antialias: false, powerPreference: 'low-power' }); if (!gl) { cv.remove(); return null; }
-    const W = box.clientWidth, H = box.clientHeight, D = Math.min(devicePixelRatio || 1, 2), calm = window.OrbitStill, cy = o.sat + 230, rx = W * .41;   // 2 of the screen's 3 pixels: the same look for under half the work
+    const W = box.clientWidth, H = box.clientHeight, D = Math.min(devicePixelRatio || 1, 2), calm = window.OrbitStill, cy = o.sat + 250, rx = W * .41;   // 2 of the screen's 3 pixels: the same look for under half the work
     cv.width = W * D; cv.height = H * D;
     const prog = (f, u) => { const p = gl.createProgram(); for (const [k, s] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, f]]) { const h = gl.createShader(k); gl.shaderSource(h, s); gl.compileShader(h); gl.attachShader(p, h); } gl.bindAttribLocation(p, 0, 'p'); gl.linkProgram(p); const r = { p }; u.split(' ').forEach(n => { r[n] = gl.getUniformLocation(p, n); }); return r; };
     const A = prog(FS, 'box R vid wall bg dep mode ph at full layer in1 fadeY beat tint'), Q = prog(FQ, 'box R tex col dim px');
@@ -73,13 +73,23 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
     const nearest = () => discs.reduce((b, d, i) => (!!d.ok === !!discs[b].ok ? near(i) > near(b) : d.ok) ? i : b, 0), aim = i => { goal = spin + wrap(FRONT - at(i)); };
     // the name in the font that suits them: chosen once per artist and kept (artist-letters.js)
     let font = null;
-    function letters() {
-      if (!font) return; const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = W * 2; c.height = H * 2;
-      const two = ArtistLetters.lines(o.name, font) > 1, low = two ? 98 : 68, flat = scene && scene.cover, side = flat && coverAt();
-      ArtistLetters.draw(g, flat ? { name: o.name, font: [font[0], font[1], 40, ...font.slice(3)], x: 16, y: side.y + side.s + 10, w: W - 32, h: H - side.y - side.s - 28, side: 0 } : scene ? { name: o.name, font, x: 16, y: cy + RY - BIG / 2 - 14 - low, w: W - 32, h: low, side: 0 } : { name: o.name, font, x: 10, y: o.sat + 4, w: W - 20, h: two ? 166 : H - o.sat - 96, side: 38 }); put(wt, c);
+    async function letters() {
+      if (!font) return; const at = scene, flat = at && at.cover, side = flat && coverAt(), short = !at && [...o.name].length < 4; await ArtistLetters.load(font, o.name); if (dead || at !== scene) return;
+      // over a video on a sheet of its own, as sharp as the screen; else behind the artist, in the picture itself. They stand on the lower edge of their box
+      const b = flat ? { x: 16, y: side.y + side.s + 8, w: W - 32, h: H - side.y - side.s - 24 } : at ? { x: 14, y: cy + RY - BIG / 2 - 116, w: W - 28, h: 98 } : short ? { x: 14, y: o.sat + 50, w: W * .3, h: 84 } : { x: 10, y: o.sat + 46, w: W - 20, h: 94 }, K = at ? Math.min(3, devicePixelRatio || 1, Math.sqrt(2.6e5 / (b.w * b.h))) : 2, [c, g] = sheet(W * K, H * K);
+      ArtistLetters.draw(g, { name: o.name, font, ink: ArtistLetters.inks(two(), at && !flat ? under(at.im, b) : null), x: b.x * K, y: b.y * K, w: b.w * K, h: b.h * K, dpr: K, align: short ? 0 : 1, fill: !at && !short });
+      if (!at) { put(wt, c); return once(); } put(wt, sheet(2, 2)[0]); c.className = 'atop-word'; const old = $('.atop-word', at.box); if (old) old.remove(); at.box.append(c); once();
     }
+    // two colours of their cover (skin says little about it)
+    let inks = o.inks; function two() {
+      if (inks) return inks; const d = discs.find(x => x.pic); if (!d) return [[255, 98, 64], [243, 239, 230]]; const [c, q] = sheet(16, 16); q.drawImage(d.pic, 0, 0, 16, 16); const p = q.getImageData(0, 0, 16, 16).data, l = [];
+      for (let i = 0; i < 1024; i += 4) { const [r, g, b] = [p[i], p[i + 1], p[i + 2]], m = Math.max(r, g, b), k = m - Math.min(r, g, b), skin = r > g && g > b && k > 25 && k < 140 && (g - b) / k > .15 && (g - b) / k < .7; l.push([r, g, b, (k * 1.4 + m * .25) * (skin ? .45 : 1)]); } l.sort((a, b) => b[3] - a[3]);
+      const far = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]), up = k => { const f = Math.min(3.4, 205 / Math.max(k[0], k[1], k[2], 1)); return [k[0] * f | 0, k[1] * f | 0, k[2] * f | 0]; }; return inks = [up(l[0]), up(l.slice(0, 120).reduce((a, b) => (far(b, l[0]) > far(a, l[0]) ? b : a)))];
+    }
+    // the colour behind the name on a picture; null when the picture may not be read
+    function under(im, b) { try { const [, q] = sheet(8, 4), k = im.naturalWidth / W; q.drawImage(im, b.x * k, b.y * k, b.w * k, b.h * k, 0, 0, 8, 4); const d = q.getImageData(0, 0, 8, 4).data, c = [0, 0, 0]; for (let i = 0; i < d.length; i++) if (i % 4 < 3) c[i % 4] += d[i] / 32; return c; } catch { return null; } }
     // a whole cover: between the two buttons, and as large as leaves room for the name
-    const coverAt = () => { const s = Math.min(W - 92, H - o.sat - 88); return { s, x: (W - s) / 2, y: o.sat }; };
+    const coverAt = () => { const s = Math.min(W - 92, H - o.sat - 112); return { s, x: (W - s) / 2, y: o.sat }; };
     // how dark and how colourful their covers are, 0 to 1
     const mood = () => { const l = discs.filter(d => d.pic); if (!l.length) return null; let v = 0, s = 0, n = 0; for (const d of l) { const [c, g] = sheet(12, 12); g.drawImage(d.pic, 0, 0, 12, 12); const p = g.getImageData(0, 0, 12, 12).data; for (let i = 0; i < p.length; i += 4) { const hi = Math.max(p[i], p[i + 1], p[i + 2]), lo = Math.min(p[i], p[i + 1], p[i + 2]); v += hi / 255; s += (hi - lo) / 255; n++; } } return [v / n, s / n]; };
     const quad = (x, y, w, h, col, dim) => { gl.uniform4f(Q.box, x, y, w, h); gl.uniform4f(Q.col, ...(col || [0, 0, 0, 0])); gl.uniform1f(Q.dim, dim || 1); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
@@ -146,8 +156,8 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
       if (e.type === 'pointercancel' || Math.abs(e.clientY - d.y) > 10) return; const h = hits(d.px, d.py); if (h) { if (h.n === front) o.onSong(h.i); else aim(h.n); } once();
     };
     box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
-    (async () => { const f = await o.font(mood); await ArtistLetters.ready({ name: o.name, font: f }); if (!dead) { font = f; letters(); once(); } })();
-    return { stop, redraw: once, state: () => ({ spin, front, began, dead, playing: !!reel && reel.on, cut: !!shot && (!!shot.face || shot.mode === 2), mode: scene ? 3 : shot && shot.mode, cover: !!scene && scene.cover, film: !!scene && scene.box.classList.contains('live'), dots: !!shot && !!shot.dots, font: font && font.k, discs: discs.map(d => d.hit) }),
+    (async () => { const f = await o.font(async () => { for (let k = 0; k < 24 && !dead && discs.length && !discs[0].pic; k++) await new Promise(r => setTimeout(r, 50)); return mood(); }, () => discs.some(d => d.pic) && two()); if (!dead && f) { font = f; letters(); } })();
+    return { stop, redraw: once, state: () => ({ spin, front, began, dead, playing: !!reel && reel.on, cut: !!shot && (!!shot.face || shot.mode === 2), mode: scene ? 3 : shot && shot.mode, cover: !!scene && scene.cover, film: !!scene && scene.box.classList.contains('live'), dots: !!shot && !!shot.dots, font: font && ArtistLetters.id(font), discs: discs.map(d => d.hit) }),
       // the name and the covers alone, until there is something cut out
       open() { if (dead || shot) return; const [c, g] = sheet(120, 135), l = g.createRadialGradient(60, 52, 4, 60, 56, 46); g.fillRect(0, 0, 120, 135); l.addColorStop(0, '#aaa'); l.addColorStop(1, '#000'); g.fillStyle = l; g.fillRect(0, 0, 120, 90); shot = { w: 4, h: 3 }; put(vt, c); once(); },
       // no outline of them to be had: their photo as a print in Orbit's own dots, fading out at the edges. False for a photo of one colour.
@@ -164,7 +174,7 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
       // what Apple made: the still it starts from, then the video itself on top of it. False when the still doesn't come.
       async film(r, cell, still = () => true) {
         const im = new Image(); im.alt = ''; im.src = r.still; try { await im.decode(); } catch { return false; } if (dead) return true; if (!still()) return false;
-        drop(); const b = document.createElement('div'); b.className = `atop-film${r.cover ? ' cover' : ''}`; if (r.cover) { const { s, x, y } = coverAt(), [back, g] = sheet(40, 40); g.drawImage(im, 0, 0, 40, 40); back.className = 'atop-back'; b.append(back); b.style.setProperty('--at', `${y}px auto auto ${x}px`); b.style.setProperty('--s', `${s}px`); } b.append(im); cv.before(b); scene = { box: b, v: null, on: false, cover: !!r.cover }; shot = { w: 1, h: 1, mode: 3 }; began = 0; letters();
+        drop(); const b = document.createElement('div'); b.className = `atop-film${r.cover ? ' cover' : ''}`; if (r.cover) { const { s, x, y } = coverAt(), [back, g] = sheet(40, 40); g.drawImage(im, 0, 0, 40, 40); back.className = 'atop-back'; b.append(back); b.style.setProperty('--at', `${y}px auto auto ${x}px`); b.style.setProperty('--s', `${s}px`); } b.append(im); cv.before(b); scene = { box: b, im, v: null, on: false, cover: !!r.cover }; shot = { w: 1, h: 1, mode: 3 }; began = 0; letters();
         if (!calm.matches) {
           const v = scene.v = document.createElement('video'), mine = scene, from = [...new Set([cell ? r.small : r.video, r.list].filter(Boolean))]; v.muted = v.defaultMuted = v.loop = v.playsInline = true; for (const a of ['muted', 'playsinline', 'disablepictureinpicture', 'disableremoteplayback']) v.setAttribute(a, ''); v.preload = 'auto'; b.append(v);
           const next = () => { if (scene !== mine) return; const u = from.shift(); if (!u) { v.remove(); mine.v = null; b.classList.remove('live'); b.classList.add('drift'); return; } mine.on = false; v.src = u; once(); };   // the whole list of streams when the one chosen won't play
@@ -196,7 +206,7 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
   function wire(el, d) {
     const box = $('.atop', el), pb = $('.ot-play', el), sat = satOf(), here = () => (current() ? d.songs.findIndex(t => t.id === current().id) : -1);
     let sel = d.songs.length ? { i: 0 } : null, next = null;
-    const live = mount(box, { name: d.a.name || '', songs: d.songs, sat, playing: () => (P.playing ? here() : -1), busy: () => document.getElementById('player').classList.contains('open'), beat: () => (P.playing && here() >= 0 && window.OrbitEar ? OrbitEar.force() : .25), font: mood => fontOf(d, mood), onHold: () => next && next(), onSong: i => tap(i), onFront: (s, byHand) => { if (!s) return; if (byHand) buzz('light'); sel = s; face(); } });
+    const live = mount(box, { name: d.a.name || '', songs: d.songs, sat, playing: () => (P.playing ? here() : -1), busy: () => document.getElementById('player').classList.contains('open'), beat: () => (P.playing && here() >= 0 && window.OrbitEar ? OrbitEar.force() : .25), inks: (looks()[d.id] || {}).two, font: (mood, inks) => fontOf(d, mood, inks), onHold: () => next && next(), onSong: i => tap(i), onFront: (s, byHand) => { if (!s) return; if (byHand) buzz('light'); sel = s; face(); } });
     function tap(i) { const t = d.songs[i]; if (!t) return; if (current() && current().id === t.id) { buzz('medium'); send('toggle'); } else play(d.songs, i); }
     // the big button always says, and plays, the song on the front cover
     function face() { if (!sel) return; const t = d.songs[sel.i], on = P.playing && here() === sel.i; $('b', pb).innerHTML = OrbitTerm.px(on ? 'pause' : 'play', 3); $('i', pb).textContent = t.title; $('small', pb).textContent = [t.year, t.plays && (/[a-z]{3}/i.test(t.plays) ? t.plays : `${t.plays} plays`)].filter(Boolean).join(', ') || t.album || ''; pb.setAttribute('aria-label', `${on ? 'Pause' : 'Play'} ${t.title}`); }
@@ -228,13 +238,13 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
   const poses = () => { try { return JSON.parse(localStorage.getItem('atop-pose')) || {}; } catch { return {}; } };
   // where else to look for a picture of them, after their own photo: the covers of their songs
   const query = (kind, id, name, art, songs, pose) => { const e = encodeURIComponent, more = [...new Set((songs || []).map(s => s.art).filter(Boolean))].slice(0, 5); return `artist?kind=${kind}&id=${e(id)}&name=${e(name)}&art=${e(art)}&pose=${pose || 0}&more=${e(more.join('\n'))}`; };
-  // The font for their name: by hand for some, else by the kind of music, their covers and their years. Kept, so it never changes.
-  async function fontOf(d, mood) {
-    let kept = {}; try { kept = JSON.parse(localStorage.getItem('atop-fonts')) || {}; } catch { /* none yet */ }
-    const F = ArtistLetters.F, name = d.a.name || ''; if (F[kept[d.id]]) return F[kept[d.id]];
-    let kind = ''; if (!ArtistLetters.HAND[name.toLowerCase()]) { const M = window.OrbitMeta; await Promise.race([Promise.all([M && d.songs[0] ? M.genre(d.songs[0]).then(g => { kind = g; }).catch(() => {}) : 0, new Promise(r => setTimeout(r, 500))]), new Promise(r => setTimeout(r, 1200))]); }
-    const y = [...(d.a.albums || []), ...d.songs].map(x => +String(x.year || '').slice(0, 4)).filter(x => x > 1900).sort((a, b) => a - b), m = mood() || [.5, .5], used = {}; for (const k of Object.values(kept)) used[k] = (used[k] || 0) + 1;
-    const f = ArtistLetters.pick(name, kind, [...m, y[y.length >> 1] || 2012], used); if (kind || ArtistLetters.HAND[name.toLowerCase()]) { kept[d.id] = f.k; localStorage.setItem('atop-fonts', JSON.stringify(kept)); } return f;
+  // The letters for their name: from the text about them, the kind of music, their covers and their years (artist-pick.js). Kept, so they never change.
+  const LOOKS = 'atop-looks', looks = () => { try { return JSON.parse(localStorage.getItem(LOOKS)) || {}; } catch { return {}; } };
+  async function fontOf(d, mood, inks) {
+    const A = ArtistLetters, name = d.a.name || '', was = A.find((looks()[d.id] || {}).f); if (was) return was; if (!name) return null;
+    const M = window.OrbitMeta, said = ArtistPick.said(d.a.about), kind = said || (M && d.songs[0] ? await Promise.race([M.genre(d.songs[0]).catch(() => ''), new Promise(r => setTimeout(r, 500, ''))]) : ''), m = await mood();
+    const y = [...(d.a.albums || []), ...d.songs].map(x => +String(x.year || '').slice(0, 4)).filter(x => x > 1900).sort((a, b) => a - b), f = await A.choose({ name, bio: d.a.about, genres: kind ? [kind] : [], mood: m, year: y[y.length >> 1] });
+    if (kind && m) { const l = looks(); l[d.id] = { f: A.id(f), two: inks() || undefined }; try { localStorage.setItem(LOOKS, JSON.stringify(l)); } catch { /* full */ } } return f;
   }
   // Wi-Fi only, one at a time while the app is open: the artists you follow and play most are ready before you open them
   // First what Apple has moving for them, which is only looked up; who has that needs no more. Then the others' photos (a second each, between songs), so a page never waits for one; then the clips, only with nothing playing.
