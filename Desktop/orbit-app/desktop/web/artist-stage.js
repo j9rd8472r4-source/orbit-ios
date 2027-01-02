@@ -27,14 +27,15 @@ window.ArtistStage = (() => {
     return { stop, turn, redraw() { if (!dead && n && v.readyState > 1) { gl.viewport(0, 0, cv.width, cv.height); gl.drawArrays(gl.TRIANGLES, 0, 3); } }, get playing() { return !dead && !v.paused; } };
   }
   // a video that Apple made: just played, over the still it starts from
-  // A file that is still coming in is handed over piece by piece: asked for as a file, the player first wants to see its end
+  // A file that is still coming in is handed over piece by piece: asked for as a file, the player first wants to see its end.
+  // Apple's files start at ten seconds: in sequence they start at nought, or it would wait there for ever
   async function pour(v, url, gone) {
     const ms = new MediaSource(), blob = URL.createObjectURL(ms); v.src = blob; await new Promise(r => ms.addEventListener('sourceopen', r, { once: true })); URL.revokeObjectURL(blob); const r = (await fetch(url)).body.getReader(); let sb = null, held = new Uint8Array(0);
     const put = b => new Promise((ok, no) => { sb.onupdateend = ok; sb.onerror = () => no(new Error('video')); sb.appendBuffer(b); });
     for (;;) {
       const { done, value } = await r.read(); if (gone()) return void r.cancel().catch(() => {}); if (done) break; if (sb) { await put(value); continue; }
       const all = new Uint8Array(held.length + value.length); all.set(held); all.set(value, held.length); held = all; let i = 0; while (i < held.length - 8 && !(held[i] === 97 && held[i + 1] === 118 && held[i + 2] === 99 && held[i + 3] === 67)) i++;   // avcC
-      if (i < held.length - 8) { sb = ms.addSourceBuffer(`video/mp4; codecs="avc1.${[5, 6, 7].map(k => held[i + k].toString(16).padStart(2, '0')).join('')}"`); await put(held); held = null; } else if (held.length > 4e5) { r.cancel().catch(() => {}); throw new Error('another kind of video'); }
+      if (i < held.length - 8) { sb = ms.addSourceBuffer(`video/mp4; codecs="avc1.${[5, 6, 7].map(k => held[i + k].toString(16).padStart(2, '0')).join('')}"`); sb.mode = 'sequence'; await put(held); held = null; } else if (held.length > 4e5) { r.cancel().catch(() => {}); throw new Error('another kind of video'); }
     }
     if (sb && ms.readyState === 'open') ms.endOfStream();
   }
