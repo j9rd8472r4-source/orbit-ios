@@ -10,7 +10,8 @@
   function measures(box, heard) {
     const e = box.art, W = box.clientWidth, H = box.clientHeight; if (!e?.sun || !H) return null;
     const x = e.sun.x * e.c, y = e.sun.y * e.c, r = e.sun.still * e.c, under = H * (e.lowAt || .42) + reach(r, 1) + 8, bottom = H - (heard ? STRIP + 8 : 10), full = bottom - PANEL - GAP - under >= ROOM, w = (W - SIDE * 2 - GAP) / 2;
-    return { W, H, x, y, r, under, full, bottom, floor: full ? bottom - PANEL - GAP : bottom, bars: full ? [SIDE, bottom - PANEL, w, PANEL] : null, log: full ? [SIDE + w + GAP, bottom - PANEL, w, PANEL] : null };
+    const dj = window.OrbitDJ?.room(box) || 0;
+    return { W, H, x, y, r, under, full, bottom, dj, floor: full ? bottom - PANEL - GAP : Math.min(bottom, H - dj), bars: full ? [SIDE, bottom - PANEL, w, PANEL] : null, log: full ? [SIDE + w + GAP, bottom - PANEL, w, PANEL] : null };
   }
   const reach = (r, k) => r * (1.5 + .28 * k);
   const hears = () => !still.matches && !!(window.OrbitEar && window.OrbitEar.now && window.OrbitEar.now());
@@ -49,7 +50,7 @@
     g.fillStyle = PLATE; g.fillRect(tx, ty, tw, 20); g.fillStyle = BONE; g.fillText(`x ${x.toFixed(0).padStart(3, '0')} y ${y.toFixed(0).padStart(3, '0')}`, tx + 5, ty + 10.5); if (t % 1 < .5) { g.fillStyle = RED; g.fillRect(tx + 92, ty + 4, 7, 12); }
     }
     if (!list && log[0] && !alone) { g.fillStyle = PLATE; g.fillRect(tx, ty + 20, tw, 17); g.fillStyle = RED; g.fillText(log[0].slice(log[0].indexOf(' ') + 1), tx + 5, ty + 27.5); }   // no room for the log: its last line
-    if (bars) {
+    if (bars && !m.dj) {   // (MARS looks over the cover right there)
       g.fillStyle = PLATE; g.fillRect(...bars); const n = Math.max(6, Math.floor((bars[2] - 56) / 9)); [['bass', 'low'], ['kick', 'kick'], ['snare', 'snare'], ['voice', 'voice']].forEach(([k, id], i) => { const v = d[id] ? level(id, d[id]) : 0, Y = bars[1] + 11 + i * 15; g.fillStyle = SUB; g.fillText(k, bars[0] + 7, Y); for (let j = 0; j < n; j++) { g.fillStyle = !s && P.playing && !still.matches ? (j === (performance.now() / 90 + i * 2 | 0) % n ? '#8a5a48' : '#3a332e') : j < v * n ? (j > n * .78 ? BONE : RED) : '#3a332e'; g.fillRect(bars[0] + 50 + j * 9, Y - 5, 7, 10); } });
     }
     if (list) { g.fillStyle = PLATE; g.fillRect(...list); log.forEach((l, i) => { g.fillStyle = i ? SUB : BONE; g.fillText(l, list[0] + 7, list[1] + 56 - i * 15); }); }

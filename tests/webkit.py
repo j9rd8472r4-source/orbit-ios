@@ -17,7 +17,8 @@ STEPS = [('home', 300, '', 'typeof go==="function"&&document.querySelector(".scr
          ('player', 2600, 'play(demo.T,0);openPlayer()', 'P.playing&&document.getElementById("player").classList.contains("open")'),
          ('sung', 1200, 'webPlayer("seek",{seconds:14.6})', '!!OrbitEar.now()'), ('chorus', 1200, 'webPlayer("seek",{seconds:42})', 'P.playing'),
          ('artist', 3500, 'closePlayer();go("artist",demo.T[2].artists[0].id)', '!!document.querySelector(".screen:not([hidden]) .at")'),
-         ('settings', 1200, 'push(SettingsScreen)', 'document.querySelector(".screen:not([hidden])").innerText.includes("Moving pictures")')]
+         ('settings', 1200, 'push(SettingsScreen)', 'document.querySelector(".screen:not([hidden])").innerText.includes("Moving pictures")'),
+         ('mars', 5000, 'switchTab("home");OrbitDJ.start()', 'OrbitDJ.on&&document.getElementById("player").classList.contains("djing")&&!!document.querySelector(".fp-art > .mars-head")')]
 bad = []; n = 0
 def js(code, cb):
     def done(o, r):

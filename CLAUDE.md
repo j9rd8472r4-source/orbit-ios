@@ -25,6 +25,7 @@ Music app for one person, sideloaded. The screens are web pages in `Web/`; the s
 | artist-load | the top of an artist page: a ready video shows at once, nothing else comes before it or replaces it; artists prepared ahead |
 | fresh | pages catch up with the library without jumping, Undo, long lists, search without internet |
 | egg | the hidden dancer comes and goes with his song (`EGG_PARTS=<egg-parts.js>` for the real drawing) |
+| dj, mars | what MARS picks, skips, a locked phone, going on after closing; his tile, line, head and button on three screen sizes |
 | words, artist, reading | lyrics never cover the readouts; the ring of covers; readings of downloaded songs |
 | webkit | the main pages in Safari's engine; run it before a build (needs a few apt packages, it says which) |
 
@@ -73,6 +74,7 @@ Load order is `index.html`; later CSS wins. Plain scripts with globals, no bundl
 | `player-term` | full player, queue, Connect, lyrics view |
 | `land-term`, `dress-term`, `retro-term`, `words-term` | the player's picture: ridges; weather and sky; meters, log and sizes; typed words |
 | `egg.js`, `egg-puppet.js`, `egg-motion.js` | the hidden dancer of Gangnam Style, from the desktop app. His drawing, `egg-parts.js`, is private: it lives in `/mnt/project-files/orbit/private-web/` and only `tools/ipa.py add` or `repack` puts it in the file |
+| `mars-mind.js`, `mars-art.js`, `mars-term.js` | MARS the DJ: what he plays and when (no page in it; the same file is on the desktop); how he is drawn; his tile, his place in the bar and the player. Sets wait in Orbit's own queue, three ahead, so a locked phone plays on. `STANDS = false` keeps him from standing up at a new set. His own plays are in localStorage `orbit.mars` |
 | `vibes-term.js`, `word-sounds.js` | a song's look (7 kinds); syllables and stress |
 | `music-ear.js`, `song-ear.js`, `beat-grid.js` | what the picture reacts to: readings, hits and notes, beat |
 | `gestures.js` | every swipe, hold and drag |
@@ -80,7 +82,7 @@ Load order is `index.html`; later CSS wins. Plain scripts with globals, no bundl
 | `lyrics.js`, `lyrics-extras.js`, `identity.js`, `meta.js`, `slabs.js` | lyric timing (`spread`: the guess; `backs`: words in brackets); translations and notes; artist colours and logos; Apple covers and facts; song vibe |
 | `theme.css`, `app.css`, `riot.css`, `lab.css`, `v45.css`, `fluid.css` | older layers, still loaded under the pixel look |
 
-In the folder but not loaded: `mars.js`, `mars-figure.js`, `mars.css` (the AI DJ, on hold), `monolith.js`, `scenes.js`, `stage.js` (old player).
+In the folder but not loaded: `monolith.js`, `scenes.js`, `stage.js` (old player).
 
 ## Where things are: Swift and the rest
 | File | Does |

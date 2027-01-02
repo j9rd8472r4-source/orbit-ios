@@ -18,6 +18,7 @@ const quick = {
   search: () => node('tests/search.test.js'),
   downloads: () => node('tests/downloads.test.js'),
   lyrics: () => node('tests/lyrics.test.js'),
+  dj: () => node('tests/mars.test.js'),
   covers: () => {   // needs the desktop app, which lives on its own branch
     let dir = process.env.ORBIT_DESKTOP, tmp;
     if (!dir) { let ref = `origin/${DESKTOP}`; if (git('rev-parse', '-q', '--verify', ref).status) { if (git('fetch', '-q', '--depth=1', 'origin', DESKTOP).status) return { skip: `can't fetch the desktop branch ${DESKTOP}` }; ref = 'FETCH_HEAD'; }

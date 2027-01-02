@@ -252,7 +252,8 @@ function monoMini(t, w = 84, extra = '') {
 }
 // Paint the seams of the mini slabs under root from their own covers.
 function tintMonos(root) { root.querySelectorAll('.mono[data-tint-art]').forEach(m => { if (m.dataset.tintArt) tintOf(m.dataset.tintArt).then(c => { if (c && m.isConnected) m.style.setProperty('--seam', seamHex(c)); }); m.removeAttribute('data-tint-art'); }); }
-const send = NATIVE ? (cmd, data = {}) => { window.webkit.messageHandlers.orbit.postMessage({ cmd, ...data }); ahead(cmd, data); } : (cmd, data = {}) => webPlayer(cmd, data);
+// (the DJ is asked first when Next is pressed: at the second skip in a row he plays another set)
+const send = NATIVE ? (cmd, data = {}) => { if (cmd === 'next' && window.OrbitDJ?.skip()) return; window.webkit.messageHandlers.orbit.postMessage({ cmd, ...data }); ahead(cmd, data); } : (cmd, data = {}) => (cmd === 'next' && window.OrbitDJ?.skip() ? null : webPlayer(cmd, data));
 const play = (tracks, index = 0) => { if (tracks && tracks.length) { buzz('light'); send('play', { tracks, index }); } };
 // Orbit 2.1 haptics: one short, quiet tap per deliberate action (WebShell.swift: light, medium, soft, rigid, selection,
 // success, warning). Never two within 45 ms, so a burst of events feels like one.
@@ -682,6 +683,7 @@ function HomeScreen(body) {
   };
   let feedNow = null, topSig = '', wide = false;
   const allPlaylists = () => { const b = $('[data-pl-all]', feedEl); if (b) b.onclick = () => { libFilter = 'playlists'; switchTab('library'); while (stacks.library.length > 1) back(); if (libraryRedraw) libraryRedraw(); }; };
+  const dj = () => window.OrbitDJ?.home($('.hp', feedEl));   // MARS is the first tile
   const openAll = () => { const b = $('[data-recents] > [data-tall]', feedEl); if (b) { b.previousElementSibling.classList.add('all'); b.remove(); } };   // "Show more" stays open
   const tilesOf = () => {
     const T = OrbitTerm, lists = [{ go: 'liked', name: 'Liked songs', sign: 'liked', n: liked.size }, { go: 'recent', name: 'Recently played', sign: 'recent', n: '' }, ...playlists.slice(0, 7).map(p => ({ go: 'playlist', arg: p.id, name: p.name, art: plArt(p), n: p.count ?? (p.tracks || []).length }))];
@@ -725,7 +727,7 @@ function HomeScreen(body) {
     feedEl.querySelectorAll('[data-sign]').forEach(cv => T.live(cv, () => T.sign(cv, cv.dataset.sign, 2)));
     { const sat = $('.tsat', feedEl), say = $('[data-say]', sat), pl = T.planet($('canvas', sat), { say: x => { say.textContent = x || 'A random song from your library'; } }); $('[data-spin]', sat).onclick = () => pl.spin(); }
     paintStats(feedEl); T.sync();
-    allPlaylists();
+    allPlaylists(); dj();
     tintMonos(feedEl);
     applyHomeFilter();
     if (feed) markShown(); else setTimeout(markShown, 700);   // the launch screen waits briefly for the shelves
@@ -751,7 +753,7 @@ function HomeScreen(body) {
     if (all || !old || !recent.length || document.documentElement.dataset.home !== 'night') { wide = all5; draw(feedNow, list); wide = false; } else {   // only the tiles and the list change; the picture and the shelves stay
       topSig = sigOf(recent); lastRecent = list;
       $('.hp', feedEl).outerHTML = tilesOf(); old.outerHTML = recentsOf(recent, reg(recent, { home: true, from: ['Home', 'Recently played'] }));
-      if (all5) openAll(); feedEl.querySelectorAll('.hp [data-sign]').forEach(cv => OrbitTerm.live(cv, () => OrbitTerm.sign(cv, cv.dataset.sign, 2))); allPlaylists(); applyHomeFilter();
+      if (all5) openAll(); feedEl.querySelectorAll('.hp [data-sign]').forEach(cv => OrbitTerm.live(cv, () => OrbitTerm.sign(cv, cv.dataset.sign, 2))); allPlaylists(); dj(); applyHomeFilter();
     }
     markPlaying(true); screen.scrollTop = y;
   };
