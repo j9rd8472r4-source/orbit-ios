@@ -125,10 +125,10 @@ function createShell({ config, db, getPairing, linkPort, phoneServer, onLog = ()
     }
   };
   const artistFile = async (name, range) => {   // a video is asked for in parts
-    const l = artists.live(name); if (l) {   // still coming in: each part is sent as soon as it is there
-      const m = /^bytes=(\d+)-(\d*)$/.exec(range || ''), a = m ? +m[1] : 0, b = m && m[2] ? Math.min(+m[2], l.size - 1) : l.size - 1; if (a > b) return new Response(null, { status: 416 }); let at = a, off = false;
-      const body = new ReadableStream({ async pull(c) { while (!off && !l.failed && l.n <= at) await l.more(); if (off) return; if (l.n <= at) return c.error(new Error('cut off')); const to = Math.min(l.n, b + 1, at + 262144); c.enqueue(new Uint8Array(l.got.subarray(at, to))); at = to; if (at > b) c.close(); }, cancel() { off = true; } });
-      return new Response(body, { status: m ? 206 : 200, headers: { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes', 'Content-Length': String(b - a + 1), ...(m ? { 'Content-Range': `bytes ${a}-${b}/${l.size}` } : {}) } });
+    if (/\.(best|light)\.\d+$/.test(name)) {   // a piece of a video of Apple's: sent on while it comes in
+      const p = await artists.piece(name).catch(() => null), l = p?.live || p; if (!l) return new Response('Not found', { status: 404 }); let at = 0, off = false, head = p.head;
+      const body = new ReadableStream({ async pull(c) { if (head) { c.enqueue(new Uint8Array(head)); head = null; return; } while (!off && !l.failed && l.n <= at) await l.more(); if (off) return; if (l.n <= at) return c.error(new Error('cut off')); const to = Math.min(l.n, at + 1048576); c.enqueue(new Uint8Array(l.got.subarray(at, to))); at = to; if (at >= l.size) c.close(); }, cancel() { off = true; } });
+      return new Response(body, { headers: { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store' } });
     }
     try {
       const f = artists.file(name), d = await fs.promises.readFile(f), m = /^bytes=(\d+)-(\d*)$/.exec(range || ''), a = m ? +m[1] : 0, b = m && m[2] ? Math.min(+m[2], d.length - 1) : d.length - 1, headers = { 'Content-Type': f.endsWith('mp4') ? 'video/mp4' : 'image/webp', 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes', 'Content-Length': String(b - a + 1) };

@@ -7,7 +7,8 @@ html[data-look="g"][data-sides="on"].studio #screens .body.pg.pg-artist:has(> .a
   .as-man { position:absolute; animation:as-in .3s steps(5); > :is(img,canvas) { position:absolute; inset:0; width:100%; height:100%; max-width:none; image-rendering:auto; background:none !important; border-radius:0; object-fit:fill; } canvas { opacity:0; } }
   .as-man.live { canvas { opacity:1; } img { visibility:hidden; } } .as-man.dots canvas { opacity:1; image-rendering:pixelated; }
   .as-man.disc > img { border-radius:50%; animation:as-turn 36s linear infinite; will-change:transform; }
-  .as-man.ready > :is(img,video) { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:50% 12%; } .as-man.ready > video { opacity:0; } .as-man.ready.live > video { opacity:1; } .as-man.ready.live > img { visibility:visible; }
+  .as-man.ready > video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:50% 12%; } .as-man.ready > video { opacity:0; } .as-man.ready.live > video { opacity:1; }
+  .as-man.ready:not(.over) { animation:none; }   /* there at once */
   .as-back.scene > .as-man { z-index:0; } .as-back.scene > .as-dots { z-index:1; } .as-back.cover > .as-dots { z-index:0; } .as-back.cover > .as-man { z-index:1; } .as-back.scene > .as-name { z-index:2; }
   .as-man.over { animation:as-in .7s ease-out; } .as-man.gone { opacity:0; transition:opacity .7s ease-out; }
   .as-man.photo > img { transform-origin:50% 100%; animation:as-sway 7s ease-in-out infinite alternate; will-change:transform; } .as-man.rest > img { animation-play-state:paused; }

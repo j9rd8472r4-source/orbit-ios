@@ -6,7 +6,7 @@
 // that is made meanwhile is there the next time. It rests when it can't be seen.
 window.ArtistStage = (() => {
   const $ = (s, r = document) => r.querySelector(s), root = document.documentElement, still = matchMedia('(prefers-reduced-motion: reduce)'), D = window.orbitDesktop, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  const src = u => (/^https:\/\//.test(u) ? `net?r=${encodeURIComponent(JSON.stringify({ url: u.split('#')[0], method: 'GET', headers: {}, timeout: 15 }))}` : u), load = async u => { const im = new Image(); im.src = src(u); await im.decode(); return im; }, sheet = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d', { willReadFrequently: true })]; };
+  const src = u => (/^https:\/\//.test(u) ? `net?r=${encodeURIComponent(JSON.stringify({ url: u.split('#')[0], method: 'GET', headers: {}, timeout: 15 }))}` : u), load = async u => { const im = new Image(); im.fetchPriority = 'high'; im.src = src(u); await im.decode(); return im; }, sheet = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d', { willReadFrequently: true })]; };
   const B2 = [[0, 2], [3, 1]], B = (x, y) => (4 * B2[y & 1][x & 1] + B2[y >> 1 & 1][x >> 1 & 1] + .5) / 16;
   const resting = () => document.hidden || root.classList.contains('asleep') || $('#player')?.classList.contains('open') || still.matches;
 
@@ -26,26 +26,40 @@ window.ArtistStage = (() => {
     function stop() { if (dead) return; dead = true; eye.disconnect(); off(); v.pause(); v.removeAttribute('src'); v.load(); gl.getExtension('WEBGL_lose_context')?.loseContext(); }
     return { stop, turn, redraw() { if (!dead && n && v.readyState > 1) { gl.viewport(0, 0, cv.width, cv.height); gl.drawArrays(gl.TRIANGLES, 0, 3); } }, get playing() { return !dead && !v.paused; } };
   }
-  // a video that Apple made: just played, over the still it starts from
-  // A file that is still coming in is handed over piece by piece: asked for as a file, the player first wants to see its end.
-  // Apple's files start at ten seconds: in sequence they start at nought, or it would wait there for ever
-  async function pour(v, url, gone) {
-    const ms = new MediaSource(), blob = URL.createObjectURL(ms); v.src = blob; await new Promise(r => ms.addEventListener('sourceopen', r, { once: true })); URL.revokeObjectURL(blob); const r = (await fetch(url)).body.getReader(); let sb = null, held = new Uint8Array(0);
-    const put = b => new Promise((ok, no) => { sb.onupdateend = ok; sb.onerror = () => no(new Error('video')); sb.appendBuffer(b); });
-    for (;;) {
-      const { done, value } = await r.read(); if (gone()) return void r.cancel().catch(() => {}); if (done) break; if (sb) { await put(value); continue; }
-      const all = new Uint8Array(held.length + value.length); all.set(held); all.set(value, held.length); held = all; let i = 0; while (i < held.length - 8 && !(held[i] === 97 && held[i + 1] === 118 && held[i + 2] === 99 && held[i + 3] === 67)) i++;   // avcC
-      if (i < held.length - 8) { sb = ms.addSourceBuffer(`video/mp4; codecs="avc1.${[5, 6, 7].map(k => held[i + k].toString(16).padStart(2, '0')).join('')}"`); sb.mode = 'sequence'; await put(held); held = null; } else if (held.length > 4e5) { r.cancel().catch(() => {}); throw new Error('another kind of video'); }
+  // a video that Apple made. It comes in the pieces Apple cut it into, and each of them can be had light or sharp, cut at the same pictures. The first
+  // one is there already, light. Light ones follow until the line turns out to be fast enough for the sharp ones, which also take the place of those light
+  // ones that aren't on the screen: so it never waits, and is all sharp the second time round
+  const HEVC = !!window.MediaSource?.isTypeSupported('video/mp4; codecs="hvc1.2.20000000.H150.B0"');
+  const sees = () => { const k = devicePixelRatio || 1; return { hevc: HEVC, px: Math.round((screen.availWidth - 240) * k), side: Math.round(560 * k) }; };   // the most that the top of a page shows on this screen: a video all across, beside the library, or a cover
+  async function pour(v, m, gone, wanted, all) {
+    const { best, light } = m.plan, n = best.pieces.length, at = [0], have = Array(n).fill(0), wait = t => new Promise(r => setTimeout(r, t)), open = light && !m.full ? light : best; for (const p of best.pieces) at.push(at[at.length - 1] + p.d + .0005);   // a hair apart, or the end of one could push out the first picture of the next
+    const ms = new MediaSource(), blob = URL.createObjectURL(ms); v.src = blob; await new Promise(r => ms.addEventListener('sourceopen', r, { once: true })); URL.revokeObjectURL(blob);
+    const type = s => `video/mp4; codecs="${s.codec}"`, sb = ms.addSourceBuffer(type(open)); sb.mode = 'sequence'; let now = open, line = Promise.resolve();   // Apple's files start at ten seconds: in sequence they start where we say
+    const get = async (s, k) => { const r = await fetch(`artist/${m.id}.${s === best ? 'best' : 'light'}.${k}`); if (!r.ok) throw new Error('no video'); return r; }, add = b => new Promise((ok, no) => { sb.onupdateend = ok; sb.onerror = () => no(new Error('video')); sb.appendBuffer(b); });
+    const put = (s, k, feed) => (line = line.then(async () => { if (gone() || ms.readyState === 'closed') return; if (now !== s) { sb.changeType(type(s)); now = s; } sb.timestampOffset = at[k]; await feed(); have[k] = s === best ? 2 : 1; if (have.every(Boolean)) { all(); if (ms.readyState === 'open') ms.endOfStream(); } }));
+    const near = (k, by) => v.currentTime > at[k] - by && v.currentTime < at[k + 1] + .1, shown = k => near(k, .9) || (!k && v.currentTime > at[n] - .9);
+    await put(open, 0, async () => { const r = (await get(open, 0)).body.getReader(); for (;;) { const { done, value } = await r.read(); if (gone()) return void r.cancel().catch(() => {}); if (done) break; await add(value); } }); if (still.matches) return;
+    await wanted; const fetched = async (s, k) => { const t = performance.now(), b = await (await get(s, k)).arrayBuffer(); return [b, b.byteLength * 8000 / (performance.now() - t)]; }, rate = p => (p.pieces[n - 1].b * 8) / at[n];
+    if (open === light) for (let k = 1; k < n && !gone(); k++) { const [b, speed] = await fetched(light, k); await put(light, k, () => add(b)); if (speed > rate(best) * 2) break; }
+    const left = new Set(Array(n).keys()); if (open === best) left.delete(0);
+    while (left.size && !gone()) {   // the next one that plays and can still be there in time; what isn't there at all comes first
+      const now = at.findLastIndex(x => x <= v.currentTime), order = [...left].sort((a, b) => !!have[a] - !!have[b] || (a - now - 1 + n) % n - (b - now - 1 + n) % n), k = order[0]; left.delete(k);
+      const [b] = await fetched(best, k).catch(e => { if (have[k]) return [null]; throw e; }); while (have[k] && shown(k) && !gone()) await wait(200); if (b && !gone()) await put(best, k, () => add(b));
     }
-    if (sb && ms.readyState === 'open') ms.endOfStream();
   }
-  function reel(v, url, first, live) {
-    let dead = false, seen = true; v.muted = v.loop = v.playsInline = true; v.disablePictureInPicture = true; if (live && window.MediaSource) pour(v, url, () => dead).catch(() => { if (!dead) { v.src = url; turn(); } }); else v.src = url;
-    const turn = () => { if (dead) return; if (!v.isConnected) return stop(); if (seen && v.offsetParent && !resting()) v.play().catch(() => {}); else v.pause(); }, eye = new IntersectionObserver(l => { seen = l[l.length - 1].isIntersecting; turn(); }); eye.observe(v); const off = watch(turn);
-    v.requestVideoFrameCallback(() => { if (!dead) first(); }); v.addEventListener('error', () => { if (!dead) { stop(); v.remove(); } }); turn();
-    function stop() { if (dead) return; dead = true; eye.disconnect(); off(); v.pause(); v.removeAttribute('src'); v.load(); }
-    return { stop, turn, redraw() {}, get playing() { return !dead && !v.paused; } };
+  let pouring = 0;   // while one isn't there from end to end, nothing is fetched ahead
+  function reel(v, m, first, bad, held) {
+    let dead = false, seen = true, want = null; const wanted = held ? new Promise(r => { want = r; }) : null; v.muted = v.loop = v.playsInline = true; v.disablePictureInPicture = true; let busy = !held; if (busy) pouring++; const calm = () => { if (busy) { busy = false; pouring--; } }; pour(v, m, () => dead, wanted, calm).catch(e => { if (!dead && !v.currentTime) { stop(); bad(e); } }).finally(calm);
+    const turn = () => { if (dead) return; if (!v.isConnected) return stop(); if (!want && seen && v.offsetParent && !resting()) v.play().catch(() => {}); else v.pause(); }, eye = new IntersectionObserver(l => { seen = l[l.length - 1].isIntersecting; turn(); }); eye.observe(v); const off = watch(turn); let there = false;
+    v.requestVideoFrameCallback(() => { there = true; if (!dead) first(); }); v.addEventListener('error', () => { if (!dead) { stop(); bad(v.error); } }); turn();
+    function stop() { if (dead) return; dead = true; want?.(); eye.disconnect(); off(); v.pause(); v.removeAttribute('src'); v.load(); }
+    return { stop, turn, redraw() {}, get playing() { return !dead && !v.paused; }, get dead() { return dead; }, take(f, g) { first = f; bad = g; const go = want; want = null; go?.(); turn(); if (there) f(); } };
   }
+  // The artist the pointer rests on or presses: their video stands there at its first picture, out of sight, and the page only has to put it in its place
+  let warm = null; const shelf = document.createElement('div'); shelf.setAttribute('aria-hidden', 'true'); shelf.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;overflow:hidden;opacity:.01;pointer-events:none';
+  function cool() { if (!warm) return; warm.film.stop(); warm.v.remove(); warm = null; }
+  function heat(m, id) { if (warm?.id === id && !warm.film.dead) return; cool(); if (!shelf.isConnected) document.body.append(shelf); const v = shelf.appendChild(document.createElement('video')), w = warm = { id, m, v, at: Date.now() }; w.film = reel(v, { ...m, id }, () => {}, () => { if (warm === w) cool(); }, true); setTimeout(() => { if (warm === w) cool(); }, 20000); }
+
   // the window minimised, the player opened over the page, another page on top
   const ears = new Set(), tell = () => { for (const f of [...ears]) f(); }, watch = f => { ears.add(f); return () => ears.delete(f); };
   document.addEventListener('visibilitychange', tell); still.addEventListener?.('change', tell); new MutationObserver(tell).observe(root, { attributes: true, attributeFilter: ['class'] }); const pl = $('#player'); if (pl) new MutationObserver(tell).observe(pl, { attributes: true, attributeFilter: ['class'] });
@@ -85,17 +99,17 @@ window.ArtistStage = (() => {
   }
 
   // ---- the page
-  const query = a => ({ id: a.id, name: a.name, art: a.art, more: [...new Set(a.songs.map(s => s.art).filter(Boolean))].slice(0, 5) }), ask = (kind, o) => (D?.artist ? D.artist(kind, o).catch(() => null) : Promise.resolve(null));
+  const query = a => ({ id: a.id, name: a.name, art: a.art, more: [...new Set(a.songs.map(s => s.art).filter(Boolean))].slice(0, 5) }), ask = (kind, o) => (D?.artist ? D.artist(kind, kind === 'ready' ? { ...sees(), ...o } : o).catch(() => null) : Promise.resolve(null));
   function place(t) {
     if (!t.hero.isConnected) return; const w = t.hero.clientWidth, H = t.hero.clientHeight; if (!w || !H) return; t.back.style.height = `${H}px`;
     if (t.w !== w || t.h !== H) { t.w = w; t.h = H; ground(t); letters(t, w, H); } const m = t.m; if (!m) return;
-    if (m.kind === 'ready') { const S = square(w, H); Object.assign(t.man.style, t.scene === 'cover' ? { left: `${w - S}px`, top: 0, width: `${S}px`, height: `${S}px` } : m.band ? { left: 0, top: `${-.325 * w}px`, width: `${w}px`, height: `${w}px` } : { left: 0, top: 0, width: `${w}px`, height: `${film16(w, H)}px` }); if (m.video && !t.film && !still.matches) { const v = $('video', t.man) || t.man.appendChild(document.createElement('video')); t.film = reel(v, `${m.src}.mp4?${m.at}`, () => t.man.classList.add('live'), m.live); } return; }
+    if (m.kind === 'ready') { const S = square(w, H); Object.assign(t.man.style, t.scene === 'cover' ? { left: `${w - S}px`, top: 0, width: `${S}px`, height: `${S}px` } : m.band ? { left: 0, top: `${-.325 * w}px`, width: `${w}px`, height: `${w}px` } : { left: 0, top: 0, width: `${w}px`, height: `${film16(w, H)}px` }); if (!t.film) { const man = t.man, live = () => man.classList.add('live'), bad = () => { if (t.man !== man) return; man.remove(); t.m = t.man = t.film = null; print(t); }, w = warm?.id === t.a.id && !warm.film.dead ? warm : null; if (w) { warm = null; man.append(w.v); t.film = w.film; w.film.take(live, bad); } else t.film = reel(man.appendChild(document.createElement('video')), { ...m, id: t.a.id }, live, bad); } return; }
     const room = 12, avail = H - room, head = m.face * 1.35; let S = clamp(avail / (1 - m.top), .34 * avail / head, .58 * avail / head); if (m.cut) S = clamp(Math.max(S, H), H, Math.max(H, (H - 12) / m.chin));   // a head that the picture itself cuts off goes against the top edge
     const W = S * m.w / m.h, y = m.cut ? Math.max(H - S, -S * .03) : S * (1 - m.top) > avail ? room - S * m.top : H - S, x = w / 2 - m.cx * W; if (m.image) { const D = Math.min(H * 1.06, w * .62); Object.assign(t.man.style, { left: `${(w - D) / 2}px`, top: `${H * .2}px`, width: `${D}px`, height: `${D}px` }); return; } Object.assign(t.man.style, { left: `${x}px`, top: `${y}px`, width: `${W}px`, height: `${S}px` });
     if (m.video) { const cv = $('canvas', t.man), K = Math.min(m.h / S, devicePixelRatio || 1), cw = Math.round(W * K), ch = Math.round(S * K); if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; t.film?.redraw(); } if (!t.film && !still.matches) t.film = film(cv, `${m.src}.mp4?${m.at}`, () => t.man.classList.add('live')); }
   }
   async function show(t, m) {
-    const man = document.createElement('div'); man.className = `as-man ${m.kind}`; if (m.canvas) { man.classList.add('dots'); man.append(m.canvas); } else if (m.image) man.append(m.image); else if (m.bare) { const im = new Image(); im.alt = ''; man.append(im); ask('ready', { ...query(t.a), still: true }).then(r => { if (r) im.src = `${r.src}.webp?${r.at}`; }); } else { const im = new Image(); im.alt = ''; im.src = `${m.src}.webp?${m.at}`; try { await im.decode(); } catch { return false; } man.append(im); if (m.video && m.kind !== 'ready') man.append(document.createElement('canvas')); }
+    const man = document.createElement('div'); man.className = `as-man ${m.kind}`; man.dataset.of = t.a.id; if (m.canvas) { man.classList.add('dots'); man.append(m.canvas); } else if (m.image) man.append(m.image); else if (m.kind === 'ready') { /* the video is put in by place() */ } else { const im = new Image(); im.alt = ''; im.src = `${m.src}.webp?${m.at}`; try { await im.decode(); } catch { return false; } man.append(im); if (m.video) man.append(document.createElement('canvas')); }
     if (!t.hero.isConnected) return true; t.m = m; t.man = man; t.back.append(man); const scene = m.kind !== 'ready' ? '' : m.wide || m.band ? 'wide' : 'cover'; if (scene !== (t.scene || '')) { t.scene = scene; t.back.classList.toggle('scene', !!scene); t.back.classList.toggle('cover', scene === 'cover'); t.hero.classList.toggle('as-scene', scene === 'wide'); t.hero.classList.toggle('as-cover', scene === 'cover'); t.hero.classList.toggle('as-band', !!m.band); if (t.w) { ground(t); letters(t, t.w, t.h); } } place(t); const rest = () => { if (!man.isConnected) return off(); man.classList.toggle('rest', resting()); }, off = watch(rest); rest(); return true;
   }
   // nobody to cut out: the cover of their most played song as a record, turning
@@ -107,27 +121,38 @@ window.ArtistStage = (() => {
   }
   // what the top of a page looked like: name, colours and font, so that it is there before the page's own answer comes
   const TOPS = 'orbit.desk.artistTops', tops = () => { try { return JSON.parse(localStorage.getItem(TOPS)) || {}; } catch { return {}; } };
-  const remember = (id, o) => { const all = tops(); delete all[id]; all[id] = o; const k = Object.keys(all); for (const x of k.slice(0, Math.max(0, k.length - 200))) delete all[x]; try { localStorage.setItem(TOPS, JSON.stringify(all)); } catch { /* full */ } };
+  const remember = (id, o) => { const all = tops(); delete all[id]; all[id] = o; const k = Object.keys(all); for (const x of k.slice(0, Math.max(0, k.length - 600))) delete all[x]; try { localStorage.setItem(TOPS, JSON.stringify(all)); } catch { /* full */ } };
   function follow(t) {
-    t.size?.disconnect(); const size = t.size = new ResizeObserver(() => { if (t.size !== size) return; if (!t.hero.isConnected) { size.disconnect(); t.film?.stop(); return; } if (t.next && !t.hero.clientWidth) { const m = t.next; t.next = null; swap(t, m).then(() => t.play?.()); } cancelAnimationFrame(t.raf); t.raf = requestAnimationFrame(() => place(t)); }); size.observe(t.hero);
+    t.size?.disconnect(); const size = t.size = new ResizeObserver(() => { if (t.size !== size) return; if (!t.hero.isConnected) { size.disconnect(); t.film?.stop(); return; } if (t.next && !t.hero.clientWidth) { const m = t.next; t.next = null; swap(t, m); } cancelAnimationFrame(t.raf); t.raf = requestAnimationFrame(() => place(t)); }); size.observe(t.hero);
   }
   function top(hero, body, a) {
     const back = document.createElement('div'); back.className = 'as-back'; back.setAttribute('aria-hidden', 'true'); back.innerHTML = '<canvas class="as-dots"></canvas><canvas class="as-name"></canvas>'; body.prepend(back); hero.classList.add('as-on');
     const t = { a, hero, back, dots: $('.as-dots', back), name: $('.as-name', back) }; follow(t); hero.orbitStage = t; return t;
   }
   function paint(t, two, font) { t.two = two; t.font = font; if (t.w) { ground(t); letters(t, t.w, t.h); } }
+  /** Before they are opened: their page's answer, which is kept for a while, and the font and colours of their name. */
+  const styling = new Map(), style = id => { if (!styling.has(id)) styling.set(id, (async () => {
+    const A = window.ArtistLetters, r = await window.orbitLocal?.call('artist', [id]).catch(() => null); if (!r?.name) { styling.delete(id); return; } let had = tops()[id];
+    if (had?.n !== r.name || !A.F[had.f]) { const songs = (r.songs || []).slice(0, 10), a = { id, name: r.name, art: r.art || '', songs, years: [...(r.albums || []), ...songs].map(x => +String(x.year || '').slice(0, 4)) }, k = (songs[0] && window.OrbitMeta?.genre(songs[0]).catch(() => ''), await inks(songs[0]?.art || a.art)), f = await fontOf(a, k.mood); had = { n: a.name, two: k.two, f: f.k }; if (k.mood && !tops()[id]) remember(id, had); } await A.ready({ name: r.name, font: A.F[had.f] });
+  })().catch(() => {})); return styling.get(id); };
   /** While the page is still being asked for: their picture, and their name when it was here before. The page then takes it over as it is. */
   async function early(body, id) {
-    const had = tops()[id], found = await ask('kept', { id }), kept = found?.unsure ? null : found; if (!(kept || had) || !body.isConnected || $('.ax-hero', body)) return; const A = window.ArtistLetters, hero = document.createElement('div');
+    const had = tops()[id], found = warm?.id === id ? warm.m : await ask('kept', { id }), kept = found?.unsure ? null : found; if (!(kept || had) || !body.isConnected || $('.ax-hero', body)) return; const A = window.ArtistLetters, hero = document.createElement('div'); if (found?.kind === 'ready') body.closest('.screen')?.classList.add('entered');   // there at once: nothing slides or fades in
+   
     hero.className = 'ax-hero pg-done'; body.classList.add('pg', 'pg-artist'); body.prepend(hero); const t = body.orbitEarly = top(hero, body, { id, name: had?.n || kept?.name || '' }); if (had && A.F[had.f]) paint(t, had.two, A.F[had.f]); if (kept) t.first = show(t, kept);
   }
-  // the pointer rests on an artist, or presses: Apple is asked then already, one at a time. Only the still, the video waits for the page
-  const LINK = '[data-artist-id],[data-go="artist"][data-arg]', hinted = new Set(); let rest = 0, hinting = false;
-  function hint(el) {
-    const d = el.dataset, id = d.artistId || d.arg, name = String(d.pic || (d.artistId ? el : $('b,.ct,.an', el) || {}).textContent || '').trim(); if (!id || !name || hinting || hinted.has(id) || still.matches) return;
-    hinting = true; hinted.add(id); ask('ready', { id, name, hint: true }).finally(() => { hinting = false; });
+  // Ready before the click: the opener of every artist whose name or picture is on the screen, the newest on top first, three at a time; at once when the
+  // pointer rests on one or presses
+  const LINK = '[data-artist-id],[data-go="artist"][data-arg]', hinted = new Set(), met = new WeakSet(), queue = []; let rest = 0, busy = 0, later = 0;
+  const whom = el => { const d = el.dataset, id = d.artistId || d.arg, name = String(d.pic || (d.artistId ? el : $('b,.ct,.an', el) || {}).textContent || '').trim(); return id && name && name.length < 120 ? { id, name } : null; };
+  let last = ''; function hint(el) { const a = whom(el); if (!a || (last === a.id && warm?.id === a.id)) return; last = a.id; hinted.add(a.id); style(a.id); ask('ready', { ...a, hint: true }).then(m => { if (m && last === a.id && !document.querySelector(`.as-man[data-of="${CSS.escape(a.id)}"]`)?.offsetParent) heat(m, a.id); }); }
+  async function fetchSeen() {
+    if (busy > 2 || !queue.length) return; if (pouring || !navigator.onLine || (() => { try { return P.loading; } catch { return false; } })()) { clearTimeout(later); later = setTimeout(fetchSeen, 1500); return; }
+    const a = queue.shift(); if (hinted.has(a.id)) return fetchSeen(); hinted.add(a.id); busy++; await Promise.all([ask('ready', { ...a, ahead: true }), style(a.id)]); busy--; fetchSeen();
   }
-  document.addEventListener('pointerover', e => { clearTimeout(rest); const el = e.target.closest?.(LINK); if (el) rest = setTimeout(hint, 150, el); }, { passive: true }); document.addEventListener('pointerdown', e => { const el = e.target.closest?.(LINK); if (el) hint(el); }, { passive: true, capture: true });
+  const eye = D?.artist && new IntersectionObserver(l => { const on = []; for (const e of l) if (e.isIntersecting) { eye.unobserve(e.target); const a = whom(e.target); if (a && !hinted.has(a.id) && !on.some(x => x.id === a.id)) on.push(a); } if (on.length) { queue.unshift(...on); queue.length = Math.min(queue.length, 60); for (let i = 0; i < 3; i++) fetchSeen(); } }, { threshold: .5 });
+  let soon = 0; const meet = () => { soon = 0; for (const el of document.querySelectorAll(LINK)) if (!met.has(el)) { met.add(el); eye.observe(el); } }, look = () => { if (eye && !soon) soon = setTimeout(meet, 120); };
+  document.addEventListener('pointerover', e => { clearTimeout(rest); const el = e.target.closest?.(LINK); if (el) rest = setTimeout(hint, 100, el); }, { passive: true }); document.addEventListener('pointerdown', e => { const el = e.target.closest?.(LINK); if (el) hint(el); }, { passive: true, capture: true });
   function build(hero) {
     const a = hero.orbitArtist, body = hero.closest('.body'); if (!a?.name || !body) return; let t = body.orbitEarly; body.orbitEarly = null;
     if (t && t.a.id === a.id) { const same = t.a.name === a.name; t.a = a; t.hero = hero; body.prepend(t.back); hero.classList.add('as-on'); hero.classList.toggle('as-scene', t.scene === 'wide'); hero.classList.toggle('as-cover', t.scene === 'cover'); hero.classList.toggle('as-band', !!t.m?.band); hero.orbitStage = t; follow(t); if (!same) t.font = null; } else t = top(hero, body, a);
@@ -137,12 +162,11 @@ window.ArtistStage = (() => {
     })();
     t.done = (async () => {
       const q = query(a), clipLater = async () => { if (still.matches) return; const c = await ask('clip', q); if (!c?.video || !hero.isConnected) return; if (!hero.clientWidth || !t.m || t.m.kind === 'disc' || t.m.kind === 'print') await swap(t, c); else t.next = c; };
-      const play = async () => { if (still.matches || t.m.video) return; const c = await ask('moving', q); if (c?.video && hero.isConnected && t.m.kind === 'ready') { t.m.video = true; t.m.live = c.live; place(t); } }; t.play = play;
-      let kept = t.first && await t.first ? t.m : await ask('kept', q), came = false; if (kept?.kind === 'ready' && (t.m === kept || await show(t, kept))) { play(); return; }
+      let kept = t.first && await t.first ? t.m : await ask('kept', q), came = false; if (kept?.kind === 'ready' && (t.m === kept || await show(t, kept))) { ask('ready', q); return; }   // and the rest of it, when only the opener is kept
       // what Apple has comes first. Until it answers their name stands there alone, then a kept photo or a cover, turning
       if (!kept || kept.unsure) {
-        const look = ask('ready', q).then(m => { came = true; return m; }), now = await Promise.race([look, new Promise(r => setTimeout(r, 2500, null))]); if (!hero.isConnected) return; if (now && await show(t, now)) { play(); return; }
-        if (!came) { if (!kept || !await show(t, kept)) await print(t); const late = await look; if (!hero.isConnected) return; if (late) { if (kept && t.m === kept) t.next = late; else if (await swap(t, late)) play(); return; } if (kept && t.m === kept) { if (!kept.video) clipLater(); return; } }
+        const look = ask('ready', q).then(m => { came = true; return m; }), now = await Promise.race([look, new Promise(r => setTimeout(r, 2500, null))]); if (!hero.isConnected) return; if (now && await show(t, now)) return;
+        if (!came) { if (!kept || !await show(t, kept)) await print(t); const late = await look; if (!hero.isConnected) return; if (late) { if (kept && t.m === kept) t.next = late; else await swap(t, late); return; } if (kept && t.m === kept) { if (!kept.video) clipLater(); return; } }
       }
       if (kept && (t.m === kept || await show(t, kept))) { if (!kept.video) clipLater(); return; }
       // a cover of theirs turns there until their picture is ready, which then takes its place, also when the page is still there behind another one.
@@ -151,21 +175,23 @@ window.ArtistStage = (() => {
       if (!(m && await (t.man ? swap(t, m) : show(t, m)))) { if (!t.man) await print(t); const late = m ? null : await going; if (late && hero.isConnected) await swap(t, late); } if (hero.isConnected) clipLater();
     })();
   }
-  const dress = () => document.querySelectorAll('.ax-hero.pg-done:not(.as-on)').forEach(h => { try { build(h); } catch (e) { console.error('artist', e); } });
+  const dress = () => { look(); document.querySelectorAll('.ax-hero.pg-done:not(.as-on)').forEach(h => { try { build(h); } catch (e) { console.error('artist', e); } }); };
   new MutationObserver(dress).observe($('#app') || document.body, { childList: true, subtree: true }); dress();
 
   // ---- the artists you play most are ready before you open them. First what Apple has, which is only fetched, so also on battery. Then, for those it
   // has nothing for, everybody's photo when plugged in, and the clips, which wait for a good moment of their own (artists.js), never while a song is
   // being fetched, and with rests in between. What is there already is skipped
   async function ahead(rest = 15000) {
-    if (!D?.artist || still.matches) return; const MANY = 40, MADE = 24, wait = ms => new Promise(r => setTimeout(r, ms)), call = (n, ...x) => window.orbitLocal.call(n, x).catch(() => null), power = await navigator.getBattery?.().catch(() => null), song = () => { try { return P.loading; } catch { return false; } }, left = [], know = new Map();
-    const st = await call('stats', null), l = [...(st?.topArtists || []), ...(await call('libraryArtists') || [])].filter((x, i, all) => x?.id && all.findIndex(y => y?.id === x.id) === i).slice(0, MANY); for (const x of l) if (x.name) { while (song() || !navigator.onLine) await wait(5000); const had = await ask('kept', { id: x.id }); if (had?.kind === 'ready' && had.video) continue; if (await ask('ready', { id: x.id, name: x.name })) await ask('moving', { id: x.id }); await wait(Math.min(rest, 3000)); }
+    if (!D?.artist || still.matches) return; const MANY = 40, MOST = 400, MADE = 24, wait = ms => new Promise(r => setTimeout(r, ms)), call = (n, ...x) => window.orbitLocal.call(n, x).catch(() => null), power = await navigator.getBattery?.().catch(() => null), song = () => { try { return P.loading; } catch { return false; } }, left = [], know = new Map();
+    // the openers and the lettering of everybody in the library, then the whole videos of those played most
+    const st = await call('stats', null), l = [...(st?.topArtists || []), ...(await call('libraryArtists') || []), ...(await call('likes') || []).flatMap(x => x.artists || [])].filter((x, i, all) => x?.id && x.name && all.findIndex(y => y?.id === x.id) === i).slice(0, MOST);
+    for (const [some, whole] of [[l, false], [l.slice(0, MANY), true]]) for (const x of some) { while (song() || pouring || busy || !navigator.onLine) await wait(3000); const t = performance.now(); await Promise.all([ask('ready', { id: x.id, name: x.name, ahead: true, calm: true, whole }), tops()[x.id] ? 0 : style(x.id)]); if (performance.now() - t > 150) await wait(Math.min(rest, 1500)); }   // no rest after one that was there
     for (const x of l.slice(0, MADE)) if ((await ask('kept', { id: x.id }))?.kind !== 'ready') if (!await ask('have', { id: x.id })) left.push(x);
     for (const kind of ['photo', 'clip']) for (const x of kind === 'photo' ? left : left.reverse()) {
       while (song() || !navigator.onLine) await wait(15000); if (kind === 'photo' && power && !power.charging) break; if (!know.has(x.id)) { const a = await call('artist', x.id); know.set(x.id, a?.name ? query({ id: x.id, name: a.name, art: a.art || '', songs: a.songs || [] }) : null); }
       const q = know.get(x.id); if (!q) continue; if (kind === 'photo') await ask(kind, { ...q, ahead: true }); else ask(kind, q); await wait(Math.min(rest, 6000));
     }
   }
-  setTimeout(() => ahead().catch(() => {}), 60000);
+  setTimeout(() => ahead().catch(() => {}), 20000);
   return { ahead, early };
 })();
