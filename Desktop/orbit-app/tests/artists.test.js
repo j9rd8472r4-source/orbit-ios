@@ -110,6 +110,7 @@ test('ready-made: the sharpest that the screen shows, and a light one cut at the
   assert.deepEqual(ready.pieces(MEDIA(), `${HOST}b.m3u8`), { url: `${HOST}v.mp4`, head: 4, pieces: [{ a: 4, b: 9, d: 2 }, { a: 10, b: 14, d: 2 }] }); assert.equal(ready.pieces(`#EXT-X-KEY:METHOD=SAMPLE-AES\n${MEDIA()}`, HOST), null); assert.equal(ready.pieces('a.ts\n', HOST), null); assert.equal(ready.pieces(MEDIA().replace('v.mp4\n#EXTINF', 'w.mp4\n#EXTINF'), HOST), null, 'one file');
   const r = ready.createReady({ fetch: appleOf() }), p = await r.plan(`${HOST}me.m3u8`, 2400, true); assert.equal(p.best.w, 2560); assert.equal(p.light.w, 1920); assert.equal(await r.plan('https://elsewhere.example/me.m3u8', 2400, true), null);
   assert.equal((await ready.createReady({ fetch: appleOf(u => (u.endsWith('light.m3u8') ? MEDIA(3) : undefined)) }).plan(`${HOST}me.m3u8`, 2400, true)).light, null, 'cut elsewhere');
+  const long = await ready.createReady({ fetch: appleOf(u => (u.endsWith('best.m3u8') ? MEDIA().replace('5@10', '95000000@10') : undefined)) }).plan(`${HOST}me.m3u8`, 2400, true); assert.equal(long.best.w, 1920, 'too large in the best: the next size down'); assert.equal(long.px, 2400);
 });
 const SCREEN = { px: 2400, side: 1100, hevc: true }, until = async f => { for (let i = 0; i < 200 && !await f(); i++) await new Promise(r => setTimeout(r, 5)); assert.ok(await f()); }, whole = async (A, name) => { const p = await A.piece(name), l = p.live || p; while (l.n < l.size) await l.more(); return Buffer.concat([p.head || Buffer.alloc(0), l.got]).toString(); };
 test('ready-made: an opener for everybody, all of it for who is opened, and each piece can be played by itself', async () => {
@@ -118,6 +119,11 @@ test('ready-made: an opener for everybody, all of it for who is opened, and each
   assert.equal(await whole(A, 'UCabc.light.0'), 'HEADfirst!'); assert.equal(asked.length, n, 'from the disk'); assert.equal(await whole(A, 'UCabc.best.1'), 'HEADother'); assert.equal(await A.piece('UCabc.best.2'), null); assert.equal(await A.piece('UCxyz.best.0'), null);
   const [b, c] = await Promise.all([A.ask('ready', me), A.ask('ready', me)]); assert.equal(b.src, c.src); await until(() => fs.existsSync(f('ready.mp4'))); assert.deepEqual(fs.readFileSync(f('ready.mp4')), VIDEO); const k = await A.ask('kept', me); assert.equal(k.full, true); assert.equal(k.unsure, false); assert.equal(await A.ask('have', me), true);
   const m = asked.length; assert.equal(await whole(A, 'UCabc.best.1'), 'HEADother'); assert.equal(await whole(A, 'UCabc.best.0'), 'HEADfirst!'); assert.equal(asked.length, m); fs.rmSync(dataDir, { recursive: true, force: true });
+});
+test('ready-made: on a metered connection nothing is fetched ahead, only what is opened', async () => {
+  for (const [said, is] of [['Fixed', true], ['Variable', true], ['Unrestricted', false], ['', false]]) assert.equal(await createEnergy({ askMeter: async () => said }).metered(), is, said);
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-artists-')), asked = [], A = createArtists({ dataDir, metered: async () => true, ready: ready.createReady({ fetch: appleOf(undefined, asked) }) }), me = { id: 'UCabc', name: 'Nova', ...SCREEN };
+  assert.equal(await A.ask('ready', { ...me, ahead: true }), null); assert.equal(asked.length, 0); assert.equal((await A.ask('ready', me)).wide, true); await until(() => fs.existsSync(path.join(dataDir, 'artists', 'UCabc.ready.mp4'))); fs.rmSync(dataDir, { recursive: true, force: true });
 });
 test('ready-made: no answer is not remembered, nothing is, an older one is brought up to date, and one that Apple took away is looked up again', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orbit-artists-')), dir = path.join(dataDir, 'artists'), me = { id: 'UCabc', name: 'Nova', ...SCREEN }, f = x => path.join(dir, `UCabc.${x}`), asked = []; let mode = 'down';

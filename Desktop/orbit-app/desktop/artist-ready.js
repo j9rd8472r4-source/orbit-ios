@@ -64,8 +64,9 @@ function createReady({ fetch, lists = false }) {   // lists: Apple's playlist co
     },
     /** What to play for a picture `px` wide: { px, best, light }, each { url, codec, w, h, head, pieces }. No light one when it isn't cut at the same places. */
     async plan(list, px, hevc) {
-      if (!apple(list)) return null; const s = streams(await page(list), list, px, hevc), of = async x => { const p = x && apple(x.url) && pieces(await page(x.url), x.url); return p ? { ...p, codec: x.codec, w: x.w, h: x.h } : null; };
-      const [best, light] = await Promise.all([of(s.best), s.light?.url === s.best?.url ? null : of(s.light)]); if (!best) return null;
+      if (!apple(list)) return null; const text = await page(list), of = async x => { const p = x && apple(x.url) && pieces(await page(x.url), x.url); return p ? { ...p, codec: x.codec, w: x.w, h: x.h } : null; };
+      let best = null, light = null; for (const most of [px, ...[2560, 1920, 1280].filter(x => x < px)]) { const s = streams(text, list, most, hevc); [best, light] = await Promise.all([of(s.best), s.light?.url === s.best?.url ? null : of(s.light)]); if (best) break; }   // a long one is too large in 4K: then the next size down
+      if (!best) return null;
       return { px, best, light: light?.pieces.length === best.pieces.length && light.pieces.every((p, i) => Math.abs(p.d - best.pieces[i].d) < .02) ? light : null };
     },
     /** Bytes a to b of a video, which can be read while they come in: { size, got, n, failed, more, done } with n bytes of got there so far.
