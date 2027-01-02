@@ -192,7 +192,7 @@ function ahead() { const s = songs.get(now.id); if (!s || !s.L || s.finished || 
 const waits = () => { const j = next(); return !!j && j[4] === 'heard' && j[0].id === now.id; };   // there is something of the playing song that nobody has listened to yet
 let pace = null, job = null; const soon = () => !!job && job.s.id === now.id && !job.sung && (plain || job.j[2] / SR < now.t + Math.max(NEAR, quick * 8));   // plugged in, only what is about to be sung goes before the window and the picture; on a slow PC that begins earlier
 // Plugged in, the second, longer listen lets everything else on the PC go first.
-function hurry(on) { const p = on ? -7 : plain ? 0 : 10; if (pace !== p) try { os.setPriority(0, p); pace = p; } catch { /* as it is */ } }   // Windows slows a hidden app's helper about ten times on battery, so the playing song asks for more; the rest can wait
+function hurry(on) { const p = on || plain ? -7 : 10; if (pace !== p) try { os.setPriority(0, p); pace = p; } catch { /* as it is */ } }   // Windows slows a hidden app's helper about ten times on battery. Everything done there is needed soon, so all of it asks for more: the beat, at normal priority, once held up all listening for half a minute
 function aside(s, at) { if (!better() || !s.Z || !ahead()) return null; for (const k of [...s.need].sort((x, y) => x - y)) { const h = s.heard.get(k); if (k >= at && h?.sung && h.P && !h.empty && !h.S) return [s, k, k * CORE, Math.min(k * CORE + CORE + SIDE, s.d * SR), 'side']; } return null; }
 function next() {
   const order = [...songs.values()].filter(s => s.L && !s.finished).sort((a, b) => (b.id === now.id) - (a.id === now.id));
