@@ -36,7 +36,7 @@ const pages = fs.readdirSync(path.join(HERE, 'pages')).filter(f => !/^(lib|demo)
   if (want.includes('webkit')) {
     const t = Date.now(), s = await require('./pages/lib').serve(), c = require('child_process').spawn('xvfb-run', ['-a', process.env.PYTHON || 'python3.12', path.join(HERE, 'webkit.py'), `http://127.0.0.1:${s.address().port}/app.html`]); let out = '';
     c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { out += d; }); const code = await new Promise(r => { c.on('close', r); c.on('error', e => { out += e.message; r(1); }); }); s.close();
-    if (/Namespace WebKit2|No module named|ENOENT/.test(out)) { skipped++; console.log("SKIP webkit     needs: apt-get install -y gir1.2-webkit2-4.1 python3-gi python3-gi-cairo xvfb"); } else say('webkit', t, code ? out.split('\n').filter(l => /FAIL|ERR|TIMEOUT|errors/.test(l)).join('\n') || `stopped (${code})` : null, (out.match(/webkit [\d.]+/) || [''])[0]);
+    if (/Namespace WebKit2|No module named 'gi|ENOENT/.test(out)) { skipped++; console.log("SKIP webkit     needs: apt-get install -y gir1.2-webkit2-4.1 python3-gi python3-gi-cairo xvfb"); } else say('webkit', t, code ? out.split('\n').filter(l => /FAIL|ERR|TIMEOUT|errors/.test(l)).join('\n') || `stopped (${code})` : null, (out.match(/webkit [\d.]+/) || [''])[0]);
   }
   const todo = pages.filter(run); let lib;
   if (todo.length) try { require.resolve('playwright'); lib = require('./pages/lib'); } catch (e) { if (e.code !== 'MODULE_NOT_FOUND') throw e; skipped += todo.length; console.log(`SKIP ${todo.join(', ')}: Playwright isn't installed here (npm i -g playwright)`); }
