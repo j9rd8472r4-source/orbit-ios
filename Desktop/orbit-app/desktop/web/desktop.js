@@ -234,6 +234,7 @@
   }
   // The same songs, found while the last few of the queue play, so what comes next can always be seen.
   async function prepareRadio() {
+    if (window.OrbitDJ?.on) return;   // MARS fills the queue himself, and takes similar songs in it for a list of yours, which ends him
     const seed = current();
     if (!seed || P.repeat !== 'off' || upNext().length > 3 || P.radioSeeds.has(seed.id) || P.radioBusy === seed.id) return;
     const session = P.queueSession;

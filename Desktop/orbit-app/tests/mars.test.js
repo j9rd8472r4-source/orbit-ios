@@ -85,3 +85,7 @@ test('your own playlist ends it, also when some of his songs are in it', async (
   const { p, flow, go, settle } = desk(); await flow.start(); await settle(); await go(1, 100); const his = p.queue.slice(0, 8); p.queue = [...his, ...Array.from({ length: 20 }, (_, i) => song(`mine${i}`))]; p.index = 2; flow.step(); assert.strictEqual(flow.on, false);
   const b = desk(); await b.flow.start(); await b.settle(); await b.go(1, 100); b.p.queue = [b.p.queue[5], ...S('q', 'r')]; b.p.index = 0; b.flow.step(); assert.strictEqual(b.flow.on, false);
 });
+test('when there is nothing of what you ask for he says so, stays, and still lines up the next set', async () => {
+  const { p, flow, said, settle } = desk(); await flow.start(); await settle(); const pick = flow.host.pick; flow.host.pick = async (k, u) => (k === 'slow' ? null : pick(k, u)); p.queue.length = 4; flow.sets.length = 1;
+  await flow.ask('slow'); await settle(); await settle(); assert.ok(said.includes('none')); assert.strictEqual(flow.on, true); assert.strictEqual(p.queue.length, 8);
+});

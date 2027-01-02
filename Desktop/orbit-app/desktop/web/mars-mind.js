@@ -79,7 +79,7 @@
       const my = ++this.turn; this.busy = true; this.host.say('wait'); const rest = this.after(this.kind || 'slow'); let s = await this.find(kind ? [kind] : rest); if (my !== this.turn) return;
       if (!s && kind && this.on) { this.used = new Set(this.cur.tracks.map(t => t.id)); s = await this.find([kind]); if (my !== this.turn) return; }   // heard them all: then again
       if (!s && kind && !this.on) s = await this.find(rest); if (my !== this.turn) return; this.busy = false;
-      if (!s) return this.host.say('none', kind); if (!this.on) { this.on = true; this.host.modes(true); }
+      if (!s) { this.host.say('none', kind); if (this.on) this.fill(); return; } if (!this.on) { this.on = true; this.host.modes(true); }
       this.sets = [s]; this.expect(s.tracks[0].id); this.enter(s, before); this.host.play(s.tracks); this.fill();
     }
     expect(id) { this.want = { id, until: this.clock() + 5000 }; this.song = id; this.was = null; }   // the player needs a moment to report the song just asked for
