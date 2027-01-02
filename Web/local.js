@@ -710,7 +710,7 @@
     // Songs you hid from Home (its ⋯ menu): left off Home's grid and shelves. Undo shows it again.
     hiddenHome: () => D.hiddenHome || [],
     hideOnHome(id, on = true) { id = String(id).slice(0, 64); D.hiddenHome = (D.hiddenHome || []).filter(x => x !== id).concat(on ? [id] : []).slice(-500); save(); return null; },
-    libraryArtists: () => tasteArtists(40).filter(a => a.id).map(a => ({ id: a.id, name: a.name, art: a.track.art })),
+    libraryArtists: (n = 40) => tasteArtists(+n || 40).filter(a => a.id).map(a => ({ id: a.id, name: a.name, art: a.track.art })),
     libraryAlbums() {
       const by = new Map();
       for (const t of [...D.history.slice(-800).reverse().map(h => h.t), ...D.likes.map(l => l.t)]) if (t.albumId && !by.has(t.albumId)) by.set(t.albumId, { id: t.albumId, title: t.album || 'Album', artist: ((t.artists || [])[0] || {}).name || '', art: t.art });

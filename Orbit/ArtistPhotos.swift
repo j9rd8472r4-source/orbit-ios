@@ -12,7 +12,7 @@ enum ArtistPhotos {
     // MARK: what Apple already has moving
 
     /// A looping video Apple made, the still it starts from, and its playlist.
-    struct Scene: Codable, Equatable { let still: String; let list: String; var video = ""; var small = ""; var cover = false }   // video, small: one stream of the list, for Wi-Fi and for mobile data
+    struct Scene: Codable, Equatable { let still: String; let list: String; var video = ""; var small = ""; var cover = false; var open: String? }   // video, small: one stream of the list, for Wi-Fi and for mobile data; open: the one its opener is cut from (nil: looked up by 6.6.2)
     private static func sections(_ html: String) -> [[String: Any]] {
         guard let a = html.range(of: #"id="serialized-server-data"[^>]*>"#, options: .regularExpression), let b = html.range(of: "</script>", range: a.upperBound..<html.endIndex) else { return [] }
         let any = try? JSONSerialization.jsonObject(with: Data(html[a.upperBound..<b.lowerBound].utf8)), l = (any as? [String: Any])?["data"] as? [Any] ?? any as? [Any]
@@ -46,16 +46,64 @@ enum ArtistPhotos {
         }
         return Array(out.prefix(24))
     }
-    /// Of the streams in a playlist the sharpest up to this width, in ordinary colours. nil: none to choose from.
-    static func stream(_ text: String, _ base: URL, most: Int) -> String? {
-        let l = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }; var all = [(w: Int, rate: Int, url: String)]()
+    /// How many pixels wide a video has to be to look sharp on top of a page (1230 high on the largest phones; an album cover stands smaller).
+    static func need(_ s: Scene) -> Int { s.still.hasSuffix("/2133x1200bb.jpg") ? 2187 : s.cover ? 920 : 1230 }
+    /// Of the streams in a playlist the smallest that is sharp this wide, in ordinary colours, HEVC where there is a choice. light: as little of it as still looks good, to open with. nil: none to choose from.
+    static func stream(_ text: String, _ base: URL, need: Int, light: Bool = false) -> String? {
+        let l = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }; var all = [(w: Int, rate: Int, fine: Bool, url: String)]()
         func of(_ s: String, _ key: String) -> String? { s.range(of: "[:,]" + key + #"=("[^"]*"|[^,]*)"#, options: .regularExpression).map { String(s[$0].drop { $0 != "=" }.dropFirst()).replacingOccurrences(of: "\"", with: "") } }
         for (i, s) in l.enumerated() where s.hasPrefix("#EXT-X-STREAM-INF:") && i + 1 < l.count && !l[i + 1].hasPrefix("#") {
             guard let w = of(s, "RESOLUTION")?.split(separator: "x").first.flatMap({ Int($0) }), (of(s, "VIDEO-RANGE") ?? "SDR") == "SDR", let u = URL(string: l[i + 1], relativeTo: base)?.absoluteString, theirs(u) else { continue }
-            all.append((w, Int(of(s, "AVERAGE-BANDWIDTH") ?? of(s, "BANDWIDTH") ?? "") ?? 0, u))
+            all.append((w, Int(of(s, "AVERAGE-BANDWIDTH") ?? of(s, "BANDWIDTH") ?? "") ?? 0, (of(s, "CODECS") ?? "").hasPrefix("hvc1"), u))
         }
-        let fit = all.filter { $0.w <= most }, w = fit.map(\.w).max() ?? all.map(\.w).min(), same = all.filter { $0.w == w }
-        return (same.filter { $0.rate <= 8_000_000 }.max { $0.rate < $1.rate } ?? same.min { $0.rate < $1.rate })?.url
+        let easy = all.filter { $0.rate <= 12_000_000 }; if !easy.isEmpty { all = easy }
+        let w = all.map(\.w).filter { $0 * 100 >= need * 95 }.min() ?? all.map(\.w).max(), same = all.filter { $0.w == w }, kind = same.contains { $0.fine } ? same.filter(\.fine) : same
+        if light { return (kind.filter { $0.rate >= 1_500_000 }.min { $0.rate < $1.rate } ?? kind.max { $0.rate < $1.rate })?.url }
+        return (kind.filter { $0.rate <= 8_000_000 }.max { $0.rate < $1.rate } ?? kind.min { $0.rate < $1.rate })?.url
+    }
+
+    // MARK: the opener: the first seconds of a video, kept on the phone so that it moves the moment the page opens
+
+    /// Where the first piece of a stream is: the file, the last byte of it and its seconds. nil: locked, not one MP4, or too large to keep.
+    static func opener(_ text: String, _ base: URL) -> (url: String, end: Int, seconds: Double)? {
+        let l = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard !l.contains(where: { $0.hasPrefix("#EXT-X-KEY:") && !$0.contains("METHOD=NONE") }), let map = l.first(where: { $0.hasPrefix("#EXT-X-MAP:") }),
+              let u = map.range(of: #"URI="[^"]+""#, options: .regularExpression), let r = map.range(of: #"BYTERANGE="\d+@0""#, options: .regularExpression), let head = Int(map[r].filter { $0.isNumber || $0 == "@" }.split(separator: "@")[0]),
+              let url = URL(string: String(map[u].dropFirst(5).dropLast()), relativeTo: base)?.absoluteString, theirs(url) else { return nil }
+        var d = 0.0, range = [Int]()
+        for s in l {
+            if s.hasPrefix("#EXTINF:") { d = Double(s.dropFirst(8).prefix { $0 != "," }) ?? 0 } else if s.hasPrefix("#EXT-X-BYTERANGE:") { range = s.dropFirst(17).split(separator: "@").compactMap { Int($0) } }
+            else if !s.isEmpty, !s.hasPrefix("#") { guard d > 0.4, let n = range.first, n > 0, (range.count < 2 || range[1] == head), head + n < 8_000_000, URL(string: s, relativeTo: base)?.absoluteString == url else { return nil }; return (url, head + n - 1, d) }
+        }
+        return nil
+    }
+    /// Apple's files start their clock at ten seconds: this one starts at nothing, and says how long it is. nil: not a piece of MP4 that can stand alone.
+    static func unclock(_ data: Data, seconds: Double) -> Data? {
+        var b = [UInt8](data), first: UInt64?, pictures = false
+        func n(_ i: Int, _ k: Int) -> UInt64 { b[i..<(i + k)].reduce(0) { $0 << 8 | UInt64($1) } }
+        func put(_ v: UInt64, _ i: Int, _ k: Int) { for j in 0..<k { b[i + j] = UInt8(truncatingIfNeeded: v >> UInt64(8 * (k - 1 - j))) } }
+        var scale = 0.0
+        func walk(_ from: Int, _ to: Int) -> Bool {
+            var i = from
+            while i < to {
+                guard i + 8 <= to else { return false }; var size = Int(n(i, 4)), at = i + 8; let kind = String(decoding: b[(i + 4)..<(i + 8)], as: UTF8.self)
+                if size == 1 { guard i + 16 <= to, n(i + 8, 8) < 1 << 40 else { return false }; size = Int(n(i + 8, 8)); at = i + 16 }
+                guard size >= at - i, i + size <= to else { return false }; let end = i + size
+                switch kind {
+                case "moov", "mvex", "moof", "traf": if !walk(at, end) { return false }
+                case "mvhd": let long = at < end && b[at] == 1; guard at + (long ? 32 : 20) <= end else { return false }; scale = Double(n(at + (long ? 20 : 12), 4)); put(UInt64(scale * seconds), at + (long ? 24 : 16), long ? 8 : 4)
+                case "mehd": guard at + 8 <= end else { return false }; let k = b[at] == 1 ? 8 : 4; guard at + 4 + k <= end else { return false }; put(UInt64(scale * seconds), at + 4, k)
+                case "sidx": put(0x66726565, i + 4, 4)   // an index of the whole video: free space now
+                case "tfhd": if at + 4 <= end, b[at + 3] & 1 == 1 { return false }   // counts from the start of the whole file
+                case "tfdt": guard at + 8 <= end else { return false }; let k = b[at] == 1 ? 8 : 4; guard at + 4 + k <= end else { return false }; let t = n(at + 4, k); if first == nil { first = t }; guard let f = first, t >= f else { return false }; put(t - f, at + 4, k)
+                case "mdat": pictures = true
+                default: break
+                }
+                i = end
+            }
+            return true
+        }
+        return walk(0, b.count) && first != nil && pictures && scale > 0 ? Data(b) : nil
     }
 
     /// Their own photo first, then large stills of their videos and the pictures of playlists and interviews about them.

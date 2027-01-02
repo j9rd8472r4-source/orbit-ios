@@ -20,7 +20,7 @@ import Vision
         #if SPUTNIK
         Task { await rest(10); await sputnik(player); say("DONE") }
         #else
-        Task { await rest(12); await parts(); await pages(player); say("DONE") }
+        Task { await rest(12); await tops(); await parts(); await pages(player); say("DONE") }
         #endif
     }
     static func say(_ s: String) {
@@ -46,13 +46,6 @@ import Vision
     private static func pages(_ player: Player) async {
         say("page " + (await js("return document.title + ' ' + innerWidth + 'x' + innerHeight + ' song-reader ' + typeof OrbitEar + ' pictures ' + typeof ArtistTop")))
         await shot("home")
-        for (n, id) in [("weeknd", "UClYV6hHlupm_S_ObS1W-DYw"), ("sabrina", "UCz51ZodJbYUNfkdPHOjJKKw"), ("thxsomch", "")] {
-            let found = id.isEmpty ? "const r = await call('search', 'ThxSoMch'); const l = JSON.stringify(r); const m = l.match(/UC[A-Za-z0-9_-]{22}/); if (!m) return 'none ' + l.slice(0, 200); const id = m[0];" : "const id = '\(id)';"
-            say("\(n) " + (await js(found + " go('artist', id); await new Promise(r => setTimeout(r, 2500)); return id")))
-            await shot("\(n)-early"); await rest(9)
-            say("\(n) " + (await js("const e = document.querySelector('.screen:not([hidden]) .at'); return e && e._live ? JSON.stringify({ ...e._live.state(), name: e.querySelector('h1').textContent }) : 'no artist page ' + document.querySelector('.screen:not([hidden])').innerText.slice(0, 200)")))
-            await shot("\(n)-later")
-        }
         say("play " + (await js("const a = await call('artist', 'UClYV6hHlupm_S_ObS1W-DYw'); play(a.songs, 0); openPlayer(); return a.songs.slice(0, 3).map(s => s.title).join()")))
         for i in 0..<14 {
             await rest(5)
@@ -117,24 +110,41 @@ import Vision
     }
     #endif
 
+    // An artist page whose opener is on the phone, made from tests/opener.mp4 by the app's own code (no artist is looked up), and a real pull past the top of a few screens.
+    private static func tops() async {
+        let id = "UCtestOpener01", dir = ArtistLoop.shared.dir, t = Date()
+        guard let d = try? Data(contentsOf: docs.appendingPathComponent("opener.mp4")) else { say("FAIL no opener"); return }
+        let kept = await ArtistLoop.keep(d, 2, dir.appendingPathComponent(id + ".open"), dir.appendingPathComponent(id + ".open.jpg"))
+        say(String(format: "%@ opener kept in %.2f s", kept ? "ok  " : "FAIL", Date().timeIntervalSince(t)))
+        if let v = try? await AVURLAsset(url: dir.appendingPathComponent(id + ".open")).load(.duration).seconds { say("  lasts \(v) s") }
+        try? JSONEncoder().encode(ArtistPhotos.Scene(still: "none", list: "", open: "")).write(to: dir.appendingPathComponent(id + ".ready"))
+        for (n, go) in [("home", "switchTab('home')"), ("search", "switchTab('search')"), ("settings", "push(SettingsScreen)")] { _ = await js(go); await rest(2); await pull(n) }
+        say("artist " + (await js("""
+            const c = orbitLocal.call, song = (t, n) => ({ id: 'test' + n, title: t, artist: 'Ola Finch', artists: [{ id: '\(id)', name: 'Ola Finch' }], album: 'Harbour', duration: 200, thumbnail: '' });
+            orbitLocal.call = async (a, ...x) => a === 'artist' ? { id: '\(id)', name: 'Ola Finch', songs: [song('Louder', 1), song('Harbour', 2), song('Slow', 3), song('Tram', 4), song('Lanterns', 5)], albums: [], singles: [], related: [] } : c(a, ...x);
+            await ArtistTop.warm('\(id)', 'Ola Finch'); await new Promise(r => setTimeout(r, 1200));
+            const t = performance.now(); go('artist', '\(id)', 'Ola Finch'); let seen = 0, runs = 0;
+            while (performance.now() - t < 5000 && !runs) { const e = document.querySelector('.screen:not([hidden]) .at'), s = e && e._live && e._live.state(), v = e && e.querySelector('video'); if (!seen && s && s.mode === 3) seen = Math.round(performance.now() - t); if (v && v.currentTime > .05) runs = Math.round(performance.now() - t); await new Promise(r => setTimeout(r, 10)); }
+            const e = document.querySelector('.screen:not([hidden]) .at'), v = e && e.querySelector('video');
+            return JSON.stringify({ ready: ArtistTop.ready('\(id)'), seen, runs, state: e && e._live && e._live.state(), video: v && { at: v.currentTime, lasts: v.duration, wide: v.videoWidth, err: v.error && v.error.message } })
+            """)))
+        await shot("artist"); await rest(3)
+        say("artist later " + (await js("const v = document.querySelector('.screen:not([hidden]) .at video'); return v ? JSON.stringify({ at: v.currentTime, paused: v.paused, loop: v.loop }) : 'no video'")))
+        await pull("artist"); _ = await js("back()"); await rest(1)
+    }
+    private static func pull(_ name: String) async {
+        func deep(_ v: UIView) -> [UIScrollView] { v.subviews.flatMap { (($0 as? UIScrollView).map { [$0] } ?? []) + deep($0) } }
+        guard let w = web(), let s = deep(w.scrollView).filter({ $0.window != nil && !$0.isHidden && $0.bounds.height > w.bounds.height * 0.8 }).max(by: { $0.contentSize.height < $1.contentSize.height }) else { say("FAIL \(name): nothing that scrolls"); return }
+        s.setContentOffset(CGPoint(x: 0, y: -150), animated: false); await rest(0.6)
+        say("pull \(name): bounces \(s.bounces) \(s.alwaysBounceVertical), at \(s.contentOffset.y), " + (await js("const e = document.querySelector('.screen:not([hidden])'); return 'the page says ' + e.scrollTop + ', stretched ' + [...e.querySelectorAll('.atop-film > *, .atop-cv, .pt-sky > canvas')].map(x => x.style.scale).join()")))
+        await shot("pull-" + name); s.setContentOffset(.zero, animated: false); await rest(0.4)
+    }
     // the pieces on their own
     private static func parts() async {
         // what the artist pictures need from the system, one by one, with the reason when something doesn't work here
         let told = Task { var n = 0; while !Task.isCancelled { let l = ArtistLoop.shared.log; if l.count > n { say(l[n...].joined(separator: "\n")); n = l.count }; await rest(5) } }
         await senses()
-        // the best picture of them without their own photo: which one it picks from the video stills
-        for n in ["Travis Scott", "Oasis"] {
-            for k in 0..<1 {
-                let t = Date()
-                do { let d = try await ArtistLoop.shared.makePhoto(n, "", [], k); sheet(d, "photo-\(k)-" + n); say(String(format: "photo %d %@: %.1f s", k, n, Date().timeIntervalSince(t))) }
-                catch { say("photo \(k) \(n): none (\(error))"); break }
-            }
-        }
-        for n in ["Zara Larsson", "Sabrina Carpenter"] {
-            let t = Date()
-            do { let d = try await ArtistLoop.shared.makeClip(n); sheet(d, n); say(String(format: "clip %@: %.1f s, %.1f MB", n, Date().timeIntervalSince(t), Double(d.count) / 1e6)) }
-            catch { say(String(format: "clip %@: none (%@), %.1f s", n, String(describing: error), Date().timeIntervalSince(t))) }
-        }
+        // the pictures themselves: workflow job "artists", a simulator can't cut people out
         await rest(6); told.cancel()
         // the native song reader against numbers made by tests/lib/ear-measure.js (tests/ear-native.js writes both files)
         let wav = docs.appendingPathComponent("ear-test.wav")

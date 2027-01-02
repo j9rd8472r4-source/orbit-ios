@@ -83,7 +83,7 @@
     cv.addEventListener('pointerdown', pick); cv.addEventListener('pointermove', e => { if (e.pointerType !== 'mouse' || e.buttons) pick(e); }); new ResizeObserver(draw).observe(box); document.fonts.load('400 13px Term').then(draw).catch(() => {}); tell();
   }
   // Every artist's bar is cut from their picture
-  const race = list => { const mx = (list[0] && list[0].plays) || 1; return list.map((a, i) => `<button class="rc-row" ${a.id ? `data-go="artist" data-arg="${esc(a.id)}"` : ''}><i>${i + 1}</i><b>${esc(a.name)}</b><span><i style="--w:${Math.max(6, a.plays / mx * 100)}%"><canvas data-bar="${esc(safeImg(a.art) || '')}" aria-hidden="true"></canvas></i></span><em>${a.plays}</em></button>`).join(''); };
+  const race = list => { const mx = (list[0] && list[0].plays) || 1; return list.map((a, i) => `<button class="rc-row" ${a.id ? `data-go="artist" data-arg="${esc(a.id)}" data-name="${esc(a.name)}"` : ''}><i>${i + 1}</i><b>${esc(a.name)}</b><span><i style="--w:${Math.max(6, a.plays / mx * 100)}%"><canvas data-bar="${esc(safeImg(a.art) || '')}" aria-hidden="true"></canvas></i></span><em>${a.plays}</em></button>`).join(''); };
   const bars = root => $$('[data-bar]', root).forEach(cv => OrbitTerm.live(cv, () => dither(cv, cv.dataset.bar, { cell: 3, py: .35 })));
   // the minutes count up when the page opens
   function count(el, n, fit) { const T = performance.now(), say = v => { el.textContent = `${Math.round(v).toLocaleString()} min`; }; say(n); fit(); if (still.matches) return; const go = ms => { if (!el.isConnected) return; const k = clamp((ms - T) / 900); say(n * (1 - (1 - k) ** 3)); if (k < 1) requestAnimationFrame(go); }; requestAnimationFrame(go); }

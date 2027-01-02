@@ -6,7 +6,7 @@ xcrun simctl list runtimes | grep iOS
 DEV=$(xcrun simctl list devices available | grep -E "iPhone (17|16) Pro \(" | tail -1 | grep -oE "[0-9A-F-]{36}")
 xcrun simctl boot "$DEV"; xcrun simctl bootstatus "$DEV" -b >/dev/null
 xcrun simctl install "$DEV" "$APP" || exit 1
-D=$(xcrun simctl get_app_container "$DEV" $ID data)/Documents; mkdir -p "$D/want" /tmp/shots; cp /tmp/ear-test.wav "$D/"
+D=$(xcrun simctl get_app_container "$DEV" $ID data)/Documents; mkdir -p "$D/want" /tmp/shots; cp /tmp/ear-test.wav tests/opener.mp4 "$D/"
 SIMCTL_CHILD_ORBIT_TEST=1 xcrun simctl launch "$DEV" $ID
 for i in $(seq 1 1800); do
   for f in "$D"/want/*; do

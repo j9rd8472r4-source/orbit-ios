@@ -49,7 +49,7 @@ final class ArtistLoop: @unchecked Sendable {
     var log: [String] { lock.lock(); defer { lock.unlock() }; return lines }
     // no colour conversions: what goes in comes out
     private let ci = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull(), .cacheIntermediates: false])
-    private let dir: URL = {
+    let dir: URL = {
         var d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("artist-loops-2", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: d.deletingLastPathComponent().appendingPathComponent("artist-loops", isDirectory: true))   // 6.3's own files, in another format
@@ -80,10 +80,11 @@ final class ArtistLoop: @unchecked Sendable {
     @MainActor func answer(kind: String, id: String, name: String, art: String, more: [String] = [], pose: Int = 0, busy: @escaping @MainActor () -> Bool) async -> Data? {
         guard id.range(of: #"^[A-Za-z0-9_-]{4,64}$"#, options: .regularExpression) != nil else { return nil }
         if kind == "ready" { return await ready(id, name) }
+        if kind == "open" || kind == "keep" { return await opening(id, name, show: kind == "open") }
         let clip = kind != "photo", nth = min(9, max(0, pose)), key = id + (clip ? ".clip2" : nth == 0 ? ".photo2" : ".photo2-\(nth)")
         let file = dir.appendingPathComponent(key), none = dir.appendingPathComponent(key + ".no")
         if kind == "have", ProcessInfo.processInfo.isLowPowerModeEnabled { return Data("yes".utf8) }   // nothing is made ahead while the battery is low
-        if kind == "have" { let there = { (k: String) in [k, k + ".no"].contains { FileManager.default.fileExists(atPath: self.dir.appendingPathComponent($0).path) } }; let (s, old) = known(id); if old { return nil }; if s != nil { return Data("yes".utf8) }; return there(id + ".photo2") && there(id + ".clip2") ? Data("yes".utf8) : nil }
+        if kind == "have" { let there = { (k: String) in [k, k + ".no"].contains { FileManager.default.fileExists(atPath: self.dir.appendingPathComponent($0).path) } }; let (s, old) = known(id); if old { return nil }; if s != nil { return there(id + ".open") ? Data("yes".utf8) : nil }; return there(id + ".photo2") && there(id + ".clip2") ? Data("yes".utf8) : nil }
         if let d = try? Data(contentsOf: file) { touch(file); return d }
         if kind == "kept" { return nil }
         if let made = (try? FileManager.default.attributesOfItem(atPath: none.path))?[.modificationDate] as? Date, Date().timeIntervalSince(made) < 14 * 86400 { return nil }
@@ -106,31 +107,31 @@ final class ArtistLoop: @unchecked Sendable {
     }
     // MARK: what Apple has ready (ArtistPhotos.swift): only looked up, nothing is made
 
-    /// What was found the last time; nil with old = false: there is nothing for them. Asked again after a week, and after two when there was nothing.
+    /// What was found the last time; nil with old = false: there is nothing for them. Asked again after two weeks. What 6.6.2 found has no opener yet: shown, and looked up again.
     private func known(_ id: String) -> (ArtistPhotos.Scene?, old: Bool) {
         let f = dir.appendingPathComponent(id + ".ready"); guard let d = try? Data(contentsOf: f), let made = (try? FileManager.default.attributesOfItem(atPath: f.path))?[.modificationDate] as? Date else { return (nil, true) }
-        let s = try? JSONDecoder().decode(ArtistPhotos.Scene.self, from: d); return (s, Date().timeIntervalSince(made) > (s == nil ? 14 : 7) * 86400)
+        let s = try? JSONDecoder().decode(ArtistPhotos.Scene.self, from: d); return (s, Date().timeIntervalSince(made) > 14 * 86400 || (s != nil && s?.open == nil))
     }
-    @MainActor private func ready(_ id: String, _ name: String) async -> Data? {
+    @MainActor private func ready(_ id: String, _ name: String, ahead: Bool = false) async -> Data? {
         let (s, old) = known(id), key = id + ".ready"
-        if old, jobs[key] == nil {
+        if old, !name.isEmpty, jobs[key] == nil {
             jobs[key] = Task(priority: .userInitiated) { () -> Data? in
                 let began = Date(); defer { Task { @MainActor in self.jobs[key] = nil } }
                 do {
-                    let s = try await self.scene(name), d = try s.map { try JSONEncoder().encode($0) } ?? Data(); try? d.write(to: self.dir.appendingPathComponent(key), options: .atomic)
+                    let s = try await self.scene(name, ahead: ahead), d = try s.map { try JSONEncoder().encode($0) } ?? Data(); if let was = self.known(id).0, was.list != s?.list { for x in ["", ".no", ".jpg"] { try? FileManager.default.removeItem(at: self.dir.appendingPathComponent(id + ".open" + x)) } }; try? d.write(to: self.dir.appendingPathComponent(key), options: .atomic)
                     self.note("\(name): " + (s.map { $0.cover ? "a moving cover" : "their own video" } ?? "nothing moving at Apple") + String(format: " in %.1f s", Date().timeIntervalSince(began))); return s == nil ? nil : d
                 } catch { self.note("\(name): Apple did not answer"); return nil }   // not remembered
             }
         }
         if let s { return try? JSONEncoder().encode(s) }; return old ? await jobs[key]?.value : nil   // one from last week is shown while it is looked up again
     }
-    private func scene(_ name: String) async throws -> ArtistPhotos.Scene? {
+    private func scene(_ name: String, ahead: Bool = false) async throws -> ArtistPhotos.Scene? {
         func text(_ u: String) async throws -> String { guard let u = URL(string: u), let (d, r) = try? await quick.data(from: u), let code = (r as? HTTPURLResponse)?.statusCode else { throw Stop.later }; if code == 404 { return "" }; guard code == 200 else { throw Stop.later }; return String(decoding: d, as: UTF8.self) }
         // the small search answers sooner but refuses now and then, so Apple's search page is asked at the same time
         func whose(_ n: String) async throws -> Int? {
             let me = plain(Self.listed(n))
             return try await withThrowingTaskGroup(of: (id: Int?, sure: Bool).self) { g in
-                g.addTask { do { return (try await self.artist(n, over: self.quick), true) } catch { return (nil, false) } }
+                if !ahead { g.addTask { do { return (try await self.artist(n, over: self.quick), true) } catch { return (nil, false) } } }   // left alone when nobody waits
                 g.addTask { guard !me.isEmpty, let t = try? await text(ArtistPhotos.find(Self.listed(n))), !t.isEmpty else { return (nil, false) }; return (ArtistPhotos.number(t) { self.plain($0) == me }, true) }
                 var sure = false; for try await x in g { if let id = x.id { g.cancelAll(); return id }; sure = sure || x.sure }; if !sure { throw Stop.later }; return nil
             }
@@ -145,8 +146,47 @@ final class ArtistLoop: @unchecked Sendable {
             found = l.sorted { $0.0 < $1.0 }.compactMap(\.1).first
         }
         guard var s = found else { return nil }
-        if let u = URL(string: s.list), let t = try? await text(s.list) { s.video = ArtistPhotos.stream(t, u, most: 1200) ?? ""; s.small = ArtistPhotos.stream(t, u, most: 800) ?? "" }
+        if let u = URL(string: s.list), let t = try? await text(s.list) { let w = ArtistPhotos.need(s); s.video = ArtistPhotos.stream(t, u, need: w) ?? ""; s.small = ArtistPhotos.stream(t, u, need: w * 2 / 3) ?? ""; s.open = ArtistPhotos.stream(t, u, need: w > 2000 ? 1920 : min(w, 1080), light: true) ?? "" }
         return s
+    }
+
+    // MARK: the opener
+
+    /// What the page needs to move at once, in one answer: how long the description is (Int32), the description (Scene, and "first": bytes of the first picture), the first
+    /// picture as JPEG, and the first seconds as MP4. Without an opener the description alone. show = false: only see to it that it is there.
+    @MainActor private func opening(_ id: String, _ name: String, show: Bool) async -> Data? {
+        guard let d = await ready(id, name, ahead: !show), let s = try? JSONDecoder().decode(ArtistPhotos.Scene.self, from: d) else { return nil }
+        let clip = dir.appendingPathComponent(id + ".open"), first = dir.appendingPathComponent(id + ".open.jpg"), none = dir.appendingPathComponent(id + ".open.no"), key = id + ".open", there = { FileManager.default.fileExists(atPath: clip.path) && FileManager.default.fileExists(atPath: first.path) }
+        if !there(), let from = s.open, !from.isEmpty, !FileManager.default.fileExists(atPath: none.path), !name.isEmpty {
+            if jobs[key] == nil { jobs[key] = Task(priority: show ? .userInitiated : .utility) { () -> Data? in await self.cut(from, clip, first, none, over: show ? self.quick : self.wifi, name); await MainActor.run { self.jobs[key] = nil }; return nil } }
+            _ = await jobs[key]?.value
+        }
+        guard show else { return there() ? Data("yes".utf8) : nil }
+        return await Task.detached(priority: .userInitiated) { () -> Data? in
+            let a = try? Data(contentsOf: first), b = a == nil ? nil : try? Data(contentsOf: clip); if b != nil { self.touch(clip); self.touch(first) }
+            guard var o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return nil }; o["first"] = b == nil ? 0 : a?.count ?? 0; guard let j = try? JSONSerialization.data(withJSONObject: o) else { return nil }
+            var out = withUnsafeBytes(of: Int32(j.count).littleEndian) { Data($0) }; out.append(j); if let a, let b { out.append(a); out.append(b) }; return out
+        }.value
+    }
+    private func cut(_ from: String, _ clip: URL, _ first: URL, _ none: URL, over net: URLSession, _ name: String) async {
+        let began = Date(); guard let u = URL(string: from), let (l, r) = try? await net.data(from: u), (r as? HTTPURLResponse)?.statusCode == 200 else { return }   // no answer: again next time
+        guard let o = ArtistPhotos.opener(String(decoding: l, as: UTF8.self), u), let file = URL(string: o.url) else { try? Data().write(to: none); note("\(name): no opener to be had"); return }
+        var q = URLRequest(url: file); q.setValue("bytes=0-\(o.end)", forHTTPHeaderField: "Range"); guard let (d, a) = try? await net.data(for: q), (a as? HTTPURLResponse)?.statusCode == 206, d.count == o.end + 1 else { return }
+        guard await Self.keep(d, o.seconds, clip, first) else { try? Data().write(to: none); note("\(name): the opener can't be read"); return }
+        trim(); note("\(name): opener" + String(format: ", %.1f MB, %.1f s of video, in %.1f s", Double(d.count) / 1e6, o.seconds, Date().timeIntervalSince(began)))
+    }
+    /// Written as an ordinary MP4 with its first picture beside it. Only what this phone can really open is kept.
+    static func keep(_ d: Data, _ seconds: Double, _ clip: URL, _ first: URL) async -> Bool {
+        guard let own = ArtistPhotos.unclock(d, seconds: seconds) else { return false }; let fm = FileManager.default, at = fm.temporaryDirectory, raw = at.appendingPathComponent(UUID().uuidString + ".mp4"), neat = at.appendingPathComponent(UUID().uuidString + ".mp4")
+        defer { try? fm.removeItem(at: raw); try? fm.removeItem(at: neat) }; guard (try? own.write(to: raw)) != nil else { return false }
+        if let x = AVAssetExportSession(asset: AVURLAsset(url: raw), presetName: AVAssetExportPresetPassthrough) { x.outputURL = neat; x.outputFileType = .mp4; x.shouldOptimizeForNetworkUse = true; await x.export() }
+        for f in [neat, raw] where fm.fileExists(atPath: f.path) {
+            let v = AVURLAsset(url: f), g = AVAssetImageGenerator(asset: v); g.appliesPreferredTrackTransform = true; g.requestedTimeToleranceBefore = .zero; g.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 10); g.maximumSize = CGSize(width: 1400, height: 1400)
+            guard let t = try? await v.load(.duration).seconds, abs(t - seconds) < 0.3, let im = try? await g.image(at: .zero).image else { continue }
+            let j = NSMutableData(); guard let w = CGImageDestinationCreateWithData(j, "public.jpeg" as CFString, 1, nil) else { continue }; CGImageDestinationAddImage(w, im, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary); guard CGImageDestinationFinalize(w), (try? (j as Data).write(to: first, options: .atomic)) != nil else { continue }
+            try? fm.removeItem(at: clip); if (try? fm.copyItem(at: f, to: clip)) != nil { return true }
+        }
+        return false
     }
 
     // one clip at a time, the artist asked for last goes first
@@ -175,15 +215,15 @@ final class ArtistLoop: @unchecked Sendable {
         try await withCheckedThrowingContinuation { c in (q ?? queue).async { c.resume(with: Result { try autoreleasepool { try work() } }) } }
     }
     private func touch(_ f: URL) { try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: f.path) }
-    // at most 150 MB: the artists not opened for the longest go first
+    // at most 200 MB, openers included: the artists not opened for the longest go first. What was found out about them takes no room and stays
     private func trim() {
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
         let all = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: Array(keys))) ?? []).compactMap { u -> (URL, Date, Int)? in
             guard let v = try? u.resourceValues(forKeys: keys) else { return nil }
-            return (u, v.contentModificationDate ?? .distantPast, v.fileSize ?? 0)
+            return (v.fileSize ?? 0) > 20_000 ? (u, v.contentModificationDate ?? .distantPast, v.fileSize ?? 0) : nil
         }
         var total = all.reduce(0) { $0 + $1.2 }
-        for f in all.sorted(by: { $0.1 < $1.1 }) where total > 150_000_000 { try? FileManager.default.removeItem(at: f.0); total -= f.2 }
+        for f in all.sorted(by: { $0.1 < $1.1 }) where total > 200_000_000 { try? FileManager.default.removeItem(at: f.0); total -= f.2 }
     }
 
     // MARK: the outline

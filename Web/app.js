@@ -602,13 +602,25 @@ function pullToRefresh(screen, area, onRefresh) {
   screen.addEventListener('touchend', end, { passive: true });
   screen.addEventListener('touchcancel', () => { touching = false; }, { passive: true });   // a cancelled pull never refreshes
 }
-function push(screen, destination = tab) {
+// Pulled past the top, a screen gives like a spring and never shows an empty strip, as in other apps: the picture on top grows with the pull, from its
+// lower edge. Every screen also carries a roof above itself, which needs no script, so a fast flick can't outrun it: Orbit's dots, closing up into its red.
+function stretchy(el) {
+  const roof = document.createElement('i'); roof.className = 'roof'; roof.setAttribute('aria-hidden', 'true'); el.prepend(roof);
+  let on = false; el.addEventListener('scroll', () => {
+    const p = Math.max(0, -el.scrollTop); if (!p && !on) return; on = p > 0;
+    for (const x of el.querySelectorAll('.atop-film:not(.cover) > :is(img,video), .atop-back, .atop-cv, .pt-sky > canvas')) { const h = x.parentNode.clientHeight || 1; x.style.transformOrigin = '50% 100%'; x.style.scale = p ? String((h + p) / h) : ''; }
+  }, { passive: true });
+}
+(() => { const c = document.createElement('canvas'), g = c.getContext('2d'), B = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]; c.width = 16; c.height = 208; g.fillStyle = '#ff6240'; for (let y = 0; y < 52; y++) for (let x = 0; x < 4; x++) if (((51 - y) / 50) ** 1.2 > (B[(y % 4) * 4 + x] + .6) / 16) g.fillRect(x * 4, y * 4, 4, 4); document.documentElement.style.setProperty('--roof', `url(${c.toDataURL()})`); })();
+function push(screen, destination = tab, instant = false) {
   const el = document.createElement('section');
   el.className = 'screen';
   const root = stacks[destination].length === 0;
   el.hidden = destination !== tab;
   el.innerHTML = `${root ? '' : `<div class="topbar"><button class="back" data-back aria-label="Back">${OrbitTerm.px('back')}</button><span class="topbar-title"></span></div>`}<div class="body"></div>`;
   if (!root) el.classList.add('enter');   // slides in from the right
+  if (instant) el.classList.add('entered');
+  stretchy(el);
   if (!root) hideHeaderOnScroll(el, $('.topbar', el), 150);
   // the slide-in plays once: not again when the screen is shown after going back (or peeks during a back swipe)
   if (!root) el.addEventListener('animationend', e => { if (e.target === el) el.classList.add('entered'); });
@@ -649,7 +661,7 @@ function go(kind, arg, title) {
   closePlayer();
   const screen = { artist: ArtistScreen, album: AlbumScreen, chart: id => ListScreen(title || 'Chart', () => call('playlistTracks', id), 'chart'), playlist: PlaylistScreen,
     liked: () => ListScreen('Liked songs', () => call('likes'), 'liked'), recent: () => ListScreen('Recently played', () => call('recent', 60), 'recent'), stats: () => StatsScreen, settings: () => SettingsScreen }[kind];
-  if (screen) { push(screen(arg)); stacks[tab][stacks[tab].length - 1].route = { kind, arg, title }; saveRoute(); }
+  if (screen) { push(screen(arg), tab, kind === 'artist' && ArtistTop.ready(arg)); stacks[tab][stacks[tab].length - 1].route = { kind, arg, title }; saveRoute(); }
 }
 
 // ---------------------------------------------------------------- screens
@@ -826,7 +838,7 @@ function paintStats(row) {
     put('week', d.reduce((x, y) => x + y, 0).toLocaleString(), `<i class="wk">${d.map(n => `<i style="--h:${n ? Math.max(1, Math.round(n / top * 7)) : 0}"></i>`).join('')}</i>`);
     if (box('streak')) put('streak', String(s.streak || 0), `<i class="d7">${d.map(n => `<i class="${n ? 'on' : ''}"></i>`).join('')}</i>`);
     if (box('plays')) put('plays', (s.plays || 0).toLocaleString(), '');
-    if (a && box('artist')) { const b = box('artist'); b.dataset.go = 'artist'; b.dataset.arg = a.id; put('artist', a.name, img(a.art)); }
+    if (a && box('artist')) { const b = box('artist'); b.dataset.go = 'artist'; b.dataset.arg = a.id; b.dataset.name = a.name; put('artist', a.name, img(a.art)); }
   }).catch(() => {});
 }
 const NEW_SHELVES = new Set(['discover', 'newFromArtists']);
@@ -920,9 +932,9 @@ function SearchScreen(body) {
       const topKey = top && top.kind === 'song' ? reg(songs, { query: r.showing || q, from: ['search', q] }) : '';
       const own = top && top.kind === 'artist' ? await call('artistPlays', top.a.id).catch(() => 0) : 0, topArt = top && (top.kind === 'artist' ? top.a.art : top.t.art), mineAt = top && top.kind === 'artist' ? songs.findIndex(t => (t.artists || []).some(a => a.id === top.a.id || a.name === top.a.name)) : -1;
       if (my !== seq || input.value.trim() !== q) return;
-      const topHtml = !top ? '' : `<section class="fhit">${top.kind === 'artist' ? `<button class="n-cov" data-go="artist" data-arg="${esc(top.a.id)}" aria-label="Open ${esc(top.a.name)}">` : `<button class="n-cov" data-play="${topKey}:0" aria-label="Play ${esc(top.t.title)}">`}${img(topArt, '', true)}</button>
+      const topHtml = !top ? '' : `<section class="fhit">${top.kind === 'artist' ? `<button class="n-cov" data-go="artist" data-arg="${esc(top.a.id)}" data-name="${esc(top.a.name)}" aria-label="Open ${esc(top.a.name)}">` : `<button class="n-cov" data-play="${topKey}:0" aria-label="Play ${esc(top.t.title)}">`}${img(topArt, '', true)}</button>
         <div class="n-panel"><small class="fh-why">${top.kind === 'song' && top.t.sung ? `“${esc(top.t.sung)}”` : `Top hit, ${top.kind}`}</small><span data-fit="34" data-h="50"><h1>${esc(top.kind === 'artist' ? top.a.name : top.t.title)}</h1></span><p>${top.kind === 'artist' ? (own ? plural(own, 'play') : '') : artistLinks(top.t)}</p>
-        <div class="n-row">${top.kind === 'artist' ? `${mineAt >= 0 ? bk('Play', `data-play="${reg(songs, { from: ['search', q] })}:${mineAt}"`) : ''}${bk('Open', `data-go="artist" data-arg="${esc(top.a.id)}"`)}` : bk('Play', `data-play="${topKey}:0"`)}</div></div></section>`;
+        <div class="n-row">${top.kind === 'artist' ? `${mineAt >= 0 ? bk('Play', `data-play="${reg(songs, { from: ['search', q] })}:${mineAt}"`) : ''}${bk('Open', `data-go="artist" data-arg="${esc(top.a.id)}" data-name="${esc(top.a.name)}"`)}` : bk('Play', `data-play="${topKey}:0"`)}</div></div></section>`;
       const none = !songs.length && !mine.length && !top && !artists.length && !(r.albums || []).length && !mineIds.size, five = (html, len) => `<div class="tlist${cat === 'all' ? '' : ' all'}">${html}</div>${cat === 'all' && len > 5 ? bk(`Show all ${len}`, 'data-tall', 'wide') : ''}`;
       const restSongs = top && top.kind === 'song' ? songs.slice(1) : songs;
       out.innerHTML = cat === 'playlists' ? (plRows ? `<section class="tsec">${th2('Your playlists', mine.length)}${plRows}</section>` : OrbitFind.scopeBox('No match', `None of your playlists are called “${esc(q)}”.`)) : none ? OrbitFind.scopeBox('No match', `Nothing found for “${esc(q)}”. Check the spelling, or try fewer words.`, bk('Browse instead', 'data-browse')) : `${topHtml}
@@ -930,7 +942,7 @@ function SearchScreen(body) {
         ${mine.length ? `<section class="tsec">${th2('Your playlists', mine.length)}${plRows}</section>` : ''}
         ${cat === 'all' ? localBlock(q) : ''}
         ${restSongs.length ? `<section class="tsec">${th2('Songs', restSongs.length)}${five(tlist(restSongs, { query: r.showing || q, from: ['search', q] }, { hl: q }), restSongs.length)}<p class="fs-note">Wrong version? Hold the song and choose Not this version.</p></section>` : (cat === 'all' || cat === 'songs') && !mineIds.size && !top ? '<p class="hint">No songs found.</p>' : ''}
-        ${cat === 'artists' ? (artists.length ? `${th2('Artists')}<div class="grid-cards">${artists.map(a => card(a.name, 'Artist', a.art, `data-go="artist" data-arg="${esc(a.id)}"`, true)).join('')}</div>` : '<p class="hint">No artists found.</p>') : shelf('Artists', artists.map(a => card(a.name, 'Artist', a.art, `data-go="artist" data-arg="${esc(a.id)}"`, true)).join(''))}
+        ${cat === 'artists' ? (artists.length ? `${th2('Artists')}<div class="grid-cards">${artists.map(a => card(a.name, 'Artist', a.art, `data-go="artist" data-arg="${esc(a.id)}" data-name="${esc(a.name)}"`, true)).join('')}</div>` : '<p class="hint">No artists found.</p>') : shelf('Artists', artists.map(a => card(a.name, 'Artist', a.art, `data-go="artist" data-arg="${esc(a.id)}" data-name="${esc(a.name)}"`, true)).join(''))}
         ${cat === 'albums' ? ((r.albums || []).length ? `${th2('Albums')}<div class="grid-cards">${r.albums.map(a => card(a.title, [a.year, (a.artists || []).join(', ')].filter(Boolean).join(', '), a.art, `data-go="album" data-arg="${esc(a.id)}"`)).join('')}</div>` : '<p class="hint">No albums found.</p>') : shelf('Albums', (r.albums || []).map(a => card(a.title, [a.year, (a.artists || []).join(', ')].filter(Boolean).join(', '), a.art, `data-go="album" data-arg="${esc(a.id)}"`)).join(''))}`;
       out.querySelectorAll('.tophit[data-tint-art]').forEach(c => tintOf(c.dataset.tintArt).then(x => { if (x && c.isConnected) c.style.setProperty('--c', seamHex(x)); }));
       OrbitTerm.fitted(out); OrbitFind.scope(out); paintSigns(out);
@@ -1012,8 +1024,8 @@ function LibraryScreen(body) {
       ...playlists.map(p => { const html = plArt(p); return { key: `pl:${p.id}`, pic: coverOk(p.cover) ? p.cover : (p.arts || []).find(safeImg) || '', kind: 'playlists', id: p.id, title: p.name, sub: `Playlist · ${plural(p.count, 'song')}`, html, icon: html ? null : 'queue', attrs: `data-go="playlist" data-arg="${p.id}"`, added: p.at || 0, creator: p.spotify ? 'Spotify' : 'You', offline: offlinePl.includes(p.id) }; }),
       ...albums.map(a => ({ key: `al:${a.id}`, kind: 'albums', id: a.id, title: a.title, sub: `Album · ${a.artist || ''}`, art: a.art, attrs: `data-go="album" data-arg="${esc(a.id)}"`, creator: a.artist || '' })),
       // 4.5: artists you follow come first (with "Following"), then the ones from your library
-      ...follows().map(a => ({ key: `ar:${a.id}`, kind: 'artists', id: a.id, title: a.name, sub: 'Artist · Following', art: a.art, round: true, attrs: `data-go="artist" data-arg="${esc(a.id)}"`, added: a.at || 0, creator: a.name })),
-      ...artists.filter(a => !isFollowing(a.id)).map(a => ({ key: `ar:${a.id}`, kind: 'artists', id: a.id, title: a.name, sub: 'Artist', art: a.art, round: true, attrs: `data-go="artist" data-arg="${esc(a.id)}"`, creator: a.name })),
+      ...follows().map(a => ({ key: `ar:${a.id}`, kind: 'artists', id: a.id, title: a.name, sub: 'Artist · Following', art: a.art, round: true, attrs: `data-go="artist" data-arg="${esc(a.id)}" data-name="${esc(a.name)}"`, added: a.at || 0, creator: a.name })),
+      ...artists.filter(a => !isFollowing(a.id)).map(a => ({ key: `ar:${a.id}`, kind: 'artists', id: a.id, title: a.name, sub: 'Artist', art: a.art, round: true, attrs: `data-go="artist" data-arg="${esc(a.id)}" data-name="${esc(a.name)}"`, creator: a.name })),
     ];
     if (st) {   // Most played: your plays (artists and albums from your stats; a playlist counts its songs' plays)
       const ar = new Map(st.topArtists.map(x => [x.id, x.plays])), al = new Map(st.topAlbums.map(x => [x.id, x.plays]));
@@ -1297,16 +1309,16 @@ function setFollow(a, on) {
 // at full size; it is never swapped for another source's picture after it appears.
 function ArtistScreen(id) {
   return (body, setTitle) => load(body, async () => {
+    body.classList.add('tm'); body.closest('.screen').classList.add('tm-screen'); ArtistTop.early(body, id);
     const [a, counts, mine, likes] = await Promise.all([call('artist', id), call('playCounts').catch(() => ({})), call('artistPlays', id).catch(() => 0), call('likes').catch(() => [])]);
     setTitle(a.name || '');
     const songs = (a.songs || []).slice();
     const liked = likes.filter(t => (t.artists || []).some(x => (x.id && x.id === id) || (x.name && a.name && x.name.toLowerCase() === a.name.toLowerCase())));
     const k = reg(songs, { from: ['artist', a.name] });
     const photo = bigArt(a.art) || (songs[0] && songs[0].art) || '';
-    body.classList.add('tm'); body.closest('.screen').classList.add('tm-screen');
-    body.innerHTML = `${ArtistTop.html({ a, art: photo, key: k, mine, followed: isFollowing(id), esc })}
+    ArtistTop.fill(body, `${ArtistTop.html({ a, art: photo, key: k, mine, followed: isFollowing(id), esc })}
       <section class="tsec">${th2('Popular', liked.length ? `<button data-ax-liked>${liked.length} liked</button>` : '')}${tlist(songs.slice(0, 10), { from: ['artist', a.name] }, { stat: true })}</section>
-      ${shelf('Albums and singles', (a.albums || []).map(x => card(x.title, x.year || '', x.art, `data-go="album" data-arg="${esc(x.id)}"`)).join('')) || `<section class="tsec">${th2('Albums and singles')}</section>`}`;
+      ${shelf('Albums and singles', (a.albums || []).map(x => card(x.title, x.year || '', x.art, `data-go="album" data-arg="${esc(x.id)}"`)).join('')) || `<section class="tsec">${th2('Albums and singles')}</section>`}`);
     const last = [...body.querySelectorAll('h2.th2')].find(h => /^Albums and singles/.test(h.textContent)); last.insertAdjacentHTML('beforeend', '<button data-ax-disco>All releases</button>');
     ArtistTop.wire($('.at', body), { a, id, art: photo, songs, key: k });
     if (window.OrbitMeta && a.name) window.OrbitMeta.discography(a.name).then(l => { const b = $('[data-ax-disco]', body); if (l && l.length && b) b.textContent = plural(l.length, 'release'); }).catch(() => {});

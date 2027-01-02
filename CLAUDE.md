@@ -22,12 +22,13 @@ Music app for one person, sideloaded. The screens are web pages in `Web/`; the s
 | screens | every page opens, fits 390 and 375 wide, no script errors |
 | touch | gestures, taps, the player folding away |
 | player | the picture is there for every song, whatever its cover does; folding lays it out once |
-| artist-film | Apple's own looping video on top of an artist page: shown first, rests when unseen, what happens without one |
+| artist-film | Apple's own looping video on top of an artist page: the piece kept on the phone moves at once, the sharp stream takes over, rests when unseen, what happens without one |
+| pull | pulling a screen past its top never shows an empty strip |
 | artist-load | the top of an artist page: a ready video shows at once, nothing else comes before it or replaces it; artists prepared ahead |
 | fresh | pages catch up with the library without jumping, Undo, long lists, search without internet |
 | egg | the hidden dancer comes and goes with his song (`EGG_PARTS=<egg-parts.js>` for the real drawing) |
 | dj, mars | what MARS picks, skips, a locked phone, going on after closing; his tile, line, head and button on three screen sizes |
-| words, artist, reading | lyrics never cover the readouts; the ring of covers; readings of downloaded songs |
+| words, artist, reading | lyrics never cover the readouts; the top of an artist page; readings of downloaded songs |
 | webkit | the main pages in Safari's engine; run it before a build (needs a few apt packages, it says which) |
 
 `SHOTS=/tmp/shots node tests/run.js screens` also saves pictures. Page tests use made-up songs (`tests/pages/demo*.js`). New page test: add a file to `tests/pages/`, it is picked up by itself.
@@ -65,13 +66,13 @@ Load order is `index.html`; later CSS wins. Plain scripts with globals, no bundl
 | File | Does |
 |---|---|
 | `app.js` | every page and the bottom bar: `HomeScreen`, `SearchScreen`, `LibraryScreen`, `ArtistScreen`, `AlbumScreen`, `PlaylistScreen`, `SettingsScreen`, `StatsScreen`; `go()`, `push()`, `back()`, `play()`, player state `P` |
-| | in it: `el._fresh` = how a page catches up when it comes back into view (`freshen`); `longList` + `restRows` = lists over 80 songs |
+| | in it: `el._fresh` = how a page catches up when it comes back into view (`freshen`); `longList` + `restRows` = lists over 80 songs; `stretchy` = what shows when a screen is pulled past its top |
 | `local.js` | the phone's backend (`orbitLocal.call(name, args)`): library, history, Home feed, downloads, PC sync |
 | `yt.js` | YouTube Music: search, artists, albums, radio, stream address |
 | `core-search.js`, `core-discover.js`, `core-stats.js`, `core-lyrics.js`, `core-news.js`, `core-matcher.js` | pure logic: search ranking, recommendations, stats, LRCLIB lyrics and word times (`fit`), news, same-recording check |
 | `term.js`, `term.css` | the pixel look's drawing tools and the Home and page-header landscapes; `OrbitStill` = calm mode |
 | `find-term`, `rest-term`, `album-term` | Search, Browse, Library shelf; Stats, Settings, pop-ups, empty pages; album header |
-| `artist-term` | top of an artist page: Apple's video, a moving cover, or the WebGL ring with the cut-out |
+| `artist-term` | top of an artist page: Apple's video, a moving cover, or the WebGL cut-out; the name at its foot. `warm` gets the first piece ready on touch-down, `ahead` and `around` beforehand |
 | `artist-pick.js`, `artist-fonts.js`, `artist-letters.js` | the artist's name: which font and look suit them (from their description, genre, era); the list of fonts (`F-*.woff2`, licences in `FONT-LICENSES.txt`); drawing it. The same files are on the desktop |
 | `player-term` | full player, queue, Connect, lyrics view |
 | `land-term`, `dress-term`, `retro-term`, `words-term` | the player's picture: ridges; weather and sky; meters, log and sizes; typed words |
@@ -92,7 +93,7 @@ In the folder but not loaded: `monolith.js`, `scenes.js`, `stage.js` (old player
 | `Orbit/WebShell.swift` | the web view, `orbit://` files and network relay, every message between page and app |
 | `Orbit/Player.swift`, `HiddenYTM.swift` | queue, playback, Lock Screen controls; the hidden YouTube Music page that streams |
 | `Orbit/Downloads.swift`, `SongEar.swift` | songs kept on the phone; reading them for the moving pictures |
-| `Orbit/ClipParts.swift`, `ArtistPhotos.swift` | looks up Apple's own looping artist video or a moving album cover for any artist, live (`scene`; streamed, never made); reads only the useful seconds of a music video (key pictures first); good photos from Apple Music and Deezer when no video will do |
+| `Orbit/ClipParts.swift`, `ArtistPhotos.swift` | looks up Apple's own looping artist video or a moving album cover for any artist, live (`scene`; streamed, never made) and which first piece of it to keep (`opener`; `ArtistLoop.keep` stores it, checked with `tests/opener.mp4`); reads only the useful seconds of a music video (key pictures first); good photos from Apple Music and Deezer when no video will do |
 | `Orbit/ArtistLoop.swift`, `ClipCheck.swift`, `FaceMatch.swift` | makes the artist's moving picture; which shots make sense; is it the artist or somebody else (`swiftc -parse-as-library Orbit/ClipCheck.swift Orbit/FaceMatch.swift Orbit/ClipParts.swift Orbit/ArtistPhotos.swift tests/clip-check.swift`, runs on Linux) |
 | `Models/SameFace.mlpackage` | the face comparison, made by `tools/same-face.py` (OpenCV's SFace, Apache-2.0). Without it nothing is refused |
 | `Orbit/LockMotion.swift`, `LockArt.swift`, `LockWords.swift` | Lock Screen lyrics ("Print"), older styles, words while the page sleeps |
