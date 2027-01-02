@@ -457,11 +457,15 @@ final class ArtistLoop: @unchecked Sendable {
     }
     /// The largest face when it is upright and looks this way, and whether somebody else was cut out with it.
     private func front(_ cg: CGImage, _ mask: [Bool], own: Bool = false) -> ((x: Double, y: Double, width: Double, height: Double)?, Bool) {
-        let find = VNDetectFaceRectanglesRequest(); Self.plainCPU(find); try? VNImageRequestHandler(cgImage: cg).perform([find])
+        let find = VNDetectFaceRectanglesRequest(), people = VNDetectHumanRectanglesRequest(); people.upperBodyOnly = true; Self.plainCPU(find); Self.plainCPU(people)
+        let all = VNImageRequestHandler(cgImage: cg); try? all.perform([find]); try? all.perform([people])
         let l = (find.results ?? []).sorted { $0.boundingBox.height > $1.boundingBox.height }; guard let big = l.first else { return (nil, false) }
         let crowd = l.dropFirst().contains { o in
             let b = o.boundingBox, x = min(ClipCheck.w - 1, max(0, Int(b.midX * CGFloat(ClipCheck.w)))), y = min(ClipCheck.h - 1, max(0, Int((1 - b.midY) * CGFloat(ClipCheck.h))))
             return b.height > big.boundingBox.height * 0.4 && mask[y * ClipCheck.w + x]
+        } || (people.results ?? []).contains { o in   // or somebody whose face can't be seen
+            let b = o.boundingBox, x = min(ClipCheck.w - 1, max(0, Int(b.midX * CGFloat(ClipCheck.w)))), y = min(ClipCheck.h - 1, max(0, Int((1 - b.midY) * CGFloat(ClipCheck.h))))
+            return o.confidence > 0.5 && b.height > 0.3 && !b.contains(CGPoint(x: big.boundingBox.midX, y: big.boundingBox.midY)) && mask[y * ClipCheck.w + x]
         }
         let good = abs(big.roll?.doubleValue ?? 0) < (own ? 0.7 : 0.45) && abs(big.yaw?.doubleValue ?? 0) < 0.7
         return (good ? biggest([big]).map { (Double($0.minX), Double($0.minY), Double($0.width), Double($0.height)) } : nil, crowd)
@@ -619,7 +623,7 @@ final class ArtistLoop: @unchecked Sendable {
                 var l = ClipCheck.Look(mask: [Bool](repeating: false, count: ClipCheck.w * ClipCheck.h), face: nil)   // no picture here: not a good one
                 defer { looks.append(l) }
                 guard let cg = try? gen.copyCGImage(at: CMTime(seconds: t, preferredTimescale: 600), actualTime: nil) else { return }
-                let pic = crop(CIImage(cgImage: cg, options: [.colorSpace: NSNull()]), shot.crop), body = outliner(.balanced)
+                let pic = crop(CIImage(cgImage: cg, options: [.colorSpace: NSNull()]), shot.crop), body = outliner(.accurate)   // as it will be cut
                 guard (try? VNImageRequestHandler(ciImage: pic).perform([body])) != nil, let m = body.results?.first?.pixelBuffer, let whole = ci.createCGImage(pic, from: pic.extent) else { return }
                 let c = coarse(m), (f, crowd) = front(whole, c), one = f.map { see(looks.count, whole, $0, known) }
                 l = ClipCheck.Look(mask: c, face: f, crowd: crowd, bright: one?.bright ?? 0); if let one { seen.append(one) }
@@ -734,7 +738,7 @@ final class ArtistLoop: @unchecked Sendable {
         guard reader.canAdd(out) else { throw Stop.later }
         reader.add(out); guard reader.startReading() else { throw Stop.later }
         defer { reader.cancelReading() }
-        let size = CGSize(width: Self.picW, height: Self.picH), ask = outliner(.balanced), series = VNSequenceRequestHandler()
+        let size = CGSize(width: Self.picW, height: Self.picH), ask = outliner(.accurate), series = VNSequenceRequestHandler()
         var pages = [Data](), seen = 0, whole = 0.0, top = 0.0, masks = [[Bool]]()
         let every = max(1, Int((rate / Double(skip) / 4).rounded()))
         while let s = out.copyNextSampleBuffer() {

@@ -10,7 +10,7 @@ import Foundation
         var m = [Bool](repeating: false, count: ClipCheck.w * ClipCheck.h)
         for y in 0..<ClipCheck.h { for x in 0..<ClipCheck.w {
             let u = (Double(x) + 0.5) / Double(ClipCheck.w), v = (Double(y) + 0.5) / Double(ClipCheck.h), cx = f.x + f.width / 2, far = abs(u - cx)
-            let head = far < f.width * 0.65 && v > f.y - f.height * 0.25 && v < f.y + f.height * 1.05
+            let round = min(1, max(0, (v - f.y + f.height * 0.25) / (f.height * 0.5))), head = far < f.width * 0.65 * (round * (2 - round)).squareRoot() && v > f.y - f.height * 0.25 && v < f.y + f.height * 1.05
             m[y * ClipCheck.w + x] = head || (v >= f.y + f.height * 1.05 && ((body && far < f.width * 1.3) || far < quilt))
         } }
         return ClipCheck.Look(mask: m, face: seen ? f : nil)
@@ -37,6 +37,7 @@ import Foundation
         m = plain.mask; for y in 12..<17 { for x in 21..<25 { m[y * ClipCheck.w + x] = false } }; one("a hole in the face", false, .init(mask: m, face: plain.face))
         m = plain.mask; for y in 24..<36 { for x in 0..<48 where (x / 2 + y / 2) % 2 == 0 { m[y * ClipCheck.w + x] = true } }; one("bits of a chair", false, .init(mask: m, face: plain.face))
         m = plain.mask; for y in 0..<30 { for x in 2..<6 { m[y * ClipCheck.w + x] = true } }; for x in 2..<24 { m[28 * ClipCheck.w + x] = true }; one("a statue behind their shoulder", false, .init(mask: m, face: plain.face))
+        m = plain.mask; for y in 0..<14 { for x in 0..<48 { m[y * ClipCheck.w + x] = y >= 5 && abs(x - 24) < 8 } }; one("a head cut off flat", false, .init(mask: m, face: plain.face))
         one("two people", false, .init(mask: plain.mask, face: plain.face, crowd: true)); one("close, hair off the top", true, look((0.3, 0.1, 0.4, 0.72)))
         // the same pattern, as it is and enlarged twice
         func wave(_ k: Double) -> [UInt8] { (0..<10000).map { i in let x = Double(i % 100) / k, y = Double(i / 100) / k; return UInt8(128 + 60 * sin(x * 1.1) * cos(y * 0.9) + 50 * sin(x * 0.2)) } }

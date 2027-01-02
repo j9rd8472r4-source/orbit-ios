@@ -24,6 +24,7 @@ struct ClipCheck {
             if f.y + f.height * 1.1 < 0.9, covered(l.mask, f.x + f.width * 0.15, f.y + f.height * 1.1, f.width * 0.7, f.height * 0.4) < 0.6 { return "nothing under the head" }
         }
         if whole(l.mask) < 0.93 { return "loose pieces" }
+        if l.face != nil, flat(l.mask) { return "a head cut off flat" }
         return ragged(l.mask) > 7.5 ? "a ragged outline" : nil
     }
     static let beside = "something beside them"
@@ -72,6 +73,12 @@ struct ClipCheck {
         for i in 0..<min(a.count, b.count) { if a[i] { na += 1 }; if b[i] { nb += 1 }; if a[i] && b[i] { both += 1 }; if a[i] || b[i] { any += 1 } }
         return any > 0 && Double(both) / Double(any) >= 0.5 && Double(abs(na - nb)) / Double(a.count) <= 0.12
     }
+    /// The head ends in a straight line with room above it: the video itself cuts it off there. A real head is round.
+    private static func flat(_ m: [Bool]) -> Bool {
+        let wide = (0..<h).map { y in (0..<w).reduce(0) { $0 + (m[y * w + $1] ? 1 : 0) } }
+        guard let top = wide.firstIndex(where: { $0 > 1 }), top > 0, top + 8 < h, let most = wide[top...(top + 7)].max(), most >= 8 else { return false }
+        return Double(wide[top + 1]) >= 0.85 * Double(most)
+    }
     /// How much of what was cut out hangs together in its largest piece.
     private static func whole(_ m: [Bool]) -> Double {
         var left = m, most = 0, all = 0
@@ -94,7 +101,7 @@ struct ClipCheck {
 
     /// How good a shot is that passed, 0 to 1: crisp, surely them, close, and with light on it. A face in the shade loses a lot, but is better than nobody. From `great` on there is no need to look further.
     static let great = 0.7
-    static let fair = 0.5   // below this a good photo is better than the video
+    static let fair = 0.55  // below this a good photo is better than the video
     static func score(crisp: Double, tall: Double, like: Double, light: Double, bright: Double = 128) -> Double {
         func part(_ x: Double, _ from: Double, _ to: Double) -> Double { min(1, max(0, (x - from) / (to - from))) }
         return 0.35 * part(crisp, 0.27, 0.34) + 0.2 * part(tall, 0.2, 0.5) + 0.3 * part(like, 0.36, 0.6) + 0.15 * part(light, 60, 140) - (bright < 45 ? 0.5 : bright < 60 ? 0.3 : 0)
