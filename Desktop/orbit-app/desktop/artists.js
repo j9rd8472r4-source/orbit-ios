@@ -76,16 +76,18 @@ function createArtists({ dataDir, ready: apple = null, fork, openPage, channel, 
     if (old && (!old.plan || old.list !== m.list || old.plan.best.url !== plan?.best.url)) { drop(id, 'ready', 'open'); forget(id); } await write(file(id, 'ready', 'json'), JSON.stringify(m)); log(`artists: ${name}, ready-made: ${plan ? `${r.wide ? 'their video' : 'a moving cover'}, ${plan.best.w} wide` : 'nothing'} in ${Date.now() - t} ms`); return m;
   });
   // pieces on their way, by `<id>.<best|light>.<number>`; each starts with the description, so that it can be played by itself
+  const urgent = new Set(), rush = p => { urgent.add(p); p.finally(() => urgent.delete(p)); return p; }, clear = async () => { while (urgent.size) await Promise.all(urgent); };   // somebody may open them any moment: the large downloads stand still meanwhile
   const coming = new Map(), forget = id => { for (const k of coming.keys()) if (k.startsWith(`${id}.`)) coming.delete(k); };
   function bring(id, m, kind, k) {
-    const key = `${id}.${kind}.${k}`, s = m.plan[kind]; if (!coming.has(key)) { const l = apple.part(s.url, k ? s.pieces[k].a : 0, s.pieces[k].b); coming.set(key, l); l.done.catch(x => { if (coming.get(key) === l) coming.delete(key); log(`artists: ${m.name}, piece ${k}: ${x.message}`); if (x.message === 'gone') { fs.rmSync(file(id, 'ready', 'json'), { force: true }); drop(id, 'ready', 'open'); } }); }   // Apple has another one now: looked up again the next time
+    const key = `${id}.${kind}.${k}`, s = m.plan[kind]; if (!coming.has(key)) { const l = apple.part(s.url, k ? s.pieces[k].a : 0, s.pieces[k].b, kind === 'best' && (k || m.plan.light) ? clear : null); coming.set(key, l); l.done.catch(x => { if (coming.get(key) === l) coming.delete(key); log(`artists: ${m.name}, piece ${k}: ${x.message}`); if (x.message === 'gone') { fs.rmSync(file(id, 'ready', 'json'), { force: true }); drop(id, 'ready', 'open'); } }); }   // Apple has another one now: looked up again the next time
     return coming.get(key);
   }
   const light = m => (m.plan.light ? 'light' : 'best');
   const opener = (id, m) => (sharp(id) || opens(id) ? Promise.resolve(true) : once(`${id} opener`, async () => { const l = bring(id, m, light(m), 0); await write(file(id, 'open', 'mp4'), await l.done); if (m.plan.light || !asking.has(`${id} video`)) coming.delete(`${id}.${light(m)}.0`); tidy(); return true; }));
-  // the sharpest, from the second piece on, since the first is playing by then; openers of others go first
-  const whole = (id, m) => (sharp(id) ? Promise.resolve(true) : once(`${id} video`, async () => {
-    const t = Date.now(), p = m.plan.best.pieces, l = []; for (const k of [...p.keys()].slice(m.plan.light ? 1 : 0).concat(m.plan.light ? 0 : [])) { await Promise.all([...asking].filter(x => x[0].endsWith(' opener')).map(x => x[1])); try { l[k] = await bring(id, m, 'best', k).done; } catch (x) { forget(id); throw x; } }
+  // the sharpest, from the second piece on, since the first is playing by then. Openers go first, then who is
+  // open now; those opened before wait for them
+  let front = ''; const whole = (id, m) => (sharp(id) ? Promise.resolve(true) : once(`${id} video`, async () => {
+    const t = Date.now(), p = m.plan.best.pieces, l = []; for (const k of [...p.keys()].slice(m.plan.light ? 1 : 0).concat(m.plan.light ? 0 : [])) { await clear(); while (front !== id && asking.has(`${front} video`)) await asking.get(`${front} video`); try { l[k] = await bring(id, m, 'best', k).done; } catch (x) { forget(id); throw x; } }
     await write(file(id, 'ready', 'mp4'), Buffer.concat(l)); forget(id); log(`artists: ${m.name}, video: ${((p[p.length - 1].b + 1) / 1e6).toFixed(1)} MB in ${Date.now() - t} ms`); tidy(); return true;
   }));
   /** One piece for the page: { head, size, got, n, more, failed }, from the disk or still coming in. `head`: the description that goes before it. */
@@ -112,7 +114,7 @@ function createArtists({ dataDir, ready: apple = null, fork, openPage, channel, 
       if (kind === 'kept') { const m = shown(id, first) || shown(id, clip) || shown(id, photo);   // whatever Apple has goes before anything made here
         return m && { ...m, unsure: !!apple && !first }; } if (kind === 'have') return !!first && !first.none || !!(first || !apple) && !!(clip && photo);
       if (kind === 'ready') {
-        if (!apple || first?.none) return null; let m = first; if (!(m && (o.hevc || !m.hevc) && !o.ahead) && !fits(m, o)) m = name ? await lookUp(id, name, o) : null; if (!m || m.none) return null; const going = opener(id, m); if (!o.ahead && !o.hint) whole(id, m); else if (o.ahead) await (o.whole ? going.then(() => whole(id, m)) : going);
+        if (!apple || first?.none) return null; if (o.calm) while (asking.has(`${front} video`)) await asking.get(`${front} video`); let m = first; if (!(m && (o.hevc || !m.hevc) && !o.ahead) && !fits(m, o)) m = name ? await (o.calm ? lookUp(id, name, o) : rush(lookUp(id, name, o))) : null; if (!m || m.none) return null; const going = o.calm ? opener(id, m) : rush(opener(id, m)); if (!o.ahead && !o.hint) { front = id; whole(id, m); } else if (o.ahead) await (o.whole ? going.then(() => whole(id, m)) : going);
         if (first && !m.wide && name && Date.now() - m.at > AGAIN) lookUp(id, name, o); return shown(id, m);   // a cover now, their own video perhaps later
       }
       if (kind !== 'photo' && kind !== 'clip') return null; const got = kind === 'clip' ? clip : photo; if (got) return shown(id, got); if (!able() || typeof o.name !== 'string' || !o.name.trim()) return null; if (o.ahead && await saving()) return null;   // not remembered: asked again the next time

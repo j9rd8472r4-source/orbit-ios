@@ -113,7 +113,7 @@ def op_artist(id):
     songs = [x for x in (song(s) for s in (a.get('songs') or {}).get('results', [])) if x]
     albums = [{'id': r.get('browseId'), 'title': r.get('title'), 'year': r.get('year'), 'art': thumb(r.get('thumbnails'), 640)}
               for key in ('albums', 'singles') for r in (a.get(key) or {}).get('results', []) if r.get('browseId')]
-    return {'id': id, 'name': a.get('name'), 'art': thumb(a.get('thumbnails'), 1200), 'songs': songs, 'albums': albums}
+    return {'id': id, 'name': a.get('name'), 'art': thumb(a.get('thumbnails'), 1200), 'about': (a.get('description') or '')[:3000], 'songs': songs, 'albums': albums}
 
 
 def op_album(id):

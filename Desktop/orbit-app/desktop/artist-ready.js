@@ -68,13 +68,14 @@ function createReady({ fetch, lists = false }) {   // lists: Apple's playlist co
       const [best, light] = await Promise.all([of(s.best), s.light?.url === s.best?.url ? null : of(s.light)]); if (!best) return null;
       return { px, best, light: light?.pieces.length === best.pieces.length && light.pieces.every((p, i) => Math.abs(p.d - best.pieces[i].d) < .02) ? light : null };
     },
-    /** Bytes a to b of a video, which can be read while they come in: { size, got, n, failed, more, done } with n bytes of got there so far. */
-    part(url, a, b) {
+    /** Bytes a to b of a video, which can be read while they come in: { size, got, n, failed, more, done } with n bytes of got there so far.
+     *  `hold` may keep it waiting on the way, so that something smaller gets the line. */
+    part(url, a, b, hold = null) {
       const size = b - a + 1, wake = new Set(), live = { size, got: Buffer.alloc(size), n: 0, failed: false, more: () => new Promise(f => wake.add(f)) }, tell = () => { const l = [...wake]; wake.clear(); for (const f of l) f(); };
       live.done = (async () => {
         try {
           const r = apple(url) && await get(url, 90, { headers: { Range: `bytes=${a}-${b}` }, cache: 'no-store' }); if (!r || r.status !== 206) throw new Error('gone');
-          for await (const x of r.body) { if (live.n + x.length > size) throw new Error('longer than it said'); live.got.set(x, live.n); live.n += x.length; tell(); } if (live.n !== size) throw new Error('cut off'); return live.got;
+          for await (const x of r.body) { if (live.n + x.length > size) throw new Error('longer than it said'); live.got.set(x, live.n); live.n += x.length; tell(); await hold?.(); } if (live.n !== size) throw new Error('cut off'); return live.got;
         } catch (e) { live.failed = true; throw e; } finally { tell(); }
       })(); live.done.catch(() => {}); return live;
     },
