@@ -36,8 +36,8 @@ targets:
       path: Config/Info.plist                 # generated; kept outside Orbit/ so it isn't bundled twice
       properties:
         CFBundleDisplayName: Orbit
-        CFBundleShortVersionString: "6.6.2"   # shown in crash reports and Settings (was always 1.0: the generated plist ignored MARKETING_VERSION)
-        CFBundleVersion: "128"
+        CFBundleShortVersionString: "6.6.3"   # shown in crash reports and Settings (was always 1.0: the generated plist ignored MARKETING_VERSION)
+        CFBundleVersion: "129"
         UIBackgroundModes: [audio, fetch]     # keep playing with the screen locked; fetch: iOS background refresh for the PC link (Orbit/BackgroundSync.swift)
         BGTaskSchedulerPermittedIdentifiers: [app.orbit.sync]   # the one background task Orbit may register
         NSSupportsLiveActivities: true        # the Lock Screen / Dynamic Island activity (Orbit/LiveActivity.swift); Orbit only
@@ -85,8 +85,8 @@ targets:
       path: Config/Sputnik-Info.plist
       properties:
         CFBundleDisplayName: Sputnik
-        CFBundleShortVersionString: "1.0.3"
-        CFBundleVersion: "4"
+        CFBundleShortVersionString: "1.0.4"
+        CFBundleVersion: "5"
         UIBackgroundModes: [audio]
         UILaunchScreen: { UIColorName: LaunchBackground }
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
