@@ -21,7 +21,7 @@ function sections(lines, heard) {   // heard: [{ t: the line's time, d: how far 
 // In 600 starts (15 songs with right and wrong times) that was right 321 times and wrong twice, and it never moved times that were right.
 function late({ A, from, lines, sofar }) {
   const text = lines.flatMap(l => l.words), foreign = text.filter(w => sounds(w).known).length < text.length * .7; let best = null;
-  for (let d = -2.4; d < 3.3; d += .2) {
+  for (let d = -5; d < 5.7; d += .4) {
     const L = lines.map(l => ({ ...l, t: l.t + d, next: l.next == null ? null : l.next + d })).filter(l => l.t < sofar - .3 && l.t > from - 1); if (!L.length) continue; let v = 0; const off = [];
     align(A, from, L, { slack: .55, star: 2.5, open: true, foreign }).forEach((r, n) => { const W = r.filter(Boolean); r.forEach((w, k) => { if (w) v += L[n].words[k].length * (w.p - .1); }); if (r[0] && W.reduce((s, w) => s + w.p, 0) / W.length > .1) off.push(r[0].t - (L[n].t - d)); });
     if (!best || v > best.v) best = { v, off, L };
@@ -93,7 +93,7 @@ function solve({ A, B = null, from, lines: given0, shape = null, pitch = null, b
     // a bracket stands when it was read whole and, with two listeners, both put it in the same place
     if (l.back) for (const g of new Set(l.opt.filter(Boolean))) { const at = l.back.filter(k => l.opt[k] === g), P = at.map(k => W0[k]), ok = P.every(Boolean) && (b ? at.reduce((s, k) => s + Math.min(.5, off(a[n][k], b[n][k])), 0) / at.length < .15 : P.reduce((s, w) => s + w.p, 0) / P.length > ONE); part = !ok && b ? most(at.map(k => l.words[k]), at.map(k => a[n][k]), at.map(k => b[n][k]), .12, []) : null; at.forEach((k, z) => { (bv[l.i] ??= Array(l.back.length).fill(null))[l.back.indexOf(k)] = ok ? W0[k] : part ? part[z] : null; }); }
     const W = l.main ? l.main.map(k => W0[k]) : W0, said = l.said || l.words;
-    order(W); res[l.i] = W; how[l.i] = !b ? 2 : !seen || same < seen * .34 ? 0 : same < seen * .67 ? 1 : 2; sum += same / Math.max(1, said.length); W.forEach((w, k) => w && H.push({ w, word: said[k], line: n }));
+    order(W); res[l.i] = W; how[l.i] = !b ? (seen ? 2 : 0) : !seen || same < seen * .34 ? 0 : same < seen * .67 ? 1 : 2; sum += same / Math.max(1, said.length); W.forEach((w, k) => w && H.push({ w, word: said[k], line: n }));
   });
   if (shape) weigh(H, shape, pitch, beats, foreign);
   // 5. brackets that were not found in their turn: sung over the lead, perhaps. Only if both listeners hear them at the sides, in the same place

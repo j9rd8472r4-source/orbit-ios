@@ -23,3 +23,18 @@ test('a bracket is shown for as long as it is sung, also over the next words and
   const C = p.L.backs(M, M.lines.map((l, i) => ({ i, t: l.words[0].t, e: l.words.at(-1).t + l.words.at(-1).d })));
   assert.deepEqual([...C[0].bv.words.map(w => w.w)], ['hey', 'ooh', 'ooh']); near(C[0].t, 9); near(C[0].e, 14); assert.deepEqual([...C[1].bv.words.map(w => w.w)], ['ooh', 'ooh']);
 });
+test('the listener is not opened for a song that has been heard to the end', () => {
+  const os = require('os'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'times-')), put = (f, x = '') => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), x); }; put('ear/mms-int8.onnx'); put('ear/node_modules/onnxruntime-node/index.js'); put('lyric-times/aaaaaaaaaaa.json', JSON.stringify({ v: 3, all: true, sung: true, lines: {} }));
+  let opened = 0; const T = require('../desktop/lyric-times').createLyricTimes({ dataDir: dir, send() {}, fork: () => { opened++; return { on() {}, kill() {}, postMessage() {} }; } });
+  T.wake('aaaaaaaaaaa'); assert.equal(opened, 0); T.wake('bbbbbbbbbbb'); assert.equal(opened, 1); T.stop(); fs.rmSync(dir, { recursive: true, force: true });
+});
+test('what was kept from before never stands in the way of better times, and lines not reached this time stay', () => {
+  const os = require('os'), crypto = require('crypto'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kept-')), put = (f, x = '') => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), x); }; put('ear/mms-int8.onnx'); put('ear/node_modules/onnxruntime-node/index.js');
+  const L = [0, 1].map(i => ({ i, t: 1 + i * 4, next: i ? null : 5, words: ['la'] })), key = crypto.createHash('sha1').update(JSON.stringify(L)).digest('hex').slice(0, 16), line = t => [[t, t + 1, 1, [[0, t, t, .5]]]], id = 'aaaaaaaaaaa', sent = []; let tell = null;
+  const open = () => require('../desktop/lyric-times').createLyricTimes({ dataDir: dir, send: m => sent.push(m), fork: () => ({ on: (k, f) => { if (k === 'message') tell = f; }, kill() {}, postMessage() {} }) }), hear = (lines, more) => tell({ id, key, lines, how: { 0: 2, 1: 2 }, bv: {}, all: false, sung: false, both: false, cuts: [], ...more });
+  put(`lyric-times/${id}.json`, JSON.stringify({ v: 1, key, all: true, sung: false, lines: { 0: line(9), 1: line(9) } }));
+  let T = open(); assert.equal(T.words(id, L), null, 'the first version is not used'); hear({ 0: line(1) }); assert.equal(sent.at(-1).lines[0][0][0], 1); T.stop();
+  put(`lyric-times/${id}.json`, JSON.stringify({ v: 2, key, all: true, sung: true, both: true, how: { 0: 2, 1: 2 }, lines: { 0: line(9), 1: line(5) } }));
+  T = open(); assert.ok(T.words(id, L)); hear({ 0: line(1), 1: [null] }); const m = sent.at(-1); assert.equal(m.lines[0][0][0], 1); assert.equal(m.lines[1][0][0], 5, 'nothing was heard of it, so it stays'); assert.equal(m.all, false); 
+  hear({ 0: line(1.1), 1: line(5.1) }, { both: true }); hear({ 0: line(3) }); assert.equal(sent.at(-1).lines[0][0][0], 1.1, 'one listener does not replace two'); T.stop(); fs.rmSync(dir, { recursive: true, force: true });
+});
