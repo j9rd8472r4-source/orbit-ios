@@ -137,7 +137,7 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
     };
     box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
     (async () => { const f = await o.font(mood); await ArtistLetters.ready({ name: o.name, font: f }); if (!dead) { font = f; letters(); once(); } })();
-    return { stop, redraw: once, state: () => ({ spin, front, began, dead, playing: !!reel && reel.on, cut: !!shot && (!!shot.face || shot.mode === 2), mode: shot && shot.mode, font: font && font.k, discs: discs.map(d => d.hit) }),
+    return { stop, redraw: once, state: () => ({ spin, front, began, dead, playing: !!reel && reel.on, cut: !!shot && (!!shot.face || shot.mode === 2), mode: shot && shot.mode, dots: !!shot && !!shot.dots, font: font && font.k, discs: discs.map(d => d.hit) }),
       // the name and the covers alone, until there is something cut out
       open() { if (dead || shot) return; const [c, g] = sheet(120, 135), l = g.createRadialGradient(60, 52, 4, 60, 56, 46); g.fillRect(0, 0, 120, 135); l.addColorStop(0, '#aaa'); l.addColorStop(1, '#000'); g.fillStyle = l; g.fillRect(0, 0, 120, 90); shot = { w: 4, h: 3 }; put(vt, c); once(); },
       // no outline of them to be had: their photo as a print in Orbit's own dots, fading out at the edges. False for a photo of one colour.
@@ -182,15 +182,18 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
     let held = null; pb.onpointerdown = () => { held = sel; }; pb.onclick = () => { const s = held || sel; held = null; if (s) tap(s.i); };   // the song under the thumb when it landed, even if the ring moves on
     face(); if (!d.songs.length) $('.ot-bar', el).hidden = true;
     const top = { el, sync: () => { face(); if (live) live.redraw(); } }; tops.add(top); el._live = live; if (!live) return;
-    live.open(); let pose = poses()[d.id] || 0, busy = true;
+    live.open(); let pose = poses()[d.id] || 0, busy = true, stand = '';   // stand: what is there instead of a picture the phone made
     const ask = kind => (NATIVE() && d.a.name ? fetch(query(kind, d.id, d.a.name, d.art, d.songs, pose)).then(async r => (r.ok ? unpack(await r.arrayBuffer()) : null)).catch(() => null) : Promise.resolve(null));
-    const show = async cut => { if (cut && await live.pack(cut).catch(() => false)) return; const own = d.art && await OrbitTerm.load(d.art).catch(() => null); if (own && live.dots(own)) return; for (const u of [d.songs[0] && d.songs[0].art, d.art]) { const im = u && await OrbitTerm.load(u).catch(() => null); if (im) return live.disc(im); } };
+    const show = async cut => { if (cut && await live.pack(cut).catch(() => false)) return; stand = 'dots'; const own = d.art && await OrbitTerm.load(d.art).catch(() => null); if (own && live.dots(own)) return; stand = 'record'; for (const u of [d.songs[0] && d.songs[0].art, d.art]) { const im = u && await OrbitTerm.load(u).catch(() => null); if (im) return live.disc(im); } };
     (async () => {
       const kept = !pose && await ask('kept'); if (kept && await live.pack(kept).catch(() => false)) { busy = false; return; }
       // never a wait without an end: after nine seconds their photo in dots, and what the phone is still making is there next time
-      await show(await Promise.race([ask('photo'), new Promise(r => setTimeout(r, 9000, null))])); busy = false;
+      const photo = ask('photo'); await show(await Promise.race([photo, new Promise(r => setTimeout(r, ArtistTop.wait || 9000, null))])); busy = false;
+      if (stand === 'record') photo.then(better);   // a record gives way to them as soon as they are ready
       if (!pose && !window.OrbitStill.matches && el.isConnected) ask('clip');   // ready the next time you open them: one picture never turns into another while you look
     })();
+    async function better(cut) { if (!stand || busy || !cut || !el.isConnected) return; busy = true; if (await live.pack(cut).catch(() => false)) stand = ''; busy = false; }
+    const page = el.closest('.screen') || el; if (!page._fresh) page._fresh = async () => { if (stand && !busy) better((!pose && await ask('kept')) || await ask('photo')); };   // back on this page
     next = async () => {
       if (busy || !NATIVE()) return; busy = true; buzz('medium'); const was = pose; pose = (pose + 1) % 5;
       const got = (!pose && await ask('kept')) || await ask('photo'); if (got) { const l = poses(); l[d.id] = pose; localStorage.setItem('atop-pose', JSON.stringify(l)); await live.pack(got); } else pose = was; busy = false;

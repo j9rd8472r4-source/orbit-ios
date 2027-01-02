@@ -46,8 +46,9 @@ import Foundation
         expect("fading out", false, (0..<14).map { var l = look((0.4, 0.24, 0.2, 0.36)); l.bright = 120 - Double($0) * 9; return l })
         // faces as directions: the artist points one way, a guest another
         func face(_ angle: Float) -> FaceMatch.Print { [cos(angle), sin(angle)] }
-        let known = FaceMatch.known(own: [], others: [[face(0)], [face(0.3), face(1.8)], [], [face(4)]])
-        say("without their own photo, only a face that comes back counts", known.count == 2 && FaceMatch.best(face(0.1), known) > 0.9 && FaceMatch.best(face(1.8), known) < FaceMatch.same)
+        let known = FaceMatch.known(own: [], others: [[face(0)], [face(0.3), face(1.8)], [], [face(4)], [face(0.15)]])
+        say("without their own photo, only a face that comes back counts", known.count == 3 && FaceMatch.best(face(0.1), known) > 0.9 && FaceMatch.best(face(1.8), known) < FaceMatch.same)
+        say("a stranger in two videos is not them", FaceMatch.known(own: [], others: [[face(0)], [face(0.1)], [face(2)]]).isEmpty)
         say("their own photo always counts, a stranger beside them on a cover doesn't", FaceMatch.known(own: [face(0)], others: [[face(0.2), face(2)]]).count == 2)
         let co = cos(0.3), si = sin(0.3); var turned = [(Double, Double)]()
         for p in FaceMatch.spots { let x: Double = p.0 * co - p.1 * si, y: Double = p.0 * si + p.1 * co; turned.append((200 + 3 * x, 50 + 3 * y)) }

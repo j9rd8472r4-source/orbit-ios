@@ -101,7 +101,7 @@ struct ClipCheck {
 
     /// How good a shot is that passed, 0 to 1: crisp, surely them, close, and with light on it. A face in the shade loses a lot, but is better than nobody. From `great` on there is no need to look further.
     static let great = 0.7
-    static let fair = 0.55  // below this a good photo is better than the video
+    static let fair = 0.7   // below this a good photo is better than the video: next to a sharp photo a dim or pale shot looks poor
     static func score(crisp: Double, tall: Double, like: Double, light: Double, bright: Double = 128) -> Double {
         func part(_ x: Double, _ from: Double, _ to: Double) -> Double { min(1, max(0, (x - from) / (to - from))) }
         return 0.35 * part(crisp, 0.27, 0.34) + 0.2 * part(tall, 0.2, 0.5) + 0.3 * part(like, 0.36, 0.6) + 0.15 * part(light, 60, 140) - (bright < 45 ? 0.5 : bright < 60 ? 0.3 : 0)

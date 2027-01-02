@@ -275,7 +275,7 @@ final class ArtistLoop: @unchecked Sendable {
     func makePhoto(_ name: String, _ art: String, _ more: [String], _ nth: Int) async throws -> Data {
         var found = [Found](), got = 0
         func look(_ d: Data, own: Bool, theirs: Bool = false) async throws {
-            got += 1; if var f = try await onQueue(photos, { self.judge(d, own: own) }) { f.own = theirs; found.append(f) }
+            got += 1; if var f = try await onQueue(photos, { self.judge(d, own: own) }) { f.own = theirs; if theirs || f.face != nil { found.append(f) } }   // without a face only in their own photo: a still can show a globe, or anybody's back
         }
         if let d = await picture(art) { try await look(d, own: true, theirs: true) }
         if nth == 0, let f = found.first, f.score >= 4.6, let made = try await onQueue(photos, { try self.photo(f, f.prints) }), made.score >= ClipCheck.great { return made.data }
@@ -295,7 +295,8 @@ final class ArtistLoop: @unchecked Sendable {
         note("\(name): \(got) pictures, \(order.count) with somebody in them, best \(order.first.map { String(format: "%.1f", $0.score) } ?? "none")")
         // framed and cut out, the one that comes out best; holding the picture asks for the next
         var made = [(score: Double, data: Data)]()
-        for f in order where made.count < 5 + nth { if let m = try await onQueue(photos, { try self.photo(f, known) }) { made.append(m); if nth == 0, m.score >= 0.95 { break } } }
+        // without a face to go by (a mask, a helmet) a stranger in a video or on a cover can't be told from them: only their own photos then
+        for f in order where made.count < 5 + nth && (f.own || !known.isEmpty || !FaceMatch.works) { if let m = try await onQueue(photos, { try self.photo(f, known) }) { made.append(m); if nth == 0, m.score >= 0.95 { break } } }
         guard !made.isEmpty else { throw Stop.nothing }
         return made.sorted { $0.score > $1.score }[nth % made.count].data
     }
@@ -331,7 +332,7 @@ final class ArtistLoop: @unchecked Sendable {
                 seen.append(l)
             }
             let like = Double(seen.first?.like ?? 0); if !known.isEmpty, like < Double(f.own ? FaceMatch.same : FaceMatch.surely) { note("  somebody else"); return nil }
-            let sharp = seen.map(\.crisp).min() ?? 0; if sharp < crisp { return nil }
+            let sharp = seen.map(\.crisp).min() ?? 0; if sharp < max(crisp, 0.25) { if crisp == 0 { note("  blurry") }; return nil }
             score = ClipCheck.score(crisp: sharp, tall: ClipCheck.middle(seen.map(\.tall)), like: known.isEmpty ? 0.5 : like, light: seen.map(\.light).min() ?? 0, bright: seen.map(\.bright).min() ?? 0) + (f.own ? 0.1 : 0) + (band ? 0.15 : 0)
         }
         guard let jpg = jpeg(sheet(pic, mask, CGSize(width: Self.picW, height: Self.picH)), 0.86) else { return nil }
@@ -410,7 +411,7 @@ final class ArtistLoop: @unchecked Sendable {
     /// A clip made before 6.6.1: does it make sense, and is it them? It has its outlines in it, so this takes a second and no download.
     private func again(_ id: String, _ name: String, _ art: String, _ more: [String]) async throws -> Data? {
         let old = dir.appendingPathComponent(id + ".clip"); guard let d = try? Data(contentsOf: old), d.count > 32 else { return nil }
-        let known = try await faces(name, art, more)
+        let known = try await faces(name, art, more); if known.isEmpty, FaceMatch.works { try? FileManager.default.removeItem(at: old); note("\(name), the clip from before: nothing says it is them"); return nil }
         let why = try await onQueue { () -> String? in
             func int(_ at: Int) -> Int { d.subdata(in: at..<(at + 4)).withUnsafeBytes { Int($0.loadUnaligned(as: Int32.self)) } }
             let n = int(4), fps = d.subdata(in: 8..<12).withUnsafeBytes { Double($0.loadUnaligned(as: Float32.self)) }; guard n >= 16, n < 400, d.count > 32 + n * 4 else { return "not a clip" }
@@ -591,7 +592,8 @@ final class ArtistLoop: @unchecked Sendable {
     }
     /// The best shot of up to fourteen videos. Their key pictures choose at most eight places for a closer look, and a great shot ends the search.
     func makeClip(_ name: String, _ art: String = "", _ more: [String] = [], photo: Bool = false) async throws -> Data {
-        let known = try await faces(name, art, more); var good = [(score: Double, shot: Shot, video: Remote)](), later = [Window](), videos = [Remote](), looked = 0, great = false, wholes = 0
+        let known = try await faces(name, art, more); if known.isEmpty, FaceMatch.works { throw Stop.nothing }   // as for a photo
+        var good = [(score: Double, shot: Shot, video: Remote)](), later = [Window](), videos = [Remote](), looked = 0, great = false, wholes = 0
         defer { for v in videos { try? FileManager.default.removeItem(at: v.file) } }
         func closer(_ w: Window) async throws { looked += 1; let l = try await look(w, known, name, &wholes); good += l; if l.contains(where: { $0.score >= ClipCheck.great }) { great = true } }
         for url in try await previews(name) {
@@ -623,7 +625,7 @@ final class ArtistLoop: @unchecked Sendable {
                 var l = ClipCheck.Look(mask: [Bool](repeating: false, count: ClipCheck.w * ClipCheck.h), face: nil)   // no picture here: not a good one
                 defer { looks.append(l) }
                 guard let cg = try? gen.copyCGImage(at: CMTime(seconds: t, preferredTimescale: 600), actualTime: nil) else { return }
-                let pic = crop(CIImage(cgImage: cg, options: [.colorSpace: NSNull()]), shot.crop), body = outliner(.accurate)   // as it will be cut
+                let pic = crop(CIImage(cgImage: cg, options: [.colorSpace: NSNull()]), shot.crop), body = outliner(.balanced)
                 guard (try? VNImageRequestHandler(ciImage: pic).perform([body])) != nil, let m = body.results?.first?.pixelBuffer, let whole = ci.createCGImage(pic, from: pic.extent) else { return }
                 let c = coarse(m), (f, crowd) = front(whole, c), one = f.map { see(looks.count, whole, $0, known) }
                 l = ClipCheck.Look(mask: c, face: f, crowd: crowd, bright: one?.bright ?? 0); if let one { seen.append(one) }

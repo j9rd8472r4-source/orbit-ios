@@ -17,12 +17,12 @@ enum FaceMatch {
     static func alike(_ a: Print, _ b: Print) -> Float { a.count == b.count ? zip(a, b).reduce(0) { $0 + $1.0 * $1.1 } : 0 }
     static func best(_ a: Print, _ known: [Print]) -> Float { known.map { alike(a, $0) }.max() ?? 0 }
     /// What the artist looks like: the faces in their own photo and every face like one of them. Without one: the face that comes back in the
-    /// most other pictures. A guest who is often beside them doesn't count.
+    /// most other pictures, three or more. A guest who is often beside them doesn't count.
     static func known(own: [Print], others: [[Print]]) -> [Print] {
         var seed = own
         if seed.isEmpty {
             var most = 0
-            for (i, faces) in others.enumerated() { for f in faces { let n = others.enumerated().filter { $0.offset != i && best(f, $0.element) > same }.count; if n > most { most = n; seed = [f] } } }
+            for (i, faces) in others.enumerated() { for f in faces { let n = others.enumerated().filter { $0.offset != i && best(f, $0.element) > same }.count; if n > max(1, most) { most = n; seed = [f] } } }
         }
         return own + others.flatMap { $0 }.filter { best($0, seed) > same }
     }
