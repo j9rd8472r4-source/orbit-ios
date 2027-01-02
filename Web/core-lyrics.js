@@ -40,6 +40,8 @@ const cleanTitle = t => String(t || '')
 const wordsOf = s => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 function choose(list, length) {
   const all = (list || []).filter(x => x && x.syncedLyrics).map(x => { const at = new Map(), lines = parseLrc(x.syncedLyrics); for (const l of lines) { const k = wordsOf(l.text); if (k.length > 3 && !at.has(k)) at.set(k, l.t); } return { x, at, n: lines.length, off: length && x.duration ? Math.abs(x.duration - length) : 1, votes: 0 }; }).filter(c => c.n).slice(0, 24);
+  // a video of the song with an intro is a few seconds longer, and so are its times: with two or more of the song's own length, only those
+  const same = length ? all.filter(c => c.off <= 1.5) : []; if (same.length > 1) all.splice(0, all.length, ...same);
   for (const a of all) for (const b of all) {
     if (a === b) continue; const d = []; for (const [k, t] of a.at) if (b.at.has(k)) d.push(Math.abs(b.at.get(k) - t));
     const mid = d.length >= Math.min(5, a.at.size) && d.length ? d.sort((p, q) => p - q)[d.length >> 1] : 9; if (mid <= .5) a.votes += 1 - mid;

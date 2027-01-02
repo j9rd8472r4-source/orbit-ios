@@ -14,6 +14,7 @@ test('the entry most others agree with is taken, not the first one', async () =>
   const s = service(entry(1, 1.8, 200), [entry(1, 1.8, 200), entry(2, 0, 202), entry(3, .2, 201), entry(4, -.1, 200), entry(5, 0, 230)]);
   const r = await L.createLyrics(s).forTrack(song); assert.ok(Math.abs(r.synced[0].t - 10) < .3, `first line at ${r.synced[0].t}`);
 });
+test('a video with an intro does not lend its times to the song itself', () => { assert.ok([1, 2].includes(L.choose([entry(3, 5, 204), entry(4, 5, 204), entry(5, 5, 204), entry(1, 0, 200), entry(2, 0, 200)], 200).id)); });
 test('between equals, the one closest in length', () => { assert.equal(L.choose([entry(1, 3, 204), entry(2, 0, 200)], 200).id, 2); });
 test('looked up again when the real length is another one, and the old ones stay without internet', async () => {
   const s = service(null, [entry(1, 0, 299), entry(2, 4, 200)]), a = L.createLyrics(s);
