@@ -12,6 +12,7 @@
   };
   const ORDER = ['repeat', 'new', 'loud', 'back', 'slow'], MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
   const LOUD = /hip.?hop|rap|trap|drill|metal|punk|rock|dance|electro|house|techno|dubstep|edm|drum|hardcore|grunge/i, SLOW = /r&b|soul|singer|songwriter|folk|acoustic|ambient|classical|jazz|chill|blues|piano|easy listening|new age/i;
+  const XMAS = /christmas|xmas|santa|jingle|mistletoe|snowman|sleigh|silent night|holy night|winter wonderland|feliz navidad|weihnacht|reindeer/i;   // only in December
   const first = t => String((t.artists || [])[0]?.name || '').toLowerCase();
   const work = t => `${String(t.title || '').toLowerCase().replace(/\s*[([].*$/, '').replace(/\s+-\s.*$/, '').trim()}|${first(t)}`;
   const mixUp = (a, rnd) => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -33,7 +34,7 @@
   // o.fresh(seed): songs by artists you never played, from that song's radio. o.near(seed): that radio. o.feel(track): 'loud', 'slow' or ''.
   async function pick(kind, lib, o) {
     const { now = Date.now(), used = new Set(), his = [], rnd = Math.random, feel = async () => '', fresh = async () => [], near = async () => [] } = o, by = tally(lib.history, his, now), plays = [...by.values()], works = new Set();
-    const usable = t => t && t.id && t.title && !used.has(t.id), lately = id => { const p = by.get(id); return p && now - p.last < 36e5; };
+    const usable = t => t && t.id && t.title && !used.has(t.id) && (new Date(now).getMonth() === 11 || !XMAS.test(`${t.title} ${t.album || ''}`)), lately = id => { const p = by.get(id); return p && now - p.last < 36e5; };
     const take = (list, n = SIZE, each = 1) => { const out = [], who = {}; works.clear(); for (const t of list) { if (out.length >= n) break; const a = first(t), w = work(t); if (!usable(t) || lately(t.id) || works.has(w) || (who[a] || 0) >= each) continue; who[a] = (who[a] || 0) + 1; works.add(w); out.push(t); } return out; };
     const four = list => { let out = []; for (const each of [1, 2, 9]) { out = take(list, SIZE, each); if (out.length === SIZE) break; } return out; };
     const songs = l => l.map(p => p.t), set = (tracks, line) => (tracks.length >= 3 ? { kind, name: KINDS[kind].name, e: KINDS[kind].e, tracks, line } : null);
@@ -52,7 +53,7 @@
       return set(long, `you have not played these in ${Math.max(2, Math.floor(Math.min(...long.map(t => now - by.get(t.id).last)) / (7 * DAY)))} weeks.`);
     }
     if (kind === 'new') {
-      const seeds = mixUp(songs(plays.slice().sort((a, b) => b.month - a.month || b.n - a.n)).slice(0, 8), rnd).concat(mixUp(liked, rnd)).slice(0, 3);
+      const seeds = mixUp(songs(plays.slice().sort((a, b) => b.month - a.month || b.n - a.n)).filter(usable).slice(0, 8), rnd).concat(mixUp(liked.filter(usable), rnd)).slice(0, 3);
       for (const s of seeds) { const l = (await fresh(s).catch(() => [])).filter(t => !by.has(t.id)), got = four([...l.filter(t => t.kind !== 'video'), ...l.filter(t => t.kind === 'video')]); if (got.length === SIZE) return { ...set(got, `you have never played these. they go with ${String(s.artists?.[0]?.name || s.title).toLowerCase()}.`), seed: s.title }; }
       return set(four(mixUp(saved.filter(t => !by.has(t.id)), rnd)), 'you saved these and never played them.');
     }

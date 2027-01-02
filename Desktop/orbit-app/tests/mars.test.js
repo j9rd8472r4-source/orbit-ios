@@ -22,6 +22,10 @@ test('songs he played, skipped songs and songs from the last hour are left out',
   const his = [['c', h[4].at], ['c', h[5].at]]; assert.strictEqual(M.tally(h, his, NOW).has('c'), false, 'his own plays do not make a favourite');
   assert.strictEqual(M.tally([play(t[0], 1, 5000)], [], NOW).size, 0, 'a skip is not a play');
 });
+test('Christmas songs only in December', async () => {
+  const h = [...S('a', 'b', 'c', 'd'), { ...song('x'), title: 'Winter Wonderland' }].flatMap(t => [play(t, 1), play(t, 2), play(t, 3)]); assert.ok(!ids(await M.pick('repeat', lib(h.slice(3)), o())).includes('x'));
+  const dec = new Date(2026, 11, 20).getTime(), few = h.slice(6).map(p => ({ ...p, at: p.at - NOW + dec })); assert.ok(ids(await M.pick('repeat', lib(few), o({ now: dec }))).includes('x'));
+});
 test('throwbacks: a month you wore songs out, or songs left alone', async () => {
   const june = S('a', 'b', 'c', 'd').flatMap(t => [0, 1, 2].map(k => ({ t, at: new Date(2026, 5, 3 + k).getTime(), listened: 9e4 }))), s = await M.pick('back', lib(june), o());
   assert.match(s.line, /^back to june\. /); assert.match((await M.pick('back', lib(june), o({ now: NOW + 365 * DAY }))).line, /^back to june 2026\. /);
