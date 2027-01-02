@@ -19,6 +19,8 @@ targets:
       - OrbitSettings                         # Settings.bundle: iOS Settings › Orbit (the experimental engine switch, HiddenYTM.swift)
       - path: Probe/probe.js                  # the page's side of the log (Diary.swift)
         buildPhase: resources
+      - path: Models/SameFace.mlpackage       # tells the artist from others in their videos (Orbit/FaceMatch.swift)
+        buildPhase: sources
       - path: Web                             # the screens (made by sync-web.js), bundled as a folder
         type: folder
         buildPhase: resources
@@ -66,6 +68,8 @@ targets:
       - OrbitSettings
       - path: Probe/probe.js
         buildPhase: resources
+      - path: Models/SameFace.mlpackage
+        buildPhase: sources
       - path: Sputnik/Dev/checkup.js
         buildPhase: resources
       - path: Web

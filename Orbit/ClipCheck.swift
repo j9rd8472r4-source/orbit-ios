@@ -7,24 +7,112 @@ struct ClipCheck {
     static let w = 48, h = 36
     struct Look {
         let mask: [Bool]                                                       // w x h, row by row from the top: what was cut out
-        let face: (x: Double, y: Double, width: Double, height: Double)?       // 0 to 1 from the top left; nil: none, or not upright
+        let face: (x: Double, y: Double, width: Double, height: Double)?       // 0 to 1 from the top left; nil: none, not upright, or turned away
+        var crowd = false                                                      // somebody else's face beside theirs
+        var bright = 0.0                                                       // of the face, 0 to 255; 0: not known
     }
 
-    /// Looks a quarter of a second apart. nil when the shot is good, else what is wrong with it.
-    static func problem(_ looks: [Look]) -> String? {
-        guard looks.count >= 5 else { return "too short" }
-        let faces = looks.filter { $0.face != nil }
-        guard Double(faces.count) >= Double(looks.count) * 0.6 else { return "no upright face in \(looks.count - faces.count) of \(looks.count)" }
-        var whole = 0, carried = 0
-        for l in faces {
-            guard let f = l.face else { continue }
-            if f.y > f.height * 0.25 { whole += 1 }
-            if covered(l.mask, f.x + f.width * 0.15, f.y + f.height * 1.1, f.width * 0.7, f.height * 0.4) >= 0.6 { carried += 1 }
+    /// What is wrong with one picture, cut out. nil: one person, all of the face, in one piece. Hair or a hat may run off the top.
+    static func flaw(_ l: Look) -> String? {
+        if l.crowd { return "somebody beside them" }
+        if let f = l.face {
+            if f.y < f.height * 0.04 || f.y + f.height > 0.97 || f.x < 0 || f.x + f.width > 1 { return "the face leaves the picture" }
+            if covered(l.mask, f.x + f.width * 0.12, f.y + f.height * 0.08, f.width * 0.76, f.height * 0.84) < 0.95 { return "holes in the face" }
+            // cut out up to the top edge, away from the head: a statue, a lamp, a wall
+            let far = (0..<w).filter { x in l.mask[w + x] && abs((Double(x) + 0.5) / Double(w) - f.x - f.width / 2) > f.width * 1.2 }.count
+            if f.y > 0.12, far >= 2 { return "something beside them" }
+            if f.y + f.height * 1.1 < 0.9, covered(l.mask, f.x + f.width * 0.15, f.y + f.height * 1.1, f.width * 0.7, f.height * 0.4) < 0.6 { return "nothing under the head" }
         }
-        let most = Double(faces.count) * 0.75
-        if Double(whole) < most { return "the head leaves the picture" }
-        if Double(carried) < most { return "nothing under the head" }
-        return unsteady(looks.map(\.mask))
+        if whole(l.mask) < 0.93 { return "loose pieces" }
+        return ragged(l.mask) > 7.5 ? "a ragged outline" : nil
+    }
+    static let least = 5   // looks in a row, so a bit more than a second, which then plays there and back
+    /// Looks a quarter of a second apart: the longest part of the shot with nothing wrong in it, or what is wrong.
+    static func clean(_ looks: [Look]) -> (run: Range<Int>, why: String?) {
+        let usual = middle(looks.map(\.bright).filter { $0 > 0 })
+        let wrong = looks.map { l in flaw(l) ?? (l.bright > 0 && (l.bright < usual * 0.72 || l.bright > usual * 1.4) ? "the light fades" : nil) }   // the picture fades in or into the next one
+        func fine(_ i: Int) -> Bool {   // turned away for one look is fine in the middle
+            wrong[i] == nil && (looks[i].face != nil || (i > 0 && i + 1 < looks.count && looks[i - 1].face != nil && looks[i + 1].face != nil))
+        }
+        var best = 0..<0, from = 0
+        for i in 0...looks.count {
+            let goes = i < looks.count && fine(i)
+            if goes, i > from, steady(looks[i - 1].mask, looks[i].mask) { continue }
+            if i > from {
+                var a = from, b = i; while a < b, looks[a].face == nil { a += 1 }; while b > a, looks[b - 1].face == nil { b -= 1 }
+                if b - a > best.count { best = a..<b }
+            }
+            from = goes ? i : i + 1
+        }
+        if best.count >= least { if let why = unsteady(looks[best].map(\.mask)) { return (best, why) }; return (best, nil) }
+        var n = [String: Int](); for i in looks.indices { if let w = wrong[i] ?? (looks[i].face == nil ? "no upright face" : nil) { n[w, default: 0] += 1 } }
+        let most = n.max { ($0.value, $1.key) < ($1.value, $0.key) }
+        return (best, (most.map { "\($0.key) (\($0.value) of \(looks.count))" } ?? "the outline jumps") + ", \(best.count) good in a row")
+    }
+    /// nil when the whole shot is good, give or take its ends.
+    static func problem(_ looks: [Look]) -> String? {
+        let c = clean(looks); return c.why ?? (Double(c.run.count) < Double(looks.count) * 0.85 ? "only \(c.run.count) of \(looks.count) are good" : nil)
+    }
+    private static func steady(_ a: [Bool], _ b: [Bool]) -> Bool {
+        var both = 0, any = 0, na = 0, nb = 0
+        for i in 0..<min(a.count, b.count) { if a[i] { na += 1 }; if b[i] { nb += 1 }; if a[i] && b[i] { both += 1 }; if a[i] || b[i] { any += 1 } }
+        return any > 0 && Double(both) / Double(any) >= 0.5 && Double(abs(na - nb)) / Double(a.count) <= 0.12
+    }
+    /// How much of what was cut out hangs together in its largest piece.
+    private static func whole(_ m: [Bool]) -> Double {
+        var left = m, most = 0, all = 0
+        for s in left.indices where left[s] {
+            var todo = [s], n = 0; left[s] = false
+            while let i = todo.popLast() {
+                n += 1; let x = i % w
+                for (j, ok) in [(i - 1, x > 0), (i + 1, x < w - 1), (i - w, i >= w), (i + w, i + w < left.count)] where ok && left[j] { left[j] = false; todo.append(j) }
+            }
+            most = max(most, n); all += n
+        }
+        return all == 0 ? 0 : Double(most) / Double(all)
+    }
+
+    /// The length of the outline for its size: a person is 3 to 6, a cut-out that took bits of a chair with it 8 and more.
+    private static func ragged(_ m: [Bool]) -> Double {
+        var edge = 0; for i in m.indices { if i % w < w - 1, m[i] != m[i + 1] { edge += 1 }; if i + w < m.count, m[i] != m[i + w] { edge += 1 } }
+        return Double(edge) / Double(max(1, m.reduce(0) { $0 + ($1 ? 1 : 0) })).squareRoot()
+    }
+
+    /// How good a shot is that passed, 0 to 1: crisp, surely them, close, and with light on it. A face in the shade loses a lot, but is better than nobody. From `great` on there is no need to look further.
+    static let great = 0.7
+    static func score(crisp: Double, tall: Double, like: Double, light: Double, bright: Double = 128) -> Double {
+        func part(_ x: Double, _ from: Double, _ to: Double) -> Double { min(1, max(0, (x - from) / (to - from))) }
+        return 0.35 * part(crisp, 0.27, 0.34) + 0.2 * part(tall, 0.2, 0.5) + 0.3 * part(like, 0.36, 0.6) + 0.15 * part(light, 60, 140) - (bright < 60 ? 0.3 : 0)
+    }
+    static func middle(_ l: [Double]) -> Double { l.isEmpty ? 0 : l.sorted()[l.count / 2] }
+    /// How bright the lighter parts of the face itself are, without hair and background.
+    static func bright(_ g: [UInt8], _ width: Int) -> Double {
+        let height = width > 0 ? g.count / width : 0; guard width > 8, height > 8 else { return 128 }
+        var l = [UInt8](); for y in (height * 15 / 100)..<(height * 85 / 100) { l += g[(y * width + width / 5)..<(y * width + width * 4 / 5)] }
+        l.sort(); return Double(l[l.count * 3 / 4])
+    }
+    /// From dark to light in a face, without the outermost points.
+    static func light(_ g: [UInt8]) -> Double { let s = g.sorted(); return s.count < 20 ? 0 : Double(s[s.count * 19 / 20]) - Double(s[s.count / 20]) }
+
+    /// How crisp a face is at the size it is shown: change from one point to the next against change over four points. 0.25: a blur, over 0.33: crisp.
+    static func crisp(_ g: [UInt8], _ width: Int) -> Double {
+        let height = width > 0 ? g.count / width : 0; guard width > 8, height > 8 else { return 0 }
+        func step(_ k: Int) -> Double {
+            var a = 0, b = 0
+            for y in 0..<height { for x in 0..<(width - k) { a += abs(Int(g[y * width + x + k]) - Int(g[y * width + x])) } }
+            for y in 0..<(height - k) { for x in 0..<width { b += abs(Int(g[(y + k) * width + x]) - Int(g[y * width + x])) } }
+            return Double(a) / Double(height * (width - k)) + Double(b) / Double((height - k) * width)
+        }
+        return step(1) / max(0.1, step(4))
+    }
+
+    /// The face in a few greys, one list per look: a veil over it, or too dark to see who it is? nil when it can be seen.
+    static func hidden(_ faces: [[UInt8]]) -> String? {
+        let l = faces.filter { $0.count >= 20 }.map { f -> (low: Int, high: Int) in let s = f.sorted(); return (Int(s[s.count / 20]), Int(s[s.count * 19 / 20])) }
+        guard !l.isEmpty else { return nil }
+        let low = l.map(\.low).sorted()[l.count / 2], high = l.map(\.high).sorted()[l.count / 2]
+        if high < 70 { return "too dark to see them" }
+        return low > 100 && high - low < 120 ? "a haze over the face" : nil
     }
 
     /// The outline changes its mind about what belongs to the artist.

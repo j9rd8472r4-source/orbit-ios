@@ -22,6 +22,7 @@ Music app for one person, sideloaded. The screens are web pages in `Web/`; the s
 | screens | every page opens, fits 390 and 375 wide, no script errors |
 | touch | gestures, taps, the player folding away |
 | player | the picture is there for every song, whatever its cover does; folding lays it out once |
+| artist-load | the top of an artist page: a ready video shows at once, nothing else comes before it or replaces it; artists prepared ahead |
 | fresh | pages catch up with the library without jumping, Undo, long lists, search without internet |
 | egg | the hidden dancer comes and goes with his song (`EGG_PARTS=<egg-parts.js>` for the real drawing) |
 | words, artist, reading | lyrics never cover the readouts; the ring of covers; readings of downloaded songs |
@@ -87,7 +88,8 @@ In the folder but not loaded: `mars.js`, `mars-figure.js`, `mars.css` (the AI DJ
 | `Orbit/WebShell.swift` | the web view, `orbit://` files and network relay, every message between page and app |
 | `Orbit/Player.swift`, `HiddenYTM.swift` | queue, playback, Lock Screen controls; the hidden YouTube Music page that streams |
 | `Orbit/Downloads.swift`, `SongEar.swift` | songs kept on the phone; reading them for the moving pictures |
-| `Orbit/ArtistLoop.swift`, `ClipCheck.swift` | makes the artist's moving picture; which shots make sense (`tests/clip-check.swift`, runs with Swift on Linux) |
+| `Orbit/ArtistLoop.swift`, `ClipCheck.swift`, `FaceMatch.swift` | makes the artist's moving picture; which shots make sense; is it the artist or somebody else (`swiftc -parse-as-library Orbit/ClipCheck.swift Orbit/FaceMatch.swift tests/clip-check.swift`, runs on Linux) |
+| `Models/SameFace.mlpackage` | the face comparison, made by `tools/same-face.py` (OpenCV's SFace, Apache-2.0). Without it nothing is refused |
 | `Orbit/LockMotion.swift`, `LockArt.swift`, `LockWords.swift` | Lock Screen lyrics ("Print"), older styles, words while the page sleeps |
 | `Orbit/BackgroundSync.swift`, `Spotify.swift`, `Siri.swift`, `Tars.swift` | PC sync in the background; Spotify import; Siri; MARS |
 | `Orbit/LiveActivity.swift`, `OrbitWidget/`, `Shared/` | Live Activity, widgets, what they share with the app |

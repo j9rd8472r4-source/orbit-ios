@@ -208,15 +208,19 @@ void main(){vec2 cell=floor(c/3.),mid=(cell+.5)*3.;float th=b8(cell),gone=clamp(
     const f = ArtistLetters.pick(name, kind, [...m, y[y.length >> 1] || 2012], used); if (kind || ArtistLetters.HAND[name.toLowerCase()]) { kept[d.id] = f.k; localStorage.setItem('atop-fonts', JSON.stringify(kept)); } return f;
   }
   // Wi-Fi only, one at a time while the app is open: the artists you follow and play most are ready before you open them
+  // First everybody's photo (a second each, between songs), so a page never waits for one; then the clips, only with nothing playing.
+  // Apple answers about 20 questions a minute, hence the pauses. What is there already is skipped.
   async function ahead() {
-    if (!NATIVE() || window.OrbitStill.matches) return; const st = await call('stats').catch(() => null), l = [...follows(), ...((st && st.topArtists) || [])].filter((x, i, a) => x.id && a.findIndex(y => y.id === x.id) === i).slice(0, 12);
-    for (const x of l) {
-      while (document.hidden || P.playing || P.loading) await new Promise(r => setTimeout(r, 5000));
-      const a = await call('artist', x.id).catch(() => null); if (!a || !a.name) continue; 
-      for (const k of ['photo', 'clip']) await fetch(query(k, x.id, a.name, bigArt(a.art), a.songs)).then(r => r.arrayBuffer()).catch(() => null); await new Promise(r => setTimeout(r, 8000));
+    if (!NATIVE() || window.OrbitStill.matches) return; const mine = await call('libraryArtists').catch(() => []), l = [...follows(), ...(mine || [])].filter((x, i, a) => x.id && a.findIndex(y => y.id === x.id) === i).slice(0, 24), wait = ms => new Promise(r => setTimeout(r, ms)), know = new Map(), left = [];
+    for (const x of l) if (!await fetch(query('have', x.id, x.name || '', '', [])).then(r => r.ok).catch(() => false)) left.push(x);
+    for (const k of ['photo', 'clip']) for (const x of left) {
+      while (document.hidden || P.loading || net === 'cell' || (k === 'clip' && P.playing)) await wait(5000);
+      if (!know.has(x.id)) know.set(x.id, await call('artist', x.id).catch(() => null)); const a = know.get(x.id); if (!a || !a.name) continue;
+      await fetch(query(k, x.id, a.name, bigArt(a.art), a.songs)).then(r => r.arrayBuffer()).catch(() => null); await wait(ahead.pause || 8000);
     }
   }
+  let net = ''; { const f = window.orbitNet; window.orbitNet = e => { net = String((e && e.kind) || ''); if (f) f(e); }; }
   setTimeout(ahead, 25000);
   const satOf = () => { const s = document.createElement('div'); s.style.cssText = 'position:absolute;visibility:hidden;height:var(--sat)'; document.body.append(s); const h = s.offsetHeight; s.remove(); return h; };
-  return { html, wire, sync() { for (const t of tops) if (t.el.isConnected) t.sync(); else tops.delete(t); } };
+  return { html, wire, ahead, sync() { for (const t of tops) if (t.el.isConnected) t.sync(); else tops.delete(t); } };
 })();
